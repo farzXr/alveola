@@ -32,9 +32,13 @@ const (
 	// RoleProvisioner — И-10: выпуск операционного сертификата устройства
 	// (FR-13, R1.1.3); роль создаёт 1010301_devices_certificates.sql.
 	RoleProvisioner SystemRole = "alveola_provisioner"
+	// RoleDLQReader — И-11: чтение классов отказов обработки показаний
+	// устройства консолью поддержки (FR-34a, R1.4.4); роль создаёт
+	// 1040402_platform_dlq_reader.sql.
+	RoleDLQReader SystemRole = "alveola_dlq_reader"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-10.
+// SystemRoles — все роли реестра в порядке строк И-1…И-11.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -46,6 +50,7 @@ var SystemRoles = []SystemRole{
 	RoleLivenessSeeder,
 	RoleAuditReader,
 	RoleProvisioner,
+	RoleDLQReader,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики

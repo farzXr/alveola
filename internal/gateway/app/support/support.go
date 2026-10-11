@@ -23,6 +23,8 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	adminport "alveola/internal/admin/port"
+	deviceport "alveola/internal/device/identity/port"
+	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
 	tenantport "alveola/internal/tenant/port"
@@ -101,6 +103,12 @@ type Deps struct {
 	// клиентских данных и каждое действие сотрудника записываются ДО
 	// выдачи данных и до выполнения действия.
 	Audit adminport.PlatformAdmin
+	// Devices — реестр устройств: поиск по серийному номеру и перевыпуск
+	// кода привязки (R1.4.4).
+	Devices deviceport.DeviceRegistry
+	// Runtime — последний признак живости устройства (R1.4.4); nil — без
+	// него.
+	Runtime runtimeport.DeviceRuntime
 	// TenantCache — кэш состояния организаций Gateway (tenantctx.Binder,
 	// R1.4.3): блокировка и её снятие сбрасывают его на этой реплике;
 	// nil — сбрасывать нечего.
@@ -119,6 +127,8 @@ type TenantCache interface {
 type Console struct {
 	tenants tenantport.Tenant
 	audit   adminport.PlatformAdmin
+	devices deviceport.DeviceRegistry
+	runtime runtimeport.DeviceRuntime
 	cache   TenantCache
 	logger  *slog.Logger
 }
@@ -129,7 +139,8 @@ func New(d Deps) *Console {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Console{tenants: d.Tenants, audit: d.Audit, cache: d.TenantCache, logger: logger}
+	return &Console{tenants: d.Tenants, audit: d.Audit, devices: d.Devices, runtime: d.Runtime, cache: d.TenantCache,
+		logger: logger}
 }
 
 // actor — субъект записи журнала: сотрудник платформы.

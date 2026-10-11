@@ -411,3 +411,20 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "supportUnblockOrganization"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Поиск устройства по серийному номеру и перевыпуск кода привязки
+# (R1.4.4): реестр устройств — мок (любой номер — привязанное устройство с
+# сертификатом и отказом обработки; перевыпуск — успех), журнал — мок.
+# deviceId перевыпуска — строка схемы: всё, что не UUID, — 404; orgId тела
+# — любой UUID (мок журнала принимает; в настоящем модуле организации,
+# которой нет, снимок названия невозможен — 404, это проверяет модульный
+# тест). Отсутствие кода привязки в ответе поиска, 404
+# привязанного устройства и снятие блокировки попыток проверяют модульные
+# и интеграционные тесты.
+[[operations]]
+include-operation-id = "supportFindDevice"
+checks.ignored_auth.enabled = true
+
+[[operations]]
+include-operation-id = "supportResetClaimCode"
+checks.ignored_auth.enabled = true

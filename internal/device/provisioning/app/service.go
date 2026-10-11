@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -227,3 +228,37 @@ func kindOf(err error) error {
 		return apperr.Wrap(apperr.Internal, fmt.Errorf("%s: %w", errIssueFailed, err))
 	}
 }
+
+// GetCertificateStatus — port.DeviceProvisioning (консоль поддержки,
+// FR-34a; R1.4.4): последний выпущенный сертификат устройства либо
+// сертификат с серийным номером запроса. Срок истёк, а отметки EXPIRED в
+// реестре ещё нет (задание отмечает раз в час) — EXPIRED: устройство с ним
+// уже не подключится.
+func (s *Service) GetCertificateStatus(ctx context.Context, req port.GetCertificateStatusRequest) (port.GetCertificateStatusResponse, error) {
+	if req.DeviceID == uuid.Nil {
+		return port.GetCertificateStatusResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/device_id", Detail: "устройство не задано", Code: "required"})
+	}
+	certs, err := s.issuer.Certificates(ctx, req.DeviceID)
+	if err != nil {
+		return port.GetCertificateStatusResponse{}, err
+	}
+	for _, c := range certs {
+		if req.CertificateSerialHex != "" && !strings.EqualFold(c.SerialHex, req.CertificateSerialHex) {
+			continue
+		}
+		state := c.State
+		if (state == domain.StateIssued || state == domain.StateActive || state == domain.StatePendingSupersede) &&
+			!s.clock.Now().Before(c.ExpiresAt) {
+			state = domain.StateExpired
+		}
+		return port.GetCertificateStatusResponse{
+			CertificateSerialHex: c.SerialHex, DeviceID: c.DeviceID, State: string(state),
+			RevocationReason: string(c.RevocationReason), IssuedAt: c.IssuedAt, ExpiresAt: c.ExpiresAt, RevokedAt: c.RevokedAt,
+		}, nil
+	}
+	return port.GetCertificateStatusResponse{}, apperr.Wrap(apperr.NotFound, errNoCertificate)
+}
+
+// errNoCertificate — у устройства нет сертификата (с этим номером).
+var errNoCertificate = errors.New("provisioning: сертификата устройства нет")

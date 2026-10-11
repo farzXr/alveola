@@ -100,7 +100,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 // Задача, реализующая операцию консоли, дописывает её сюда и в
 // schemathesis.toml.
 var supportOperations = []string{"supportListOrganizations", "supportListAuditLog", "supportBlockOrganization",
-	"supportUnblockOrganization"}
+	"supportUnblockOrganization", "supportFindDevice", "supportResetClaimCode"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -705,7 +705,27 @@ func TestSchemathesis(t *testing.T) {
 			return tenantport.UnblockTenantResponse{Tenant: tenantport.TenantInfo{TenantID: req.TenantID, Name: "Школа",
 				Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial, CreatedAt: time.Now().UTC()}}, nil
 		}).Maybe()
-	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: logger})
+	// Поиск устройства и перевыпуск кода (R1.4.4): любой серийный номер —
+	// привязанное устройство организации теста с сертификатом и отказом;
+	// перевыпуск — успех.
+	devices.EXPECT().FindDeviceBySerial(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.FindDeviceBySerialRequest) (deviceport.FindDeviceBySerialResponse, error) {
+			now := time.Now().UTC().Truncate(time.Second)
+			return deviceport.FindDeviceBySerialResponse{
+				Device: deviceport.Device{DeviceID: uuid.New(), TenantID: tenant, SerialNumber: req.SerialNumber,
+					Status: deviceport.DeviceStatusBound, BindingGeneration: 1},
+				TenantName: "Школа",
+				Certificate: &deviceport.CertificateStatus{CertificateSerialHex: "0a1b", State: "ACTIVE", IssuedAt: now,
+					ExpiresAt: now.Add(90 * 24 * time.Hour)},
+				RecentFailures: []deviceport.RecentFailure{{FailureClass: "SCHEMA_INVALID", OccurredAt: now, Count: 1}},
+			}, nil
+		}).Maybe()
+	devices.EXPECT().ResetClaimCode(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.ResetClaimCodeRequest) (deviceport.ResetClaimCodeResponse, error) {
+			return deviceport.ResetClaimCodeResponse{DeviceID: req.DeviceID, NewClaimCode: "ABCDE-FGHJK"}, nil
+		}).Maybe()
+	runtime.EXPECT().GetDeviceStatus(mock.Anything, mock.Anything).Return(runtimeport.GetDeviceStatusResponse{}, nil).Maybe()
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Devices: devices, Runtime: runtime, Logger: logger})
 	supportMux := http.NewServeMux()
 	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,
 		httpin.Options{

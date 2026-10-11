@@ -105,6 +105,9 @@ type AttemptLimiter interface {
 	Reserve(ctx context.Context, a claim.Attempt) (claim.Decision, error)
 	// Verified — код попытки верен: счёт неудач обнуляется.
 	Verified(ctx context.Context, a claim.Attempt, deviceID uuid.UUID)
+	// ResetTenant — снятие блокировки попыток организации поддержкой
+	// (R1.4.4).
+	ResetTenant(ctx context.Context, tenantID uuid.UUID) error
 }
 
 // Relations — отношения движка авторизации (relation.Writer над
@@ -482,8 +485,8 @@ func (m *Manager) Unbind(ctx context.Context, req port.UnbindDeviceRequest) (dom
 // DeviceProvisioningService.ResetClaimCode; FR-14a, FR-14b): «ручное
 // снятие сохраняется как дополнительная возможность для законного
 // владельца» (10f/07, timedLockRule) и выпуск кода взамен утерянного.
-// Операция поддержки: на R0 — служебная подкоманда alveola device
-// reset-claim-code, в порт она войдёт с консолью поддержки (R1.4).
+// Операция поддержки: служебная подкоманда alveola device
+// reset-claim-code (R0) и порт — консоль поддержки (ResetClaimCode, R1.4.4).
 // Привязанное и несуществующее устройство — apperr.NotFound: привязанное
 // сначала отвязывают.
 func (m *Manager) ResetClaimCode(ctx context.Context, deviceID uuid.UUID) (domain.ClaimCode, error) {
@@ -505,6 +508,14 @@ func (m *Manager) ResetClaimCode(ctx context.Context, deviceID uuid.UUID) (domai
 		return "", fmt.Errorf("device: перевыпуск кода привязки: %w", err)
 	}
 	return code, nil
+}
+
+// ResetAttempts снимает блокировку попыток привязки организации
+// tenantID по измерению «организация» (консоль поддержки, FR-14a; R1.4.4):
+// организация, ошибившаяся кодом пять раз, привязывает устройства снова,
+// не дожидаясь 15 минут. Счёт устройства снимает ResetClaimCode.
+func (m *Manager) ResetAttempts(ctx context.Context, tenantID uuid.UUID) error {
+	return m.limiter.ResetTenant(ctx, tenantID)
 }
 
 // verify находит непривязанное устройство по серийному номеру и сверяет

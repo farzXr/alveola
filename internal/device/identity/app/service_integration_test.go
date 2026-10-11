@@ -22,15 +22,18 @@ import (
 	"alveola/internal/device/identity/app/batch"
 	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/claim"
+	"alveola/internal/device/identity/app/diagnostics"
 	"alveola/internal/device/identity/app/registry"
 	"alveola/internal/device/identity/app/tenantstatus"
 	"alveola/internal/device/identity/domain"
 	"alveola/internal/device/identity/port"
+	provisioningport "alveola/internal/device/provisioning/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
@@ -68,6 +71,21 @@ type env struct {
 	// sites — площадки в моке порта tenant: площадка → организация
 	// (GetSite, R1.3.5); нет в карте — apperr.NotFound.
 	sites *sync.Map
+	// certs — сертификаты устройств в фейке порта Device Provisioning, dlq
+	// — очередь неразобранных (поиск по серийному номеру, R1.4.4).
+	certs *fakeCerts
+	dlq   *msgbus.FailedMessages
+}
+
+// fakeCerts — состояние сертификата устройства (порт Device
+// Provisioning): устройство → ответ; нет — apperr.NotFound.
+type fakeCerts struct{ m sync.Map }
+
+func (f *fakeCerts) GetCertificateStatus(_ context.Context, req provisioningport.GetCertificateStatusRequest) (provisioningport.GetCertificateStatusResponse, error) {
+	if v, ok := f.m.Load(req.DeviceID); ok {
+		return v.(provisioningport.GetCertificateStatusResponse), nil //nolint:errcheck // в карту кладёт только тест
+	}
+	return provisioningport.GetCertificateStatusResponse{}, apperr.Wrap(apperr.NotFound, errors.New("сертификата нет"))
 }
 
 // waitLog — ожидания, которые привязка выполнила бы при отказе.
@@ -141,10 +159,17 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	binder := binding.New(pool, r, tenantPort, events, relations, mac, attempts, clk,
 		binding.WithFailureFloor(binding.FailureFloor, waits.wait))
+	cipher, err := crypto.New(testkit.TestMasterKey)
+	require.NoError(t, err)
+	dlq, err := msgbus.NewFailedMessages(pool, cipher, clk, nil)
+	require.NoError(t, err)
+	certs := &fakeCerts{}
 	return &env{
 		db: db, tenants: tenants, pool: pool, admin: admin,
 		registry: registry.New(pool, r, tenantPort, events, relations, clk),
-		devices:  app.New(pool, r, binder),
+		devices:  app.New(pool, r, binder, app.WithDiagnostics(diagnostics.New(pool, r, certs, dlq, tenantPort, clk))),
+		certs:    certs,
+		dlq:      dlq,
 		status:   tenantstatus.New(pool, r),
 		mac:      mac,
 		batch:    batch.New(pool, r, mac, clk),

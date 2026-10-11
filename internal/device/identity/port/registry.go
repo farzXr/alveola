@@ -67,6 +67,79 @@ type DeviceRegistry interface {
 	// доступно только ролям уровня организации (FR-10a). Уже
 	// нераспределённое — без изменений и без события.
 	DetachDeviceFromSite(ctx context.Context, req DetachDeviceFromSiteRequest) (DetachDeviceFromSiteResponse, error)
+	// FindDeviceBySerial — диагностический поиск по серийному номеру с
+	// корпуса для консоли поддержки (FR-34a, US-704; R1.4.4) поперёк
+	// организаций (строка И-2): состояние устройства, организация,
+	// сертификат, блокировка попыток привязки, отказы обработки. Кода
+	// привязки в ответе нет (T-77). Нет устройства — apperr.NotFound.
+	FindDeviceBySerial(ctx context.Context, req FindDeviceBySerialRequest) (FindDeviceBySerialResponse, error)
+	// ResetClaimCode — снятие блокировки попыток привязки и перевыпуск
+	// кода непривязанного устройства (FR-14a, FR-14b; R1.4.4): прежний код
+	// недействителен, новый возвращается один раз. С TenantID снимается и
+	// блокировка попыток этой организации. Привязанное и несуществующее —
+	// apperr.NotFound. В .proto метод — у DeviceProvisioningService, а
+	// реализует его модуль identity: коды привязки принадлежат ему
+	// (00-conventions.md, раздел 2.1).
+	ResetClaimCode(ctx context.Context, req ResetClaimCodeRequest) (ResetClaimCodeResponse, error)
+}
+
+// FindDeviceBySerialRequest — alveola.deviceidentity.v1.FindDeviceBySerialRequest.
+type FindDeviceBySerialRequest struct {
+	SerialNumber string
+	// SupportOperator — сотрудник платформы (Actor support_operator):
+	// обязателен — поиск поперёк организаций только для поддержки.
+	SupportOperator string
+}
+
+// CertificateStatus — alveola.deviceidentity.v1.GetCertificateStatusResponse.
+type CertificateStatus struct {
+	CertificateSerialHex string
+	// State — CertificateState без префикса.
+	State            string
+	RevocationReason string
+	IssuedAt         time.Time
+	ExpiresAt        time.Time
+	RevokedAt        time.Time
+}
+
+// RecentFailure — alveola.deviceidentity.v1.RecentFailure: класс отказа,
+// последний момент и число — без содержимого сообщений.
+type RecentFailure struct {
+	FailureClass string
+	OccurredAt   time.Time
+	Count        int32
+}
+
+// FindDeviceBySerialResponse — alveola.deviceidentity.v1.FindDeviceBySerialResponse.
+type FindDeviceBySerialResponse struct {
+	// Device — устройство; помещения (Room) в ответе нет — данные объекта
+	// клиента (10j/03).
+	Device     Device
+	TenantName string
+	// Certificate — последний сертификат; nil — сертификатов нет.
+	Certificate *CertificateStatus
+	// ClaimLockedUntil — до какого момента заблокированы попытки
+	// привязки по устройству; нулевое — не заблокированы.
+	ClaimLockedUntil time.Time
+	RecentFailures   []RecentFailure
+}
+
+// ResetClaimCodeRequest — alveola.deviceidentity.v1.ResetClaimCodeRequest.
+// Поле idempotency_key не перенесено (повтор отсекает Gateway);
+// reason_code пишет в журнал консоль. TenantID добавлен (расхождение с
+// .proto — для сверки): организация обратившегося, чья блокировка попыток
+// снимается вместе с кодом; uuid.Nil — только устройство.
+type ResetClaimCodeRequest struct {
+	DeviceID        uuid.UUID
+	SupportOperator string
+	TenantID        uuid.UUID
+}
+
+// ResetClaimCodeResponse — alveola.deviceidentity.v1.ResetClaimCodeResponse.
+type ResetClaimCodeResponse struct {
+	DeviceID uuid.UUID
+	// NewClaimCode — новый код для показа человеку; один раз.
+	NewClaimCode string
 }
 
 // FailureClass — причина отказа разрешения; значения совпадают с

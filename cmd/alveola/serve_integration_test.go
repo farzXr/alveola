@@ -277,7 +277,8 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	_, err = newNotifications(pool, bus, notificationJobs, email, webPush, contacts, newTenants(tenants), az, newClock(), tel)
 	require.NoError(t, err)
 	support, err := newSupportServer(cfg, tel, pw, authenticator, newClock(), ConsoleSessions{}, rdb, newTenants(tenants),
-		newAdmin(pool, keys, newTenants(tenants), newClock(), tel.Logger), newBinder(newTenants(tenants), newClock(), tel.Logger))
+		newAdmin(pool, keys, newTenants(tenants), newClock(), tel.Logger), newBinder(newTenants(tenants), newClock(), tel.Logger),
+		devices, nil)
 	require.NoError(t, err)
 	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
 	require.NoError(t, err)

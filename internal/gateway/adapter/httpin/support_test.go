@@ -23,6 +23,10 @@ import (
 	"alveola/api"
 	adminport "alveola/internal/admin/port"
 	adminmocks "alveola/internal/admin/port/mocks"
+	deviceport "alveola/internal/device/identity/port"
+	devicemocks "alveola/internal/device/identity/port/mocks"
+	runtimeport "alveola/internal/device/runtime/port"
+	runtimemocks "alveola/internal/device/runtime/port/mocks"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/app/staff"
@@ -45,6 +49,9 @@ type supportEnv struct {
 	tenants *tenantmocks.Tenant
 	// audit — журнал операторов модуля admin (R1.4.2).
 	audit *adminmocks.PlatformAdmin
+	// devices, runtime — реестр устройств и состояние связи (R1.4.4).
+	devices *devicemocks.DeviceRegistry
+	runtime *runtimemocks.DeviceRuntime
 }
 
 func newSupportEnv(t *testing.T) *supportEnv {
@@ -56,14 +63,16 @@ func newSupportEnv(t *testing.T) *supportEnv {
 	pw := problem.New(logger)
 	tenants := tenantmocks.NewTenant(t)
 	audit := adminmocks.NewPlatformAdmin(t)
-	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: logger})
+	devices := devicemocks.NewDeviceRegistry(t)
+	runtime := runtimemocks.NewDeviceRuntime(t)
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Devices: devices, Runtime: runtime, Logger: logger})
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,
 		httpin.Options{Auth: staff.Middleware(a, clock.System{}, pw, staff.WithRefusals(console.RecordRefusal)),
 			Include: httpin.IsConsole})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &supportEnv{srv: srv, idp: idp, tenants: tenants, audit: audit}
+	return &supportEnv{srv: srv, idp: idp, tenants: tenants, audit: audit, devices: devices, runtime: runtime}
 }
 
 // recorded — записи журнала операторов теста (RecordAdminAction).
@@ -486,4 +495,95 @@ func TestSupportUnblockOrganization_Refusals(t *testing.T) {
 	status, _ = e.do(t, http.MethodPost, "/api/v1/support/organizations/"+missing.String()+"/block", token,
 		`{"reason":"нарушение условий"}`)
 	assert.Equal(t, http.StatusNotFound, status)
+}
+
+// US-704 (Gateway): поиск по серийному номеру — представление контракта
+// (состояние, организация, сертификат — PENDING_SUPERSEDE как rotating,
+// блокировка попыток, отказы по классам, последний признак живости);
+// кода привязки и помещения в ответе нет; показ записан в журнал в
+// организации устройства.
+func TestSupportFindDevice_US704(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	operator, org, device := uuid.NewString(), uuid.New(), uuid.New()
+	seen := time.Date(2026, 10, 6, 8, 59, 0, 0, time.UTC)
+	locked := time.Date(2026, 10, 6, 9, 10, 0, 0, time.UTC)
+	e.devices.EXPECT().FindDeviceBySerial(mock.Anything, deviceport.FindDeviceBySerialRequest{SerialNumber: "ALV-0042",
+		SupportOperator: operator}).Return(deviceport.FindDeviceBySerialResponse{
+		Device: deviceport.Device{DeviceID: device, TenantID: org, SerialNumber: "ALV-0042", Status: deviceport.DeviceStatusBound,
+			BindingGeneration: 3},
+		TenantName:       "Школа № 42",
+		Certificate:      &deviceport.CertificateStatus{CertificateSerialHex: "0a1b", State: "PENDING_SUPERSEDE"},
+		ClaimLockedUntil: locked,
+		RecentFailures:   []deviceport.RecentFailure{{FailureClass: "SCHEMA_INVALID", OccurredAt: seen, Count: 4}},
+	}, nil)
+	e.runtime.EXPECT().GetDeviceStatus(mock.Anything, runtimeport.GetDeviceStatusRequest{TenantID: org, DeviceID: device}).
+		Return(runtimeport.GetDeviceStatusResponse{Connectivity: runtimeport.DeviceConnectivity{LastSeenAt: seen}}, nil)
+	records := e.recorded(t)
+
+	status, body := e.do(t, http.MethodGet, "/api/v1/support/devices?serialNumber=ALV-0042", e.staff(t, operator), "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	var v api.SupportDeviceView
+	require.NoError(t, json.Unmarshal(body, &v))
+	assert.Equal(t, device, v.DeviceId)
+	assert.Equal(t, api.SupportDeviceViewStatusBound, v.Status)
+	assert.Equal(t, "Школа № 42", *v.OrganizationName)
+	assert.Equal(t, api.SupportDeviceViewCertificateStatusRotating, *v.Certificate.Status)
+	assert.Equal(t, locked, *v.ClaimLockedUntil)
+	assert.Equal(t, seen, *v.LastSeenAt)
+	require.Len(t, *v.RecentFailures, 1)
+	assert.Equal(t, 4, *(*v.RecentFailures)[0].Count)
+	assert.NotContains(t, string(body), "claimCode")
+	assert.NotContains(t, string(body), "room")
+
+	got := records()
+	require.Len(t, got, 1)
+	assert.Equal(t, org, got[0].TenantID)
+	assert.Equal(t, support.TargetDevice, got[0].TargetType)
+	assert.Equal(t, device.String(), got[0].TargetID)
+	assert.Equal(t, adminport.ActionClientDataViewed, got[0].Action)
+}
+
+// Перевыпуск кода: с orgId — запись журнала в организации обратившегося
+// с основанием (шифротекстом её ключа) и снятие её блокировки попыток;
+// без orgId — запись уровня платформы без основания; код — в ответе и
+// только в нём; основание короче 10 символов — 422.
+func TestSupportResetClaimCode(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	operator, device, org := uuid.NewString(), uuid.New(), uuid.New()
+	var begins []adminport.BeginAdminActionRequest
+	e.audit.EXPECT().BeginAdminAction(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.BeginAdminActionRequest) (adminport.BeginAdminActionResponse, error) {
+			begins = append(begins, req)
+			return adminport.BeginAdminActionResponse{CorrelationID: uuid.New()}, nil
+		})
+	e.audit.EXPECT().CompleteAdminAction(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.CompleteAdminActionRequest) (adminport.CompleteAdminActionResponse, error) {
+			assert.Equal(t, adminport.OutcomeSucceeded, req.Outcome)
+			assert.NotContains(t, string(req.AfterState)+req.FailureReason, "ABCDE")
+			return adminport.CompleteAdminActionResponse{}, nil
+		})
+	e.devices.EXPECT().ResetClaimCode(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.ResetClaimCodeRequest) (deviceport.ResetClaimCodeResponse, error) {
+			assert.Equal(t, operator, req.SupportOperator)
+			return deviceport.ResetClaimCodeResponse{DeviceID: req.DeviceID, NewClaimCode: "ABCDE-FGHJK"}, nil
+		})
+	token := e.staff(t, operator)
+	path := "/api/v1/support/devices/" + device.String() + "/reset-claim-code"
+
+	status, body := e.do(t, http.MethodPost, path, token, `{"reason":"код стёрся на корпусе","orgId":"`+org.String()+`"}`)
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), `"claimCode":"ABCDE-FGHJK"`)
+	status, _ = e.do(t, http.MethodPost, path, token, `{"reason":"код стёрся на корпусе"}`)
+	require.Equal(t, http.StatusOK, status)
+	require.Len(t, begins, 2)
+	assert.Equal(t, org, begins[0].TenantID)
+	assert.Equal(t, "код стёрся на корпусе", begins[0].ReasonDetail)
+	assert.Equal(t, adminport.ActionClaimCodeReset, begins[0].Action)
+	assert.Equal(t, uuid.Nil, begins[1].TenantID)
+	assert.Empty(t, begins[1].ReasonDetail, "у записи уровня платформы основания нет — шифровать нечем")
+
+	status, _ = e.do(t, http.MethodPost, path, token, `{"reason":"коротко"}`)
+	assert.Equal(t, http.StatusUnprocessableEntity, status)
 }

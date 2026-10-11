@@ -156,3 +156,39 @@ func TestSupport_BlockClosesOnlyTargetTenant(t *testing.T) {
 	require.Equal(t, http.StatusOK, r.status, string(r.body))
 	assert.Equal(t, http.StatusOK, devicesOf(a).status)
 }
+
+// Поиск устройства по серийному номеру (R1.4.4) — поперёк организаций,
+// но только сотруднику поддержки: пользователь организации номер чужого
+// (и своего) устройства через консоль не ищет; сотрудник находит
+// устройство tenant-B, и показ записан в журнал в организации tenant-B;
+// кода привязки и помещения в ответе нет.
+func TestSupport_DeviceSearchIsStaffOnly(t *testing.T) {
+	t.Parallel()
+	s := newStack(t, rolesReal)
+	a, b := s.tenants.A, s.tenants.B
+	var serial string
+	require.NoError(t, s.admin.QueryRow(t.Context(), `SELECT serial_number FROM devices.devices WHERE device_id = $1`,
+		b.DeviceIDs[0]).Scan(&serial))
+	path := "/api/v1/support/devices?serialNumber=" + serial
+
+	client := s.staffCall(t, s.idp.Token(t, a.UserIDs[0], a.ID), http.MethodGet, path, "")
+	assert.Equal(t, http.StatusUnauthorized, client.status)
+	assert.NotContains(t, string(client.body), b.DeviceIDs[0].String())
+	onClient := s.as(t, a.UserIDs[0], a.ID, http.MethodGet, path, "")
+	assert.Equal(t, http.StatusNotFound, onClient.status, "клиентский слушатель консоль не обслуживает")
+
+	operator := uuid.NewString()
+	r := s.staffCall(t, s.idp.StaffToken(t, operator), http.MethodGet, path, "")
+	require.Equal(t, http.StatusOK, r.status, string(r.body))
+	var v api.SupportDeviceView
+	require.NoError(t, json.Unmarshal(r.body, &v))
+	assert.Equal(t, b.DeviceIDs[0], v.DeviceId)
+	assert.Equal(t, b.ID.String(), v.OrganizationId.String())
+	assert.NotContains(t, string(r.body), "claimCode")
+	assert.NotContains(t, string(r.body), "room")
+	var n int
+	require.NoError(t, s.admin.QueryRow(t.Context(), `SELECT count(*) FROM audit.audit_log
+		WHERE tenant_id = $1 AND actor_id = $2 AND target_type = 'device' AND target_id = $3`,
+		b.ID, operator, b.DeviceIDs[0].String()).Scan(&n))
+	assert.Equal(t, 1, n)
+}

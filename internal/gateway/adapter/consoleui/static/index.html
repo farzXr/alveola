@@ -9,6 +9,7 @@
   <script src="/console.js" defer></script>
   <script src="/orgs.js" defer></script>
   <script src="/audit.js" defer></script>
+  <script src="/devices.js" defer></script>
 </head>
 <body>
   <header>
@@ -25,6 +26,7 @@
 
   <nav id="tabs" hidden>
     <button type="button" data-tab="orgs" aria-pressed="true">Организации</button>
+    <button type="button" data-tab="devices" aria-pressed="false">Устройство</button>
     <button type="button" data-tab="audit" aria-pressed="false">Журнал аудита</button>
   </nav>
 
@@ -56,6 +58,27 @@
         <tbody></tbody>
       </table>
       <button type="button" id="orgs-more" hidden>Показать ещё</button>
+    </section>
+
+    <section id="tab-devices" data-panel="devices" hidden>
+      <form id="device-search">
+        <label>Серийный номер с корпуса <input name="serial" required autocomplete="off"></label>
+        <button type="submit">Найти</button>
+      </form>
+      <dl id="device-card" hidden></dl>
+      <table id="device-failures" hidden>
+        <thead><tr><th>Класс отказа</th><th>Последний</th><th>Число за 14 суток</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <form id="claim-reset" hidden>
+        <h2>Перевыпуск кода привязки</h2>
+        <p>Для непривязанного устройства: прежний код станет недействительным, блокировка попыток по устройству снимется.
+          Новый код показывается один раз — передайте его владельцу устройства, в журнал он не записывается.</p>
+        <label>Организация обратившегося (снять и её блокировку попыток) <input name="orgId" autocomplete="off"></label>
+        <label>Основание (не короче 10 символов) <input name="reason" required minlength="10" autocomplete="off"></label>
+        <button type="submit">Перевыпустить код</button>
+      </form>
+      <p id="claim-code" class="warning" hidden></p>
     </section>
 
     <section id="tab-audit" data-panel="audit" hidden>

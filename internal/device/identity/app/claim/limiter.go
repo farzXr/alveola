@@ -109,6 +109,18 @@ func New(pool *pg.Pool, store Store, counters Counters, clk clock.Clock, logger 
 	return &Limiter{pool: pool, store: store, counters: counters, clock: clk, logger: logger}
 }
 
+// ResetTenant снимает блокировку попыток привязки по измерению
+// «организация» (решение поддержки, R1.4.4; 10f/07, timedLockRule:
+// «ручное снятие — дополнительная возможность для законного владельца»).
+// Измерения «пользователь» и «адрес» снимаются по времени: сотрудник их
+// значений не знает.
+func (l *Limiter) ResetTenant(ctx context.Context, tenantID uuid.UUID) error {
+	if err := l.counters.Reset(ctx, "claim:tenant:"+tenantID.String()); err != nil {
+		return fmt.Errorf("привязка устройства: снятие блокировки попыток организации: %w", err)
+	}
+	return nil
+}
+
 // keys — ключи измерений попытки в Redis.
 func keys(a Attempt) []ratelimit.Key {
 	ks := []ratelimit.Key{{Name: "claim:tenant:" + a.TenantID.String(), Limit: limit}}

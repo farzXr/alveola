@@ -268,3 +268,19 @@ func encodeChain(s Signed) string {
 	}
 	return b.String()
 }
+
+// Certificates — сертификаты устройства, новые первыми (статус для
+// консоли поддержки, GetCertificateStatus; FR-34a, R1.4.4), под ролью
+// alveola_provisioner (И-10: реестр сертификатов читает только она).
+func (i *Issuer) Certificates(ctx context.Context, deviceID uuid.UUID) ([]domain.Certificate, error) {
+	var out []domain.Certificate
+	// И-10 tenant-isolation.md: чтение реестра сертификатов устройства.
+	err := i.pool.InSystemTx(ctx, pg.RoleProvisioner, func(tx pgx.Tx) (err error) {
+		out, err = i.repo.Certificates(ctx, tx, deviceID)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("pki: сертификаты устройства: %w", err)
+	}
+	return out, nil
+}

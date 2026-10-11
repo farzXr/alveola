@@ -12,9 +12,10 @@ import (
 // раздел 2.2). На R0–R1 его реализует internal/device/provisioning/app.
 // Service внутри процесса, на R2 — gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы; GetCertificateStatus .proto
-// заменён CertificateInUse (R1.1.6): брокер знает сертификат сессии по
-// MD5, а не по серийному номеру.
+// Объявлены только реализованные методы. Для брокера GetCertificateStatus
+// .proto заменён CertificateInUse (R1.1.6): брокер знает сертификат
+// сессии по MD5, а не по серийному номеру; GetCertificateStatus —
+// состояние сертификата устройства для консоли поддержки (R1.4.4).
 type DeviceProvisioning interface {
 	// IssueCertificate — первичный выпуск операционного сертификата по
 	// запросу устройства, предъявившего заводской сертификат (FR-13).
@@ -45,6 +46,36 @@ type DeviceProvisioning interface {
 	// прежнего) и сообщает, допустим ли он. Сертификат отозван, истёк или
 	// принадлежит другому устройству — Allowed = false.
 	CertificateInUse(ctx context.Context, req CertificateInUseRequest) (CertificateInUseResponse, error)
+	// GetCertificateStatus — состояние сертификата устройства для консоли
+	// поддержки (FR-34a, US-704; R1.4.4): последний выпущенный либо
+	// сертификат с серийным номером CertificateSerialHex. Сертификатов нет
+	// (устройство не обращалось за выпуском) — apperr.NotFound.
+	GetCertificateStatus(ctx context.Context, req GetCertificateStatusRequest) (GetCertificateStatusResponse, error)
+}
+
+// GetCertificateStatusRequest — alveola.deviceidentity.v1.GetCertificateStatusRequest.
+// DeviceID добавлен (расхождение с .proto — для сверки документации):
+// консоль поддержки ищет сертификат устройства, а не по серийному номеру
+// сертификата, которого оператор не знает.
+type GetCertificateStatusRequest struct {
+	DeviceID uuid.UUID
+	// CertificateSerialHex — серийный номер; пусто — последний выпущенный.
+	CertificateSerialHex string
+}
+
+// GetCertificateStatusResponse — alveola.deviceidentity.v1.GetCertificateStatusResponse.
+type GetCertificateStatusResponse struct {
+	CertificateSerialHex string
+	DeviceID             uuid.UUID
+	// State — CertificateState без префикса: ISSUED, ACTIVE,
+	// PENDING_SUPERSEDE, REVOKED, EXPIRED. Действующий по реестру, но с
+	// истёкшим сроком — EXPIRED.
+	State string
+	// RevocationReason — причина отзыва; пусто — не отозван.
+	RevocationReason string
+	IssuedAt         time.Time
+	ExpiresAt        time.Time
+	RevokedAt        time.Time
 }
 
 // RotateCertificateRequest — alveola.deviceidentity.v1.RotateCertificateRequest.

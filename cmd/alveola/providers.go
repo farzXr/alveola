@@ -20,6 +20,7 @@ import (
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/claim"
+	devicediagnostics "alveola/internal/device/identity/app/diagnostics"
 	"alveola/internal/device/identity/app/interval"
 	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
@@ -565,13 +566,15 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 // которые ещё не реализованы задачами R1.4.x, отвечают 404.
 func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	clk clock.Clock, sessions ConsoleSessions, rdb redis.UniversalClient, tenants tenantport.Tenant,
-	audit adminport.PlatformAdmin, binder *tenantctx.Binder) (SupportServer, error) {
+	audit adminport.PlatformAdmin, binder *tenantctx.Binder, devices deviceport.DeviceRegistry,
+	runtime runtimeport.DeviceRuntime) (SupportServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewConsoleCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions.Manager, cookies, pw)
 	// Блокировка организации сбрасывает кэш её состояния у клиентского API
 	// этого процесса (R1.4.3).
-	console := support.New(support.Deps{Tenants: tenants, Audit: audit, TenantCache: binder, Logger: tel.Logger})
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Devices: devices, Runtime: runtime,
+		TenantCache: binder, Logger: tel.Logger})
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: console}), pw, tel.Logger, httpin.Options{
 		// Отклонённые попытки сотрудников (нет второго фактора или роли)
 		// записываются в журнал аудита (R1.4.2).
@@ -768,9 +771,18 @@ func newRateLimiter(rdb redis.UniversalClient, clk clock.Clock) *ratelimit.Limit
 }
 
 // newDevices — порт модуля device/identity для Gateway (R0.5.2):
-// привязка по коду, карточка и перечень устройств.
-func newDevices(pool *pg.Pool, b *binding.Manager) deviceport.DeviceRegistry {
-	return deviceapp.New(pool, devicerepo.NewDeviceRepo(), b)
+// привязка по коду, карточка и перечень устройств; поиск по серийному
+// номеру для консоли поддержки (R1.4.4) — реестр, сертификат (порт Device
+// Provisioning; выпуск выключен — без сертификата), организация и отказы
+// обработки из очереди неразобранных (роль alveola_dlq_reader).
+func newDevices(pool *pg.Pool, b *binding.Manager, tenants tenantport.Tenant, provisioning Provisioning,
+	dlq *msgbus.FailedMessages, clk clock.Clock) deviceport.DeviceRegistry {
+	repo := devicerepo.NewDeviceRepo()
+	var certs devicediagnostics.Certificates
+	if provisioning.Port != nil {
+		certs = provisioning.Port
+	}
+	return deviceapp.New(pool, repo, b, deviceapp.WithDiagnostics(devicediagnostics.New(pool, repo, certs, dlq, tenants, clk)))
 }
 
 // ingestionOutbox — исходящая таблица конвейера приёма

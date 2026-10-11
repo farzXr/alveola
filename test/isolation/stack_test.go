@@ -28,6 +28,7 @@ import (
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/claim"
+	devicediagnostics "alveola/internal/device/identity/app/diagnostics"
 	runtimecache "alveola/internal/device/runtime/adapter/cache"
 	runtimerepo "alveola/internal/device/runtime/adapter/repo"
 	runtimeapp "alveola/internal/device/runtime/app"
@@ -168,7 +169,13 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	limiter := ratelimit.New(rdb, clk)
 	bind := binding.New(e.pool, devRepo, tenants, publisher("devices"), relations("devices"), mac,
 		claim.New(e.pool, devRepo, limiter, clk, logger), clk)
-	devices := deviceapp.New(e.pool, devRepo, bind)
+	// Поиск по серийному номеру для консоли поддержки (R1.4.4): отказы
+	// обработки — из очереди неразобранных; выпуска сертификатов у стенда
+	// нет.
+	dlq, err := msgbus.NewFailedMessages(e.pool, cipher, clk, nil)
+	require.NoError(t, err)
+	devices := deviceapp.New(e.pool, devRepo, bind,
+		deviceapp.WithDiagnostics(devicediagnostics.New(e.pool, devRepo, nil, dlq, tenants, clk)))
 
 	lifecycle := alerts.New(alerts.Deps{Pool: e.pool, Rules: monRepo, States: monRepo, Alerts: monRepo,
 		Events: publisher("rules"), Clock: clk})
@@ -217,7 +224,8 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	// Журнал операторов — настоящий модуль admin (R1.4.2).
 	audit := adminapp.New(adminapp.Deps{Repo: adminrepo.NewAuditRepo(e.pool), Reader: adminrepo.NewAuditReader(e.pool),
 		Keys: keys, Tenants: tenants, Clock: clk, Logger: logger})
-	console := support.New(support.Deps{Tenants: tenants, Audit: audit, TenantCache: binder, Logger: logger})
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Devices: devices, Runtime: runtime,
+		TenantCache: binder, Logger: logger})
 	supportMux := http.NewServeMux()
 	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,
 		httpin.Options{Auth: staff.Middleware(a, clk, pw, staff.WithRefusals(console.RecordRefusal)), Include: httpin.IsConsole})

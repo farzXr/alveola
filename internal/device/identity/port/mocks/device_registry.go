@@ -250,6 +250,63 @@ func (_c *DeviceRegistry_DetachDeviceFromSite_Call) RunAndReturn(run func(contex
 	return _c
 }
 
+// FindDeviceBySerial provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) FindDeviceBySerial(ctx context.Context, req port.FindDeviceBySerialRequest) (port.FindDeviceBySerialResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for FindDeviceBySerial")
+	}
+
+	var r0 port.FindDeviceBySerialResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.FindDeviceBySerialRequest) (port.FindDeviceBySerialResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.FindDeviceBySerialRequest) port.FindDeviceBySerialResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.FindDeviceBySerialResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.FindDeviceBySerialRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_FindDeviceBySerial_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'FindDeviceBySerial'
+type DeviceRegistry_FindDeviceBySerial_Call struct {
+	*mock.Call
+}
+
+// FindDeviceBySerial is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.FindDeviceBySerialRequest
+func (_e *DeviceRegistry_Expecter) FindDeviceBySerial(ctx interface{}, req interface{}) *DeviceRegistry_FindDeviceBySerial_Call {
+	return &DeviceRegistry_FindDeviceBySerial_Call{Call: _e.mock.On("FindDeviceBySerial", ctx, req)}
+}
+
+func (_c *DeviceRegistry_FindDeviceBySerial_Call) Run(run func(ctx context.Context, req port.FindDeviceBySerialRequest)) *DeviceRegistry_FindDeviceBySerial_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.FindDeviceBySerialRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_FindDeviceBySerial_Call) Return(_a0 port.FindDeviceBySerialResponse, _a1 error) *DeviceRegistry_FindDeviceBySerial_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_FindDeviceBySerial_Call) RunAndReturn(run func(context.Context, port.FindDeviceBySerialRequest) (port.FindDeviceBySerialResponse, error)) *DeviceRegistry_FindDeviceBySerial_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetDevice provides a mock function with given fields: ctx, req
 func (_m *DeviceRegistry) GetDevice(ctx context.Context, req port.GetDeviceRequest) (port.GetDeviceResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -360,6 +417,63 @@ func (_c *DeviceRegistry_ListDevices_Call) Return(_a0 port.ListDevicesResponse, 
 }
 
 func (_c *DeviceRegistry_ListDevices_Call) RunAndReturn(run func(context.Context, port.ListDevicesRequest) (port.ListDevicesResponse, error)) *DeviceRegistry_ListDevices_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ResetClaimCode provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) ResetClaimCode(ctx context.Context, req port.ResetClaimCodeRequest) (port.ResetClaimCodeResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ResetClaimCode")
+	}
+
+	var r0 port.ResetClaimCodeResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ResetClaimCodeRequest) (port.ResetClaimCodeResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ResetClaimCodeRequest) port.ResetClaimCodeResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ResetClaimCodeResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ResetClaimCodeRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_ResetClaimCode_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ResetClaimCode'
+type DeviceRegistry_ResetClaimCode_Call struct {
+	*mock.Call
+}
+
+// ResetClaimCode is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ResetClaimCodeRequest
+func (_e *DeviceRegistry_Expecter) ResetClaimCode(ctx interface{}, req interface{}) *DeviceRegistry_ResetClaimCode_Call {
+	return &DeviceRegistry_ResetClaimCode_Call{Call: _e.mock.On("ResetClaimCode", ctx, req)}
+}
+
+func (_c *DeviceRegistry_ResetClaimCode_Call) Run(run func(ctx context.Context, req port.ResetClaimCodeRequest)) *DeviceRegistry_ResetClaimCode_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ResetClaimCodeRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_ResetClaimCode_Call) Return(_a0 port.ResetClaimCodeResponse, _a1 error) *DeviceRegistry_ResetClaimCode_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_ResetClaimCode_Call) RunAndReturn(run func(context.Context, port.ResetClaimCodeRequest) (port.ResetClaimCodeResponse, error)) *DeviceRegistry_ResetClaimCode_Call {
 	_c.Call.Return(run)
 	return _c
 }

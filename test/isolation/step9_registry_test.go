@@ -43,7 +43,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-10.
+// registry — все строки реестра в порядке И-1…И-11.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -70,6 +70,9 @@ var registry = []registryRow{
 	{ID: "И-10", Role: pg.RoleProvisioner, Tables: []string{"devices.devices", "devices.device_certificates", "devices.device_crl",
 		"devices.firmware_releases", "devices.firmware_rollouts", "devices.firmware_rollout_devices", "devices.device_firmware"},
 		Check: checkProvisioner},
+	// platform.failed_messages — классы отказов обработки показаний
+	// устройства в консоли поддержки (R1.4.4).
+	{ID: "И-11", Role: pg.RoleDLQReader, Tables: []string{"platform.failed_messages"}, Check: checkDLQReader},
 }
 
 // devicesFunctionsPresent — И-2 работает через функции SECURITY DEFINER
@@ -813,6 +816,37 @@ func checkPlatformAdmin(t *testing.T, e *env) {
 		assert.Equal(t, "42501", pgCode(err), "И-2: роли поддержки доступно: %s", stmt)
 	}
 
+	// Диагностический поиск по серийному номеру (R1.4.4): функция
+	// devices.find_by_serial — поперёк организаций, без помещения и кода
+	// привязки; рабочей роли недоступна.
+	// И-2 tenant-isolation.md: поиск устройства консолью поддержки.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RolePlatformAdmin, func(tx pgx.Tx) error {
+		var (
+			id     uuid.UUID
+			tenant *uuid.UUID
+		)
+		require.NoError(t, tx.QueryRow(ctx, `SELECT device_id, tenant_id FROM devices.find_by_serial(' platform-admin-device-1 ')`).
+			Scan(&id, &tenant))
+		assert.Equal(t, device, id)
+		require.NotNil(t, tenant)
+		assert.Equal(t, e.tenants.A.ID, *tenant)
+		var columns []string
+		rows, err := tx.Query(ctx, `SELECT * FROM devices.find_by_serial('platform-admin-device-1')`)
+		require.NoError(t, err)
+		for _, f := range rows.FieldDescriptions() {
+			columns = append(columns, f.Name)
+		}
+		rows.Close()
+		assert.NotContains(t, columns, "room")
+		assert.NotContains(t, columns, "claim_code_hmac")
+		return nil
+	}))
+	err = e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT * FROM devices.find_by_serial('platform-admin-device-1')`)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "И-2: рабочая роль выполняет devices.find_by_serial")
+
 	// Разрешённая операция: отвязка своей организацией.
 	// И-2 tenant-isolation.md: отвязка с организацией из контекста.
 	require.NoError(t, e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.A.ID, func(tx pgx.Tx) error {
@@ -824,6 +858,62 @@ func checkPlatformAdmin(t *testing.T, e *env) {
 	var tenant *uuid.UUID
 	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_id FROM devices.devices WHERE device_id = $1`, device).Scan(&tenant))
 	assert.Nil(t, tenant)
+}
+
+// checkDLQReader — И-11 (R1.4.4): роль чтения отказов обработки видит
+// ключ, топик, класс и момент сообщений очереди неразобранных — и ни
+// полезную нагрузку, ни текст ошибки, ни заголовки, ни организацию; не
+// пишет и не удаляет; рабочей роли таблица по-прежнему недоступна.
+// Строка вставляется с организацией: счёт строк без организации — у
+// проверки И-7.
+func checkDLQReader(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	key := "dlq-reader-" + uuid.NewString()
+	_, err := e.admin.Exec(ctx, `
+		INSERT INTO platform.failed_messages (id, tenant_id, original_topic, original_partition, original_offset,
+		    original_key, original_payload, original_headers, failure_class, failure_message, replayable,
+		    consumer_group, failed_at)
+		VALUES (gen_random_uuid(), $1, 'telemetry.raw.v1', 0, 1, $2::text::bytea, '\x01', '{}', 'SCHEMA_INVALID',
+		        'поле co2_ppm', false, 'telemetry.ingestion', now())`, e.tenants.A.ID, key)
+	require.NoError(t, err)
+
+	// И-11 tenant-isolation.md: классы отказов по ключу сообщения.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleDLQReader, func(tx pgx.Tx) error {
+		var class, topic string
+		require.NoError(t, tx.QueryRow(ctx, `
+			SELECT failure_class, original_topic FROM platform.failed_messages
+			WHERE original_key = $1::text::bytea AND failed_at > now() - interval '1 hour'`, key).Scan(&class, &topic))
+		assert.Equal(t, "SCHEMA_INVALID", class)
+		assert.Equal(t, "telemetry.raw.v1", topic)
+		return nil
+	}))
+
+	for _, stmt := range []string{
+		`SELECT original_payload FROM platform.failed_messages`,
+		`SELECT failure_message FROM platform.failed_messages`,
+		`SELECT original_headers FROM platform.failed_messages`,
+		`SELECT tenant_id FROM platform.failed_messages`,
+		`SELECT * FROM platform.failed_messages`,
+		`DELETE FROM platform.failed_messages`,
+		`UPDATE platform.failed_messages SET replayable = true`,
+		`INSERT INTO platform.failed_messages (id, original_topic, original_partition, original_offset, original_payload,
+		     original_headers, failure_class, failure_message, replayable, consumer_group, failed_at)
+		 VALUES (gen_random_uuid(), 'x', 0, 0, '\x00', '{}', 'OTHER', 'x', false, 'x', now())`,
+		`SELECT count(*) FROM tenants.users`,
+	} {
+		// И-11 tenant-isolation.md: операция за пределами прав роли чтения отказов.
+		err := e.pool.InSystemTx(ctx, pg.RoleDLQReader, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-11: роли чтения отказов доступно: %s", stmt)
+	}
+	err = e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT failure_class FROM platform.failed_messages`)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "рабочая роль читает очередь неразобранных")
 }
 
 // checkLivenessSeeder — И-8 (R0.5.5; TC-NFR-PERF3-02): роль засева индекса

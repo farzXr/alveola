@@ -264,7 +264,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	deviceRegistry := newDevices(pool, bindingManager)
+	provisioning, err := newProvisioning(cfg, pool, bus, clock, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	deviceRegistry := newDevices(pool, bindingManager, tenant, provisioning, failedMessages, clock)
 	monitoringRules := newMonitoringRules(pool, tenant, service, alertsService, clock)
 	telemetryAggregation := newTelemetryAggregation(conn, tenant, deviceRegistry, monitoringRules, clock)
 	busTenantStatus, err := newSchedulerRetention(tenant, telemetryAggregation, bus, logger)
@@ -321,15 +329,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	platformAdmin := newAdmin(pool, tenantKeys, tenant, clock, logger)
-	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock, consoleSessions, universalClient, tenant, platformAdmin, binder)
-	if err != nil {
-		cleanup4()
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	provisioning, err := newProvisioning(cfg, pool, bus, clock, telemetry)
+	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock, consoleSessions, universalClient, tenant, platformAdmin, binder, deviceRegistry, portDeviceRuntime)
 	if err != nil {
 		cleanup4()
 		cleanup3()

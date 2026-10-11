@@ -4017,6 +4017,9 @@ type SupportForceRebindDeviceParams struct {
 
 // SupportResetClaimCodeJSONBody defines parameters for SupportResetClaimCode.
 type SupportResetClaimCodeJSONBody struct {
+	// OrgId Организация обратившегося: её блокировка попыток привязки снимается вместе с перевыпуском кода, а основание хранится в журнале аудита зашифрованным её ключом. Без orgId — только устройство.
+	OrgId *openapi_types.UUID `json:"orgId,omitempty"`
+
 	// Reason Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается).
 	Reason SupportReason `json:"reason"`
 }

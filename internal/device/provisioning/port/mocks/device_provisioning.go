@@ -79,6 +79,63 @@ func (_c *DeviceProvisioning_CertificateInUse_Call) RunAndReturn(run func(contex
 	return _c
 }
 
+// GetCertificateStatus provides a mock function with given fields: ctx, req
+func (_m *DeviceProvisioning) GetCertificateStatus(ctx context.Context, req port.GetCertificateStatusRequest) (port.GetCertificateStatusResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetCertificateStatus")
+	}
+
+	var r0 port.GetCertificateStatusResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetCertificateStatusRequest) (port.GetCertificateStatusResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetCertificateStatusRequest) port.GetCertificateStatusResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetCertificateStatusResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetCertificateStatusRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceProvisioning_GetCertificateStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetCertificateStatus'
+type DeviceProvisioning_GetCertificateStatus_Call struct {
+	*mock.Call
+}
+
+// GetCertificateStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetCertificateStatusRequest
+func (_e *DeviceProvisioning_Expecter) GetCertificateStatus(ctx interface{}, req interface{}) *DeviceProvisioning_GetCertificateStatus_Call {
+	return &DeviceProvisioning_GetCertificateStatus_Call{Call: _e.mock.On("GetCertificateStatus", ctx, req)}
+}
+
+func (_c *DeviceProvisioning_GetCertificateStatus_Call) Run(run func(ctx context.Context, req port.GetCertificateStatusRequest)) *DeviceProvisioning_GetCertificateStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetCertificateStatusRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceProvisioning_GetCertificateStatus_Call) Return(_a0 port.GetCertificateStatusResponse, _a1 error) *DeviceProvisioning_GetCertificateStatus_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceProvisioning_GetCertificateStatus_Call) RunAndReturn(run func(context.Context, port.GetCertificateStatusRequest) (port.GetCertificateStatusResponse, error)) *DeviceProvisioning_GetCertificateStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // IssueCertificate provides a mock function with given fields: ctx, req
 func (_m *DeviceProvisioning) IssueCertificate(ctx context.Context, req port.IssueCertificateRequest) (port.IssueCertificateResponse, error) {
 	ret := _m.Called(ctx, req)

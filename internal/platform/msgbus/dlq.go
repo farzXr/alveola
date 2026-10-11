@@ -293,5 +293,50 @@ func (f *FailedMessages) Purge(ctx context.Context) (int64, error) {
 	return n, nil
 }
 
+// FailureCount — отказы одного класса: число и последний момент.
+type FailureCount struct {
+	Class      FailureClass
+	Count      int
+	LastFailed time.Time
+}
+
+// Recent — отказы обработки сообщений с ключом из keys начиная с since,
+// по классам, последние первыми, не больше limit классов (консоль
+// поддержки, FR-34a; R1.4.4). Роль alveola_dlq_reader (И-11) читает
+// только ключ, топик, класс и момент — ни полезную нагрузку, ни текст
+// ошибки: оператор видит, ЧТО отказывало и когда, но не показания.
+func (f *FailedMessages) Recent(ctx context.Context, keys [][]byte, since time.Time, limit int) ([]FailureCount, error) {
+	var out []FailureCount
+	// И-11 tenant-isolation.md: классы отказов по ключу сообщения.
+	err := f.pool.InSystemTx(ctx, pg.RoleDLQReader, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT failure_class, count(*), max(failed_at)
+			FROM platform.failed_messages
+			WHERE original_key = ANY ($1) AND failed_at >= $2
+			GROUP BY failure_class
+			ORDER BY max(failed_at) DESC
+			LIMIT $3`, keys, since.UTC(), limit)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (FailureCount, error) {
+			var (
+				c     FailureCount
+				class string
+			)
+			if err := row.Scan(&class, &c.Count, &c.LastFailed); err != nil {
+				return FailureCount{}, err
+			}
+			c.Class, c.LastFailed = FailureClass(class), c.LastFailed.UTC()
+			return c, nil
+		})
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("msgbus: отказы обработки по ключу: %w", err)
+	}
+	return out, nil
+}
+
 // Проверка на этапе компиляции.
 var _ DeadLetterSink = (*FailedMessages)(nil)

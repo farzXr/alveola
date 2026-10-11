@@ -5,10 +5,13 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"alveola/internal/device/identity/app/diagnostics"
 	"alveola/internal/device/identity/app/validate"
 	"alveola/internal/device/identity/domain"
 	"alveola/internal/device/identity/port"
@@ -49,7 +52,24 @@ type Binder interface {
 	Unbind(ctx context.Context, req port.UnbindDeviceRequest) (domain.Device, domain.ClaimCode, error)
 	AssignSite(ctx context.Context, req port.AssignDeviceToSiteRequest) (domain.Device, error)
 	DetachSite(ctx context.Context, req port.DetachDeviceFromSiteRequest) (domain.Device, error)
+	// ResetClaimCode, ResetAttempts — перевыпуск кода и снятие блокировки
+	// попыток организации поддержкой (R1.4.4).
+	ResetClaimCode(ctx context.Context, deviceID uuid.UUID) (domain.ClaimCode, error)
+	ResetAttempts(ctx context.Context, tenantID uuid.UUID) error
 }
+
+// Diagnostics — поиск устройства по серийному номеру для консоли
+// поддержки (internal/device/identity/app/diagnostics.Service, R1.4.4).
+type Diagnostics interface {
+	Find(ctx context.Context, serial string) (diagnostics.Result, error)
+}
+
+// Option — необязательная зависимость Service.
+type Option func(*Service)
+
+// WithDiagnostics — поиск по серийному номеру (FindDeviceBySerial);
+// без него — apperr.Internal (служебные подкоманды консоль не обслуживают).
+func WithDiagnostics(d Diagnostics) Option { return func(s *Service) { s.diagnostics = d } }
 
 // Service реализует входящий порт port.DeviceRegistry внутри процесса
 // (R0–R1; go-module-structure.md, раздел 2.1) и направляет вызов
@@ -60,13 +80,76 @@ type Service struct {
 	pool     *pg.Pool
 	repo     Repository
 	binder   Binder
+	// diagnostics — поиск для консоли поддержки (R1.4.4); nil — не собран.
+	diagnostics Diagnostics
 }
 
 // New собирает сервис модуля. binder — привязка по коду и отвязка; nil —
 // не собраны (служебные подкоманды, которым они не нужны: BindDevice и
 // UnbindDevice отвечают Internal).
-func New(pool *pg.Pool, repo Repository, binder Binder) *Service {
-	return &Service{validate: validate.New(pool, repo), pool: pool, repo: repo, binder: binder}
+func New(pool *pg.Pool, repo Repository, binder Binder, opts ...Option) *Service {
+	s := &Service{validate: validate.New(pool, repo), pool: pool, repo: repo, binder: binder}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
+}
+
+// errNoSupport — сервис собран без поиска для консоли поддержки или без
+// привязки.
+var errNoSupport = errors.New("device: операции консоли поддержки не собраны")
+
+// FindDeviceBySerial — port.DeviceRegistry (R1.4.4).
+func (s *Service) FindDeviceBySerial(ctx context.Context, req port.FindDeviceBySerialRequest) (port.FindDeviceBySerialResponse, error) {
+	if strings.TrimSpace(req.SupportOperator) == "" {
+		return port.FindDeviceBySerialResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/support_operator", Detail: "поиск по серийному номеру — только для сотрудника поддержки", Code: "required"})
+	}
+	if s.diagnostics == nil {
+		return port.FindDeviceBySerialResponse{}, apperr.Wrap(apperr.Internal, errNoSupport)
+	}
+	r, err := s.diagnostics.Find(ctx, req.SerialNumber)
+	if err != nil {
+		return port.FindDeviceBySerialResponse{}, err
+	}
+	d := deviceInfo(r.Device)
+	d.Room = ""
+	out := port.FindDeviceBySerialResponse{Device: d, TenantName: r.TenantName, ClaimLockedUntil: r.ClaimLockedUntil}
+	if r.HasCertificate {
+		c := r.Certificate
+		out.Certificate = &port.CertificateStatus{CertificateSerialHex: c.CertificateSerialHex, State: c.State,
+			RevocationReason: c.RevocationReason, IssuedAt: c.IssuedAt, ExpiresAt: c.ExpiresAt, RevokedAt: c.RevokedAt}
+	}
+	for _, f := range r.Failures {
+		out.RecentFailures = append(out.RecentFailures, port.RecentFailure{
+			FailureClass: string(f.Class), OccurredAt: f.LastFailed, Count: int32(min(f.Count, math.MaxInt32)), // #nosec G115 -- ограничено выше
+		})
+	}
+	return out, nil
+}
+
+// ResetClaimCode — port.DeviceRegistry (R1.4.4): перевыпуск кода
+// непривязанного устройства (счёт неудач по устройству обнуляется
+// вместе с ним) и, если указана организация обратившегося, снятие
+// блокировки её попыток.
+func (s *Service) ResetClaimCode(ctx context.Context, req port.ResetClaimCodeRequest) (port.ResetClaimCodeResponse, error) {
+	if strings.TrimSpace(req.SupportOperator) == "" {
+		return port.ResetClaimCodeResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/support_operator", Detail: "код перевыпускает только сотрудник поддержки", Code: "required"})
+	}
+	if s.binder == nil {
+		return port.ResetClaimCodeResponse{}, apperr.Wrap(apperr.Internal, errNoSupport)
+	}
+	code, err := s.binder.ResetClaimCode(ctx, req.DeviceID)
+	if err != nil {
+		return port.ResetClaimCodeResponse{}, err
+	}
+	if req.TenantID != uuid.Nil {
+		if err := s.binder.ResetAttempts(ctx, req.TenantID); err != nil {
+			return port.ResetClaimCodeResponse{}, err
+		}
+	}
+	return port.ResetClaimCodeResponse{DeviceID: req.DeviceID, NewClaimCode: code.Display()}, nil
 }
 
 // ResolveDevice — port.DeviceRegistry.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -285,4 +286,127 @@ func (s *Server) SupportUnblockOrganization(ctx context.Context, req api.Support
 		return nil, err
 	}
 	return api.SupportUnblockOrganization200JSONResponse(supportOrganization(o)), nil
+}
+
+// SupportFindDevice — GET /support/devices?serialNumber=: поиск
+// устройства по серийному номеру с корпуса (FR-34a, US-704;
+// x-required-permission platform:support): состояние, организация,
+// сертификат, блокировка попыток привязки, последние отказы обработки.
+// Кода привязки в ответе нет (T-77). Показ записан в журнал аудита.
+func (s *Server) SupportFindDevice(ctx context.Context, req api.SupportFindDeviceRequestObject) (api.SupportFindDeviceResponseObject, error) {
+	c, op, err := s.console(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := c.FindDevice(ctx, op, req.Params.SerialNumber)
+	if err != nil {
+		return nil, err
+	}
+	return api.SupportFindDevice200JSONResponse(supportDeviceView(v)), nil
+}
+
+// supportCertStatus — состояние сертификата в перечне контракта:
+// PENDING_SUPERSEDE — rotating (ротация, прежний ещё действует).
+var supportCertStatus = map[string]api.SupportDeviceViewCertificateStatus{
+	"ISSUED": api.SupportDeviceViewCertificateStatusIssued, "ACTIVE": api.SupportDeviceViewCertificateStatusActive,
+	"PENDING_SUPERSEDE": api.SupportDeviceViewCertificateStatusRotating,
+	"REVOKED":           api.SupportDeviceViewCertificateStatusRevoked, "EXPIRED": api.SupportDeviceViewCertificateStatusExpired,
+}
+
+// supportDeviceView — диагностическое представление в типе контракта.
+func supportDeviceView(v support.DeviceView) api.SupportDeviceView {
+	d := v.Device
+	gen := d.BindingGeneration
+	out := api.SupportDeviceView{
+		DeviceId: d.DeviceID, SerialNumber: d.SerialNumber,
+		Status:            api.SupportDeviceViewStatus(strings.ToLower(string(d.Status))),
+		BindingGeneration: &gen,
+	}
+	if d.TenantID != uuid.Nil {
+		org := d.TenantID
+		out.OrganizationId = &org
+		if v.TenantName != "" {
+			name := v.TenantName
+			out.OrganizationName = &name
+		}
+	}
+	if d.SiteID != uuid.Nil {
+		site := d.SiteID
+		out.SiteId = &site
+	}
+	if !v.ClaimLockedUntil.IsZero() {
+		until := v.ClaimLockedUntil.UTC()
+		out.ClaimLockedUntil = &until
+	}
+	if !v.LastSeenAt.IsZero() {
+		seen := v.LastSeenAt.UTC()
+		out.LastSeenAt = &seen
+	}
+	if c := v.Certificate; c != nil {
+		cert := &struct {
+			ExpiresAt        *time.Time                              `json:"expiresAt,omitempty"`
+			IssuedAt         *time.Time                              `json:"issuedAt,omitempty"`
+			RevocationReason *string                                 `json:"revocationReason,omitempty"`
+			SerialHex        *string                                 `json:"serialHex,omitempty"`
+			Status           *api.SupportDeviceViewCertificateStatus `json:"status,omitempty"`
+		}{}
+		serial, issued, expires := c.CertificateSerialHex, c.IssuedAt.UTC(), c.ExpiresAt.UTC()
+		cert.SerialHex, cert.IssuedAt, cert.ExpiresAt = &serial, &issued, &expires
+		if st, ok := supportCertStatus[c.State]; ok {
+			cert.Status = &st
+		}
+		if c.RevocationReason != "" {
+			reason := strings.ToLower(c.RevocationReason)
+			cert.RevocationReason = &reason
+		}
+		out.Certificate = cert
+	}
+	failures := make([]struct {
+		Count        *int       `json:"count,omitempty"`
+		FailureClass *string    `json:"failureClass,omitempty"`
+		OccurredAt   *time.Time `json:"occurredAt,omitempty"`
+	}, 0, len(v.RecentFailures))
+	for _, f := range v.RecentFailures {
+		count, class, at := int(f.Count), f.FailureClass, f.OccurredAt.UTC()
+		failures = append(failures, struct {
+			Count        *int       `json:"count,omitempty"`
+			FailureClass *string    `json:"failureClass,omitempty"`
+			OccurredAt   *time.Time `json:"occurredAt,omitempty"`
+		}{Count: &count, FailureClass: &class, OccurredAt: &at})
+	}
+	out.RecentFailures = &failures
+	return out
+}
+
+// SupportResetClaimCode — POST /support/devices/{deviceId}/reset-claim-code:
+// снятие блокировки попыток привязки и перевыпуск кода непривязанного
+// устройства (FR-14a, FR-14b). Новый код — в ответе один раз; с orgId
+// снимается и блокировка попыток организации обратившегося.
+func (s *Server) SupportResetClaimCode(ctx context.Context, req api.SupportResetClaimCodeRequestObject) (api.SupportResetClaimCodeResponseObject, error) {
+	c, op, err := s.console(ctx)
+	if err != nil {
+		return nil, err
+	}
+	device, err := parseID(req.DeviceId)
+	if err != nil {
+		return nil, err
+	}
+	var body string
+	if req.Body != nil {
+		body = req.Body.Reason
+	}
+	reason, err := reasonOf(req.Body != nil, body)
+	if err != nil {
+		return nil, err
+	}
+	org := uuid.Nil
+	if req.Body.OrgId != nil {
+		org = *req.Body.OrgId
+	}
+	code, err := c.ResetClaimCode(ctx, op, device, org, reason)
+	if err != nil {
+		return nil, err
+	}
+	id := device.String()
+	return api.SupportResetClaimCode200JSONResponse{DeviceId: &id, ClaimCode: &code}, nil
 }
