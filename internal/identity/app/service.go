@@ -35,7 +35,12 @@ type Repository interface {
 // записей (R1.5.3); nil — удаление недоступно.
 func New(pool *pg.Pool, repo Repository, emails profiles.Emails, rec *recovery.Service, accounts erasure.Accounts,
 	clk clock.Clock) *Service {
-	return &Service{profiles: profiles.New(pool, repo, emails, clk), recovery: rec, erasure: erasure.New(pool, repo, accounts)}
+	return &Service{profiles: profiles.New(pool, repo, emails, clk), recovery: rec, erasure: erasure.New(pool, repo, accounts, clk)}
+}
+
+// DeleteUser — port.Identity (R1.5.5).
+func (s *Service) DeleteUser(ctx context.Context, req port.DeleteUserRequest) (port.DeleteUserResponse, error) {
+	return s.erasure.DeleteUser(ctx, req)
 }
 
 // DeleteByTenant — port.Identity.

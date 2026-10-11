@@ -161,6 +161,17 @@ service TenantService {
   rpc RequestDataDeletion(RequestDataDeletionRequest) returns (RequestDataDeletionResponse);
   rpc GetDataRequest(GetDataRequestRequest) returns (GetDataRequestResponse);
 
+  // Заявки субъекта персональных данных (FR-48a, R1.5.5; /me/export,
+  // DELETE /me): выгрузка его данных — срок 12 календарных дней (не
+  // позднее 10 рабочих), уничтожение — 30 дней. Заявка на уничтожение в
+  // той же транзакции исключает субъекта из организации (событие
+  // tenant.member.changed REMOVED: учётная запись отключается, профиль
+  // обезличивается, каналы отзываются, сессии завершаются); единственный
+  // владелец уничтожить свои данные так не может (FR-50) — отказ
+  // FAILED_PRECONDITION.
+  rpc RequestSubjectExport(RequestSubjectExportRequest) returns (RequestSubjectExportResponse);
+  rpc RequestSubjectDeletion(RequestSubjectDeletionRequest) returns (RequestSubjectDeletionResponse);
+
   // Удаление данных организации (FR-47, R1.5.3): часть part — площадки с
   // ролями на них либо участники, приглашения и сама организация. Запись
   // заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
@@ -727,6 +738,9 @@ message DataRequest {
   // архив удаляется. export_uri — адрес архива в объектном хранилище;
   // ссылку с ограниченным сроком клиенту выдаёт Gateway при чтении.
   google.protobuf.Timestamp export_expires_at = 12;
+  // Субъект персональных данных, чья это заявка (FR-48a, R1.5.5); пусто —
+  // заявка организации.
+  string subject_user_id = 13;
 }
 
 message DeletionStep {
@@ -757,6 +771,16 @@ message RequestDataDeletionRequest {
   string tenant_id = 1;
   string requested_by_user_id = 2; // только Owner
   string confirmation_phrase = 3;  // защита от случайного вызова
+}
+
+message RequestSubjectExportRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+}
+
+message RequestSubjectDeletionRequest {
+  string tenant_id = 1;
+  string user_id = 2;
 }
 
 message GetDataRequestRequest {
@@ -928,6 +952,14 @@ message RequestDataExportResponse {
 }
 
 message RequestDataDeletionResponse {
+  DataRequest request = 1;
+}
+
+message RequestSubjectExportResponse {
+  DataRequest request = 1;
+}
+
+message RequestSubjectDeletionResponse {
   DataRequest request = 1;
 }
 

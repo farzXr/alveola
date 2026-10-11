@@ -222,3 +222,42 @@ func TestStep2_BindForeignDeviceBySerial(t *testing.T) {
 		`SELECT tenant_id::text FROM devices.devices WHERE device_id = $1`, s.tenants.B.DeviceIDs[0]).Scan(&tenant))
 	assert.Equal(t, s.tenants.B.ID.String(), tenant, "устройство осталось за tenant-B")
 }
+
+// Шаг 2, заявки субъекта (R1.5.5, FR-48a): заявка субъекта видна только
+// ему самому. Пользователь tenant-A читает GET /me/data-requests/{id}:
+// заявку субъекта tenant-B (и с токеном своей организации, и с токеном,
+// несущим tenant-B), заявку другого пользователя своей организации —
+// каждый ответ 404, неотличимый от ответа на несуществующую заявку; по
+// пути организации заявка субъекта своей организации — тоже 404.
+func TestStep2_SubjectDataRequests(t *testing.T) {
+	t.Parallel()
+	s := newStack(t, rolesReal)
+	a, b := s.tenants.A, s.tenants.B
+	insert := func(tenant, subject uuid.UUID) uuid.UUID {
+		id := uuid.Must(uuid.NewV7())
+		_, err := s.admin.Exec(t.Context(), `
+			INSERT INTO tenants.data_requests (request_id, tenant_id, kind, status, requested_by_user_id, subject_user_id,
+			                                   requested_at, due_at, updated_at)
+			VALUES ($1, $2, 'EXPORT', 'PENDING', $3, $3, now(), now() + interval '14 days', now())`, id, tenant, subject)
+		require.NoError(t, err)
+		return id
+	}
+	own := insert(a.ID, a.UserIDs[0])
+	foreignTenant := insert(b.ID, b.UserIDs[0])
+	colleague := insert(a.ID, uuid.New())
+
+	me := func(tenant, id uuid.UUID) response {
+		return s.as(t, a.UserIDs[0], tenant, http.MethodGet, "/api/v1/me/data-requests/"+id.String(), "")
+	}
+	ok := me(a.ID, own)
+	require.Equal(t, http.StatusOK, ok.status, "своя заявка видна: %s", ok.body)
+	missing := me(a.ID, uuid.New())
+	assertIndistinguishable(t, "ЗАЯВКА СУБЪЕКТА tenant-B", me(a.ID, foreignTenant), missing)
+	assertIndistinguishable(t, "ЗАЯВКА СУБЪЕКТА tenant-B с токеном tenant-B", me(b.ID, foreignTenant), me(b.ID, uuid.New()))
+	assertIndistinguishable(t, "ЗАЯВКА ДРУГОГО ПОЛЬЗОВАТЕЛЯ tenant-A", me(a.ID, colleague), missing)
+	org := func(id uuid.UUID) response {
+		return s.as(t, a.UserIDs[0], a.ID, http.MethodGet,
+			"/api/v1/organizations/"+a.ID.String()+"/data-requests/"+id.String(), "")
+	}
+	assertIndistinguishable(t, "ЗАЯВКА СУБЪЕКТА по пути организации", org(colleague), org(uuid.New()))
+}

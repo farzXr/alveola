@@ -93,7 +93,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"listNotificationDeliveries", "getPushConfig",
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
 	"listSiteRoles", "grantSiteRole", "revokeSiteRole",
-	"listDataRequests", "createDataRequest", "getDataRequest"}
+	"listDataRequests", "createDataRequest", "getDataRequest", "exportOwnData", "deleteOwnProfile", "getOwnDataRequest"}
 
 // supportOperations — реализованные операции консоли поддержки (R1.4):
 // Schemathesis проверяет их отдельным проходом против слушателя консоли
@@ -355,6 +355,20 @@ func TestSchemathesis(t *testing.T) {
 	tenants.EXPECT().GetDataRequest(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req tenantport.GetDataRequestRequest) (tenantport.GetDataRequestResponse, error) {
 			return tenantport.GetDataRequestResponse{Request: dataRequest(req.TenantID, req.RequestID, tenantport.DataRequestReady)}, nil
+		}).Maybe()
+	// Заявки субъекта (R1.5.5): выгрузка — pending со сроком 12 дней,
+	// уничтожение — pending со сроком 30 дней.
+	tenants.EXPECT().RequestSubjectExport(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.RequestSubjectRequest) (tenantport.RequestSubjectResponse, error) {
+			r := dataRequest(req.TenantID, uuid.New(), tenantport.DataRequestPending)
+			r.SubjectUserID, r.DueAt = req.UserID, requestedAt.Add(12*24*time.Hour)
+			return tenantport.RequestSubjectResponse{Created: true, Request: r}, nil
+		}).Maybe()
+	tenants.EXPECT().RequestSubjectDeletion(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.RequestSubjectRequest) (tenantport.RequestSubjectResponse, error) {
+			r := dataRequest(req.TenantID, uuid.New(), tenantport.DataRequestPending)
+			r.Kind, r.SubjectUserID = tenantport.DataRequestDeletion, req.UserID
+			return tenantport.RequestSubjectResponse{Created: true, Request: r}, nil
 		}).Maybe()
 	// Пользователь токена — владелец организации теста.
 	roles := authzmocks.NewRoleSource(t)

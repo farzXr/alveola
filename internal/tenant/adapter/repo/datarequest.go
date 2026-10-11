@@ -28,7 +28,7 @@ var _ datareq.Repository = DataRequestRepo{}
 func NewDataRequestRepo() DataRequestRepo { return DataRequestRepo{} }
 
 const dataRequestColumns = `request_id, tenant_id, kind, status, requested_by_user_id, export_uri, export_expires_at,
-	failure_reason, requested_at, due_at, completed_at, updated_at, steps`
+	failure_reason, requested_at, due_at, completed_at, updated_at, steps, subject_user_id`
 
 // Insert — datareq.Repository. Организация строки — из контекста
 // транзакции (WITH CHECK политики сверяет то же значение).
@@ -36,11 +36,12 @@ func (DataRequestRepo) Insert(ctx context.Context, tx pgx.Tx, r domain.DataReque
 	_, err := tx.Exec(ctx, `
 		INSERT INTO tenants.data_requests (`+dataRequestColumns+`)
 		VALUES ($1, NULLIF(current_setting('app.tenant_id', true), '')::uuid, $2, $3, $4, NULLIF($5, ''), $6,
-		        NULLIF($7, ''), $8, $9, $10, $11, $12)`,
+		        NULLIF($7, ''), $8, $9, $10, $11, $12, $13)`,
 		r.ID, string(r.Kind), string(r.Status), nullUUIDValue(r.RequestedBy), r.ExportURI, nullTimeValue(r.ExportExpiresAt),
-		r.FailureReason, r.RequestedAt.UTC(), r.DueAt.UTC(), nullTimeValue(r.CompletedAt), r.UpdatedAt.UTC(), steps(r.Steps))
+		r.FailureReason, r.RequestedAt.UTC(), r.DueAt.UTC(), nullTimeValue(r.CompletedAt), r.UpdatedAt.UTC(), steps(r.Steps),
+		nullUUIDValue(r.SubjectUserID))
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "data_requests_active_key" {
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "data_requests_active_subject_key" {
 		return datareq.ErrActiveExists
 	}
 	if err != nil {
@@ -50,10 +51,11 @@ func (DataRequestRepo) Insert(ctx context.Context, tx pgx.Tx, r domain.DataReque
 }
 
 // Active — datareq.Repository.
-func (DataRequestRepo) Active(ctx context.Context, tx pgx.Tx, kind domain.DataRequestKind) (domain.DataRequest, bool, error) {
+func (DataRequestRepo) Active(ctx context.Context, tx pgx.Tx, kind domain.DataRequestKind, subject uuid.UUID) (domain.DataRequest, bool, error) {
 	r, err := scanDataRequest(tx.QueryRow(ctx, `
 		SELECT `+dataRequestColumns+` FROM tenants.data_requests
-		WHERE kind = $1 AND status IN ('PENDING', 'IN_PROGRESS')`, string(kind)))
+		WHERE kind = $1 AND subject_user_id IS NOT DISTINCT FROM $2 AND status IN ('PENDING', 'IN_PROGRESS')`,
+		string(kind), nullUUIDValue(subject)))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.DataRequest{}, false, nil
 	}
@@ -94,12 +96,13 @@ func (DataRequestRepo) Update(ctx context.Context, tx pgx.Tx, r domain.DataReque
 	return nil
 }
 
-// List — datareq.Repository: по индексу (tenant_id, request_id DESC).
+// List — datareq.Repository: по индексу (tenant_id, request_id DESC);
+// заявки субъектов (R1.5.5) — не заявки организации, в перечне их нет.
 func (DataRequestRepo) List(ctx context.Context, tx pgx.Tx, statuses []domain.DataRequestStatus, before uuid.UUID,
 	limit int32) ([]domain.DataRequest, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT `+dataRequestColumns+` FROM tenants.data_requests
-		WHERE ($1::uuid IS NULL OR request_id < $1)
+		WHERE subject_user_id IS NULL AND ($1::uuid IS NULL OR request_id < $1)
 		  AND (cardinality($2::text[]) = 0 OR status = ANY ($2))
 		ORDER BY request_id DESC
 		LIMIT $3`, nullUUIDValue(before), statusStrings(statuses), limit)
@@ -147,13 +150,13 @@ func scanDataRequest(row pgx.Row) (domain.DataRequest, error) {
 	var (
 		r                        domain.DataRequest
 		kind, status             string
-		by                       sql.Null[uuid.UUID]
+		by, subject              sql.Null[uuid.UUID]
 		uri, reason              sql.Null[string]
 		exportExpires, completed sql.Null[time.Time]
 		rawSteps                 []byte
 	)
 	if err := row.Scan(&r.ID, &r.TenantID, &kind, &status, &by, &uri, &exportExpires, &reason, &r.RequestedAt, &r.DueAt,
-		&completed, &r.UpdatedAt, &rawSteps); err != nil {
+		&completed, &r.UpdatedAt, &rawSteps, &subject); err != nil {
 		return domain.DataRequest{}, err
 	}
 	if err := json.Unmarshal(rawSteps, &r.Steps); err != nil {
@@ -163,7 +166,7 @@ func scanDataRequest(row pgx.Row) (domain.DataRequest, error) {
 		r.Steps = nil
 	}
 	r.Kind, r.Status = domain.DataRequestKind(kind), domain.DataRequestStatus(status)
-	r.RequestedBy, r.ExportURI, r.FailureReason = by.V, uri.V, reason.V
+	r.RequestedBy, r.ExportURI, r.FailureReason, r.SubjectUserID = by.V, uri.V, reason.V, subject.V
 	r.ExportExpiresAt, r.CompletedAt = exportExpires.V, completed.V
 	return r, nil
 }

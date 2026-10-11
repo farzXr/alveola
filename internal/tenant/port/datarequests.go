@@ -61,6 +61,20 @@ type DataRequests interface {
 	// Строка организации в копии есть — снова PENDING_DELETION. Заявитель
 	// обезличен. Вызывает alveola data replay-deletions.
 	ReplayDeletion(ctx context.Context, req ReplayDeletionRequest) (ReplayDeletionResponse, error)
+	// RequestSubjectExport — заявка субъекта персональных данных на
+	// выгрузку его данных (FR-48a; R1.5.5): PENDING, срок —
+	// domain.SubjectExportTerm, событие tenant.data-request.created в той
+	// же транзакции. Исполняемая заявка того же субъекта — ответ с ней.
+	// Заявка видна только субъекту (GetDataRequest с SubjectUserID), в
+	// перечне заявок организации её нет.
+	RequestSubjectExport(ctx context.Context, req RequestSubjectRequest) (RequestSubjectResponse, error)
+	// RequestSubjectDeletion — заявка субъекта на уничтожение его данных
+	// (FR-48a; R1.5.5): в той же транзакции субъект покидает организацию
+	// (tenant.member.changed REMOVED: учётная запись отключается, профиль
+	// обезличивается, каналы отзываются, сессии завершаются, роли на
+	// площадках удаляются); единственный владелец — apperr.Conflict с
+	// пояснением (FR-50). Срок — domain.SubjectDeletionTerm.
+	RequestSubjectDeletion(ctx context.Context, req RequestSubjectRequest) (RequestSubjectResponse, error)
 }
 
 // Перечисления заявок.
@@ -113,6 +127,9 @@ type DataRequestInfo struct {
 	FailureReason     string
 	// Steps — шаги саги удаления (R1.5.3).
 	Steps []DeletionStep
+	// SubjectUserID — субъект, чья заявка (R1.5.5); uuid.Nil — заявка
+	// организации.
+	SubjectUserID uuid.UUID
 }
 
 // RequestDataExportRequest — alveola.tenant.v1.RequestDataExportRequest.
@@ -248,6 +265,20 @@ type ReplayDeletionRequest struct {
 // ReplayDeletionResponse — заявка, которую исполнит сага; Created —
 // создана заново.
 type ReplayDeletionResponse struct {
+	Request DataRequestInfo
+	Created bool
+}
+
+// RequestSubjectRequest — alveola.tenant.v1.RequestSubjectExportRequest и
+// RequestSubjectDeletionRequest (R1.5.5).
+type RequestSubjectRequest struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+}
+
+// RequestSubjectResponse — заявка субъекта; Created — создана этим
+// вызовом.
+type RequestSubjectResponse struct {
 	Request DataRequestInfo
 	Created bool
 }

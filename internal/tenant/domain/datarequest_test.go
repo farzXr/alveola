@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -174,4 +175,71 @@ func TestDataRequest_Replay(t *testing.T) {
 	assert.False(t, del.Replay(later), "исполненная — новая заявка")
 	exp := NewDataRequest(uuid.New(), uuid.New(), DataRequestExport, uuid.New(), requested)
 	assert.False(t, exp.Replay(later))
+}
+
+// FR-48a (R1.5.5): заявка субъекта — заявитель и субъект он сам; срок
+// выгрузки — 12 календарных дней (не позднее 10 рабочих), уничтожения —
+// 30 дней.
+func TestNewSubjectDataRequest_Terms(t *testing.T) {
+	t.Parallel()
+	user := uuid.New()
+	exp := NewSubjectDataRequest(uuid.New(), uuid.New(), DataRequestExport, user, requested)
+	assert.Equal(t, user, exp.SubjectUserID)
+	assert.Equal(t, user, exp.RequestedBy)
+	assert.Equal(t, DataRequestPending, exp.Status)
+	assert.Equal(t, 12*24*time.Hour, exp.DueAt.Sub(exp.RequestedAt))
+	del := NewSubjectDataRequest(uuid.New(), uuid.New(), DataRequestDeletion, user, requested)
+	assert.Equal(t, 30*24*time.Hour, del.DueAt.Sub(del.RequestedAt))
+	org := NewDataRequest(uuid.New(), uuid.New(), DataRequestExport, user, requested)
+	assert.Equal(t, uuid.Nil, org.SubjectUserID, "заявка организации")
+}
+
+// tenthWorkingDayEnd — конец десятого рабочего дня по закону (152-ФЗ,
+// ст. 14): срок течёт со дня, следующего за получением запроса (ГК РФ,
+// ст. 191), день — по часовому поясу субъекта. Праздники не учитываются:
+// они только отодвигают законный срок, поэтому календарь без праздников —
+// худший случай для проверки «срок системы не позже законного».
+func tenthWorkingDayEnd(received time.Time) time.Time {
+	d := time.Date(received.Year(), received.Month(), received.Day(), 0, 0, 0, 0, received.Location())
+	for n := 0; n < 10; {
+		d = d.AddDate(0, 0, 1)
+		if wd := d.Weekday(); wd != time.Saturday && wd != time.Sunday {
+			n++
+		}
+	}
+	return d.AddDate(0, 0, 1)
+}
+
+// Счёт рабочих дней: подача в будни — десятый рабочий день через две
+// недели, в субботу — пятница через 13 дней, в воскресенье — пятница
+// через 12.
+func TestTenthWorkingDayEnd(t *testing.T) {
+	t.Parallel()
+	day := func(d int) time.Time { return time.Date(2026, 10, d, 15, 0, 0, 0, time.UTC) }
+	end := func(month time.Month, d int) time.Time { return time.Date(2026, month, d, 0, 0, 0, 0, time.UTC) }
+	assert.Equal(t, end(11, 3), tenthWorkingDayEnd(day(19)), "понедельник → понедельник 2 ноября, конец дня")
+	assert.Equal(t, end(11, 7), tenthWorkingDayEnd(day(23)), "пятница → пятница 6 ноября")
+	assert.Equal(t, end(11, 7), tenthWorkingDayEnd(day(24)), "суббота → пятница 6 ноября")
+	assert.Equal(t, end(11, 7), tenthWorkingDayEnd(day(25)), "воскресенье → пятница 6 ноября")
+}
+
+// FR-48a, 152-ФЗ ст. 14: срок выгрузки субъекта не позже десятого
+// рабочего дня при подаче в любой день недели и час, в любом часовом
+// поясе РФ (UTC+2 … UTC+12). Перебор — четыре недели с шагом 1 ч 7 мин:
+// все дни недели и часы суток. При сроке 14 календарных дней подача в
+// субботу или воскресенье даёт срок позже законного.
+func TestSubjectExportTerm_NotLaterThanTenWorkingDays(t *testing.T) {
+	t.Parallel()
+	start := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
+	for offset := 2; offset <= 12; offset++ {
+		zone := time.FixedZone("UTC+"+strconv.Itoa(offset), offset*60*60)
+		for at := start; at.Before(start.AddDate(0, 0, 28)); at = at.Add(67 * time.Minute) {
+			r := NewSubjectDataRequest(uuid.New(), uuid.New(), DataRequestExport, uuid.New(), at)
+			local := at.In(zone)
+			if limit := tenthWorkingDayEnd(local); r.DueAt.After(limit) {
+				t.Fatalf("подача %s (%s): срок %s позже конца десятого рабочего дня %s",
+					local.Format("Mon 2006-01-02 15:04"), zone, r.DueAt.In(zone), limit)
+			}
+		}
+	}
 }

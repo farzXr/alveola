@@ -9,14 +9,18 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/testkit"
+	tenantport "alveola/internal/tenant/port"
+	tenantmocks "alveola/internal/tenant/port/mocks"
 )
 
 // Консоль поддержки и клиентский API — на разных слушателях (T-71):
@@ -67,7 +71,12 @@ func TestRegister_StepUp(t *testing.T) {
 	require.NoError(t, err)
 	pw := problem.New(slog.New(slog.DiscardHandler))
 	mux := http.NewServeMux()
-	httpin.Register(mux, httpin.NewServer(httpin.Deps{}), pw, slog.New(slog.DiscardHandler), httpin.Options{
+	// Обработчик за обёрткой — заявка субъекта (R1.5.5); порт отвечает
+	// 404, как пользователю без организации.
+	tenants := tenantmocks.NewTenant(t)
+	tenants.EXPECT().RequestSubjectDeletion(mock.Anything, mock.Anything).
+		Return(tenantport.RequestSubjectResponse{}, apperr.New(apperr.NotFound, "нет организации")).Maybe()
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{Tenants: tenants}), pw, slog.New(slog.DiscardHandler), httpin.Options{
 		Auth:   authn.Middleware(a, pw, authn.RealmClient),
 		StepUp: map[string]httpx.Middleware{"DELETE /api/v1/me": authn.RequireStepUp(authn.StaffPolicy, clock.System{}, pw)},
 	})
@@ -87,5 +96,5 @@ func TestRegister_StepUp(t *testing.T) {
 	rec := call("1")
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Contains(t, rec.Header().Get("WWW-Authenticate"), `error="insufficient_user_authentication"`)
-	assert.Equal(t, http.StatusNotFound, call("mfa").Code, "подтверждение есть — до обработчика (операция ещё не реализована)")
+	assert.Equal(t, http.StatusNotFound, call("mfa").Code, "подтверждение есть — до обработчика")
 }

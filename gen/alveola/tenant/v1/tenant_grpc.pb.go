@@ -65,6 +65,8 @@ const (
 	TenantService_RequestDataExport_FullMethodName       = "/alveola.tenant.v1.TenantService/RequestDataExport"
 	TenantService_RequestDataDeletion_FullMethodName     = "/alveola.tenant.v1.TenantService/RequestDataDeletion"
 	TenantService_GetDataRequest_FullMethodName          = "/alveola.tenant.v1.TenantService/GetDataRequest"
+	TenantService_RequestSubjectExport_FullMethodName    = "/alveola.tenant.v1.TenantService/RequestSubjectExport"
+	TenantService_RequestSubjectDeletion_FullMethodName  = "/alveola.tenant.v1.TenantService/RequestSubjectDeletion"
 	TenantService_PurgeTenantData_FullMethodName         = "/alveola.tenant.v1.TenantService/PurgeTenantData"
 )
 
@@ -182,6 +184,16 @@ type TenantServiceClient interface {
 	RequestDataExport(ctx context.Context, in *RequestDataExportRequest, opts ...grpc.CallOption) (*RequestDataExportResponse, error)
 	RequestDataDeletion(ctx context.Context, in *RequestDataDeletionRequest, opts ...grpc.CallOption) (*RequestDataDeletionResponse, error)
 	GetDataRequest(ctx context.Context, in *GetDataRequestRequest, opts ...grpc.CallOption) (*GetDataRequestResponse, error)
+	// Заявки субъекта персональных данных (FR-48a, R1.5.5; /me/export,
+	// DELETE /me): выгрузка его данных — срок 12 календарных дней (не
+	// позднее 10 рабочих), уничтожение — 30 дней. Заявка на уничтожение в
+	// той же транзакции исключает субъекта из организации (событие
+	// tenant.member.changed REMOVED: учётная запись отключается, профиль
+	// обезличивается, каналы отзываются, сессии завершаются); единственный
+	// владелец уничтожить свои данные так не может (FR-50) — отказ
+	// FAILED_PRECONDITION.
+	RequestSubjectExport(ctx context.Context, in *RequestSubjectExportRequest, opts ...grpc.CallOption) (*RequestSubjectExportResponse, error)
+	RequestSubjectDeletion(ctx context.Context, in *RequestSubjectDeletionRequest, opts ...grpc.CallOption) (*RequestSubjectDeletionResponse, error)
 	// Удаление данных организации (FR-47, R1.5.3): часть part — площадки с
 	// ролями на них либо участники, приглашения и сама организация. Запись
 	// заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
@@ -657,6 +669,26 @@ func (c *tenantServiceClient) GetDataRequest(ctx context.Context, in *GetDataReq
 	return out, nil
 }
 
+func (c *tenantServiceClient) RequestSubjectExport(ctx context.Context, in *RequestSubjectExportRequest, opts ...grpc.CallOption) (*RequestSubjectExportResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestSubjectExportResponse)
+	err := c.cc.Invoke(ctx, TenantService_RequestSubjectExport_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantServiceClient) RequestSubjectDeletion(ctx context.Context, in *RequestSubjectDeletionRequest, opts ...grpc.CallOption) (*RequestSubjectDeletionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestSubjectDeletionResponse)
+	err := c.cc.Invoke(ctx, TenantService_RequestSubjectDeletion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *tenantServiceClient) PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PurgeTenantDataResponse)
@@ -781,6 +813,16 @@ type TenantServiceServer interface {
 	RequestDataExport(context.Context, *RequestDataExportRequest) (*RequestDataExportResponse, error)
 	RequestDataDeletion(context.Context, *RequestDataDeletionRequest) (*RequestDataDeletionResponse, error)
 	GetDataRequest(context.Context, *GetDataRequestRequest) (*GetDataRequestResponse, error)
+	// Заявки субъекта персональных данных (FR-48a, R1.5.5; /me/export,
+	// DELETE /me): выгрузка его данных — срок 12 календарных дней (не
+	// позднее 10 рабочих), уничтожение — 30 дней. Заявка на уничтожение в
+	// той же транзакции исключает субъекта из организации (событие
+	// tenant.member.changed REMOVED: учётная запись отключается, профиль
+	// обезличивается, каналы отзываются, сессии завершаются); единственный
+	// владелец уничтожить свои данные так не может (FR-50) — отказ
+	// FAILED_PRECONDITION.
+	RequestSubjectExport(context.Context, *RequestSubjectExportRequest) (*RequestSubjectExportResponse, error)
+	RequestSubjectDeletion(context.Context, *RequestSubjectDeletionRequest) (*RequestSubjectDeletionResponse, error)
 	// Удаление данных организации (FR-47, R1.5.3): часть part — площадки с
 	// ролями на них либо участники, приглашения и сама организация. Запись
 	// заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
@@ -933,6 +975,12 @@ func (UnimplementedTenantServiceServer) RequestDataDeletion(context.Context, *Re
 }
 func (UnimplementedTenantServiceServer) GetDataRequest(context.Context, *GetDataRequestRequest) (*GetDataRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetDataRequest not implemented")
+}
+func (UnimplementedTenantServiceServer) RequestSubjectExport(context.Context, *RequestSubjectExportRequest) (*RequestSubjectExportResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestSubjectExport not implemented")
+}
+func (UnimplementedTenantServiceServer) RequestSubjectDeletion(context.Context, *RequestSubjectDeletionRequest) (*RequestSubjectDeletionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestSubjectDeletion not implemented")
 }
 func (UnimplementedTenantServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
@@ -1786,6 +1834,42 @@ func _TenantService_GetDataRequest_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantService_RequestSubjectExport_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestSubjectExportRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantServiceServer).RequestSubjectExport(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantService_RequestSubjectExport_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantServiceServer).RequestSubjectExport(ctx, req.(*RequestSubjectExportRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantService_RequestSubjectDeletion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestSubjectDeletionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantServiceServer).RequestSubjectDeletion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantService_RequestSubjectDeletion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantServiceServer).RequestSubjectDeletion(ctx, req.(*RequestSubjectDeletionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _TenantService_PurgeTenantData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PurgeTenantDataRequest)
 	if err := dec(in); err != nil {
@@ -1994,6 +2078,14 @@ var TenantService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetDataRequest",
 			Handler:    _TenantService_GetDataRequest_Handler,
+		},
+		{
+			MethodName: "RequestSubjectExport",
+			Handler:    _TenantService_RequestSubjectExport_Handler,
+		},
+		{
+			MethodName: "RequestSubjectDeletion",
+			Handler:    _TenantService_RequestSubjectDeletion_Handler,
 		},
 		{
 			MethodName: "PurgeTenantData",

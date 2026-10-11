@@ -93,7 +93,15 @@ func (e *Executor) export(ctx context.Context, r tenantport.DataRequestInfo, f l
 	if e.archives == nil {
 		return domain.Stats{}, ErrArchivesDisabled
 	}
-	key := ArchiveKey(r.TenantID, r.RequestID)
+	key, write := ArchiveKey(r.TenantID, r.RequestID), func(w io.Writer) (Manifest, error) {
+		return e.exporter.Write(ctx, w, r.TenantID, r.RequestID, e.clock.Now())
+	}
+	if r.SubjectUserID != uuid.Nil {
+		// Заявка субъекта (FR-48a, R1.5.5): его данные, а не организации.
+		key, write = SubjectArchiveKey(r.TenantID, r.SubjectUserID, r.RequestID), func(w io.Writer) (Manifest, error) {
+			return e.exporter.WriteSubject(ctx, w, r.TenantID, r.SubjectUserID, r.RequestID, e.clock.Now())
+		}
+	}
 	// Ограждение (10k/02): объектное хранилище транзакций базы не знает —
 	// перед записью архива прогон проверяет, что его не вытеснил новый.
 	if err := f.Check(ctx); err != nil {
@@ -102,7 +110,7 @@ func (e *Executor) export(ctx context.Context, r tenantport.DataRequestInfo, f l
 	pr, pw := io.Pipe()
 	written := make(chan Manifest, 1)
 	go func() {
-		m, err := e.exporter.Write(ctx, pw, r.TenantID, r.RequestID, e.clock.Now())
+		m, err := write(pw)
 		written <- m
 		_ = pw.CloseWithError(err) //nolint:errcheck // ошибка канала — у читателя (Put)
 	}()

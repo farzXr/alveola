@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +15,7 @@ import (
 	"alveola/internal/identity/domain"
 	"alveola/internal/identity/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/clock"
 	"alveola/internal/platform/pg"
 )
 
@@ -33,6 +35,9 @@ type Repository interface {
 	// DeleteTenant удаляет профили организации контекста (роль
 	// alveola_data_eraser, И-13) и возвращает их число.
 	DeleteTenant(ctx context.Context, tx pgx.Tx) (int64, error)
+	// Anonymize затирает почту и имя профиля userID организации контекста
+	// (R1.5.5); нет профиля — успех.
+	Anonymize(ctx context.Context, tx pgx.Tx, userID uuid.UUID, now time.Time) error
 }
 
 // Service — удаление учётных записей и профилей.
@@ -40,13 +45,14 @@ type Service struct {
 	pool     *pg.Pool
 	repo     Repository
 	accounts Accounts
+	clock    clock.Clock
 }
 
 // New собирает сервис; accounts — nil, если административный API
 // поставщика не подключён (служебные подкоманды): DeleteByTenant —
 // apperr.Unavailable.
-func New(pool *pg.Pool, repo Repository, accounts Accounts) *Service {
-	return &Service{pool: pool, repo: repo, accounts: accounts}
+func New(pool *pg.Pool, repo Repository, accounts Accounts, clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, accounts: accounts, clock: clk}
 }
 
 var errNoAccounts = errors.New("identity: административный API поставщика идентичности не подключён")
@@ -102,4 +108,28 @@ func (s *Service) DeleteByTenant(ctx context.Context, req port.DeleteByTenantReq
 		return out, fmt.Errorf("identity: удаление профилей организации: %w", err)
 	}
 	return out, nil
+}
+
+// DeleteUser — port.Identity (FR-48a, R1.5.5). Учётная запись удаляется:
+// адрес и имя хранятся в ней, а отключение (исключение участника) их
+// оставило бы. Профиль обезличивается, а не удаляется (10g/07,
+// anonymizeRule): идентификатор пользователя нужен журналу аудита и
+// ссылкам журнала доставки. Сначала учётная запись — повтор после отказа
+// идемпотентен.
+func (s *Service) DeleteUser(ctx context.Context, req port.DeleteUserRequest) (port.DeleteUserResponse, error) {
+	if req.TenantID == uuid.Nil || req.UserID == uuid.Nil {
+		return port.DeleteUserResponse{}, apperr.New(apperr.Invalid, "identity: не заданы организация и пользователь")
+	}
+	if s.accounts == nil {
+		return port.DeleteUserResponse{}, apperr.Wrap(apperr.Unavailable, errNoAccounts)
+	}
+	if err := s.accounts.DeleteUser(ctx, req.UserID.String()); err != nil {
+		return port.DeleteUserResponse{}, fmt.Errorf("identity: удаление учётной записи субъекта: %w", err)
+	}
+	if err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		return s.repo.Anonymize(ctx, tx, req.UserID, s.clock.Now())
+	}); err != nil {
+		return port.DeleteUserResponse{}, fmt.Errorf("identity: обезличивание профиля субъекта: %w", err)
+	}
+	return port.DeleteUserResponse{Deleted: true}, nil
 }

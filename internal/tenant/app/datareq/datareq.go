@@ -43,14 +43,15 @@ type Repository interface {
 	// Insert добавляет заявку; ErrActiveExists — исполняемая того же вида
 	// уже есть.
 	Insert(ctx context.Context, tx pgx.Tx, r domain.DataRequest) error
-	// Active — исполняемая заявка вида kind; ok = false — нет.
-	Active(ctx context.Context, tx pgx.Tx, kind domain.DataRequestKind) (r domain.DataRequest, ok bool, err error)
+	// Active — исполняемая заявка вида kind субъекта subject (uuid.Nil —
+	// заявка организации); ok = false — нет.
+	Active(ctx context.Context, tx pgx.Tx, kind domain.DataRequestKind, subject uuid.UUID) (r domain.DataRequest, ok bool, err error)
 	// Get — заявка организации; forUpdate — с блокировкой строки;
 	// domain.ErrDataRequestNotFound — нет.
 	Get(ctx context.Context, tx pgx.Tx, id uuid.UUID, forUpdate bool) (domain.DataRequest, error)
 	// Update сохраняет состояние заявки.
 	Update(ctx context.Context, tx pgx.Tx, r domain.DataRequest) error
-	// List — заявки организации с идентификатором меньше before (uuid.Nil —
+	// List — заявки организации (не субъектов) с идентификатором меньше before (uuid.Nil —
 	// с начала), новые первыми, не больше limit.
 	List(ctx context.Context, tx pgx.Tx, statuses []domain.DataRequestStatus, before uuid.UUID, limit int32) ([]domain.DataRequest, error)
 	// Scan — незавершённые заявки всех организаций под ролью перебора
@@ -211,7 +212,7 @@ func (s *Service) ReplayDeletion(ctx context.Context, req port.ReplayDeletionReq
 				return err
 			}
 		}
-		if active, ok, err := s.repo.Active(ctx, tx, domain.DataRequestDeletion); err != nil || ok {
+		if active, ok, err := s.repo.Active(ctx, tx, domain.DataRequestDeletion, uuid.Nil); err != nil || ok {
 			if err != nil || !active.Replay(now) {
 				out = active
 				return err
@@ -253,6 +254,31 @@ func (s *Service) scheduleDeletion(ctx context.Context, tx pgx.Tx, at, now time.
 	return tenants.PublishStatusChanged(ctx, tx, s.events, t, previous, now)
 }
 
+// Leaver — субъект покидает организацию в транзакции заявки на
+// уничтожение его данных (members.Service.LeaveTx).
+type Leaver func(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, now time.Time) error
+
+// RequestSubjectExport — port.DataRequests (FR-48a, R1.5.5).
+func (s *Service) RequestSubjectExport(ctx context.Context, req port.RequestSubjectRequest) (port.RequestSubjectResponse, error) {
+	r, created, err := s.request(ctx, req.TenantID, domain.DataRequestExport, req.UserID, req.UserID, nil)
+	if err != nil {
+		return port.RequestSubjectResponse{}, err
+	}
+	return port.RequestSubjectResponse{Request: Info(r), Created: created}, nil
+}
+
+// RequestSubjectDeletion — port.DataRequests (FR-48a, R1.5.5): leave —
+// выход субъекта из организации в той же транзакции.
+func (s *Service) RequestSubjectDeletion(ctx context.Context, req port.RequestSubjectRequest, leave Leaver) (port.RequestSubjectResponse, error) {
+	now := s.clock.Now()
+	r, created, err := s.request(ctx, req.TenantID, domain.DataRequestDeletion, req.UserID, req.UserID,
+		func(ctx context.Context, tx pgx.Tx) error { return leave(ctx, tx, req.TenantID, req.UserID, now) })
+	if err != nil {
+		return port.RequestSubjectResponse{}, err
+	}
+	return port.RequestSubjectResponse{Request: Info(r), Created: created}, nil
+}
+
 // RequestDataExport — port.DataRequests.
 func (s *Service) RequestDataExport(ctx context.Context, req port.RequestDataExportRequest) (port.RequestDataExportResponse, error) {
 	r, created, err := s.Request(ctx, req.TenantID, domain.DataRequestExport, req.RequestedByUserID, nil)
@@ -268,6 +294,14 @@ func (s *Service) RequestDataExport(ctx context.Context, req port.RequestDataExp
 // R1.5.3); nil — нет.
 func (s *Service) Request(ctx context.Context, tenantID uuid.UUID, kind domain.DataRequestKind, by uuid.UUID,
 	before func(ctx context.Context, tx pgx.Tx) error) (domain.DataRequest, bool, error) {
+	return s.request(ctx, tenantID, kind, by, uuid.Nil, before)
+}
+
+// request — Request для заявки организации (subject = uuid.Nil) либо
+// субъекта subject (R1.5.5): исполняемая заявка ищется среди заявок того
+// же субъекта.
+func (s *Service) request(ctx context.Context, tenantID uuid.UUID, kind domain.DataRequestKind, by, subject uuid.UUID,
+	before func(ctx context.Context, tx pgx.Tx) error) (domain.DataRequest, bool, error) {
 	if tenantID == uuid.Nil || by == uuid.Nil {
 		return domain.DataRequest{}, false, apperr.New(apperr.Invalid, "tenant: заявке нужны организация и заявитель")
 	}
@@ -281,7 +315,7 @@ func (s *Service) Request(ctx context.Context, tenantID uuid.UUID, kind domain.D
 		created bool
 	)
 	insert := func(tx pgx.Tx) error {
-		if existing, ok, err := s.repo.Active(ctx, tx, kind); err != nil || ok {
+		if existing, ok, err := s.repo.Active(ctx, tx, kind, subject); err != nil || ok {
 			out = existing
 			return err
 		}
@@ -291,6 +325,9 @@ func (s *Service) Request(ctx context.Context, tenantID uuid.UUID, kind domain.D
 			}
 		}
 		r := domain.NewDataRequest(id, tenantID, kind, by, now)
+		if subject != uuid.Nil {
+			r = domain.NewSubjectDataRequest(id, tenantID, kind, subject, now)
+		}
 		if err := s.repo.Insert(ctx, tx, r); err != nil {
 			return err
 		}
@@ -305,7 +342,7 @@ func (s *Service) Request(ctx context.Context, tenantID uuid.UUID, kind domain.D
 		// Параллельный запрос успел первым: вернуть его заявку.
 		created = false
 		err = s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-			existing, ok, err := s.repo.Active(ctx, tx, kind)
+			existing, ok, err := s.repo.Active(ctx, tx, kind, subject)
 			if err == nil && !ok {
 				err = ErrActiveExists
 			}
@@ -434,7 +471,7 @@ func Info(r domain.DataRequest) port.DataRequestInfo {
 		RequestID: r.ID, TenantID: r.TenantID, Kind: r.Kind, Status: r.Status,
 		ExportURI: r.ExportURI, ExportExpiresAt: r.ExportExpiresAt,
 		RequestedAt: r.RequestedAt, DueAt: r.DueAt, CompletedAt: r.CompletedAt,
-		RequestedByUserID: r.RequestedBy, FailureReason: r.FailureReason, Steps: r.Steps,
+		RequestedByUserID: r.RequestedBy, FailureReason: r.FailureReason, Steps: r.Steps, SubjectUserID: r.SubjectUserID,
 	}
 }
 

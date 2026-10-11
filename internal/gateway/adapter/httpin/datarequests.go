@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+
 	"alveola/api"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
@@ -102,7 +104,8 @@ func (s *Server) CreateDataRequest(ctx context.Context, req api.CreateDataReques
 
 // GetDataRequest — GET /organizations/{orgId}/data-requests/{requestId}
 // (FR-48; x-required-permission organization.administer). Чужая и
-// несуществующая заявка — один ответ 404 (FR-51).
+// несуществующая заявка — один ответ 404 (FR-51); заявка субъекта
+// (R1.5.5) — тоже.
 func (s *Server) GetDataRequest(ctx context.Context, req api.GetDataRequestRequestObject) (api.GetDataRequestResponseObject, error) {
 	tc, err := s.authorize(ctx, authz.PermAdminister)
 	if err != nil {
@@ -115,6 +118,11 @@ func (s *Server) GetDataRequest(ctx context.Context, req api.GetDataRequestReque
 	resp, err := s.tenants.GetDataRequest(ctx, tenantport.GetDataRequestRequest{RequestID: id, TenantID: tc.TenantID})
 	if err != nil {
 		return nil, err
+	}
+	if resp.Request.SubjectUserID != uuid.Nil {
+		// Заявка субъекта (R1.5.5) — не заявка организации: её видит
+		// только сам субъект (GET /me/data-requests/{requestId}).
+		return nil, apperr.Wrap(apperr.NotFound, errNotOwnRequest)
 	}
 	return api.GetDataRequest200JSONResponse(s.dataRequest(ctx, resp.Request)), nil
 }

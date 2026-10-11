@@ -57,6 +57,11 @@ service NotificationsService {
   // контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
   // планировщик (шаг саги).
   rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
+
+  // Уничтожение данных субъекта (FR-48a, R1.5.5): контактные каналы
+  // пользователя отзываются, шифротексты адресов стираются. Идемпотентно.
+  // Вызывает планировщик (шаг исполнения заявки субъекта).
+  rpc PurgeUserData(PurgeUserDataRequest) returns (PurgeUserDataResponse);
 }
 
 // Провайдер доставки push (FR-27a, добавлено в v1.2). Заполняется
@@ -452,4 +457,16 @@ message PurgeTenantDataRequest {
 message PurgeTenantDataResponse {
   int64 deleted_deliveries = 1;
   int64 deleted_channels = 2;
+}
+
+// ---- Уничтожение данных субъекта (R1.5.5) ----
+
+message PurgeUserDataRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  string data_request_id = 3;
+}
+
+message PurgeUserDataResponse {
+  int32 revoked_channels = 1;
 }

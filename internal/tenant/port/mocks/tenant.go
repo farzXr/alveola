@@ -1618,6 +1618,120 @@ func (_c *Tenant_RequestDataExport_Call) RunAndReturn(run func(context.Context, 
 	return _c
 }
 
+// RequestSubjectDeletion provides a mock function with given fields: ctx, req
+func (_m *Tenant) RequestSubjectDeletion(ctx context.Context, req port.RequestSubjectRequest) (port.RequestSubjectResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RequestSubjectDeletion")
+	}
+
+	var r0 port.RequestSubjectResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RequestSubjectRequest) (port.RequestSubjectResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RequestSubjectRequest) port.RequestSubjectResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RequestSubjectResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RequestSubjectRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_RequestSubjectDeletion_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RequestSubjectDeletion'
+type Tenant_RequestSubjectDeletion_Call struct {
+	*mock.Call
+}
+
+// RequestSubjectDeletion is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RequestSubjectRequest
+func (_e *Tenant_Expecter) RequestSubjectDeletion(ctx interface{}, req interface{}) *Tenant_RequestSubjectDeletion_Call {
+	return &Tenant_RequestSubjectDeletion_Call{Call: _e.mock.On("RequestSubjectDeletion", ctx, req)}
+}
+
+func (_c *Tenant_RequestSubjectDeletion_Call) Run(run func(ctx context.Context, req port.RequestSubjectRequest)) *Tenant_RequestSubjectDeletion_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RequestSubjectRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_RequestSubjectDeletion_Call) Return(_a0 port.RequestSubjectResponse, _a1 error) *Tenant_RequestSubjectDeletion_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_RequestSubjectDeletion_Call) RunAndReturn(run func(context.Context, port.RequestSubjectRequest) (port.RequestSubjectResponse, error)) *Tenant_RequestSubjectDeletion_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RequestSubjectExport provides a mock function with given fields: ctx, req
+func (_m *Tenant) RequestSubjectExport(ctx context.Context, req port.RequestSubjectRequest) (port.RequestSubjectResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RequestSubjectExport")
+	}
+
+	var r0 port.RequestSubjectResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RequestSubjectRequest) (port.RequestSubjectResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RequestSubjectRequest) port.RequestSubjectResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RequestSubjectResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RequestSubjectRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_RequestSubjectExport_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RequestSubjectExport'
+type Tenant_RequestSubjectExport_Call struct {
+	*mock.Call
+}
+
+// RequestSubjectExport is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RequestSubjectRequest
+func (_e *Tenant_Expecter) RequestSubjectExport(ctx interface{}, req interface{}) *Tenant_RequestSubjectExport_Call {
+	return &Tenant_RequestSubjectExport_Call{Call: _e.mock.On("RequestSubjectExport", ctx, req)}
+}
+
+func (_c *Tenant_RequestSubjectExport_Call) Run(run func(ctx context.Context, req port.RequestSubjectRequest)) *Tenant_RequestSubjectExport_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RequestSubjectRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_RequestSubjectExport_Call) Return(_a0 port.RequestSubjectResponse, _a1 error) *Tenant_RequestSubjectExport_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_RequestSubjectExport_Call) RunAndReturn(run func(context.Context, port.RequestSubjectRequest) (port.RequestSubjectResponse, error)) *Tenant_RequestSubjectExport_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RevokeInvitation provides a mock function with given fields: ctx, req
 func (_m *Tenant) RevokeInvitation(ctx context.Context, req port.RevokeInvitationRequest) (port.RevokeInvitationResponse, error) {
 	ret := _m.Called(ctx, req)

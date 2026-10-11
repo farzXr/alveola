@@ -80,6 +80,11 @@ func (Unimplemented) GetCurrentUser(context.Context, api.GetCurrentUserRequestOb
 	return nil, notImplemented("GetCurrentUser")
 }
 
+// GetOwnDataRequest — операция ещё не реализована (GET /me/data-requests/{requestId}).
+func (Unimplemented) GetOwnDataRequest(context.Context, api.GetOwnDataRequestRequestObject) (api.GetOwnDataRequestResponseObject, error) {
+	return nil, notImplemented("GetOwnDataRequest")
+}
+
 // ExportOwnData — операция ещё не реализована (POST /me/export).
 func (Unimplemented) ExportOwnData(context.Context, api.ExportOwnDataRequestObject) (api.ExportOwnDataResponseObject, error) {
 	return nil, notImplemented("ExportOwnData")

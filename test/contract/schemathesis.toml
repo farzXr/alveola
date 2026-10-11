@@ -462,3 +462,17 @@ checks.positive_data_acceptance.enabled = false
 [[operations]]
 include-operation-id = "getDataRequest"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Права субъекта персональных данных (R1.5.5): exportOwnData,
+# deleteOwnProfile — организация и пользователь из токена теста, параметров
+# пути нет, блоков настроек не требуют (блок без настроек Schemathesis
+# отвергает); порт модуля tenant — мок (заявка субъекта в pending со
+# сроками 14 и 30 дней). getOwnDataRequest: мок порта отдаёт заявку
+# организации (без субъекта) — Gateway отвечает 404, как на чужую заявку,
+# поэтому «допустимые данные принимаются» выключена; код и тело ответа
+# проверяются. Свою заявку, чужую и заявку организации различает модульный
+# тест Gateway, заявки другой организации — изоляционный тест шага 2,
+# исполнение — US-106 (cmd/alveola).
+[[operations]]
+include-operation-id = "getOwnDataRequest"
+checks.positive_data_acceptance.enabled = false

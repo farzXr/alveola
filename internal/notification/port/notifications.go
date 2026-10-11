@@ -53,6 +53,10 @@ type Notifications interface {
 	// журнал доставки, контактные каналы, порядок событий тревог.
 	// Идемпотентно. Вызывает планировщик (шаг саги).
 	PurgeTenantData(ctx context.Context, req PurgeTenantDataRequest) (PurgeTenantDataResponse, error)
+	// PurgeUserData — уничтожение данных субъекта (FR-48a; R1.5.5):
+	// контактные каналы пользователя отзываются, шифротексты адресов
+	// стираются. Идемпотентно. Вызывает планировщик.
+	PurgeUserData(ctx context.Context, req PurgeUserDataRequest) (PurgeUserDataResponse, error)
 }
 
 // Перечисления, участвующие в запросах и ответах порта.
@@ -240,4 +244,16 @@ type PurgeTenantDataRequest struct {
 type PurgeTenantDataResponse struct {
 	DeletedDeliveries int64
 	DeletedChannels   int64
+}
+
+// PurgeUserDataRequest — alveola.notifications.v1.PurgeUserDataRequest (R1.5.5).
+type PurgeUserDataRequest struct {
+	TenantID      uuid.UUID
+	UserID        uuid.UUID
+	DataRequestID uuid.UUID
+}
+
+// PurgeUserDataResponse — alveola.notifications.v1.PurgeUserDataResponse (R1.5.5).
+type PurgeUserDataResponse struct {
+	RevokedChannels int32
 }

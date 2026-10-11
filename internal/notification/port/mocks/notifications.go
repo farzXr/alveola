@@ -250,6 +250,63 @@ func (_c *Notifications_PurgeTenantData_Call) RunAndReturn(run func(context.Cont
 	return _c
 }
 
+// PurgeUserData provides a mock function with given fields: ctx, req
+func (_m *Notifications) PurgeUserData(ctx context.Context, req port.PurgeUserDataRequest) (port.PurgeUserDataResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PurgeUserData")
+	}
+
+	var r0 port.PurgeUserDataResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.PurgeUserDataRequest) (port.PurgeUserDataResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.PurgeUserDataRequest) port.PurgeUserDataResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.PurgeUserDataResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.PurgeUserDataRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Notifications_PurgeUserData_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PurgeUserData'
+type Notifications_PurgeUserData_Call struct {
+	*mock.Call
+}
+
+// PurgeUserData is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.PurgeUserDataRequest
+func (_e *Notifications_Expecter) PurgeUserData(ctx interface{}, req interface{}) *Notifications_PurgeUserData_Call {
+	return &Notifications_PurgeUserData_Call{Call: _e.mock.On("PurgeUserData", ctx, req)}
+}
+
+func (_c *Notifications_PurgeUserData_Call) Run(run func(ctx context.Context, req port.PurgeUserDataRequest)) *Notifications_PurgeUserData_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.PurgeUserDataRequest))
+	})
+	return _c
+}
+
+func (_c *Notifications_PurgeUserData_Call) Return(_a0 port.PurgeUserDataResponse, _a1 error) *Notifications_PurgeUserData_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Notifications_PurgeUserData_Call) RunAndReturn(run func(context.Context, port.PurgeUserDataRequest) (port.PurgeUserDataResponse, error)) *Notifications_PurgeUserData_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RemoveContactChannel provides a mock function with given fields: ctx, req
 func (_m *Notifications) RemoveContactChannel(ctx context.Context, req port.RemoveContactChannelRequest) (port.RemoveContactChannelResponse, error) {
 	ret := _m.Called(ctx, req)

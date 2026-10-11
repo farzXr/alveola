@@ -884,6 +884,7 @@ export interface paths {
         /**
          * Удалить свой профиль — право субъекта персональных данных
          * @description Право субъекта на уничтожение своих данных. Отличается от FR-47 (удаление данных организации): здесь субъектом запроса является сам пользователь, и срок исполнения определяется законом, а не договором. Владелец организации удалить свой профиль этим способом не может, пока он единственный владелец (FR-50).
+         *     Заявка исполняется в организации пользователя (из токена): в той же транзакции он покидает организацию — учётная запись отключается, сессии завершаются, профиль обезличивается, контактные каналы отзываются; затем учётная запись удаляется. Заявка завершается, когда истекли копии адреса вне таблиц (очередь событий, кэш идемпотентности — до 7 суток), в пределах 30 дней (R1.5.5). Пользователь без организации — 404: данных платформы у него нет.
          */
         delete: operations["deleteOwnProfile"];
         options?: never;
@@ -900,8 +901,31 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Запросить выгрузку своих персональных данных */
+        /**
+         * Запросить выгрузку своих персональных данных
+         * @description Право субъекта на сведения о своих данных (FR-48a): срок — 12 календарных дней (не позднее 10 рабочих при подаче в любой день). Архив — участие в организации, роли на площадках, контактные каналы, оповещения, доставленные пользователю; состояние и ссылка на архив — GET /me/data-requests/{requestId}. Исполняемая заявка уже есть — 202 с ней. Пользователь без организации — 404 (R1.5.5).
+         */
         post: operations["exportOwnData"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/data-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Состояние своей заявки на выгрузку или уничтожение данных (FR-48a)
+         * @description Заявка субъекта — только своя: заявка другого пользователя и заявка организации неотличимы от несуществующей (404). У готовой выгрузки — подписанная ссылка на архив с коротким сроком (R1.5.5).
+         */
+        get: operations["getOwnDataRequest"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4778,6 +4802,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             /** @description Пользователь является единственным владельцем организации (FR-50) */
             409: {
                 headers: {
@@ -4806,6 +4831,7 @@ export interface operations {
             /** @description Запрос принят */
             202: {
                 headers: {
+                    Location: components["headers"]["Location"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -4814,7 +4840,35 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             409: components["responses"]["IdempotencyConflict"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getOwnDataRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataRequest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

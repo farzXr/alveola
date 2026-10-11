@@ -37,6 +37,7 @@ var rateClasses = map[string]rl.Class{
 	"POST /auth/logout":                                                     rl.ClassNormal, // logout
 	"DELETE /me":                                                            rl.ClassNormal, // deleteOwnProfile
 	"GET /me":                                                               rl.ClassNormal, // getCurrentUser
+	"GET /me/data-requests/{requestId}":                                     rl.ClassNormal, // getOwnDataRequest
 	"GET /organizations/{orgId}":                                            rl.ClassNormal, // getOrganization
 	"GET /organizations/{orgId}/alerts":                                     rl.ClassNormal, // listAlerts
 	"GET /organizations/{orgId}/alerts/{alertId}":                           rl.ClassNormal, // getAlert

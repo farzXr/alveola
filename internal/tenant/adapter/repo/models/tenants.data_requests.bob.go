@@ -37,6 +37,7 @@ type TenantsDataRequest struct {
 	CompletedAt       sql.Null[time.Time]         `db:"completed_at" `
 	UpdatedAt         time.Time                   `db:"updated_at" `
 	Steps             types.JSON[json.RawMessage] `db:"steps" `
+	SubjectUserID     sql.Null[uuid.UUID]         `db:"subject_user_id" `
 }
 
 // TenantsDataRequestSlice is an alias for a slice of pointers to TenantsDataRequest.
@@ -51,7 +52,7 @@ type TenantsDataRequestsQuery = *psql.ViewQuery[*TenantsDataRequest, TenantsData
 
 func buildTenantsDataRequestColumns(tableName string) tenantsDataRequestColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"request_id", "tenant_id", "kind", "status", "requested_by_user_id", "export_uri", "export_expires_at", "failure_reason", "requested_at", "due_at", "completed_at", "updated_at", "steps",
+		"request_id", "tenant_id", "kind", "status", "requested_by_user_id", "export_uri", "export_expires_at", "failure_reason", "requested_at", "due_at", "completed_at", "updated_at", "steps", "subject_user_id",
 	)
 
 	if tableName != "" {
@@ -74,6 +75,7 @@ func buildTenantsDataRequestColumns(tableName string) tenantsDataRequestColumns 
 		CompletedAt:       buildTenantsDataRequestColumn(tableName, "completed_at"),
 		UpdatedAt:         buildTenantsDataRequestColumn(tableName, "updated_at"),
 		Steps:             buildTenantsDataRequestColumn(tableName, "steps"),
+		SubjectUserID:     buildTenantsDataRequestColumn(tableName, "subject_user_id"),
 	}
 }
 
@@ -93,6 +95,7 @@ type tenantsDataRequestColumns struct {
 	CompletedAt       tenantsDataRequestColumn
 	UpdatedAt         tenantsDataRequestColumn
 	Steps             tenantsDataRequestColumn
+	SubjectUserID     tenantsDataRequestColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -151,10 +154,11 @@ type TenantsDataRequestSetter struct {
 	CompletedAt       *sql.Null[time.Time]         `db:"completed_at" `
 	UpdatedAt         *time.Time                   `db:"updated_at" `
 	Steps             *types.JSON[json.RawMessage] `db:"steps" `
+	SubjectUserID     *sql.Null[uuid.UUID]         `db:"subject_user_id" `
 }
 
 func (s TenantsDataRequestSetter) SetColumns() []string {
-	vals := make([]string, 0, 13)
+	vals := make([]string, 0, 14)
 	if s.RequestID != nil {
 		vals = append(vals, "request_id")
 	}
@@ -193,6 +197,9 @@ func (s TenantsDataRequestSetter) SetColumns() []string {
 	}
 	if s.Steps != nil {
 		vals = append(vals, "steps")
+	}
+	if s.SubjectUserID != nil {
+		vals = append(vals, "subject_user_id")
 	}
 	return vals
 }
@@ -305,6 +312,15 @@ func (s TenantsDataRequestSetter) Overwrite(t *TenantsDataRequest) {
 				return *new(types.JSON[json.RawMessage])
 			}
 			return *s.Steps
+		}()
+	}
+	if s.SubjectUserID != nil {
+		t.SubjectUserID = func() sql.Null[uuid.UUID] {
+			if s.SubjectUserID == nil {
+				return *new(sql.Null[uuid.UUID])
+			}
+			v := s.SubjectUserID
+			return *v
 		}()
 	}
 }
@@ -450,6 +466,17 @@ func (s *TenantsDataRequestSetter) Apply(q *dialect.InsertQuery) {
 				}
 				return *s.Steps
 			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.SubjectUserID == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[uuid.UUID] {
+				if s.SubjectUserID == nil {
+					return *new(sql.Null[uuid.UUID])
+				}
+				v := s.SubjectUserID
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -458,7 +485,7 @@ func (s TenantsDataRequestSetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s TenantsDataRequestSetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 13)
+	exprs := make([]bob.Expression, 0, 14)
 
 	if s.RequestID != nil {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -551,6 +578,13 @@ func (s TenantsDataRequestSetter) Expressions(prefix ...string) []bob.Expression
 		}})
 	}
 
+	if s.SubjectUserID != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "subject_user_id")...),
+			psql.Arg(s.SubjectUserID),
+		}})
+	}
+
 	return exprs
 }
 
@@ -561,7 +595,7 @@ func tenantsDataRequestScanMapper(ctx context.Context, cols []string) (scan.Befo
 		idx int
 		dst func(o *TenantsDataRequest) any
 	}
-	targets := make([]target, 0, 13)
+	targets := make([]target, 0, 14)
 	for i, col := range cols {
 		switch col {
 		case "request_id":
@@ -590,6 +624,8 @@ func tenantsDataRequestScanMapper(ctx context.Context, cols []string) (scan.Befo
 			targets = append(targets, target{i, func(o *TenantsDataRequest) any { return &o.UpdatedAt }})
 		case "steps":
 			targets = append(targets, target{i, func(o *TenantsDataRequest) any { return &o.Steps }})
+		case "subject_user_id":
+			targets = append(targets, target{i, func(o *TenantsDataRequest) any { return &o.SubjectUserID }})
 		}
 	}
 
@@ -879,6 +915,7 @@ type tenantsDataRequestWhere[Q psql.Filterable] struct {
 	CompletedAt       psql.WhereNullMod[Q, time.Time]
 	UpdatedAt         psql.WhereMod[Q, time.Time]
 	Steps             psql.WhereMod[Q, types.JSON[json.RawMessage]]
+	SubjectUserID     psql.WhereNullMod[Q, uuid.UUID]
 }
 
 func (tenantsDataRequestWhere[Q]) AliasedAs(alias string) tenantsDataRequestWhere[Q] {
@@ -901,5 +938,6 @@ func buildTenantsDataRequestWhere[Q psql.Filterable](cols tenantsDataRequestColu
 		CompletedAt:       psql.WhereNull[Q, time.Time](cols.CompletedAt.Expression),
 		UpdatedAt:         psql.Where[Q, time.Time](cols.UpdatedAt.Expression),
 		Steps:             psql.Where[Q, types.JSON[json.RawMessage]](cols.Steps.Expression),
+		SubjectUserID:     psql.WhereNull[Q, uuid.UUID](cols.SubjectUserID.Expression),
 	}
 }

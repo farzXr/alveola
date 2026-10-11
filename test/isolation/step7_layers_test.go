@@ -93,9 +93,11 @@ var orgOperations = []operation{
 
 // operationsWithoutOrg — реализованные операции без {orgId}: вход и выход
 // BFF, восстановление доступа, GET /me, регистрация организации и
-// принятие приглашения по токену. Контекста организации у них нет, и
-// межорганизационной границы они не пересекают.
-var operationsWithoutOrg = []string{"GetCurrentUser", "CreateOrganization", "AcceptInvitation"}
+// принятие приглашения по токену; права субъекта (R1.5.5) — организация
+// из токена, без {orgId} в пути: заявку субъекта другой организации и
+// другого пользователя проверяет TestStep2_SubjectDataRequests.
+var operationsWithoutOrg = []string{"GetCurrentUser", "CreateOrganization", "AcceptInvitation",
+	"ExportOwnData", "DeleteOwnProfile", "GetOwnDataRequest"}
 
 // supportOperations — реализованные операции консоли поддержки (R1.4):
 // слушатель консоли, сотрудник платформы действует поперёк организаций

@@ -29,6 +29,20 @@ var (
 // планировщика ищет заявки под угрозой (10e/11, DataRequest).
 const OrganizationRequestTerm = 30 * 24 * time.Hour
 
+// Сроки заявок субъекта персональных данных (FR-48a; 152-ФЗ, ст. 14 и
+// 21): сведения об обработке — не позднее 10 рабочих дней, уничтожение —
+// 30 дней. Срок течёт со дня, следующего за получением запроса (ГК РФ,
+// ст. 191), поэтому десятый рабочий день при подаче в воскресенье —
+// пятница через 12 календарных дней, в субботу — через 13, в будни —
+// через 14; праздники срок только удлиняют. Срок выгрузки — 12
+// календарных дней от момента подачи: он не позже законного при подаче в
+// любой день недели и час в любом часовом поясе. 14 календарных дней
+// при подаче в выходной законный срок превышали бы.
+const (
+	SubjectExportTerm   = 12 * 24 * time.Hour
+	SubjectDeletionTerm = 30 * 24 * time.Hour
+)
+
 // DataRequestKind — вид заявки; значения — alveola.tenant.v1.DataRequestKind
 // без префикса.
 type DataRequestKind string
@@ -127,6 +141,23 @@ type DataRequest struct {
 	UpdatedAt   time.Time
 	// Steps — шаги саги удаления (R1.5.3); у выгрузки пусто.
 	Steps []DeletionStep
+	// SubjectUserID — субъект персональных данных, чья заявка (FR-48a,
+	// R1.5.5); uuid.Nil — заявка организации.
+	SubjectUserID uuid.UUID
+}
+
+// NewSubjectDataRequest — заявка субъекта userID на выгрузку либо
+// уничтожение его данных (FR-48a): PENDING, заявитель — сам субъект, срок
+// — SubjectExportTerm либо SubjectDeletionTerm.
+func NewSubjectDataRequest(id, tenantID uuid.UUID, kind DataRequestKind, userID uuid.UUID, now time.Time) DataRequest {
+	r := NewDataRequest(id, tenantID, kind, userID, now)
+	r.SubjectUserID = userID
+	term := SubjectDeletionTerm
+	if kind == DataRequestExport {
+		term = SubjectExportTerm
+	}
+	r.DueAt = r.RequestedAt.Add(term)
+	return r
 }
 
 // NewDataRequest — новая заявка организации в состоянии PENDING со сроком

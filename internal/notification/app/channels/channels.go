@@ -511,6 +511,21 @@ func (m *Manager) RevokeUser(ctx context.Context, tenantID, userID uuid.UUID) (i
 	return n, err
 }
 
+// PurgeUserData — port.Notifications (FR-48a, R1.5.5): каналы субъекта
+// отзываются так же, как при исключении участника (RevokeUser); событие
+// исключения делает то же, а шаг заявки субъекта подтверждает результат
+// и тогда, когда событие ушло в очередь неразобранных.
+func (m *Manager) PurgeUserData(ctx context.Context, req port.PurgeUserDataRequest) (port.PurgeUserDataResponse, error) {
+	if req.TenantID == uuid.Nil || req.UserID == uuid.Nil {
+		return port.PurgeUserDataResponse{}, apperr.New(apperr.Invalid, "notifications: не заданы организация и пользователь")
+	}
+	n, err := m.RevokeUser(ctx, req.TenantID, req.UserID)
+	if err != nil {
+		return port.PurgeUserDataResponse{}, fmt.Errorf("notifications: каналы субъекта: %w", err)
+	}
+	return port.PurgeUserDataResponse{RevokedChannels: int32(n)}, nil // #nosec G115 -- каналов пользователя — единицы
+}
+
 // accountEmail — адрес учётной записи активного участника userID;
 // ok = false — участника нет или он не активен.
 func (m *Manager) accountEmail(ctx context.Context, tenantID, userID uuid.UUID) (string, bool, error) {

@@ -324,6 +324,17 @@ func (s *Service) UpdateDataRequestStatus(ctx context.Context, req port.UpdateDa
 	return s.requests.UpdateDataRequestStatus(ctx, req)
 }
 
+// RequestSubjectExport — port.Tenant (port.DataRequests, R1.5.5).
+func (s *Service) RequestSubjectExport(ctx context.Context, req port.RequestSubjectRequest) (port.RequestSubjectResponse, error) {
+	return s.requests.RequestSubjectExport(ctx, req)
+}
+
+// RequestSubjectDeletion — port.Tenant (port.DataRequests, R1.5.5): выход
+// из организации — правилами участников (последний владелец остаётся).
+func (s *Service) RequestSubjectDeletion(ctx context.Context, req port.RequestSubjectRequest) (port.RequestSubjectResponse, error) {
+	return s.requests.RequestSubjectDeletion(ctx, req, s.members.LeaveTx)
+}
+
 // ReplayDeletion — port.Tenant (port.DataRequests, R1.5.4).
 func (s *Service) ReplayDeletion(ctx context.Context, req port.ReplayDeletionRequest) (port.ReplayDeletionResponse, error) {
 	return s.requests.ReplayDeletion(ctx, req)

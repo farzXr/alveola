@@ -28,6 +28,7 @@ const (
 	NotificationsService_ListContactChannels_FullMethodName    = "/alveola.notifications.v1.NotificationsService/ListContactChannels"
 	NotificationsService_RemoveContactChannel_FullMethodName   = "/alveola.notifications.v1.NotificationsService/RemoveContactChannel"
 	NotificationsService_PurgeTenantData_FullMethodName        = "/alveola.notifications.v1.NotificationsService/PurgeTenantData"
+	NotificationsService_PurgeUserData_FullMethodName          = "/alveola.notifications.v1.NotificationsService/PurgeUserData"
 )
 
 // NotificationsServiceClient is the client API for NotificationsService service.
@@ -59,6 +60,10 @@ type NotificationsServiceClient interface {
 	// контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
 	// планировщик (шаг саги).
 	PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error)
+	// Уничтожение данных субъекта (FR-48a, R1.5.5): контактные каналы
+	// пользователя отзываются, шифротексты адресов стираются. Идемпотентно.
+	// Вызывает планировщик (шаг исполнения заявки субъекта).
+	PurgeUserData(ctx context.Context, in *PurgeUserDataRequest, opts ...grpc.CallOption) (*PurgeUserDataResponse, error)
 }
 
 type notificationsServiceClient struct {
@@ -159,6 +164,16 @@ func (c *notificationsServiceClient) PurgeTenantData(ctx context.Context, in *Pu
 	return out, nil
 }
 
+func (c *notificationsServiceClient) PurgeUserData(ctx context.Context, in *PurgeUserDataRequest, opts ...grpc.CallOption) (*PurgeUserDataResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PurgeUserDataResponse)
+	err := c.cc.Invoke(ctx, NotificationsService_PurgeUserData_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NotificationsServiceServer is the server API for NotificationsService service.
 // All implementations must embed UnimplementedNotificationsServiceServer
 // for forward compatibility.
@@ -188,6 +203,10 @@ type NotificationsServiceServer interface {
 	// контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
 	// планировщик (шаг саги).
 	PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error)
+	// Уничтожение данных субъекта (FR-48a, R1.5.5): контактные каналы
+	// пользователя отзываются, шифротексты адресов стираются. Идемпотентно.
+	// Вызывает планировщик (шаг исполнения заявки субъекта).
+	PurgeUserData(context.Context, *PurgeUserDataRequest) (*PurgeUserDataResponse, error)
 	mustEmbedUnimplementedNotificationsServiceServer()
 }
 
@@ -224,6 +243,9 @@ func (UnimplementedNotificationsServiceServer) RemoveContactChannel(context.Cont
 }
 func (UnimplementedNotificationsServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
+}
+func (UnimplementedNotificationsServiceServer) PurgeUserData(context.Context, *PurgeUserDataRequest) (*PurgeUserDataResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PurgeUserData not implemented")
 }
 func (UnimplementedNotificationsServiceServer) mustEmbedUnimplementedNotificationsServiceServer() {}
 func (UnimplementedNotificationsServiceServer) testEmbeddedByValue()                              {}
@@ -408,6 +430,24 @@ func _NotificationsService_PurgeTenantData_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NotificationsService_PurgeUserData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PurgeUserDataRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NotificationsServiceServer).PurgeUserData(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NotificationsService_PurgeUserData_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NotificationsServiceServer).PurgeUserData(ctx, req.(*PurgeUserDataRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NotificationsService_ServiceDesc is the grpc.ServiceDesc for NotificationsService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -450,6 +490,10 @@ var NotificationsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PurgeTenantData",
 			Handler:    _NotificationsService_PurgeTenantData_Handler,
+		},
+		{
+			MethodName: "PurgeUserData",
+			Handler:    _NotificationsService_PurgeUserData_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

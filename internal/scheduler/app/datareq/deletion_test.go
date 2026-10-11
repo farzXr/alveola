@@ -25,6 +25,7 @@ import (
 	notificationport "alveola/internal/notification/port"
 	notificationmocks "alveola/internal/notification/port/mocks"
 	"alveola/internal/platform/clock"
+	"alveola/internal/scheduler/app/cleanup"
 	"alveola/internal/scheduler/app/datareq"
 	"alveola/internal/scheduler/app/datareq/mocks"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
@@ -100,14 +101,27 @@ func newSaga(t *testing.T) *saga {
 		func(context.Context, notificationport.PurgeTenantDataRequest) (notificationport.PurgeTenantDataResponse, error) {
 			return notificationport.PurgeTenantDataResponse{}, s.step("notifications")
 		}).Maybe()
+	notifications.EXPECT().PurgeUserData(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, r notificationport.PurgeUserDataRequest) (notificationport.PurgeUserDataResponse, error) {
+			return notificationport.PurgeUserDataResponse{}, s.step("subject:notifications:" + r.UserID.String())
+		}).Maybe()
 	identity := identitymocks.NewIdentity(t)
+	identity.EXPECT().DeleteUser(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, r identityport.DeleteUserRequest) (identityport.DeleteUserResponse, error) {
+			return identityport.DeleteUserResponse{Deleted: true}, s.step("subject:identity:" + r.UserID.String())
+		}).Maybe()
 	identity.EXPECT().DeleteByTenant(mock.Anything, mock.Anything).RunAndReturn(
 		func(context.Context, identityport.DeleteByTenantRequest) (identityport.DeleteByTenantResponse, error) {
 			return identityport.DeleteByTenantResponse{}, s.step("identity")
 		}).Maybe()
 	archives := mocks.NewArchives(t)
-	archives.EXPECT().RemovePrefix(mock.Anything, datareq.TenantPrefix(s.request.TenantID)).RunAndReturn(
-		func(context.Context, string) (int, error) { return 1, s.step("exports") }).Maybe()
+	archives.EXPECT().RemovePrefix(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, prefix string) (int, error) {
+			if prefix == datareq.TenantPrefix(s.request.TenantID) {
+				return 1, s.step("exports")
+			}
+			return 1, s.step("subject:exports:" + prefix)
+		}).Maybe()
 	outbox := mocks.NewOutboxEraser(t)
 	outbox.EXPECT().PurgeTenant(mock.Anything, s.request.TenantID).RunAndReturn(
 		func(context.Context, uuid.UUID) (int64, int64, error) { return 3, s.pending, s.step("outbox") }).Maybe()
@@ -293,4 +307,40 @@ func TestDelete_TenantKeysAfterJournal(t *testing.T) {
 	require.ErrorIs(t, err, datareq.ErrNoKeyJournal)
 	assert.Empty(t, s2.keyRequests)
 	assert.Contains(t, s2.statusOf("tenant_keys").FailureReason, "журнал уничтожений")
+}
+
+// FR-48a, US-106 (R1.5.5): заявка субъекта на уничтожение — свои шаги:
+// учётная запись и профиль, каналы, архивы выгрузок субъекта, затем
+// ожидание истечения копий адреса вне таблиц (7 суток с часом от подачи);
+// данные организации не затрагиваются; заявка COMPLETED после ожидания.
+func TestDelete_SubjectSteps(t *testing.T) {
+	t.Parallel()
+	s := newSaga(t)
+	user := uuid.New()
+	s.request.SubjectUserID = user
+	d := s.deleter()
+	_, err := d.Delete(t.Context(), s.args(), fence(t), false)
+	after, wait := datareq.NotReady(err)
+	require.True(t, wait, "%v", err)
+	assert.Equal(t, datareq.SubjectCopiesRetention, after)
+	assert.Equal(t, []string{"subject:identity:" + user.String(), "subject:notifications:" + user.String(),
+		"subject:exports:" + datareq.SubjectPrefix(s.request.TenantID, user)}, s.calls, "только данные субъекта")
+	assert.Equal(t, []string{"identity", "notifications", "exports", "copies"}, owners(s.request.Steps))
+	assert.Equal(t, tenantport.DeletionStepPending, s.statusOf("copies").Status)
+
+	s.clock.Advance(datareq.SubjectCopiesRetention)
+	_, err = d.Delete(t.Context(), s.args(), fence(t), false)
+	require.NoError(t, err)
+	assert.Equal(t, tenantport.DataRequestCompleted, s.request.Status)
+	assert.Len(t, s.calls, 3, "выполненные шаги не повторяются")
+	assert.Equal(t, 7*24*time.Hour+time.Hour, datareq.SubjectCopiesRetention)
+	assert.Less(t, cleanup.OutboxRetention, datareq.SubjectCopiesRetention, "дольше очистки исходящих таблиц")
+}
+
+func owners(steps []tenantport.DeletionStep) []string {
+	out := make([]string, 0, len(steps))
+	for _, st := range steps {
+		out = append(out, st.Owner)
+	}
+	return out
 }

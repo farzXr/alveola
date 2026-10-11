@@ -846,6 +846,15 @@ FR-47). Публикуется из `tenants.outbox` в той же транза
 attempts, completed_at, failure_reason}` по владельцам данных) и событий
 не порождает: клиент видит шаги в ответе `GET …/data-requests/{id}`.
 
+Заявки субъекта персональных данных (R1.5.5, FR-48a; `POST /me/export`,
+`DELETE /me`) — строки той же таблицы с `subject_user_id` (NULL — заявка
+организации) и тем же событием: исполнитель различает их по заявке.
+Перечень заявок организации их не показывает; срок выгрузки — 12
+календарных дней, уничтожения — 30 дней. Заявка на уничтожение в той же
+транзакции исключает субъекта из организации (`tenant.member.changed`,
+REMOVED, раздел 3.8), её шаги — `identity`, `notifications`, `exports`,
+`copies` (ожидание истечения копий адреса вне таблиц — 7 суток).
+
 ### 3.8 Dead Letter Queue
 
 **DLQ есть у каждого топика, который потребляется**, то есть у семи из
@@ -1036,6 +1045,7 @@ erDiagram
         timestamp export_expires_at
         string failure_reason
         jsonb steps
+        uuid subject_user_id
         timestamp requested_at
         timestamp due_at
         timestamp completed_at

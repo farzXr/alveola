@@ -79,6 +79,63 @@ func (_c *Identity_DeleteByTenant_Call) RunAndReturn(run func(context.Context, p
 	return _c
 }
 
+// DeleteUser provides a mock function with given fields: ctx, req
+func (_m *Identity) DeleteUser(ctx context.Context, req port.DeleteUserRequest) (port.DeleteUserResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteUser")
+	}
+
+	var r0 port.DeleteUserResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.DeleteUserRequest) (port.DeleteUserResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.DeleteUserRequest) port.DeleteUserResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.DeleteUserResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.DeleteUserRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Identity_DeleteUser_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteUser'
+type Identity_DeleteUser_Call struct {
+	*mock.Call
+}
+
+// DeleteUser is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.DeleteUserRequest
+func (_e *Identity_Expecter) DeleteUser(ctx interface{}, req interface{}) *Identity_DeleteUser_Call {
+	return &Identity_DeleteUser_Call{Call: _e.mock.On("DeleteUser", ctx, req)}
+}
+
+func (_c *Identity_DeleteUser_Call) Run(run func(ctx context.Context, req port.DeleteUserRequest)) *Identity_DeleteUser_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.DeleteUserRequest))
+	})
+	return _c
+}
+
+func (_c *Identity_DeleteUser_Call) Return(_a0 port.DeleteUserResponse, _a1 error) *Identity_DeleteUser_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Identity_DeleteUser_Call) RunAndReturn(run func(context.Context, port.DeleteUserRequest) (port.DeleteUserResponse, error)) *Identity_DeleteUser_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RequestPasswordReset provides a mock function with given fields: ctx, req
 func (_m *Identity) RequestPasswordReset(ctx context.Context, req port.RequestPasswordResetRequest) (port.RequestPasswordResetResponse, error) {
 	ret := _m.Called(ctx, req)

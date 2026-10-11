@@ -32,6 +32,11 @@ type Identity interface {
 	// удалённой учётной записи нет — не ошибка. Вызывает планировщик (шаг
 	// саги).
 	DeleteByTenant(ctx context.Context, req DeleteByTenantRequest) (DeleteByTenantResponse, error)
+	// DeleteUser — уничтожение данных субъекта у поставщика идентичности
+	// (FR-48a; R1.5.5): учётная запись удаляется вместе с сессиями (в ней
+	// адрес и имя), профиль обезличивается — идентификатор остаётся для
+	// журнала аудита. Идемпотентно. Вызывает планировщик.
+	DeleteUser(ctx context.Context, req DeleteUserRequest) (DeleteUserResponse, error)
 }
 
 // DeleteByTenantRequest — alveola.identity.v1.DeleteByTenantRequest.
@@ -90,4 +95,17 @@ type ResolveSubjectResponse struct {
 	TenantID uuid.UUID
 	// Created — профиль создан этим вызовом.
 	Created bool
+}
+
+// DeleteUserRequest — alveola.identity.v1.DeleteUserRequest (R1.5.5).
+type DeleteUserRequest struct {
+	TenantID      uuid.UUID
+	UserID        uuid.UUID
+	DataRequestID uuid.UUID
+}
+
+// DeleteUserResponse — alveola.identity.v1.DeleteUserResponse (R1.5.5):
+// Deleted — учётная запись удалена этим вызовом либо раньше.
+type DeleteUserResponse struct {
+	Deleted bool
 }

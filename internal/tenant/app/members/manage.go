@@ -194,6 +194,40 @@ func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest
 	return port.RemoveMemberResponse{Removed: true}, nil
 }
 
+// LeaveTx — участник userID сам покидает организацию tenantID в
+// транзакции tx: заявка субъекта на уничтожение его данных (FR-48a,
+// R1.5.5). Те же следствия, что у исключения (RemoveMember): REMOVED с
+// затёртыми почтой и именем, роли на площадках удалены, событие
+// tenant.member.changed (REMOVED) — учётная запись отключается, профиль
+// обезличивается, каналы отзываются, сессии завершаются. Право на
+// исключение не проверяется — субъект распоряжается своими данными сам;
+// последнего владельца не удалить (FR-50): отказ apperr.Conflict с тем же
+// пояснением, что у исключения.
+func (s *Service) LeaveTx(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, now time.Time) error {
+	owners, err := s.repo.LockOwners(ctx, tx)
+	if err != nil {
+		return err
+	}
+	target, err := s.active(ctx, tx, userID)
+	if err != nil {
+		return manageError(err, "выход из организации")
+	}
+	if err := domain.KeepsOwner(target.Role, "", len(owners)); err != nil {
+		return manageError(err, "выход из организации")
+	}
+	if err := s.repo.Remove(ctx, tx, target.UserID); err != nil {
+		return err
+	}
+	if s.siteRoles != nil {
+		if err := s.siteRoles.RemoveUser(ctx, tx, tenantID, target.UserID); err != nil {
+			return err
+		}
+	}
+	role := target.Role
+	target.Remove()
+	return s.memberChanged(ctx, tx, target, port.MemberRemoved, &role, now)
+}
+
 // Пояснения отказов для клиента (apperr.Explained): причину показывает
 // интерфейс (US-210: «операция отклоняется с указанием причины»).
 const lastOwnerDetail = "В организации должен остаться хотя бы один владелец: " +

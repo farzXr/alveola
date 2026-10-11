@@ -61,6 +61,9 @@ const (
 	// аудита (FR-47a, R1.5.4): последним — после него шифротексты
 	// организации нечитаемы, и повторять шаги, которым они нужны, нельзя.
 	StepTenantKeys = "tenant_keys"
+	// StepCopies — заявка субъекта (R1.5.5): ожидание срока хранения
+	// копий адреса вне колонок (SubjectCopiesRetention).
+	StepCopies = "copies"
 )
 
 // ErrNotReady — условие шага ещё не выполнено (тишина приёма показаний,
@@ -143,9 +146,12 @@ type step struct {
 type Deleter struct {
 	owners Owners
 	steps  []step
-	quiet  time.Duration
-	clock  clock.Clock
-	logger *slog.Logger
+	// subjectSteps — шаги заявки субъекта на уничтожение его данных
+	// (FR-48a, R1.5.5).
+	subjectSteps []step
+	quiet        time.Duration
+	clock        clock.Clock
+	logger       *slog.Logger
 }
 
 // NewDeleter собирает сагу; quiet — тишина приёма показаний после
@@ -171,6 +177,12 @@ func NewDeleter(o Owners, quiet time.Duration, clk clock.Clock, logger *slog.Log
 		{StepExports, d.exports},
 		{StepOutbox, d.outbox},
 		{StepTenantKeys, d.tenantKeys},
+	}
+	d.subjectSteps = []step{
+		{StepIdentity, d.subjectIdentity},
+		{StepNotifications, d.subjectNotifications},
+		{StepExports, d.subjectExports},
+		{StepCopies, d.subjectCopies},
 	}
 	return d
 }
@@ -200,12 +212,16 @@ func (d *Deleter) Delete(ctx context.Context, args DeleteArgs, f lease.Fence, la
 	if r.Kind != tenantport.DataRequestDeletion || r.Status.Terminal() {
 		return domain.Stats{}, nil
 	}
-	state := d.initial(r.Steps)
+	steps := d.steps
+	if r.SubjectUserID != uuid.Nil {
+		steps = d.subjectSteps
+	}
+	state := initial(steps, r.Steps)
 	if err := d.save(ctx, r, tenantport.DataRequestInProgress, state, ""); err != nil {
 		return domain.Stats{}, err
 	}
 	var stats domain.Stats
-	for i, s := range d.steps {
+	for i, s := range steps {
 		if st := state[i].Status; st == tenantport.DeletionStepDone || st == tenantport.DeletionStepSkipped {
 			continue
 		}
@@ -230,8 +246,8 @@ func (d *Deleter) Delete(ctx context.Context, args DeleteArgs, f lease.Fence, la
 			if serr := d.save(ctx, r, status, state, reason); serr != nil {
 				return stats, errors.Join(err, serr)
 			}
-			d.logger.ErrorContext(ctx, "шаг удаления данных организации не выполнен", "request_id", r.RequestID,
-				"tenant_id", r.TenantID, "step", s.owner, "attempt", state[i].Attempts, "err", err)
+			d.logger.ErrorContext(ctx, "шаг удаления данных не выполнен", "request_id", r.RequestID,
+				"tenant_id", r.TenantID, "subject", r.SubjectUserID, "step", s.owner, "attempt", state[i].Attempts, "err", err)
 			if last {
 				return stats, nil
 			}
@@ -250,17 +266,18 @@ func (d *Deleter) Delete(ctx context.Context, args DeleteArgs, f lease.Fence, la
 	if err := d.save(ctx, r, tenantport.DataRequestCompleted, state, ""); err != nil {
 		return stats, err
 	}
-	d.logger.InfoContext(ctx, "данные организации удалены", "request_id", r.RequestID, "tenant_id", r.TenantID)
+	d.logger.InfoContext(ctx, "данные удалены", "request_id", r.RequestID, "tenant_id", r.TenantID,
+		"subject", r.SubjectUserID)
 	return stats, nil
 }
 
 // initial — состояние шагов: сохранённое для известных владельцев, иначе
 // PENDING. Состав шагов задаёт исполнитель: шаг, добавленный новой
 // версией, войдёт в незавершённую заявку ожидающим.
-func (d *Deleter) initial(saved []tenantport.DeletionStep) []tenantport.DeletionStep {
+func initial(steps []step, saved []tenantport.DeletionStep) []tenantport.DeletionStep {
 	prev := byOwner(saved)
-	out := make([]tenantport.DeletionStep, 0, len(d.steps))
-	for _, s := range d.steps {
+	out := make([]tenantport.DeletionStep, 0, len(steps))
+	for _, s := range steps {
 		st, ok := prev[s.owner]
 		if !ok {
 			st = tenantport.DeletionStep{Owner: s.owner, Status: tenantport.DeletionStepPending}
@@ -398,4 +415,49 @@ func (d *Deleter) tenantKeys(ctx context.Context, r tenantport.DataRequestInfo, 
 		Reason: adminport.KeyReasonOrganizationDeletion, DataRequestID: r.RequestID,
 	})
 	return false, err
+}
+
+// SubjectCopiesRetention — сколько живут копии адреса субъекта вне
+// колонок, которые шаги не удаляют (сверка R0.10.6, G6-04): тело события
+// notifications.requested в tenants.outbox — до очистки опубликованных
+// записей (cleanup.OutboxRetention, 7 суток), тело события в журнале
+// доставок внутренней шины platform.bus_deliveries — до очистки
+// завершённых доставок (inproc.Options.Retention, 7 суток), тело ответа
+// POST …/invitations в кэше идемпотентности Redis — 24 часа (idem.ResultTTL).
+// Заявка субъекта завершается не раньше, чем истекут все: уничтожение
+// подтверждается только тогда, когда копий не осталось, — в пределах
+// законных 30 дней.
+const SubjectCopiesRetention = 7*24*time.Hour + time.Hour
+
+// subjectIdentity — учётная запись субъекта удаляется, профиль
+// обезличивается (FR-48a).
+func (d *Deleter) subjectIdentity(ctx context.Context, r tenantport.DataRequestInfo, _ map[string]tenantport.DeletionStep) (bool, error) {
+	_, err := d.owners.Identity.DeleteUser(ctx, identityport.DeleteUserRequest{TenantID: r.TenantID, UserID: r.SubjectUserID,
+		DataRequestID: r.RequestID})
+	return false, err
+}
+
+// subjectNotifications — контактные каналы субъекта отозваны, адреса
+// стёрты.
+func (d *Deleter) subjectNotifications(ctx context.Context, r tenantport.DataRequestInfo, _ map[string]tenantport.DeletionStep) (bool, error) {
+	_, err := d.owners.Notifications.PurgeUserData(ctx, notificationport.PurgeUserDataRequest{TenantID: r.TenantID,
+		UserID: r.SubjectUserID, DataRequestID: r.RequestID})
+	return false, err
+}
+
+// subjectExports — архивы выгрузок субъекта; без хранилища — SKIPPED.
+func (d *Deleter) subjectExports(ctx context.Context, r tenantport.DataRequestInfo, _ map[string]tenantport.DeletionStep) (bool, error) {
+	if d.owners.Archives == nil {
+		return true, nil
+	}
+	_, err := d.owners.Archives.RemovePrefix(ctx, SubjectPrefix(r.TenantID, r.SubjectUserID))
+	return false, err
+}
+
+// subjectCopies — ожидание истечения копий адреса вне колонок.
+func (d *Deleter) subjectCopies(_ context.Context, r tenantport.DataRequestInfo, _ map[string]tenantport.DeletionStep) (bool, error) {
+	if wait := r.RequestedAt.Add(SubjectCopiesRetention).Sub(d.clock.Now()); wait > 0 {
+		return false, &ErrNotReady{Step: StepCopies, After: wait}
+	}
+	return false, nil
 }
