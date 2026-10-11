@@ -1,0 +1,159 @@
+package apperr
+
+import (
+	"errors"
+	"net/http"
+
+	"google.golang.org/grpc/codes"
+)
+
+// Kind — вид ошибки (00-conventions.md, раздел 8). Нулевое значение —
+// Internal: ошибка, которой забыли присвоить вид, отображается в 500, а
+// не в успешный или «безопасный» ответ.
+type Kind uint8
+
+// Виды ошибок. Порядок значений не важен для внешних контрактов: наружу
+// уходят только коды HTTP и gRPC.
+const (
+	// Internal — всё остальное.
+	Internal Kind = iota
+	// NotFound — ресурса нет или он вне области действия (FR-51). Для
+	// чужого и несуществующего ресурса ответ обязан совпадать.
+	NotFound
+	// Invalid — нарушена валидация входа.
+	Invalid
+	// Conflict — нарушен инвариант (последний Owner, площадка со ссылками).
+	Conflict
+	// Forbidden — ресурс в области действия, операция не разрешена.
+	Forbidden
+	// Unauthenticated — нет сессии или токена.
+	Unauthenticated
+	// StepUpRequired — нужно (повторное) подтверждение второго фактора (FR-2a).
+	StepUpRequired
+	// QuotaExceeded — исчерпан лимит тарифа (FR-11a).
+	QuotaExceeded
+	// RateLimited — ограничение частоты (FR-14a).
+	RateLimited
+	// Unavailable — недоступна зависимость, в том числе движок
+	// авторизации (R-7).
+	Unavailable
+)
+
+// kinds — единственная таблица отображения (00-conventions.md, раздел 8).
+var kinds = [...]struct {
+	name string
+	http int
+	grpc codes.Code
+}{
+	Internal:        {"Internal", http.StatusInternalServerError, codes.Internal},
+	NotFound:        {"NotFound", http.StatusNotFound, codes.NotFound},
+	Invalid:         {"Invalid", http.StatusUnprocessableEntity, codes.InvalidArgument},
+	Conflict:        {"Conflict", http.StatusConflict, codes.FailedPrecondition},
+	Forbidden:       {"Forbidden", http.StatusForbidden, codes.PermissionDenied},
+	Unauthenticated: {"Unauthenticated", http.StatusUnauthorized, codes.Unauthenticated},
+	StepUpRequired:  {"StepUpRequired", http.StatusUnauthorized, codes.Unauthenticated},
+	QuotaExceeded:   {"QuotaExceeded", http.StatusTooManyRequests, codes.ResourceExhausted},
+	RateLimited:     {"RateLimited", http.StatusTooManyRequests, codes.ResourceExhausted},
+	Unavailable:     {"Unavailable", http.StatusServiceUnavailable, codes.Unavailable},
+}
+
+func (k Kind) valid() bool { return int(k) < len(kinds) }
+
+// String — имя вида, как в таблице соглашений.
+func (k Kind) String() string {
+	if !k.valid() {
+		return "Internal"
+	}
+	return kinds[k].name
+}
+
+// HTTPStatus — код ответа HTTP.
+func (k Kind) HTTPStatus() int {
+	if !k.valid() {
+		return http.StatusInternalServerError
+	}
+	return kinds[k].http
+}
+
+// GRPCCode — код ответа gRPC.
+func (k Kind) GRPCCode() codes.Code {
+	if !k.valid() {
+		return codes.Internal
+	}
+	return kinds[k].grpc
+}
+
+// Violation — нарушение правила валидации одного поля. Gateway
+// превращает перечень в поле errors тела ValidationProblem.
+type Violation struct {
+	// Pointer — JSON Pointer на поле запроса (RFC 6901): "/value".
+	Pointer string
+	// Detail — пояснение для человека.
+	Detail string
+	// Code — машиночитаемый код нарушения: "out-of-range".
+	Code string
+}
+
+// Error — ошибка с видом. Причина доступна через errors.Is/As.
+type Error struct {
+	Kind Kind
+	// Err — причина: доменная ошибка-сигнал или ошибка библиотеки.
+	Err error
+	// Violations — нарушения валидации; только для Invalid.
+	Violations []Violation
+}
+
+func (e *Error) Error() string {
+	if e.Err == nil {
+		return e.Kind.String()
+	}
+	return e.Kind.String() + ": " + e.Err.Error()
+}
+
+// Unwrap открывает причину для errors.Is и errors.As.
+func (e *Error) Unwrap() error { return e.Err }
+
+// Wrap присваивает ошибке вид. Wrap(kind, nil) возвращает nil, чтобы
+// конструкция `return apperr.Wrap(apperr.Internal, err)` не превращала
+// успех в ошибку.
+func Wrap(kind Kind, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &Error{Kind: kind, Err: err}
+}
+
+// New создаёт ошибку вида kind с сообщением msg (для журнала, не для
+// клиента).
+func New(kind Kind, msg string) error {
+	return &Error{Kind: kind, Err: errors.New(msg)}
+}
+
+// InvalidInput — ошибка вида Invalid с перечнем нарушений.
+func InvalidInput(violations ...Violation) error {
+	return &Error{Kind: Invalid, Err: errors.New("нарушена валидация входа"), Violations: violations}
+}
+
+// KindOf возвращает вид ошибки: ближайший *Error в цепочке. Ошибка без
+// вида — Internal, как и nil-значение типа Kind.
+func KindOf(err error) Kind {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Kind
+	}
+	return Internal
+}
+
+// ViolationsOf возвращает нарушения валидации из ближайшего *Error.
+func ViolationsOf(err error) []Violation {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Violations
+	}
+	return nil
+}
+
+// Is сообщает, что err имеет вид kind.
+func Is(err error, kind Kind) bool {
+	return err != nil && KindOf(err) == kind
+}

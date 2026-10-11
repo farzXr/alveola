@@ -36,6 +36,7 @@ type Config struct {
 	App  App  `koanf:"app"`
 	HTTP HTTP `koanf:"http"`
 	Log  Log  `koanf:"log"`
+	OTel OTel `koanf:"otel"`
 }
 
 // App — сведения о процессе.
@@ -70,6 +71,11 @@ type HTTP struct {
 	// PublicBaseURL — внешний адрес клиентского API (ссылки в письмах,
 	// адрес возврата OIDC).
 	PublicBaseURL string `koanf:"public_base_url" validate:"required,url"`
+	// TrustedProxies — сети собственных балансировщиков (CIDR). Заголовку
+	// X-Forwarded-For доверяют только от них (13a-technology-stack.md,
+	// раздел 3.1); пустой перечень — не доверять никому. В переменной
+	// окружения — через запятую.
+	TrustedProxies []string `koanf:"trusted_proxies" validate:"dive,cidr"`
 }
 
 // Log — журнал процесса (00-conventions.md, раздел 13).
@@ -77,6 +83,23 @@ type Log struct {
 	Level string `koanf:"level" validate:"required,oneof=debug info warn error"`
 	// Format — json в staging и prod (разбирается Loki), text в dev.
 	Format string `koanf:"format" validate:"required,oneof=json text"`
+}
+
+// OTel — экспорт трассировки и журналов в OTel Collector
+// (13a-technology-stack.md, раздел 7). Метрики не экспортируются, а
+// отдаются Prometheus на служебном слушателе (/metrics).
+type OTel struct {
+	// Endpoint — адрес OTLP/gRPC приёмника Collector
+	// (http://otel-collector:4317). Пусто — экспорт выключен: трассировка
+	// не ведётся, журнал пишется только в stdout.
+	Endpoint string `koanf:"endpoint" validate:"omitempty,url"`
+	// ServiceName — атрибут service.name ресурса.
+	ServiceName string `koanf:"service_name" validate:"required"`
+	// SampleRatio — доля корневых трасс, отправляемых в Collector. 1.0:
+	// решение о хранении принимает tail sampling в Collector, а
+	// head-sampling в SDK потерял бы трассы с ошибками (13a, раздел 7,
+	// правило 2). Меньше 1 — только при перегрузке Collector.
+	SampleRatio float64 `koanf:"sample_ratio" validate:"gte=0,lte=1"`
 }
 
 // SlogLevel возвращает уровень журнала для log/slog. Значение уже
@@ -113,6 +136,9 @@ func defaults() map[string]any {
 		"http.public_base_url":     "http://localhost:8000",
 		"log.level":                "info",
 		"log.format":               "json",
+		"otel.endpoint":            "",
+		"otel.service_name":        "alveola",
+		"otel.sample_ratio":        1.0,
 	}
 }
 

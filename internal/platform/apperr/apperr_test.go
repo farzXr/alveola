@@ -1,0 +1,84 @@
+package apperr
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"google.golang.org/grpc/codes"
+)
+
+// Таблица 00-conventions.md, раздел 8, — построчно.
+func TestKind_Mapping(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		kind Kind
+		http int
+		grpc codes.Code
+	}{
+		{NotFound, http.StatusNotFound, codes.NotFound},
+		{Invalid, http.StatusUnprocessableEntity, codes.InvalidArgument},
+		{Conflict, http.StatusConflict, codes.FailedPrecondition},
+		{Forbidden, http.StatusForbidden, codes.PermissionDenied},
+		{Unauthenticated, http.StatusUnauthorized, codes.Unauthenticated},
+		{StepUpRequired, http.StatusUnauthorized, codes.Unauthenticated},
+		{QuotaExceeded, http.StatusTooManyRequests, codes.ResourceExhausted},
+		{RateLimited, http.StatusTooManyRequests, codes.ResourceExhausted},
+		{Unavailable, http.StatusServiceUnavailable, codes.Unavailable},
+		{Internal, http.StatusInternalServerError, codes.Internal},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.http, tc.kind.HTTPStatus(), tc.kind.String())
+		assert.Equal(t, tc.grpc, tc.kind.GRPCCode(), tc.kind.String())
+	}
+	assert.Len(t, cases, len(kinds), "каждый вид покрыт тестом")
+}
+
+func TestKind_UnknownIsInternal(t *testing.T) {
+	t.Parallel()
+	unknown := Kind(200)
+	assert.Equal(t, "Internal", unknown.String())
+	assert.Equal(t, http.StatusInternalServerError, unknown.HTTPStatus())
+	assert.Equal(t, codes.Internal, unknown.GRPCCode())
+}
+
+var errDeviceNotFound = errors.New("устройство не найдено")
+
+func TestWrap_KeepsCause(t *testing.T) {
+	t.Parallel()
+	err := fmt.Errorf("GetDevice: %w", Wrap(NotFound, errDeviceNotFound))
+
+	assert.Equal(t, NotFound, KindOf(err), "вид виден сквозь обёртки fmt.Errorf")
+	assert.True(t, Is(err, NotFound))
+	assert.ErrorIs(t, err, errDeviceNotFound, "доменная причина доступна через errors.Is")
+	assert.Contains(t, err.Error(), "NotFound: устройство не найдено")
+}
+
+func TestKindOf_WithoutKindIsInternal(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, Internal, KindOf(errors.New("сбой драйвера")))
+	assert.False(t, Is(nil, Internal), "nil не является ошибкой никакого вида")
+}
+
+func TestWrap_NilIsNil(t *testing.T) {
+	t.Parallel()
+	assert.NoError(t, Wrap(Internal, nil))
+}
+
+func TestInvalidInput_Violations(t *testing.T) {
+	t.Parallel()
+	v := Violation{Pointer: "/value", Detail: "вне диапазона", Code: "out-of-range"}
+	err := fmt.Errorf("CreateRule: %w", InvalidInput(v))
+	assert.Equal(t, Invalid, KindOf(err))
+	assert.Equal(t, []Violation{v}, ViolationsOf(err))
+	assert.Nil(t, ViolationsOf(errors.New("x")))
+}
+
+func TestNew(t *testing.T) {
+	t.Parallel()
+	err := New(Unavailable, "движок авторизации не отвечает")
+	assert.Equal(t, Unavailable, KindOf(err))
+	assert.Equal(t, "Unavailable: движок авторизации не отвечает", err.Error())
+}

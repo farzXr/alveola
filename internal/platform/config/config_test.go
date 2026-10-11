@@ -32,6 +32,22 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, 20*time.Second, cfg.HTTP.ShutdownTimeout)
 	assert.Equal(t, "info", cfg.Log.Level)
 	assert.Equal(t, "json", cfg.Log.Format)
+	assert.Empty(t, cfg.OTel.Endpoint, "экспорт выключен")
+	assert.Equal(t, "alveola", cfg.OTel.ServiceName)
+	assert.InDelta(t, 1.0, cfg.OTel.SampleRatio, 0)
+	assert.Empty(t, cfg.HTTP.TrustedProxies, "X-Forwarded-For не доверяют никому")
+}
+
+// Перечень в переменной окружения — через запятую; число — из строки.
+func TestLoad_ListAndNumberFromEnv(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(environ(
+		"ALVEOLA_HTTP__TRUSTED_PROXIES=10.0.0.0/8,192.168.0.0/16",
+		"ALVEOLA_OTEL__SAMPLE_RATIO=0.25",
+	))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"10.0.0.0/8", "192.168.0.0/16"}, cfg.HTTP.TrustedProxies)
+	assert.InDelta(t, 0.25, cfg.OTel.SampleRatio, 0)
 }
 
 // Порядок источников: значения по умолчанию → файл → окружение; каждый
@@ -80,6 +96,9 @@ func TestLoad_FailFast(t *testing.T) {
 		{"пустой обязательный ключ", []string{"ALVEOLA_HTTP__PUBLIC_BASE_URL="}, true, "http.public_base_url: обязательное значение"},
 		{"не URL", []string{"ALVEOLA_HTTP__PUBLIC_BASE_URL=api.alveola"}, true, "http.public_base_url: ожидается абсолютный URL"},
 		{"формат журнала", []string{"ALVEOLA_LOG__FORMAT=xml"}, true, "log.format: допустимые значения: json text"},
+		{"доля выборки больше 1", []string{"ALVEOLA_OTEL__SAMPLE_RATIO=1.5"}, true, "otel.sample_ratio: должно быть не больше 1"},
+		{"адрес Collector не URL", []string{"ALVEOLA_OTEL__ENDPOINT=collector"}, true, "otel.endpoint: ожидается абсолютный URL"},
+		{"доверенная сеть не CIDR", []string{"ALVEOLA_HTTP__TRUSTED_PROXIES=10.0.0.0/8,10.1.2.3"}, true, "http.trusted_proxies[1]: ожидается сеть"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},

@@ -103,6 +103,12 @@ func describe(fe validator.FieldError) string {
 		return "не должно совпадать с " + fe.Param()
 	case "gt":
 		return "должно быть больше " + fe.Param()
+	case "gte":
+		return "должно быть не меньше " + fe.Param()
+	case "lte":
+		return "должно быть не больше " + fe.Param()
+	case "cidr":
+		return "ожидается сеть в записи CIDR (10.0.0.0/8)"
 	default:
 		if fe.Param() != "" {
 			return "нарушено правило " + fe.Tag() + "=" + fe.Param()
