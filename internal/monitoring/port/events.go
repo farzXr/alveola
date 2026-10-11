@@ -16,10 +16,14 @@ import (
 // тела.
 const TopicAlertEvents = "alerts.events.v1"
 
-// Типы событий topic alerts.events. Вариант AlertStateChanged
-// (подтверждение, закрытие) добавит задача жизненного цикла тревоги
-// (R0.7.3) — вместе с его публикацией.
-const EventTypeAlertTriggered = "alveola.alert.v1.AlertTriggered"
+// Типы событий topic alerts.events — варианты union-схемы AlertEvent
+// (06-data-contracts.md, раздел 3.5): срабатывание и напоминание
+// (AlertTriggered, repeat_index > 0 — напоминание) и смена состояния
+// (AlertStateChanged: подтверждение и закрытие, R0.7.3).
+const (
+	EventTypeAlertTriggered    = "alveola.alert.v1.AlertTriggered"
+	EventTypeAlertStateChanged = "alveola.alert.v1.AlertStateChanged"
+)
 
 // Значения перечислений тела (Avro-перечисления AlertKind, AlertSeverity,
 // AlertMetric).
@@ -71,4 +75,33 @@ type AlertTriggered struct {
 	DedupKey string `json:"dedup_key"`
 	// RepeatIndex — 0 — первичное оповещение, >0 — напоминание (R0.7.4).
 	RepeatIndex int32 `json:"repeat_index"`
+}
+
+// AlertStateChangedEvent — тело события alerts.events с вариантом
+// AlertStateChanged (AlertEvent.avsc): тревога подтверждена или закрыта.
+// Потребитель — Notifications: отмена незавершённых доставок по
+// подтверждению, уведомление о закрытии (R0.8.4). Номер seq больше
+// номеров всех прежних событий той же тревоги: переигранное
+// AlertTriggered с меньшим seq потребитель отбрасывает (SeqGuard).
+type AlertStateChangedEvent struct {
+	AlertID    uuid.UUID         `json:"alert_id"`
+	TenantID   uuid.UUID         `json:"tenant_id"`
+	Seq        int64             `json:"seq"`
+	OccurredAt msgbus.Millis     `json:"occurred_at"`
+	Payload    AlertStateChanged `json:"payload"`
+}
+
+// AlertStateChanged — вариант тела: новое состояние, основание закрытия
+// и актор перехода. Значения — строками перечислений порта:
+// string(AlertStateResolved), string(ResolutionRuleDeleted),
+// string(ActorSystem).
+type AlertStateChanged struct {
+	// State — ACKNOWLEDGED или RESOLVED.
+	State string `json:"state"`
+	// Resolution — основание закрытия; nil, если State не RESOLVED.
+	Resolution *string `json:"resolution"`
+	// ActorType — SYSTEM, USER или PLATFORM_OPERATOR.
+	ActorType string `json:"actor_type"`
+	// ActorID — пользователь; nil при ActorType = SYSTEM.
+	ActorID *uuid.UUID `json:"actor_id"`
 }

@@ -82,7 +82,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumers, err := newMonitoring(pool, bus, clock, telemetry)
+	alertsService, err := newAlertLifecycle(pool, bus, clock)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	consumers, err := newMonitoring(alertsService, bus, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -184,7 +192,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	deviceRegistry := newDevices(pool, bindingManager)
-	monitoringRules := newMonitoringRules(pool, tenant, service, clock)
+	monitoringRules := newMonitoringRules(pool, tenant, service, alertsService, clock)
 	telemetryAggregation := newTelemetryAggregation(conn, tenant, deviceRegistry, monitoringRules, clock)
 	busTenantStatus, err := newSchedulerRetention(tenant, telemetryAggregation, bus, logger)
 	if err != nil {

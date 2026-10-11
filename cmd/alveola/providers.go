@@ -182,11 +182,12 @@ func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, device
 
 // newMonitoringRules — порт модуля monitoring: правила (R0.7.1; предел
 // правил на устройство — из порта модуля tenant, принадлежность
-// устройства — из реестра устройств) и чтение тревог (ListAlerts, R0.6.7).
+// устройства — из реестра устройств, закрытие тревог удалённого правила —
+// жизненный цикл тревог, R0.7.3) и чтение тревог (R0.6.7, R0.7.2).
 func newMonitoringRules(pool *pg.Pool, tenants tenantport.Tenant, devices *deviceapp.Service,
-	clk clock.Clock) monitoringport.MonitoringRules {
+	alerts *monitoringalerts.Service, clk clock.Clock) monitoringport.MonitoringRules {
 	repo := monitoringrepo.New()
-	return monitoringapp.New(monitoringrules.New(pool, repo, devices, tenants, clk), alertquery.New(pool, repo))
+	return monitoringapp.New(monitoringrules.New(pool, repo, devices, tenants, alerts, clk), alertquery.New(pool, repo))
 }
 
 // newRuleRegistry — модуль monitoring без порта пределов и реестра
@@ -196,7 +197,7 @@ func newMonitoringRules(pool *pg.Pool, tenants tenantport.Tenant, devices *devic
 // замкнул бы граф Wire в цикл (как newDeviceRegistry и newDeviceBinding).
 func newRuleRegistry(pool *pg.Pool, clk clock.Clock) *monitoringapp.Service {
 	repo := monitoringrepo.New()
-	return monitoringapp.New(monitoringrules.New(pool, repo, nil, nil, clk), alertquery.New(pool, repo))
+	return monitoringapp.New(monitoringrules.New(pool, repo, nil, nil, nil, clk), alertquery.New(pool, repo))
 }
 
 // newRedis — клиент Redis: серверные сессии BFF (R0.4.2), далее ключи
@@ -615,18 +616,27 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driv
 // rulesOutbox — исходящая таблица модуля monitoring (0030501_rules_schema.sql).
 const rulesOutbox = outbox.Table("rules")
 
-// newMonitoring собирает модуль Monitoring & Rules (R0.3.5): оценка
-// telemetry.validated с порождением тревоги и AlertTriggered через
-// rules.outbox, сквозная гистограмма задержки «приём → тревога» (R0.3.8).
-// Правила создаёт пользователь (newMonitoringRules, R0.7.1). Подписки
-// регистрируются здесь, до запуска шины (App.Run).
-func newMonitoring(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, tel *otel.Telemetry) (*monitoringbus.Consumers, error) {
+// newAlertLifecycle — оценка показаний и жизненный цикл тревог модуля
+// Monitoring & Rules (R0.3.5, R0.7.3): один экземпляр на процесс для
+// подписчика показаний и для закрытия тревог удалённого правила
+// (newMonitoringRules). События тревог — в rules.outbox.
+func newAlertLifecycle(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock) (*monitoringalerts.Service, error) {
 	events, err := bus.Publisher(rulesOutbox)
 	if err != nil {
 		return nil, err
 	}
 	repo := monitoringrepo.New()
-	consumers, err := monitoringbus.New(monitoringalerts.New(pool, repo, repo, repo, events, clk), clk, tel.MeterProvider)
+	return monitoringalerts.New(pool, repo, repo, repo, events, clk), nil
+}
+
+// newMonitoring собирает модуль Monitoring & Rules (R0.3.5): оценка
+// telemetry.validated с порождением тревоги и AlertTriggered через
+// rules.outbox, сквозная гистограмма задержки «приём → тревога» (R0.3.8).
+// Правила создаёт пользователь (newMonitoringRules, R0.7.1). Подписки
+// регистрируются здесь, до запуска шины (App.Run).
+func newMonitoring(alerts *monitoringalerts.Service, bus *inproc.Bus, clk clock.Clock,
+	tel *otel.Telemetry) (*monitoringbus.Consumers, error) {
+	consumers, err := monitoringbus.New(alerts, clk, tel.MeterProvider)
 	if err != nil {
 		return nil, err
 	}

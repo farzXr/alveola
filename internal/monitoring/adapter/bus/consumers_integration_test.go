@@ -127,11 +127,18 @@ func (e *env) rule(t *testing.T, tenant, device uuid.UUID) domain.Rule {
 // показании.
 func (e *env) ruleOf(t *testing.T, tenant, device uuid.UUID, metric domain.Metric, op domain.Operator, value float64) domain.Rule {
 	t.Helper()
+	return e.ruleWith(t, tenant, device, metric, op, value, 0)
+}
+
+// ruleWith заводит правило «metric op value» с выдержкой forDuration.
+func (e *env) ruleWith(t *testing.T, tenant, device uuid.UUID, metric domain.Metric, op domain.Operator, value float64,
+	forDuration time.Duration) domain.Rule {
+	t.Helper()
 	id, err := uuid.NewV7()
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	r := domain.Rule{ID: id, TenantID: tenant, Scope: domain.ScopeDevice, DeviceID: device,
-		Metric: metric, Operator: op, Value: value, ForDuration: 0,
+		Metric: metric, Operator: op, Value: value, ForDuration: forDuration,
 		RepeatInterval: domain.DefaultRepeatInterval, Severity: domain.SeverityWarning, Enabled: true,
 		CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, e.pool.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
@@ -375,4 +382,82 @@ func TestMonitoring_Float32ReadingMatchesDecimalThreshold(t *testing.T) {
 		return tx.QueryRow(t.Context(), `SELECT value FROM rules.alerts WHERE alert_id = $1`, body.AlertID).Scan(&value)
 	}))
 	assert.Equal(t, 22.4, value)
+}
+
+// waitReadings ждёт, пока потребитель monitoring.readings обработает n
+// показаний (у базы теста — свой журнал доставок шины). Ожидание «нет
+// PENDING» не годится: доставка показания появляется после записи в
+// outbox с задержкой публикатора, и пустой журнал — ещё не «обработано».
+func (e *env) waitReadings(t *testing.T, n int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var done int
+		require.NoError(t, e.admin.QueryRow(t.Context(), `
+			SELECT count(*) FROM platform.bus_deliveries
+			WHERE consumer = 'monitoring.readings' AND status = 'PROCESSED'`).Scan(&done))
+		return done >= n
+	}, 20*time.Second, 100*time.Millisecond)
+}
+
+// US-503: «Given значение держится выше порога 10 минут при интервале
+// опроса 30 секунд, When обработаны все 20 показаний, Then создана ровно
+// одна тревога». Выдержка 60 с (FR-21a): тревога — на третьем показании
+// (непрерывное нарушение 60 с), дальше — та же тревога, без новых
+// событий (FR-22a; TC-FR22a-01). Периодичность напоминаний — R0.7.4.
+func TestMonitoring_US503_OneAlertForSustainedBreach(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device := uuid.New(), uuid.New()
+	e.ruleWith(t, tenant, device, domain.MetricCO2PPM, domain.OperatorGT, 1000, time.Minute)
+	start := time.Now().Add(-10 * time.Minute).Truncate(time.Second)
+	for i := range 20 {
+		e.readingAt(t, tenant, device, float32(1100+i*10), false, start.Add(time.Duration(i)*30*time.Second))
+	}
+	e.waitReadings(t, 20)
+	require.Eventually(t, func() bool { return len(e.alertEvents()) >= 1 }, 10*time.Second, 100*time.Millisecond)
+	assert.Len(t, e.alertEvents(), 1, "одно событие AlertTriggered на продолжающуюся проблему")
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts`), "ровно одна тревога")
+	body, err := msgbus.Decode[port.AlertTriggeredEvent](e.alertEvents()[0])
+	require.NoError(t, err)
+	require.NotNil(t, body.Payload.Value)
+	assert.InDelta(t, 1120, *body.Payload.Value, 0, "тревога — на третьем показании: выдержка 60 с при интервале 30 с")
+}
+
+// FR-21a: отсчёт выдержки сбрасывается при возврате в норму — «10 минут
+// с перерывами» не «10 минут подряд»: нарушение, норма, нарушение — без
+// тревоги, пока нарушение не продлится выдержку непрерывно.
+func TestMonitoring_ForDurationResetsOnNormalReading(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device := uuid.New(), uuid.New()
+	e.ruleWith(t, tenant, device, domain.MetricCO2PPM, domain.OperatorGT, 1000, time.Minute)
+	start := time.Now().Add(-5 * time.Minute).Truncate(time.Second)
+	for i, co2 := range []float32{1200, 1200, 900, 1200, 1200} {
+		e.readingAt(t, tenant, device, co2, false, start.Add(time.Duration(i)*30*time.Second))
+	}
+	e.waitReadings(t, 5)
+	assert.Empty(t, e.alertEvents(), "непрерывного нарушения 60 с не было")
+	e.readingAt(t, tenant, device, 1200, false, start.Add(5*30*time.Second))
+	require.Eventually(t, func() bool { return len(e.alertEvents()) == 1 }, 10*time.Second, 100*time.Millisecond,
+		"60 с непрерывно — тревога")
+}
+
+// Открытая тревога не дублируется и тогда, когда состояние оценки
+// потеряно (решение Decide — молчаливое обновление, 10c/10): автомат
+// снова подтверждает нарушение, но новой тревоги и нового события нет.
+func TestMonitoring_OpenAlertNotDuplicatedAfterStateLoss(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device := uuid.New(), uuid.New()
+	e.rule(t, tenant, device)
+	e.reading(t, tenant, device, 1200, false)
+	require.Eventually(t, func() bool { return len(e.alertEvents()) == 1 }, 10*time.Second, 100*time.Millisecond)
+	_, err := e.admin.Exec(t.Context(), `DELETE FROM rules.rule_eval_state WHERE device_id = $1`, device)
+	require.NoError(t, err)
+	e.reading(t, tenant, device, 1300, false)
+	e.waitReadings(t, 2)
+	assert.Len(t, e.alertEvents(), 1, "события нет")
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts`), "тревога одна")
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.rule_eval_state WHERE phase = 'FIRING'`),
+		"автомат снова в FIRING")
 }

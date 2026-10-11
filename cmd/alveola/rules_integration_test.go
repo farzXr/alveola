@@ -84,7 +84,8 @@ func adminWithCO2Rule(t *testing.T, a addrs, tenantID, deviceID string) string {
 // показывает занятое правилами; другая организация правило не видит и не
 // меняет (404, как несуществующее — шаг 2 набора изоляции); показание
 // устройства выше порога даёт тревогу по этому правилу со снимком
-// изменённой критичности; удалённое правило не читается (FR-52).
+// изменённой критичности; удалённое правило не читается (FR-52), а его
+// открытая тревога закрыта основанием RULE_DELETED (R0.7.3).
 func TestServe_US501_ThresholdRule(t *testing.T) {
 	a, base := startApp(t)
 	require.NoError(t, run(context.Background(), []string{"migrate", "clickhouse", "up"}, io.Discard))
@@ -168,6 +169,12 @@ func TestServe_US501_ThresholdRule(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, status, body)
 	status, _, _ = apiCall(t, http.MethodGet, rule, token, "", "")
 	assert.Equal(t, http.StatusNotFound, status, "удалённое правило не читается")
+	// Открытая тревога удалённого правила закрыта основанием RULE_DELETED
+	// (R0.7.3).
+	status, _, body = apiCall(t, http.MethodGet, org+"/alerts?deviceId="+deviceID, token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"state":"resolved"`)
+	assert.Contains(t, body, `"resolution":"ruleDeleted"`)
 	status, _, body = apiCall(t, http.MethodGet, org+"/rules?deviceId="+deviceID, token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
 	var list struct {

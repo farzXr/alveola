@@ -216,6 +216,75 @@ func (Repo) GetAlert(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domainalerts
 	return a, nil
 }
 
+// FindOpenByDedupKey — открытая тревога по ключу подавления
+// (alerts.AlertRepository); nil — открытой нет. Условие — то же, что у
+// частичного индекса alerts_open_dedup_key.
+func (Repo) FindOpenByDedupKey(ctx context.Context, tx pgx.Tx, key string) (*domainalerts.Alert, error) {
+	a, err := scanAlert(tx.QueryRow(ctx, `
+		SELECT `+alertColumns+` FROM rules.alerts
+		WHERE dedup_key = $1 AND state IN ('FIRING', 'ACKNOWLEDGED')`, key))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("rules.alerts: открытая тревога по ключу: %w", err)
+	}
+	return &a, nil
+}
+
+// LockOpenByRule — открытые тревоги правила с блокировкой строк
+// (alerts.AlertRepository).
+func (Repo) LockOpenByRule(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) ([]domainalerts.Alert, error) {
+	return lockAlerts(ctx, tx, `rule_id = $1`, ruleID)
+}
+
+// lockAlerts — открытые тревоги по условию where с блокировкой строк до
+// конца транзакции, в порядке идентификаторов (порядок блокировок един
+// для всех транзакций — без взаимных блокировок).
+func lockAlerts(ctx context.Context, tx pgx.Tx, where string, args ...any) ([]domainalerts.Alert, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT `+alertColumns+` FROM rules.alerts
+		WHERE state IN ('FIRING', 'ACKNOWLEDGED') AND `+where+`
+		ORDER BY alert_id
+		FOR UPDATE`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("rules.alerts: блокировка открытых тревог: %w", err)
+	}
+	defer rows.Close()
+	var out []domainalerts.Alert
+	for rows.Next() {
+		a, err := scanAlert(rows)
+		if err != nil {
+			return nil, fmt.Errorf("rules.alerts: разбор: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rules.alerts: чтение: %w", err)
+	}
+	return out, nil
+}
+
+// SaveLifecycle записывает состояние тревоги после перехода
+// (alerts.AlertRepository): состояние, подтверждение, закрытие с
+// основанием, номер последнего события и номер повтора.
+func (Repo) SaveLifecycle(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE rules.alerts
+		SET state = $2, acknowledged_at = $3, acknowledged_by_user_id = $4, resolved_at = $5, resolution = $6,
+		    seq = $7, repeat_index = $8
+		WHERE alert_id = $1`,
+		a.ID, string(a.State), nullTime(a.AcknowledgedAt), nullUUID(a.AcknowledgedBy), nullTime(a.ResolvedAt),
+		nullString(string(a.Resolution)), a.Seq, a.RepeatIndex)
+	if err != nil {
+		return fmt.Errorf("rules.alerts: запись состояния: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return fmt.Errorf("rules.alerts: запись состояния: тревога %s не найдена", a.ID)
+	}
+	return nil
+}
+
 // scanAlert разбирает строку колонок alertColumns.
 func scanAlert(row pgx.Row) (domainalerts.Alert, error) {
 	var (

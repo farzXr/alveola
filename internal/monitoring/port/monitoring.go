@@ -82,6 +82,16 @@ const (
 	ResolutionRuleDeleted       = domainalerts.ResolutionRuleDeleted
 )
 
+// ActorType — тип актора перехода тревоги (AlertStateChanged.actor_type).
+type ActorType = domainalerts.ActorType
+
+// Значения ActorType.
+const (
+	ActorSystem           = domainalerts.ActorSystem
+	ActorUser             = domainalerts.ActorUser
+	ActorPlatformOperator = domainalerts.ActorPlatformOperator
+)
+
 // Значения перечислений правила (alveola.common.v1.Metric,
 // ComparisonOperator, Severity, RuleScope).
 const (

@@ -1,0 +1,105 @@
+package alerts
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	domainalerts "alveola/internal/monitoring/domain/alerts"
+	"alveola/internal/monitoring/port"
+	"alveola/internal/platform/msgbus"
+)
+
+// Запись событий тревоги в исходящую таблицу rules.outbox (C4 L4
+// 10c/13-alert-producer, AlertOutboxWriter: Triggered, LifecycleChanged).
+// Топик один — alerts.events, ключ — alert_id: все события одной тревоги
+// попадают потребителю по порядку, а номер seq, присвоенный в той же
+// транзакции, позволяет отбросить переигранное старое (06, раздел 3.5).
+
+// publishTriggered записывает AlertTriggered тревоги a (срабатывание при
+// RepeatIndex = 0, напоминание при RepeatIndex > 0) в транзакции tx.
+func (s *Service) publishTriggered(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) error {
+	payload, err := json.Marshal(TriggeredEvent(a))
+	if err != nil {
+		return fmt.Errorf("monitoring: тело AlertTriggered: %w", err)
+	}
+	at := a.TriggeredAt
+	if a.RepeatIndex > 0 {
+		at = s.clock.Now()
+	}
+	return s.publish(ctx, tx, a, port.EventTypeAlertTriggered, payload, at)
+}
+
+// publishStateChanged записывает AlertStateChanged тревоги a после
+// перехода, выполненного актором actor.
+func (s *Service) publishStateChanged(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, actor domainalerts.Actor) error {
+	ev := StateChangedEvent(a, actor, s.clock.Now())
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("monitoring: тело AlertStateChanged: %w", err)
+	}
+	return s.publish(ctx, tx, a, port.EventTypeAlertStateChanged, payload, ev.OccurredAt.Time)
+}
+
+func (s *Service) publish(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, typ string, payload []byte, at time.Time) error {
+	return s.events.Publish(ctx, tx, msgbus.Event{
+		Topic:      port.TopicAlertEvents,
+		Type:       typ,
+		TenantID:   a.TenantID,
+		Key:        a.ID.String(),
+		Payload:    payload,
+		OccurredAt: at,
+	})
+}
+
+// TriggeredEvent — тело AlertTriggered для тревоги a (AlertEvent.avsc).
+func TriggeredEvent(a domainalerts.Alert) port.AlertTriggeredEvent {
+	payload := port.AlertTriggered{
+		DeviceID:    a.DeviceID,
+		Kind:        string(a.Kind),
+		Severity:    string(a.Severity),
+		DedupKey:    a.DedupKey,
+		RepeatIndex: a.RepeatIndex,
+	}
+	if a.SiteID != uuid.Nil {
+		site := a.SiteID
+		payload.SiteID = &site
+	}
+	if a.RuleID != uuid.Nil {
+		rule, metric, value, threshold := a.RuleID, string(a.Metric), a.Value, a.Threshold
+		payload.RuleID, payload.Metric, payload.Value, payload.Threshold = &rule, &metric, &value, &threshold
+	}
+	return port.AlertTriggeredEvent{
+		AlertID:    a.ID,
+		TenantID:   a.TenantID,
+		Seq:        a.Seq,
+		OccurredAt: msgbus.At(a.TriggeredAt),
+		Payload:    payload,
+	}
+}
+
+// StateChangedEvent — тело AlertStateChanged для тревоги a после
+// перехода, выполненного актором actor в момент at. Основание — только у
+// закрытой; идентификатор актора — только у человека (SYSTEM — без него).
+func StateChangedEvent(a domainalerts.Alert, actor domainalerts.Actor, at time.Time) port.AlertStateChangedEvent {
+	payload := port.AlertStateChanged{State: string(a.State), ActorType: string(actor.Type)}
+	if a.State == domainalerts.StateResolved {
+		r := string(a.Resolution)
+		payload.Resolution = &r
+	}
+	if actor.Type != domainalerts.ActorSystem && actor.ID != uuid.Nil {
+		id := actor.ID
+		payload.ActorID = &id
+	}
+	return port.AlertStateChangedEvent{
+		AlertID:    a.ID,
+		TenantID:   a.TenantID,
+		Seq:        a.Seq,
+		OccurredAt: msgbus.At(at),
+		Payload:    payload,
+	}
+}

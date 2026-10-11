@@ -82,28 +82,37 @@ type Limits interface {
 	GetPlanLimits(ctx context.Context, req tenantport.GetPlanLimitsRequest) (tenantport.GetPlanLimitsResponse, error)
 }
 
+// AlertCloser — закрытие открытых тревог удалённого правила основанием
+// RULE_DELETED в транзакции удаления (10c/09, ruleDeletedFlow; реализация
+// — app/alerts.Service).
+type AlertCloser interface {
+	CloseRuleAlerts(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) error
+}
+
 // Manager — правила (10c/02, Manager).
 type Manager struct {
 	pool    *pg.Pool
 	repo    Repository
 	devices Devices
 	limits  Limits
+	alerts  AlertCloser
 	clock   clock.Clock
 }
 
-// New собирает менеджер. devices и limits могут быть nil у экземпляра,
-// который только читает и считает правила (отчёт об использовании модуля
-// tenant: сам модуль tenant — источник пределов, и экземпляр с ним
-// замкнул бы граф сборки в цикл); создание правила у такого экземпляра —
-// apperr.Unavailable.
-func New(pool *pg.Pool, repo Repository, devices Devices, limits Limits, clk clock.Clock) *Manager {
-	return &Manager{pool: pool, repo: repo, devices: devices, limits: limits, clock: clk}
+// New собирает менеджер. devices, limits и alerts могут быть nil у
+// экземпляра, который только читает и считает правила (отчёт об
+// использовании модуля tenant: сам модуль tenant — источник пределов, и
+// экземпляр с ним замкнул бы граф сборки в цикл); создание и удаление
+// правила у такого экземпляра — apperr.Unavailable.
+func New(pool *pg.Pool, repo Repository, devices Devices, limits Limits, alerts AlertCloser, clk clock.Clock) *Manager {
+	return &Manager{pool: pool, repo: repo, devices: devices, limits: limits, alerts: alerts, clock: clk}
 }
 
 // Ошибки менеджера.
 var (
 	errNoTenant      = errors.New("monitoring: не задана организация")
 	errNoCreate      = errors.New("monitoring: экземпляр без портов устройств и пределов не создаёт правил")
+	errNoDelete      = errors.New("monitoring: экземпляр без жизненного цикла тревог не удаляет правил")
 	errSiteScope     = errors.New("monitoring: правила площадки недоступны до появления площадок (R1.3)")
 	errVersion       = errors.New("monitoring: версия правила не совпала с If-Match")
 	errBadCursor     = errors.New("monitoring: курсор страницы правил не разбирается")
@@ -318,11 +327,16 @@ func (m *Manager) ListRules(ctx context.Context, req port.ListRulesRequest) (por
 }
 
 // DeleteRule — port.MonitoringRules: мягкое удаление (06, раздел
-// 4.1.1: журнал тревог ссылается на правило) и удаление состояния
-// оценки в той же транзакции.
+// 4.1.1: журнал тревог ссылается на правило), удаление состояния оценки
+// и закрытие открытых тревог правила основанием RULE_DELETED — в одной
+// транзакции (06, раздел 4.1.1: «активные тревоги закрываются с
+// resolution = RULE_DELETED»; R0.7.3).
 func (m *Manager) DeleteRule(ctx context.Context, req port.DeleteRuleRequest) (port.DeleteRuleResponse, error) {
 	if req.TenantID == uuid.Nil {
 		return port.DeleteRuleResponse{}, apperr.Wrap(apperr.Invalid, errNoTenant)
+	}
+	if m.alerts == nil {
+		return port.DeleteRuleResponse{}, apperr.Wrap(apperr.Unavailable, errNoDelete)
 	}
 	err := m.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
 		deleted, err := m.repo.DeleteRule(ctx, tx, req.RuleID, m.clock.Now().UTC())
@@ -332,7 +346,10 @@ func (m *Manager) DeleteRule(ctx context.Context, req port.DeleteRuleRequest) (p
 		if !deleted {
 			return notFound(domain.ErrRuleNotFound)
 		}
-		return m.repo.ResetRuleStates(ctx, tx, req.RuleID)
+		if err := m.repo.ResetRuleStates(ctx, tx, req.RuleID); err != nil {
+			return err
+		}
+		return m.alerts.CloseRuleAlerts(ctx, tx, req.RuleID)
 	})
 	if err != nil {
 		return port.DeleteRuleResponse{}, fmt.Errorf("monitoring: удаление правила: %w", err)

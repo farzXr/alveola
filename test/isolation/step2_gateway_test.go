@@ -26,11 +26,14 @@ import (
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
 	monitoringapp "alveola/internal/monitoring/app"
 	"alveola/internal/monitoring/app/alertquery"
+	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/app/rules"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	authzmocks "alveola/internal/platform/authz/mocks"
 	"alveola/internal/platform/clock"
+	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/testkit"
 	tenantport "alveola/internal/tenant/port"
 	tenantmocks "alveola/internal/tenant/port/mocks"
@@ -67,7 +70,10 @@ func newGateway(t *testing.T) *gateway {
 	roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).Return(authz.Roles{Org: authz.OrgOwner}, nil).Maybe()
 	devices := deviceapp.New(e.pool, devicerepo.NewDeviceRepo(), nil)
 	repo := monitoringrepo.New()
-	monitoring := monitoringapp.New(rules.New(e.pool, repo, devices, tenants, clock.System{}),
+	events, err := inproc.OutboxPublisher(outbox.Table("rules"), clock.System{})
+	require.NoError(t, err)
+	lifecycle := alerts.New(e.pool, repo, repo, repo, events, clock.System{})
+	monitoring := monitoringapp.New(rules.New(e.pool, repo, devices, tenants, lifecycle, clock.System{}),
 		alertquery.New(e.pool, repo))
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()

@@ -34,6 +34,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newIngestionValidator,
 		newBrokerAuthz,
 		newIngestion,
+		newAlertLifecycle,
 		newMonitoring,
 		newEmail,
 		newNotifications,

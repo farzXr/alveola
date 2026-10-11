@@ -1,5 +1,5 @@
-// Package alerts — оценка проверенного показания и порождение тревоги
-// (C4 L4 10c, README «Путь показания»: Effective Rule Resolver →
+// Package alerts — оценка проверенного показания и жизненный цикл
+// тревоги (C4 L4 10c, README «Путь показания»: Effective Rule Resolver →
 // Threshold Evaluator ↔ Rule State Store → Alert Lifecycle Manager ↔
 // Deduplicator → Alert Repository + Alert Outbox Writer).
 //
@@ -8,13 +8,14 @@
 // фиксируются вовсе. Прямая публикация после фиксации была бы двойной
 // записью: отказ между ними давал бы тревогу без оповещения.
 //
-// Объём R0.3.5 — срабатывание (AlertTriggered). Подтверждение, закрытие
-// по возврату и по удалению правила, напоминания — R0.7.3–R0.7.6.
+// Объём: срабатывание с подавлением повтора (R0.3.5, R0.7.3), закрытие
+// тревог удалённого правила (R0.7.3). Напоминания — R0.7.4,
+// подтверждение — R0.7.5, закрытие по возврату — R0.7.6, тревога о
+// потере связи — R0.7.7.
 package alerts
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -24,7 +25,6 @@ import (
 	"alveola/internal/monitoring/domain"
 	domainalerts "alveola/internal/monitoring/domain/alerts"
 	"alveola/internal/monitoring/domain/eval"
-	"alveola/internal/monitoring/port"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
@@ -58,7 +58,8 @@ type StateStore interface {
 	Reset(ctx context.Context, tx pgx.Tx, ruleID, deviceID uuid.UUID) error
 }
 
-// AlertRepository — тревоги (10c/12).
+// AlertRepository — тревоги (10c/12). Методы работают в транзакции
+// вызывающего с контекстом организации.
 type AlertRepository interface {
 	// NextSeq — следующий номер события тревоги.
 	NextSeq(ctx context.Context, tx pgx.Tx) (int64, error)
@@ -66,9 +67,19 @@ type AlertRepository interface {
 	// подавления уже есть открытая тревога (частичный уникальный индекс),
 	// и новая не создана.
 	InsertOpen(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) (bool, error)
+	// FindOpenByDedupKey — открытая тревога по ключу подавления; nil —
+	// открытой нет.
+	FindOpenByDedupKey(ctx context.Context, tx pgx.Tx, key string) (*domainalerts.Alert, error)
+	// LockOpenByRule — открытые тревоги правила с блокировкой строк до
+	// конца транзакции.
+	LockOpenByRule(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) ([]domainalerts.Alert, error)
+	// SaveLifecycle записывает состояние, подтверждение, закрытие, номер
+	// события и номер повтора тревоги.
+	SaveLifecycle(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) error
 }
 
-// Service — оценка показаний.
+// Service — оценка показаний и жизненный цикл тревоги (10c/09,
+// LifecycleManager).
 type Service struct {
 	pool   *pg.Pool
 	rules  RuleSource
@@ -89,8 +100,9 @@ func New(pool *pg.Pool, rules RuleSource, states StateStore, alerts AlertReposit
 // Идемпотентна по эффекту (00-conventions.md, раздел 11.2): повторная
 // доставка того же показания застаёт фазу Firing, и перехода
 // BreachConfirmed не происходит; если же фаза была сброшена, а тревога
-// по правилу ещё открыта, вторую тревогу не даёт частичный уникальный
-// индекс ключа подавления (Р-4).
+// по правилу ещё открыта, решение Decide — молчаливое обновление, а гонку
+// двух показаний закрывает частичный уникальный индекс ключа подавления
+// (Р-4).
 func (s *Service) Evaluate(ctx context.Context, r Reading) ([]domainalerts.Alert, error) {
 	if r.Buffered {
 		return nil, nil
@@ -119,7 +131,7 @@ func (s *Service) Evaluate(ctx context.Context, r Reading) ([]domainalerts.Alert
 			if tr != eval.TransitionBreachConfirmed {
 				continue
 			}
-			a, ok, err := s.trigger(ctx, tx, rule, r, v)
+			a, ok, err := s.onBreachConfirmed(ctx, tx, rule, r, v)
 			if err != nil {
 				return err
 			}
@@ -150,14 +162,27 @@ func (s *Service) saveState(ctx context.Context, tx pgx.Tx, ruleID, deviceID uui
 	}
 }
 
-// trigger создаёт тревогу и в той же транзакции записывает AlertTriggered
-// в rules.outbox. alert_id присваивается здесь и далее не меняется
-// (FR-22c); ключ партиционирования события — alert_id (06, раздел 3).
-func (s *Service) trigger(ctx context.Context, tx pgx.Tx, rule domain.Rule, r Reading, value float64) (domainalerts.Alert, bool, error) {
+// onBreachConfirmed — нарушение подтверждено (10c/09, transactionalFlow):
+// открытая тревога по ключу подавления → решение Decide → создание с
+// AlertTriggered либо молчаливое обновление (FR-22a: «одна тревога на
+// продолжающуюся проблему»). Молчаливое обновление строку не меняет:
+// value тревоги — снимок значения, вызвавшего срабатывание (06, раздел
+// 1.1), а колонок «последнее значение» модель данных не задаёт.
+func (s *Service) onBreachConfirmed(ctx context.Context, tx pgx.Tx, rule domain.Rule, r Reading,
+	value float64) (domainalerts.Alert, bool, error) {
+	key := domainalerts.DedupKey(rule.TenantID, r.DeviceID, rule.ID, domainalerts.KindThresholdBreach)
+	existing, err := s.alerts.FindOpenByDedupKey(ctx, tx, key)
+	if err != nil {
+		return domainalerts.Alert{}, false, err
+	}
+	if domainalerts.Decide(existing) == domainalerts.ActionUpdateSilently {
+		return domainalerts.Alert{}, false, nil
+	}
 	seq, err := s.alerts.NextSeq(ctx, tx)
 	if err != nil {
 		return domainalerts.Alert{}, false, err
 	}
+	// alert_id присваивается здесь и далее не меняется (FR-22c).
 	id, err := domainalerts.NewID()
 	if err != nil {
 		return domainalerts.Alert{}, false, fmt.Errorf("monitoring: идентификатор тревоги: %w", err)
@@ -165,47 +190,50 @@ func (s *Service) trigger(ctx context.Context, tx pgx.Tx, rule domain.Rule, r Re
 	a := domainalerts.NewThresholdAlert(id, rule, r.DeviceID, r.SiteID, value, seq, s.clock.Now())
 	inserted, err := s.alerts.InsertOpen(ctx, tx, a)
 	if err != nil || !inserted {
+		// Не вставлена — параллельное показание создало тревогу между
+		// поиском и вставкой: штатный исход, обработанный как молчаливое
+		// обновление (10c/00, примечание к RESOLVED).
 		return domainalerts.Alert{}, false, err
 	}
-	payload, err := json.Marshal(TriggeredEvent(a))
-	if err != nil {
-		return domainalerts.Alert{}, false, fmt.Errorf("monitoring: тело AlertTriggered: %w", err)
-	}
-	if err := s.events.Publish(ctx, tx, msgbus.Event{
-		Topic:      port.TopicAlertEvents,
-		Type:       port.EventTypeAlertTriggered,
-		TenantID:   a.TenantID,
-		Key:        a.ID.String(),
-		Payload:    payload,
-		OccurredAt: a.TriggeredAt,
-	}); err != nil {
+	if err := s.publishTriggered(ctx, tx, a); err != nil {
 		return domainalerts.Alert{}, false, err
 	}
 	return a, true, nil
 }
 
-// TriggeredEvent — тело AlertTriggered для тревоги a (AlertEvent.avsc).
-func TriggeredEvent(a domainalerts.Alert) port.AlertTriggeredEvent {
-	payload := port.AlertTriggered{
-		DeviceID:    a.DeviceID,
-		Kind:        string(a.Kind),
-		Severity:    string(a.Severity),
-		DedupKey:    a.DedupKey,
-		RepeatIndex: a.RepeatIndex,
+// CloseRuleAlerts закрывает открытые тревоги удалённого правила ruleID
+// основанием RULE_DELETED (10c/09, ruleDeletedFlow) в транзакции tx
+// удаления правила: иначе тревога ссылалась бы на правило, которого нет,
+// — её нельзя ни объяснить, ни закрыть автоматически (критерий возврата
+// задан правилом). Актор — SYSTEM: закрытие — следствие удаления, кто
+// удалил правило — в журнале действий (ACTIVITY_LOG, R2.7.1).
+func (s *Service) CloseRuleAlerts(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) error {
+	open, err := s.alerts.LockOpenByRule(ctx, tx, ruleID)
+	if err != nil {
+		return err
 	}
-	if a.SiteID != uuid.Nil {
-		site := a.SiteID
-		payload.SiteID = &site
+	now := s.clock.Now()
+	for _, a := range open {
+		if err := a.Resolve(domainalerts.ResolutionRuleDeleted, now); err != nil {
+			return err
+		}
+		if err := s.changeState(ctx, tx, a, domainalerts.System); err != nil {
+			return err
+		}
 	}
-	if a.RuleID != uuid.Nil {
-		rule, metric, value, threshold := a.RuleID, string(a.Metric), a.Value, a.Threshold
-		payload.RuleID, payload.Metric, payload.Value, payload.Threshold = &rule, &metric, &value, &threshold
+	return nil
+}
+
+// changeState записывает перешедшую тревогу a с новым номером события и
+// публикует AlertStateChanged в той же транзакции.
+func (s *Service) changeState(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, actor domainalerts.Actor) error {
+	seq, err := s.alerts.NextSeq(ctx, tx)
+	if err != nil {
+		return err
 	}
-	return port.AlertTriggeredEvent{
-		AlertID:    a.ID,
-		TenantID:   a.TenantID,
-		Seq:        a.Seq,
-		OccurredAt: msgbus.At(a.TriggeredAt),
-		Payload:    payload,
+	a.Seq = seq
+	if err := s.alerts.SaveLifecycle(ctx, tx, a); err != nil {
+		return err
 	}
+	return s.publishStateChanged(ctx, tx, a, actor)
 }

@@ -4,6 +4,7 @@ package rules_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"sync"
@@ -19,11 +20,14 @@ import (
 	deviceport "alveola/internal/device/identity/port"
 	devicemocks "alveola/internal/device/identity/port/mocks"
 	"alveola/internal/monitoring/adapter/repo"
+	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/app/rules"
 	"alveola/internal/monitoring/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
 	tenantport "alveola/internal/tenant/port"
@@ -77,7 +81,10 @@ func newEnv(t *testing.T) *env {
 			defer e.mu.Unlock()
 			return tenantport.GetPlanLimitsResponse{RulesPerDeviceLimit: e.limit}, e.limitsE
 		}).Maybe()
-	e.m = rules.New(pool, repo.New(), devices, limits, e.clock)
+	r := repo.New()
+	events, err := inproc.OutboxPublisher(outbox.Table("rules"), e.clock)
+	require.NoError(t, err)
+	e.m = rules.New(pool, r, devices, limits, alerts.New(pool, r, r, r, events, e.clock), e.clock)
 	return e
 }
 
@@ -373,11 +380,70 @@ func TestListRules(t *testing.T) {
 func TestManager_ReadOnlyInstance(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	ro := rules.New(e.pool, repo.New(), nil, nil, e.clock)
+	ro := rules.New(e.pool, repo.New(), nil, nil, nil, e.clock)
 	_, err := ro.CreateRule(t.Context(), port.CreateRuleRequest{TenantID: e.tenant, DeviceID: e.device(),
 		Metric: port.RuleMetricCO2PPM, Operator: port.OperatorGT, Value: 1000})
 	assert.Equal(t, apperr.Unavailable, apperr.KindOf(err))
 	usage, err := ro.CountRules(t.Context(), port.CountRulesRequest{TenantID: e.tenant})
 	require.NoError(t, err)
 	assert.Equal(t, port.CountRulesResponse{}, usage)
+}
+
+// R0.7.3: удаление правила закрывает его открытые тревоги основанием
+// RULE_DELETED в той же транзакции и публикует AlertStateChanged (актор
+// SYSTEM) с номером события больше, чем у срабатывания; закрытые прежде
+// тревоги не трогаются.
+func TestDeleteRule_ClosesOpenAlerts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	device := e.device()
+	created, err := e.create(t, device)
+	require.NoError(t, err)
+	open, closed := uuid.New(), uuid.New()
+	for _, a := range []struct {
+		id         uuid.UUID
+		state, res any
+	}{{open, "FIRING", nil}, {closed, "RESOLVED", "MANUAL"}} {
+		resolvedAt := any(nil)
+		if a.res != nil {
+			resolvedAt = time.Now()
+		}
+		_, err := e.admin.Exec(t.Context(), `
+			INSERT INTO rules.alerts (alert_id, tenant_id, device_id, rule_id, kind, state, resolution, dedup_key, severity,
+			                          metric, value, threshold, seq, triggered_at, resolved_at)
+			VALUES ($1, $2, $3, $4, 'THRESHOLD_BREACH', $5, $6, $7, 'WARNING', 'CO2_PPM', 1200, 1000,
+			        nextval('rules.alert_event_seq'), now(), $8)`,
+			a.id, e.tenant, device, created.RuleID, a.state, a.res, a.id.String(), resolvedAt)
+		require.NoError(t, err)
+	}
+	var seqBefore int64
+	require.NoError(t, e.admin.QueryRow(t.Context(), `SELECT seq FROM rules.alerts WHERE alert_id = $1`, open).Scan(&seqBefore))
+
+	_, err = e.m.DeleteRule(t.Context(), port.DeleteRuleRequest{RuleID: created.RuleID, TenantID: e.tenant})
+	require.NoError(t, err)
+	var (
+		state, resolution string
+		seq               int64
+	)
+	require.NoError(t, e.admin.QueryRow(t.Context(),
+		`SELECT state, resolution, seq FROM rules.alerts WHERE alert_id = $1`, open).Scan(&state, &resolution, &seq))
+	assert.Equal(t, "RESOLVED", state)
+	assert.Equal(t, "RULE_DELETED", resolution)
+	assert.Greater(t, seq, seqBefore)
+	require.NoError(t, e.admin.QueryRow(t.Context(),
+		`SELECT resolution FROM rules.alerts WHERE alert_id = $1`, closed).Scan(&resolution))
+	assert.Equal(t, "MANUAL", resolution, "закрытая тревога не меняется")
+
+	var payload []byte
+	require.NoError(t, e.admin.QueryRow(t.Context(), `
+		SELECT payload FROM rules.outbox WHERE relation_key = $1 AND event_type = 'alveola.alert.v1.AlertStateChanged'`,
+		open.String()).Scan(&payload))
+	var ev port.AlertStateChangedEvent
+	require.NoError(t, json.Unmarshal(payload, &ev))
+	assert.Equal(t, seq, ev.Seq)
+	assert.Equal(t, "RESOLVED", ev.Payload.State)
+	require.NotNil(t, ev.Payload.Resolution)
+	assert.Equal(t, "RULE_DELETED", *ev.Payload.Resolution)
+	assert.Equal(t, "SYSTEM", ev.Payload.ActorType)
+	assert.Nil(t, ev.Payload.ActorID)
 }
