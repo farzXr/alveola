@@ -42,6 +42,9 @@ type addrs struct {
 	public, support, ops string
 	// db — база теста (AdminDSN — для проверок в обход RLS).
 	db testkit.PostgresDB
+	// mail, recipient — SMTP-заглушка и адрес оповещений теста (R0.3.6).
+	mail      testkit.MailpitServer
+	recipient string
 }
 
 // setEnv задаёт конфигурацию приложения переменными окружения — так же,
@@ -74,6 +77,13 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_MQTT__PASSWORD", broker.ServicePassword)
 	t.Setenv("ALVEOLA_MQTT__CLIENT_ID", "alveola-ingestion-"+uuid.NewString())
 	t.Setenv("ALVEOLA_MQTT__DEVICE_TOKEN_SECRET", broker.DeviceTokenSecret)
+	// Оповещения (R0.3.6): Mailpit общий для пакета, адрес получателя —
+	// свой у теста.
+	a.mail = testkit.Mailpit(t)
+	a.recipient = "alerts-" + uuid.NewString()[:8] + "@example.com"
+	t.Setenv("ALVEOLA_SMTP__ADDR", a.mail.SMTPAddr)
+	t.Setenv("ALVEOLA_SMTP__TLS", "none")
+	t.Setenv("ALVEOLA_SMTP__ALERT_RECIPIENT", a.recipient)
 	return a
 }
 

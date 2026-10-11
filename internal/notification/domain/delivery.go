@@ -1,0 +1,196 @@
+package domain
+
+import (
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Channel — канал доставки; значения — alveola.common.v1.Channel без
+// префикса.
+type Channel string
+
+// Каналы.
+const (
+	ChannelEmail Channel = "EMAIL"
+	ChannelPush  Channel = "PUSH"
+	ChannelSMS   Channel = "SMS"
+)
+
+// Status — состояние записи журнала доставки; значения —
+// alveola.notifications.v1.DeliveryStatus без префикса.
+type Status string
+
+// Состояния доставки (C4 L4 10d/12-delivery-log-writer.puml).
+const (
+	// StatusQueued — запись создана, письмо ещё не принято релеем (в том
+	// числе после транзиентного отказа: попытка повторится).
+	StatusQueued Status = "QUEUED"
+	// StatusSent — релей (провайдер) принял сообщение.
+	StatusSent Status = "SENT"
+	// StatusDelivered — провайдер подтвердил доставку адресату (R0.8.3).
+	StatusDelivered Status = "DELIVERED"
+	// StatusFailed — окончательный отказ: повтор не поможет (адрес
+	// отвергнут релеем).
+	StatusFailed Status = "FAILED"
+	// StatusSuppressed — подавлено по правилу (окно «Не беспокоить»,
+	// FR-30; R0.8): отдельная запись, а не отсутствие записи.
+	StatusSuppressed Status = "SUPPRESSED"
+)
+
+// Final сообщает, что по записи больше ничего не отправляется: повторная
+// доставка события второго письма не даёт.
+func (s Status) Final() bool {
+	switch s {
+	case StatusSent, StatusDelivered, StatusFailed, StatusSuppressed:
+		return true
+	case StatusQueued:
+		return false
+	default:
+		return false
+	}
+}
+
+// AlertKind, Severity, Metric — значения перечислений тела события
+// тревоги (alveola.common.v1 без префикса) в том виде, в каком их
+// публикует Monitoring & Rules.
+type (
+	AlertKind string
+	Severity  string
+	Metric    string
+)
+
+// Виды тревог.
+const (
+	AlertKindThresholdBreach AlertKind = "THRESHOLD_BREACH"
+	AlertKindDeviceOffline   AlertKind = "DEVICE_OFFLINE"
+)
+
+// Критичности.
+const (
+	SeverityInfo     Severity = "INFO"
+	SeverityWarning  Severity = "WARNING"
+	SeverityCritical Severity = "CRITICAL"
+)
+
+// Метрики.
+const (
+	MetricCO2PPM       Metric = "CO2_PPM"
+	MetricTemperatureC Metric = "TEMPERATURE_C"
+	MetricHumidityPct  Metric = "HUMIDITY_PCT"
+	MetricAQI          Metric = "AQI"
+)
+
+// AlertRef — тревога, о которой оповещают (C4 L4 10d/01, AlertRef).
+// alert_id приходит на вход и здесь не создаётся (FR-22c).
+type AlertRef struct {
+	AlertID  uuid.UUID
+	TenantID uuid.UUID
+	DeviceID uuid.UUID
+	// SiteID — площадка на момент срабатывания; uuid.Nil — устройство
+	// нераспределено.
+	SiteID   uuid.UUID
+	Kind     AlertKind
+	Severity Severity
+	// Metric, Value, Threshold — снимки на момент срабатывания; у тревоги
+	// без правила (потеря связи) Metric пуст.
+	Metric      Metric
+	Value       float64
+	Threshold   float64
+	TriggeredAt time.Time
+	// RepeatIndex — 0 — первичное оповещение, >0 — напоминание.
+	RepeatIndex int32
+}
+
+// Key — ключ идемпотентности доставки.
+func (a AlertRef) Key() DispatchKey {
+	return DispatchKey{AlertID: a.AlertID, RepeatIndex: a.RepeatIndex}
+}
+
+// DispatchKey — ключ идемпотентности доставки: пара «тревога и номер
+// повтора» (10d/01). Не ключ подавления тревог (dedup_key): тот
+// постоянен на всё время жизни тревоги, и второе напоминание считалось
+// бы дубликатом первого (FR-29 не выполнялся бы).
+type DispatchKey struct {
+	AlertID     uuid.UUID
+	RepeatIndex int32
+}
+
+// Delivery — запись журнала доставки (строка
+// notifications.notification_deliveries; 10d/12, DeliveryRecord).
+type Delivery struct {
+	ID       uuid.UUID
+	TenantID uuid.UUID
+	SiteID   uuid.UUID // uuid.Nil — нераспределено
+	AlertID  uuid.UUID // uuid.Nil — системное уведомление
+	// UserID — адресат-пользователь; uuid.Nil — адресат не пользователь
+	// (адрес из конфигурации скелета, приглашённый).
+	UserID    uuid.UUID
+	ChannelID uuid.UUID // uuid.Nil — канал не из контактных (R0.8.1)
+	Channel   Channel
+	Status    Status
+	// SuppressionReason — причина подавления при StatusSuppressed (R0.8).
+	SuppressionReason string
+	// AddressMasked — адрес по маске (MaskEmail): адрес целиком в журнал
+	// не пишется.
+	AddressMasked     string
+	ProviderMessageID string
+	// FailureReason — причина последнего отказа без персональных данных
+	// (код ответа релея, класс сетевой ошибки).
+	FailureReason string
+	Attempt       int32
+	RepeatIndex   int32
+	SentAt        time.Time // нулевое — не отправлено
+	DeliveredAt   time.Time // нулевое — доставка не подтверждена
+}
+
+// NewAlertDelivery — новая запись журнала: оповещение о тревоге a по
+// каналу channel на адрес с маской masked, ещё не отправленное.
+func NewAlertDelivery(id uuid.UUID, a AlertRef, channel Channel, masked string) Delivery {
+	return Delivery{
+		ID:            id,
+		TenantID:      a.TenantID,
+		SiteID:        a.SiteID,
+		AlertID:       a.AlertID,
+		Channel:       channel,
+		Status:        StatusQueued,
+		AddressMasked: masked,
+		RepeatIndex:   a.RepeatIndex,
+	}
+}
+
+// Sent отмечает, что сообщение принято релеем в момент at под
+// идентификатором providerMessageID.
+func (d *Delivery) Sent(at time.Time, providerMessageID string) {
+	d.Attempt++
+	d.Status = StatusSent
+	d.SentAt = at
+	d.ProviderMessageID = providerMessageID
+	d.FailureReason = ""
+}
+
+// AttemptFailed отмечает отказ попытки. permanent — повтор не поможет, и
+// запись становится окончательной (StatusFailed); иначе она остаётся в
+// очереди и попытка повторится.
+func (d *Delivery) AttemptFailed(reason string, permanent bool) {
+	d.Attempt++
+	d.FailureReason = reason
+	if permanent {
+		d.Status = StatusFailed
+	}
+}
+
+// MaskEmail — адрес электронной почты по маске для журнала и интерфейса:
+// первый символ локальной части, «***» и домен целиком
+// («a***@example.com», NotificationDelivery.maskedAddress в OpenAPI).
+// Домен оставлен: по нему администратор отличает рабочий адрес от
+// личного, а перебор адресов по домену и одной букве не сужается.
+func MaskEmail(address string) string {
+	local, domain, ok := strings.Cut(address, "@")
+	if !ok || local == "" {
+		return "***"
+	}
+	first := []rune(local)[0]
+	return string(first) + "***@" + domain
+}

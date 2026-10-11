@@ -87,21 +87,38 @@ func (e *ValidationError) Error() string {
 // Is делает ошибку распознаваемой через errors.Is(err, ErrInvalid).
 func (e *ValidationError) Is(target error) bool { return target == ErrInvalid }
 
-// Validate проверяет конфигурацию по правилам тегов validate.
+// Validate проверяет конфигурацию по правилам тегов validate и правилам,
+// связывающим разделы (crossRules).
 func (c Config) Validate() error {
-	err := validate.Struct(c)
-	if err == nil {
+	var problems []string
+	if err := validate.Struct(c); err != nil {
+		var fieldErrs validator.ValidationErrors
+		if !errors.As(err, &fieldErrs) {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+		for _, fe := range fieldErrs {
+			problems = append(problems, configKey(fe.Namespace())+": "+describe(fe))
+		}
+	}
+	problems = append(problems, c.crossRules()...)
+	if len(problems) == 0 {
 		return nil
 	}
-	var fieldErrs validator.ValidationErrors
-	if !errors.As(err, &fieldErrs) {
-		return fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	problems := make([]string, 0, len(fieldErrs))
-	for _, fe := range fieldErrs {
-		problems = append(problems, configKey(fe.Namespace())+": "+describe(fe))
-	}
 	return &ValidationError{Problems: problems}
+}
+
+// crossRules — правила, которые тег validate одного поля не выражает:
+// значение допустимо в зависимости от другого раздела.
+func (c Config) crossRules() []string {
+	var problems []string
+	// Письмо несёт адрес получателя (персональные данные, 152-ФЗ;
+	// 08-threat-model-and-data-protection.md, раздел 5.2) и показания: в
+	// prod оно не идёт по сети открытым текстом. В staging none допустим —
+	// там релей заменяет Mailpit.
+	if c.App.Env == "prod" && c.SMTP.TLS == "none" {
+		problems = append(problems, "smtp.tls: в prod допустимы starttls и tls")
+	}
+	return problems
 }
 
 // configKey убирает имя корневого типа: Config.http.addr → http.addr.
@@ -142,6 +159,8 @@ func describe(fe validator.FieldError) string {
 		return "ожидается сеть в записи CIDR (10.0.0.0/8)"
 	case "required_with":
 		return "обязательное значение, если задано " + fe.Param()
+	case "email":
+		return "ожидается адрес электронной почты"
 	case "aes256key":
 		return "ожидается ключ AES-256: 32 байта в base64 (openssl rand -base64 32)"
 	default:

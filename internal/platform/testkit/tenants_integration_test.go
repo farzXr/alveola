@@ -40,5 +40,11 @@ func TestTwoTenants(t *testing.T) {
 			`SELECT count(*) FROM audit.audit_log WHERE tenant_id = $1 AND audit_id = ANY($2)`,
 			tenant.ID, tenant.AuditIDs).Scan(&n))
 		assert.Equal(t, 1, n, tenant.Name)
+		require.Len(t, tenant.DeliveryIDs, 1)
+		require.NoError(t, admin.QueryRow(t.Context(), `
+			SELECT count(*) FROM notifications.notification_deliveries
+			WHERE tenant_id = $1 AND delivery_id = ANY($2) AND alert_id = ANY($3)`,
+			tenant.ID, tenant.DeliveryIDs, tenant.AlertIDs).Scan(&n))
+		assert.Equal(t, 1, n, "%s: запись журнала доставки по тревоге фикстуры", tenant.Name)
 	}
 }

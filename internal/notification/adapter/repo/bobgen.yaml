@@ -1,0 +1,33 @@
+# Модели Bob схемы notifications (модуль notification) — make gen-db (R0.3.6).
+# Строка подключения передаётся переменной PSQL_DSN из scripts/gen-db.sh.
+# Пояснения к параметрам — internal/platform/testkit/bobgen.yaml.
+
+psql:
+  driver: github.com/jackc/pgx/v5/stdlib
+  schemas:
+    - notifications
+  shared_schema: public
+  uuid_pkg: google
+
+aliases:
+  notifications.notification_deliveries:
+    up_singular: NotificationDelivery
+    up_plural: NotificationDeliveries
+    down_singular: notificationDelivery
+    down_plural: notificationDeliveries
+
+type_system: database/sql
+
+plugins_preset: none
+plugins:
+  # Перечислений PostgreSQL в схеме нет: значения — text с CHECK.
+  enums:
+    disabled: true
+  models:
+    disabled: false
+  where:
+    disabled: false
+  dberrors:
+    disabled: false
+
+no_tests: true

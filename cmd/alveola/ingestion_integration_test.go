@@ -20,12 +20,13 @@ import (
 	"alveola/internal/platform/testkit"
 )
 
-// Сквозной путь R0.3.1–R0.3.5 в собранном приложении (InitializeApp):
+// Сквозной путь R0.3.1–R0.3.6 в собранном приложении (InitializeApp):
 // организация и устройство — служебными подкомандами, токен — alveola
 // device token, показание — публикацией устройства в брокер. Результаты:
 // строка в ClickHouse (R0.3.4); правило устройства, заведённое по
 // событию привязки, и тревога с событием AlertTriggered по показанию выше
-// порога (R0.3.5).
+// порога (R0.3.5); письмо о тревоге в SMTP-заглушке и запись журнала
+// доставки (R0.3.6).
 func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	a := setEnv(t)
 	ctx := context.Background()
@@ -116,4 +117,15 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 			WHERE a.device_id = $1 AND o.event_type = 'alveola.alert.v1.AlertTriggered'
 			  AND o.published_at IS NOT NULL`) == 1
 	}, 10*time.Second, 200*time.Millisecond, "AlertTriggered опубликован в alerts.events")
+
+	msgs := a.mail.WaitFor(t, a.recipient, 1, 20*time.Second)
+	assert.Equal(t, "[Alveola] Предупреждение: CO₂ 1200 ppm — порог 1000 ppm", msgs[0].Subject)
+	text, err := a.mail.Text(t.Context(), msgs[0].ID)
+	require.NoError(t, err)
+	assert.Contains(t, text, "Устройство:   "+deviceID)
+	require.Eventually(t, func() bool {
+		return count(`
+			SELECT count(*) FROM notifications.notification_deliveries d JOIN rules.alerts a USING (alert_id)
+			WHERE a.device_id = $1 AND d.status = 'SENT' AND d.channel = 'EMAIL'`) == 1
+	}, 10*time.Second, 200*time.Millisecond, "запись журнала доставки SENT")
 }

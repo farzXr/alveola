@@ -19,6 +19,7 @@ const (
 	RedisImage      = "redis:8-alpine"
 	EMQXImage       = "emqx/emqx:5.8.6"
 	KeycloakImage   = "quay.io/keycloak/keycloak:26.3"
+	MailpitImage    = "axllent/mailpit:latest"
 )
 
 // startTimeout ограничивает запуск одного контейнера вместе с загрузкой

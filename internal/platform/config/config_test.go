@@ -49,6 +49,9 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "localhost:9000", cfg.CH.Addr)
 	assert.Equal(t, "telemetry", cfg.CH.Database, "06, раздел 4.4: база telemetry")
 	assert.Equal(t, "alveola", cfg.CH.User)
+	assert.Equal(t, "localhost:1025", cfg.SMTP.Addr, "Mailpit локального окружения")
+	assert.Equal(t, "none", cfg.SMTP.TLS)
+	assert.Equal(t, "alerts@alveola.local", cfg.SMTP.AlertRecipient)
 }
 
 // Секрет из конфигурации не попадает в сообщение об ошибке валидации.
@@ -136,6 +139,10 @@ func TestLoad_FailFast(t *testing.T) {
 		{"адрес брокера не URL", []string{"ALVEOLA_MQTT__BROKER_URL=брокер"}, true, "mqtt.broker_url: ожидается абсолютный URL"},
 		{"адрес ClickHouse без порта", []string{"ALVEOLA_CH__ADDR=clickhouse"}, true, "ch.addr: ожидается адрес вида host:port"},
 		{"имя базы ClickHouse с точкой", []string{"ALVEOLA_CH__DATABASE=tele.metry"}, true, "ch.database: ожидается имя из латинских букв"},
+		{"адрес SMTP без порта", []string{"ALVEOLA_SMTP__ADDR=mail"}, true, "smtp.addr: ожидается адрес вида host:port"},
+		{"отправитель не адрес почты", []string{"ALVEOLA_SMTP__FROM=alveola"}, true, "smtp.from: ожидается адрес электронной почты"},
+		{"режим TLS", []string{"ALVEOLA_SMTP__TLS=ssl"}, true, "smtp.tls: допустимые значения: none starttls tls"},
+		{"SMTP без шифрования в prod", []string{"ALVEOLA_APP__ENV=prod", "ALVEOLA_SMTP__TLS=none"}, true, "smtp.tls: в prod допустимы starttls и tls"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -202,4 +209,5 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.NotEmpty(t, cfg.MQTT.DeviceTokenSecret.Reveal())
 	assert.NotEmpty(t, cfg.MQTT.Password.Reveal())
 	assert.NotEmpty(t, cfg.CH.Password.Reveal())
+	assert.Equal(t, "localhost:1025", cfg.SMTP.Addr)
 }

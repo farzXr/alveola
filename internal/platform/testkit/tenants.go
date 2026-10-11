@@ -38,6 +38,9 @@ type Tenant struct {
 	// rules.rule_eval_state.
 	RuleIDs  []uuid.UUID
 	AlertIDs []uuid.UUID
+	// DeliveryIDs — запись журнала доставки оповещения о тревоге в
+	// notifications.notification_deliveries (R0.3.6).
+	DeliveryIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -49,7 +52,8 @@ type Tenants struct {
 // ресурсами каждая (10-test-strategy.md, раздел 5, шаг 1; 00-conventions.md,
 // раздел 12): строка реестра организаций tenants.tenants (R0.3.1),
 // привязанное устройство devices.devices (R0.3.2), правило, тревога и
-// состояние оценки схемы rules (R0.3.5), строки
+// состояние оценки схемы rules (R0.3.5), запись журнала доставки
+// notifications.notification_deliveries (R0.3.6), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -146,6 +150,18 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 	}
 	tenant.RuleIDs = append(tenant.RuleIDs, ruleID)
 	tenant.AlertIDs = append(tenant.AlertIDs, alertID)
+
+	// Отправленное оповещение о тревоге (R0.3.6) — те же значения, что
+	// пишет доставка скелета на адрес из конфигурации.
+	deliveryID := uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO notifications.notification_deliveries (delivery_id, tenant_id, alert_id, channel, status,
+		                                                   address_masked, provider_message_id, attempt, sent_at)
+		VALUES ($1, $2, $3, 'EMAIL', 'SENT', 'a***@alveola.local', $4, 1, now())`,
+		deliveryID, tenant.ID, alertID, "<"+deliveryID.String()+"@alveola.local>"); err != nil {
+		return err
+	}
+	tenant.DeliveryIDs = append(tenant.DeliveryIDs, deliveryID)
 
 	exec := bobpgx.NewTx(tx, nil)
 	tid := sql.Null[uuid.UUID]{V: tenant.ID, Valid: true}

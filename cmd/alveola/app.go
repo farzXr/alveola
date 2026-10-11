@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
+	notificationbus "alveola/internal/notification/adapter/bus"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/pg"
@@ -36,9 +37,12 @@ type App struct {
 	// цикла у них нет: события доставляет шина; поле нужно, чтобы граф
 	// Wire собрал модуль и зарегистрировал подписки до запуска шины.
 	Monitoring *monitoringbus.Consumers
-	Public     PublicServer
-	Support    SupportServer
-	Ops        OpsServer
+	// Notifications — подписка модуля Notifications на alerts.events
+	// (R0.3.6); как и у Monitoring, цикл — у шины.
+	Notifications *notificationbus.Consumer
+	Public        PublicServer
+	Support       SupportServer
+	Ops           OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа

@@ -1,0 +1,58 @@
+{{- /*
+  Оповещения о тревоге (C4 L4 10d/08, TemplateKind AlertTriggered и
+  AlertRepeat). Шаблон вида <вид> задаёт два блока: <вид>.subject —
+  тема письма, одна строка; <вид>.text — текст письма. Набор шаблонов
+  разбирается при старте процесса, и отсутствие любого блока — отказ
+  запуска (TemplateSet).
+
+  Данные — email.alertData: значения уже переведены в подписи на
+  русском, время — в UTC с явной пометкой.
+*/ -}}
+
+{{- define "alert_triggered.subject" -}}
+[Alveola] {{ .Severity }}: {{ template "alert.summary" . }}
+{{- end -}}
+
+{{- define "alert_triggered.text" -}}
+Сработала тревога.
+
+{{ template "alert.details" . }}
+{{- end -}}
+
+{{- define "alert_repeat.subject" -}}
+[Alveola] Напоминание ({{ .RepeatIndex }}): {{ template "alert.summary" . }}
+{{- end -}}
+
+{{- define "alert_repeat.text" -}}
+Тревога всё ещё не подтверждена. Напоминание № {{ .RepeatIndex }}.
+
+{{ template "alert.details" . }}
+{{- end -}}
+
+{{- define "alert.summary" -}}
+{{- if .HasMetric -}}
+{{ .Metric }} {{ .Value }}{{ .Unit }} — порог {{ .Threshold }}{{ .Unit }}
+{{- else -}}
+{{ .Kind }}
+{{- end -}}
+{{- end -}}
+
+{{- define "alert.details" -}}
+Тревога:      {{ .Kind }}
+Критичность:  {{ .Severity }}
+{{- if .HasMetric }}
+Показатель:   {{ .Metric }}
+Значение:     {{ .Value }}{{ .Unit }}
+Порог:        {{ .Threshold }}{{ .Unit }}
+{{- end }}
+Устройство:   {{ .DeviceID }}
+Площадка:     {{ .Site }}
+Время:        {{ .TriggeredAt }}
+Номер тревоги: {{ .AlertID }}
+
+Подтвердить тревогу и посмотреть историю показаний:
+{{ .Link }}
+
+--
+Письмо отправлено платформой Alveola автоматически; отвечать на него не нужно.
+{{- end -}}

@@ -42,6 +42,7 @@ type Config struct {
 	OIDC   OIDC   `koanf:"oidc"`
 	MQTT   MQTT   `koanf:"mqtt"`
 	CH     CH     `koanf:"ch"`
+	SMTP   SMTP   `koanf:"smtp"`
 }
 
 // App — сведения о процессе.
@@ -190,6 +191,29 @@ type CH struct {
 	Password Secret `koanf:"password"`
 }
 
+// SMTP — почтовый релей канала email (C4 L4 10d/08-email-adapter.puml:
+// собственный релей в контуре РФ, адрес получателя не покидает периметр).
+// В dev и тестах — Mailpit (00-conventions.md, раздел 3.3).
+type SMTP struct {
+	// Addr — релей, host:port (587 — STARTTLS, 465 — TLS, 1025 — Mailpit).
+	Addr string `koanf:"addr" validate:"required,hostname_port"`
+	// From — адрес отправителя (заголовок From и конверт MAIL FROM).
+	From string `koanf:"from" validate:"required,email"`
+	// Username, Password — учётная запись релея (AUTH PLAIN). Пустое имя —
+	// без аутентификации (Mailpit, релей с доступом по сети).
+	Username string `koanf:"username"`
+	Password Secret `koanf:"password"`
+	// TLS — защита соединения: none — без шифрования (только dev и
+	// staging с Mailpit; в prod запрещено, см. Validate), starttls —
+	// STARTTLS после приветствия, tls — TLS с первого байта.
+	TLS string `koanf:"tls" validate:"required,oneof=none starttls tls"`
+	// AlertRecipient — адрес, на который скелет отправляет оповещения о
+	// тревогах всех организаций (R0.3.6). Временный ключ: с R0.8.3
+	// адресатов отбирает Recipient Selector по ролям и контактным каналам
+	// (10d/02), и ключ удаляется.
+	AlertRecipient string `koanf:"alert_recipient" validate:"required,email"`
+}
+
 // SlogLevel возвращает уровень журнала для log/slog. Значение уже
 // проверено валидатором.
 func (l Log) SlogLevel() slog.Level {
@@ -234,6 +258,10 @@ func defaults() map[string]any {
 		"ch.addr":                  "localhost:9000",
 		"ch.database":              "telemetry",
 		"ch.user":                  "alveola",
+		"smtp.addr":                "localhost:1025",
+		"smtp.from":                "noreply@alveola.local",
+		"smtp.tls":                 "none",
+		"smtp.alert_recipient":     "alerts@alveola.local",
 	}
 }
 

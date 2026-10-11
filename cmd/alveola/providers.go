@@ -16,6 +16,10 @@ import (
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
 	monitoringalerts "alveola/internal/monitoring/app/alerts"
 	monitoringrules "alveola/internal/monitoring/app/rules"
+	notificationbus "alveola/internal/notification/adapter/bus"
+	notificationemail "alveola/internal/notification/adapter/email"
+	notificationrepo "alveola/internal/notification/adapter/repo"
+	notificationdelivery "alveola/internal/notification/app/delivery"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -211,4 +215,29 @@ func newMonitoring(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock) (*monitoring
 		}
 	}
 	return consumers, nil
+}
+
+// newNotifications собирает модуль Notifications (R0.3.6): подписка на
+// alerts.events, письмо по AlertTriggered на адрес smtp.alert_recipient,
+// журнал доставки notifications.notification_deliveries. Шаблоны писем
+// разбираются здесь: ошибка шаблона — отказ запуска, а не отказ первого
+// оповещения (10d/08). Подписка регистрируется до запуска шины.
+func newNotifications(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, logger *slog.Logger) (*notificationbus.Consumer, error) {
+	tmpl, err := notificationemail.ParseTemplates()
+	if err != nil {
+		return nil, err
+	}
+	relay, err := notificationemail.NewSMTPRelay(cfg.SMTP, clk)
+	if err != nil {
+		return nil, err
+	}
+	sender := notificationemail.New(relay, tmpl, notificationemail.Config{
+		From: cfg.SMTP.From, BaseURL: cfg.HTTP.PublicBaseURL,
+	})
+	svc := notificationdelivery.New(pool, notificationrepo.New(), sender, cfg.SMTP.AlertRecipient, clk, logger)
+	consumer := notificationbus.New(svc)
+	if err := bus.Subscribe(consumer.Subscription()); err != nil {
+		return nil, err
+	}
+	return consumer, nil
 }
