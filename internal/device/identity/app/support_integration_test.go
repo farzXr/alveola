@@ -3,6 +3,8 @@
 package app_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,11 +12,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"alveola/internal/device/identity/app/registry"
 	"alveola/internal/device/identity/domain"
 	"alveola/internal/device/identity/port"
 	provisioningport "alveola/internal/device/provisioning/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/msgbus"
+	tenantport "alveola/internal/tenant/port"
 )
 
 // US-704 (модуль): поиск по серийному номеру с корпуса — поперёк
@@ -116,4 +121,91 @@ func TestResetClaimCode_UnlocksDeviceAndTenant(t *testing.T) {
 	assert.True(t, apperr.Is(err, apperr.NotFound), "привязанное — сначала отвязать")
 	_, err = e.devices.ResetClaimCode(ctx, port.ResetClaimCodeRequest{DeviceID: dev.DeviceID})
 	assert.True(t, apperr.Is(err, apperr.Invalid), "без сотрудника")
+}
+
+// US-702 (модуль): принудительная перепривязка A → B в одной транзакции —
+// организация B с копией её статуса, площадка и помещение прежнего
+// владельца очищены, номер привязки + 1, новый код (прежний недействителен
+// при будущей привязке); в devices.outbox — отношение организации
+// устройства (B), удаление площадки и device.binding.changed
+// (FORCE_REBOUND, прежняя A, текущая B, прежняя площадка,
+// certificate_revoked = true). Неверная ожидаемая организация — 404 без
+// изменений; та же организация — 422; целевая не принимает устройств —
+// 409; предел устройств целевой исчерпан — 429.
+func TestForceRebind_US702(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	device, a, b := e.tenants.A.DeviceIDs[0], e.tenants.A.ID, e.tenants.B.ID
+	site := uuid.New()
+	_, err := e.admin.Exec(ctx, `UPDATE devices.devices SET site_id = $2, room = 'Палата 4' WHERE device_id = $1`, device, site)
+	require.NoError(t, err)
+
+	_, err = e.devices.ForceRebindDevice(ctx, port.ForceRebindDeviceRequest{DeviceID: device, FromTenantID: b, ToTenantID: a,
+		SupportOperator: "op-1"})
+	assert.True(t, apperr.Is(err, apperr.NotFound), "ожидаемая организация не совпадает с текущей")
+	_, err = e.devices.ForceRebindDevice(ctx, port.ForceRebindDeviceRequest{DeviceID: device, FromTenantID: a, ToTenantID: a,
+		SupportOperator: "op-1"})
+	assert.True(t, apperr.Is(err, apperr.Invalid))
+	e.statuses.Store(b, tenantport.StatusPendingPayment)
+	_, err = e.devices.ForceRebindDevice(ctx, port.ForceRebindDeviceRequest{DeviceID: device, FromTenantID: a, ToTenantID: b,
+		SupportOperator: "op-1"})
+	assert.True(t, apperr.Is(err, apperr.Conflict), "целевая организация не принимает устройств")
+	e.statuses.Delete(b)
+
+	resp, err := e.devices.ForceRebindDevice(ctx, port.ForceRebindDeviceRequest{DeviceID: device, FromTenantID: a, ToTenantID: b,
+		SupportOperator: "op-1"})
+	require.NoError(t, err)
+	d := resp.Device
+	assert.Equal(t, b, d.TenantID)
+	assert.Equal(t, uuid.Nil, d.SiteID, "площадка прежнего владельца очищена")
+	assert.Empty(t, d.Room)
+	assert.Equal(t, int64(2), d.BindingGeneration)
+	_, err = domain.ParseClaimCode(resp.NewClaimCode)
+	require.NoError(t, err)
+	var tenantStatus string
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_status FROM devices.devices WHERE device_id = $1`, device).Scan(&tenantStatus))
+	assert.Equal(t, "TRIAL", tenantStatus, "копия статуса целевой организации")
+
+	var payload []byte
+	require.NoError(t, e.admin.QueryRow(ctx, `
+		SELECT payload FROM devices.outbox WHERE payload->>'change_kind' = 'FORCE_REBOUND' AND tenant_id = $1`, b).Scan(&payload))
+	var ev port.DeviceBindingChanged
+	require.NoError(t, json.Unmarshal(payload, &ev))
+	assert.Equal(t, a, *ev.PreviousTenantID)
+	assert.Equal(t, b, *ev.CurrentTenantID)
+	assert.Equal(t, site, *ev.PreviousSiteID)
+	assert.Nil(t, ev.CurrentSiteID)
+	assert.True(t, ev.CertificateRevoked, "команда отзыва сертификатов прежней привязки (FR-17a)")
+	assert.Equal(t, int64(2), ev.BindingGeneration)
+	var orgSubject string
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT payload->'write'->'subject'->>'id' FROM devices.outbox
+		WHERE kind = 'RELATION' AND relation_key = $1 ORDER BY seq DESC LIMIT 1`, relation.DeviceOrganizationKey(device)).Scan(&orgSubject))
+	assert.Equal(t, b.String(), orgSubject, "отношение организации устройства — B")
+	var siteOp string
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT op FROM devices.outbox
+		WHERE kind = 'RELATION' AND relation_key = $1 ORDER BY seq DESC LIMIT 1`, relation.DeviceSiteKey(device)).Scan(&siteOp))
+	assert.Equal(t, "DELETE", siteOp)
+
+	// Предел устройств целевой организации (FR-15; предел пробного тарифа
+	// мока — 5): у A остаётся одно свободное место — перепривязка обратно
+	// проходит, следующая — 429.
+	bound := func(tenant uuid.UUID) int {
+		var n int
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT count(*) FROM devices.devices WHERE tenant_id = $1 AND status = 'BOUND'`,
+			tenant).Scan(&n))
+		return n
+	}
+	for i := bound(a); i < 4; i++ {
+		_, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: a, Serial: fmt.Sprintf("ALV-702-A-%d", i)})
+		require.NoError(t, err)
+	}
+	_, err = e.devices.ForceRebindDevice(ctx, port.ForceRebindDeviceRequest{DeviceID: device, FromTenantID: b, ToTenantID: a,
+		SupportOperator: "op-1"})
+	require.NoError(t, err, "у A четыре устройства из пяти")
+	extra, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: b, Serial: "ALV-702-B-X"})
+	require.NoError(t, err)
+	_, err = e.devices.ForceRebindDevice(ctx, port.ForceRebindDeviceRequest{DeviceID: extra.ID, FromTenantID: b, ToTenantID: a,
+		SupportOperator: "op-1"})
+	assert.True(t, apperr.Is(err, apperr.QuotaExceeded), "у A пять из пяти: %v", err)
 }

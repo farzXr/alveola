@@ -16,6 +16,8 @@ func TestDecide(t *testing.T) {
 	valid := domain.Certificate{ID: uuid.New(), PublicKeyHash: "k1", State: domain.StateIssued, ExpiresAt: now.Add(time.Hour)}
 	expired := domain.Certificate{ID: uuid.New(), PublicKeyHash: "k1", State: domain.StateIssued, ExpiresAt: now.Add(-time.Minute)}
 	revoked := domain.Certificate{ID: uuid.New(), PublicKeyHash: "k1", State: domain.StateRevoked, ExpiresAt: now.Add(time.Hour)}
+	rebound := domain.Certificate{ID: uuid.New(), PublicKeyHash: "k0", State: domain.StateRevoked,
+		RevocationReason: domain.ReasonRebound, ExpiresAt: now.Add(time.Hour)}
 	unbound := domain.DeviceRecord{Status: "PROVISIONED"}
 	bound := domain.DeviceRecord{Status: "BOUND", Bound: true}
 
@@ -39,6 +41,13 @@ func TestDecide(t *testing.T) {
 		{"заблокированное", domain.DeviceRecord{Status: domain.DeviceStatusBlocked}, false, nil, "k1", 0, domain.ErrDeviceBlocked},
 		{"запрещённый заводской", unbound, true, nil, "k1", 0, domain.ErrFactoryDenied},
 		{"запрещённый, даже с прежним ключом", bound, true, []domain.Certificate{valid}, "k1", 0, domain.ErrFactoryDenied},
+		// R1.4.5: после принудительной перепривязки — однократный выпуск.
+		{"привязанное, последний отозван перепривязкой", bound, false, []domain.Certificate{rebound, valid}, "k2",
+			domain.DecisionIssue, nil},
+		{"привязанное, после перепривязки уже выпущен новый", bound, false, []domain.Certificate{valid, rebound}, "k2", 0,
+			domain.ErrRebootstrapBound},
+		{"привязанное, последний отозван не перепривязкой", bound, false, []domain.Certificate{revoked, rebound}, "k2", 0,
+			domain.ErrRebootstrapBound},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -52,6 +52,14 @@ func (b *Bindings) Handle(ctx context.Context, e msgbus.Event) error {
 		if ev.CurrentSiteID != nil {
 			c.SiteID = *ev.CurrentSiteID
 		}
+		// Принудительная перепривязка (R1.4.5): прежней организации
+		// устройство больше не принадлежит — для неё это отвязка.
+		if ev.ChangeKind == deviceport.BindingForceRebound && ev.PreviousTenantID != nil {
+			c.PreviousTenantID = *ev.PreviousTenantID
+			if ev.PreviousSiteID != nil {
+				c.PreviousSiteID = *ev.PreviousSiteID
+			}
+		}
 	case deviceport.BindingUnbound:
 		c.TenantID = uuid.Nil
 		if ev.PreviousTenantID != nil {

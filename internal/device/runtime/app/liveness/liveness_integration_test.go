@@ -280,6 +280,41 @@ func TestBindingChangeStopsWatching(t *testing.T) {
 	assert.Equal(t, e.tenants.B.ID, l.Ref.TenantID)
 }
 
+// Принудительная перепривязка (FORCE_REBOUND, R1.4.5): прежней
+// организации — OFFLINE с причиной DEVICE_UNBOUND (её тревоги по
+// устройству закрываются), устройство — на наблюдении в новой организации
+// с состоянием UNKNOWN; обход прежней организации тревоги о потере связи
+// не присылает.
+func TestForceReboundReleasesPreviousTenant(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	device := e.tenants.A.DeviceIDs[0]
+	_, err := e.sweeper.SweepOnce(ctx)
+	require.NoError(t, err)
+	require.NoError(t, e.tracker.OnHeartbeat(ctx, device, e.clock.Now()))
+	e.clock.Advance(10 * time.Second)
+
+	require.NoError(t, e.tracker.OnBindingChanged(ctx, liveness.BindingChange{
+		DeviceID: device, TenantID: e.tenants.B.ID, PreviousTenantID: e.tenants.A.ID, ChangedAt: e.clock.Now(),
+	}))
+	evs := e.events(t, device)
+	require.Len(t, evs, 2)
+	assert.Equal(t, "DEVICE_UNBOUND", evs[1].Reason)
+	assert.Equal(t, e.tenants.A.ID, evs[1].TenantID, "событие — прежней организации")
+	l, found, err := e.store.Get(ctx, device)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, domain.StatusUnknown, l.Status)
+	assert.Equal(t, e.tenants.B.ID, l.Ref.TenantID)
+	e.sweepUntil(t, t0.Add(5*time.Minute))
+	for _, ev := range e.events(t, device) {
+		if ev.Reason == "HEARTBEAT_TIMEOUT" {
+			assert.Equal(t, e.tenants.B.ID, ev.TenantID, "потеря связи — только в новой организации")
+		}
+	}
+}
+
 // R1.2.5 (FR-23, FR-19b): устройство подключилось (вебхук присутствия) —
 // ONLINE без ожидания признака; штатно отключилось перед перезагрузкой в
 // новую прошивку — OFFLINE с причиной CLEAN_DISCONNECT, и порог признака

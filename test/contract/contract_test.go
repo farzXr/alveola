@@ -100,7 +100,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 // Задача, реализующая операцию консоли, дописывает её сюда и в
 // schemathesis.toml.
 var supportOperations = []string{"supportListOrganizations", "supportListAuditLog", "supportBlockOrganization",
-	"supportUnblockOrganization", "supportFindDevice", "supportResetClaimCode"}
+	"supportUnblockOrganization", "supportFindDevice", "supportResetClaimCode", "supportForceRebindDevice"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -725,6 +725,14 @@ func TestSchemathesis(t *testing.T) {
 			return deviceport.ResetClaimCodeResponse{DeviceID: req.DeviceID, NewClaimCode: "ABCDE-FGHJK"}, nil
 		}).Maybe()
 	runtime.EXPECT().GetDeviceStatus(mock.Anything, mock.Anything).Return(runtimeport.GetDeviceStatusResponse{}, nil).Maybe()
+	// Принудительная перепривязка (R1.4.5): устройство — в целевой
+	// организации, новый код.
+	devices.EXPECT().ForceRebindDevice(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.ForceRebindDeviceRequest) (deviceport.ForceRebindDeviceResponse, error) {
+			return deviceport.ForceRebindDeviceResponse{Device: deviceport.Device{DeviceID: req.DeviceID, TenantID: req.ToTenantID,
+				SerialNumber: "ALV-0001", Status: deviceport.DeviceStatusBound, BindingGeneration: 2,
+				RequestedTelemetryIntervalSec: 30}, NewClaimCode: "ABCDE-FGHJK"}, nil
+		}).Maybe()
 	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Devices: devices, Runtime: runtime, Logger: logger})
 	supportMux := http.NewServeMux()
 	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,

@@ -87,6 +87,11 @@ type Repository interface {
 	// возвращает строку ДО отвязки; domain.ErrDeviceNotFound — устройства
 	// нет, оно не привязано или чужое.
 	Unbind(ctx context.Context, tx pgx.Tx, deviceID, tenantID uuid.UUID, codeMAC []byte, at time.Time) (domain.Device, error)
+	// Rebind — принудительная перепривязка функцией devices.rebind (роль
+	// alveola_platform_admin, И-2) и новый код; возвращает строку ДО
+	// перепривязки; domain.ErrDeviceNotFound — устройства нет, оно не
+	// привязано или привязано не к ожидаемой организации (R1.4.5).
+	Rebind(ctx context.Context, tx pgx.Tx, r Rebinding) (domain.Device, error)
 	// ReissueClaim — новый код непривязанного устройства, счёт попыток
 	// сброшен (роль alveola_binder); domain.ErrDeviceNotFound — устройства
 	// нет либо оно привязано.
@@ -476,6 +481,131 @@ func (m *Manager) Unbind(ctx context.Context, req port.UnbindDeviceRequest) (dom
 	}
 	if err != nil {
 		return domain.Device{}, "", fmt.Errorf("device: отвязка устройства: %w", err)
+	}
+	return d, code, nil
+}
+
+// Rebinding — параметры функции devices.rebind.
+type Rebinding struct {
+	DeviceID, From, To uuid.UUID
+	// TenantStatus, RetentionDays — копия статуса и срок хранения ЦЕЛЕВОЙ
+	// организации (И-4, Р-7).
+	TenantStatus  domain.TenantStatus
+	RetentionDays int32
+	CodeMAC       []byte
+	At            time.Time
+}
+
+// Ошибки принудительной перепривязки.
+var (
+	// ErrSameTenant — целевая организация совпадает с прежней.
+	ErrSameTenant = errors.New("device: целевая организация совпадает с текущей")
+)
+
+// ForceRebind — принудительная перепривязка устройства к другой
+// организации поддержкой (port.DeviceRegistry.ForceRebindDevice; FR-34,
+// US-702; C4 L4 10f/12, rebindFlow) — одна транзакция в контексте ЦЕЛЕВОЙ
+// организации:
+//
+//  1. ролью привязки (И-1) — предел устройств целевой организации под её
+//     консультативной блокировкой (FR-15: перепривязка — тоже привязка);
+//  2. ролью поддержки (И-2) — функция devices.rebind: сверка ОЖИДАЕМОЙ
+//     прежней организации с текущей (FR-34), организация, копия статуса и
+//     срок хранения целевой, очистка площадки и помещения прежнего
+//     владельца (10f/12, siteResetRule), номер привязки + 1 и новый код
+//     (FR-14b: прежний известен прежнему владельцу);
+//  3. рабочей ролью с контекстом целевой организации — отношения движка
+//     авторизации (организация устройства — целевая, площадки нет) и
+//     device.binding.changed (FORCE_REBOUND) с прежней и целевой
+//     организацией и признаком certificate_revoked = true: отзыв
+//     операционных сертификатов с причиной REBOUND, запрет идентификатора
+//     клиента и разрыв сессии выполняет device/provisioning по событию
+//     (R1.1.5, FR-17a), Device Runtime закрывает состояние связи и тревоги
+//     прежней организации (DEVICE_UNBOUND).
+//
+// Новый сертификат платформа не выпускает (10f/12, reissueRule): закрытый
+// ключ рождается на устройстве, и после отзыва оно проходит первичный
+// выпуск заново по заводскому сертификату — разрешённый для устройства,
+// последний сертификат которого отозван перепривязкой (R1.4.5).
+// Возвращает устройство после перепривязки и новый код. Устройство не
+// привязано к ожидаемой организации либо его нет — apperr.NotFound;
+// целевая организация не принимает устройств — apperr.Conflict; предел
+// её устройств исчерпан — apperr.QuotaExceeded.
+func (m *Manager) ForceRebind(ctx context.Context, req port.ForceRebindDeviceRequest) (domain.Device, domain.ClaimCode, error) {
+	if req.DeviceID == uuid.Nil || req.FromTenantID == uuid.Nil || req.ToTenantID == uuid.Nil {
+		return domain.Device{}, "", apperr.Wrap(apperr.NotFound, domain.ErrDeviceNotFound)
+	}
+	if req.FromTenantID == req.ToTenantID {
+		return domain.Device{}, "", &apperr.Error{Kind: apperr.Invalid, Err: ErrSameTenant, Violations: []apperr.Violation{{
+			Pointer: "/newOrgId", Detail: "устройство уже привязано к этой организации", Code: "same-organization",
+		}}}
+	}
+	tenant, err := m.tenants.GetTenant(ctx, tenantport.GetTenantRequest{TenantID: req.ToTenantID})
+	if err != nil {
+		return domain.Device{}, "", err
+	}
+	status := domain.TenantStatus(tenant.Tenant.Status)
+	if !status.AcceptsDevices() {
+		return domain.Device{}, "", apperr.Explained(apperr.Conflict, domain.ErrTenantNotOperational, refusal(status))
+	}
+	limits, err := m.tenants.GetPlanLimits(ctx, tenantport.GetPlanLimitsRequest{TenantID: req.ToTenantID})
+	if err != nil {
+		return domain.Device{}, "", err
+	}
+	code, err := domain.GenerateClaimCode(m.random)
+	if err != nil {
+		return domain.Device{}, "", err
+	}
+	now := m.clock.Now()
+	rb := Rebinding{DeviceID: req.DeviceID, From: req.FromTenantID, To: req.ToTenantID, TenantStatus: status,
+		RetentionDays: limits.HistoryRetentionDays, CodeMAC: m.mac.Sum(domain.ClaimMessage(req.DeviceID, code)), At: now}
+	var d domain.Device
+	// И-1, И-2 tenant-isolation.md: предел устройств целевой организации и
+	// перепривязка функцией devices.rebind в контексте целевой организации.
+	err = m.pool.InSystemTenantTx(ctx, pg.RoleBinder, req.ToTenantID, func(tx pgx.Tx) error {
+		if err := devicequota.Check(ctx, tx, m.repo, req.ToTenantID, limits.DeviceLimit); err != nil {
+			return err
+		}
+		if err := pg.EnterSystemRole(ctx, tx, pg.RolePlatformAdmin); err != nil {
+			return err
+		}
+		old, err := m.repo.Rebind(ctx, tx, rb)
+		if err != nil {
+			return err
+		}
+		if err := pg.LeaveSystemRole(ctx, tx); err != nil {
+			return err
+		}
+		if d, err = m.repo.Get(ctx, tx, req.DeviceID); err != nil {
+			return err
+		}
+		if err := m.relations.BindDevice(ctx, tx, req.ToTenantID, req.DeviceID); err != nil {
+			return err
+		}
+		if err := m.relations.DetachDeviceSite(ctx, tx, req.ToTenantID, req.DeviceID); err != nil {
+			return err
+		}
+		ev := port.DeviceBindingChanged{
+			DeviceID: req.DeviceID, ChangeKind: port.BindingForceRebound,
+			PreviousTenantID: &old.TenantID, CurrentTenantID: &d.TenantID,
+			BindingGeneration: d.BindingGeneration,
+			// Перепривязка отзывает сертификаты прежней привязки: событие —
+			// команда отзыва с причиной REBOUND (FR-17a, R1.1.5).
+			CertificateRevoked: true,
+			ChangedAt:          msgbus.At(now),
+		}
+		if old.SiteID != uuid.Nil {
+			ev.PreviousSiteID = &old.SiteID
+		}
+		return publish(ctx, tx, m.events, ev, req.ToTenantID, now)
+	})
+	switch {
+	case errors.Is(err, domain.ErrDeviceNotFound):
+		return domain.Device{}, "", apperr.Wrap(apperr.NotFound, err)
+	case apperr.Is(err, apperr.QuotaExceeded):
+		return domain.Device{}, "", err
+	case err != nil:
+		return domain.Device{}, "", fmt.Errorf("device: принудительная перепривязка: %w", err)
 	}
 	return d, code, nil
 }

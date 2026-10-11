@@ -56,6 +56,8 @@ type Binder interface {
 	// попыток организации поддержкой (R1.4.4).
 	ResetClaimCode(ctx context.Context, deviceID uuid.UUID) (domain.ClaimCode, error)
 	ResetAttempts(ctx context.Context, tenantID uuid.UUID) error
+	// ForceRebind — принудительная перепривязка (R1.4.5).
+	ForceRebind(ctx context.Context, req port.ForceRebindDeviceRequest) (domain.Device, domain.ClaimCode, error)
 }
 
 // Diagnostics — поиск устройства по серийному номеру для консоли
@@ -386,3 +388,19 @@ func deviceOf(r authz.Resource) (uuid.UUID, bool) {
 
 // Проверка на этапе компиляции.
 var _ port.DeviceRegistry = (*Service)(nil)
+
+// ForceRebindDevice — port.DeviceRegistry (R1.4.5).
+func (s *Service) ForceRebindDevice(ctx context.Context, req port.ForceRebindDeviceRequest) (port.ForceRebindDeviceResponse, error) {
+	if strings.TrimSpace(req.SupportOperator) == "" {
+		return port.ForceRebindDeviceResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/support_operator", Detail: "перепривязывает только сотрудник поддержки", Code: "required"})
+	}
+	if s.binder == nil {
+		return port.ForceRebindDeviceResponse{}, apperr.Wrap(apperr.Internal, errNoSupport)
+	}
+	d, code, err := s.binder.ForceRebind(ctx, req)
+	if err != nil {
+		return port.ForceRebindDeviceResponse{}, err
+	}
+	return port.ForceRebindDeviceResponse{Device: deviceInfo(d), NewClaimCode: code.Display()}, nil
+}

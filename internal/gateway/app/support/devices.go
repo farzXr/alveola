@@ -2,6 +2,8 @@ package support
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -90,4 +92,50 @@ func (c *Console) ResetClaimCode(ctx context.Context, op Operator, deviceID, org
 		return "", opErr
 	}
 	return resp.NewClaimCode, nil
+}
+
+// rebindState — организация устройства в записи журнала до и после
+// перепривязки (шифруется ключом прежней организации).
+type rebindState struct {
+	OrganizationID    uuid.UUID `json:"organizationId"`
+	BindingGeneration int64     `json:"bindingGeneration,omitempty"`
+}
+
+// ForceRebind — принудительная перепривязка устройства из ожидаемой
+// текущей организации from в организацию to (FR-34, US-702; 10j/05 Device
+// Operations Proxy): журнал до действия (DEVICE_FORCE_REBOUND,
+// OWNERSHIP_TRANSFER, в организации from — её устройство уходит; основание
+// — шифротекстом её ключа) → перепривязка реестром устройств (сверка
+// ожидаемой организации, отзыв сертификата событием FORCE_REBOUND, новый
+// код) → завершение с исходом и организацией после. Новый код
+// возвращается один раз и не записывается никуда.
+func (c *Console) ForceRebind(ctx context.Context, op Operator, deviceID, from, to uuid.UUID, reason string) (deviceport.ForceRebindDeviceResponse, error) {
+	before, err := json.Marshal(rebindState{OrganizationID: from})
+	if err != nil {
+		return deviceport.ForceRebindDeviceResponse{}, fmt.Errorf("support: состояние устройства: %w", err)
+	}
+	started, err := c.audit.BeginAdminAction(ctx, adminport.BeginAdminActionRequest{
+		TenantID: from, Actor: op.actor(), Action: adminport.ActionDeviceForceRebound, TargetType: TargetDevice,
+		TargetID: deviceID.String(), ReasonCode: adminport.ReasonOwnershipTransfer, BeforeState: before, ReasonDetail: reason,
+	})
+	if err != nil {
+		return deviceport.ForceRebindDeviceResponse{}, err
+	}
+	resp, opErr := c.devices.ForceRebindDevice(ctx, deviceport.ForceRebindDeviceRequest{
+		DeviceID: deviceID, FromTenantID: from, ToTenantID: to, SupportOperator: op.ID(),
+	})
+	complete := adminport.CompleteAdminActionRequest{CorrelationID: started.CorrelationID, Outcome: adminport.OutcomeSucceeded}
+	if opErr != nil {
+		complete.Outcome, complete.FailureReason = adminport.OutcomeFailed, opErr.Error()
+	} else if complete.AfterState, err = json.Marshal(rebindState{OrganizationID: resp.Device.TenantID,
+		BindingGeneration: resp.Device.BindingGeneration}); err != nil {
+		return deviceport.ForceRebindDeviceResponse{}, fmt.Errorf("support: состояние устройства: %w", err)
+	}
+	if _, err := c.audit.CompleteAdminAction(ctx, complete); err != nil {
+		return deviceport.ForceRebindDeviceResponse{}, err
+	}
+	if opErr != nil {
+		return deviceport.ForceRebindDeviceResponse{}, opErr
+	}
+	return resp, nil
 }

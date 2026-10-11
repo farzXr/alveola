@@ -587,3 +587,64 @@ func TestSupportResetClaimCode(t *testing.T) {
 	status, _ = e.do(t, http.MethodPost, path, token, `{"reason":"коротко"}`)
 	assert.Equal(t, http.StatusUnprocessableEntity, status)
 }
+
+// US-702 (Gateway): перепривязка — журнал до действия в организации,
+// откуда уходит устройство (DEVICE_FORCE_REBOUND, OWNERSHIP_TRANSFER,
+// основание шифротекстом), перепривязка с ожидаемой организацией из
+// тела, завершение с организацией после; ответ — устройство, новый код и
+// признак отзыва сертификата. Неверная ожидаемая организация — 404 и
+// завершение FAILED.
+func TestSupportForceRebind_US702(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	operator, device, from, to, other := uuid.NewString(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	var order []string
+	e.audit.EXPECT().BeginAdminAction(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.BeginAdminActionRequest) (adminport.BeginAdminActionResponse, error) {
+			order = append(order, "begin")
+			assert.Equal(t, adminport.ActionDeviceForceRebound, req.Action)
+			assert.Equal(t, adminport.ReasonOwnershipTransfer, req.ReasonCode)
+			assert.Equal(t, device.String(), req.TargetID)
+			assert.Equal(t, "смена юрлица клиента", req.ReasonDetail)
+			return adminport.BeginAdminActionResponse{CorrelationID: uuid.New()}, nil
+		})
+	e.devices.EXPECT().ForceRebindDevice(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.ForceRebindDeviceRequest) (deviceport.ForceRebindDeviceResponse, error) {
+			order = append(order, "rebind")
+			assert.Equal(t, operator, req.SupportOperator)
+			if req.FromTenantID != from {
+				return deviceport.ForceRebindDeviceResponse{}, apperr.Wrap(apperr.NotFound, errors.New("не в ожидаемой организации"))
+			}
+			return deviceport.ForceRebindDeviceResponse{Device: deviceport.Device{DeviceID: device, TenantID: to,
+				SerialNumber: "ALV-702", Status: deviceport.DeviceStatusBound, BindingGeneration: 4,
+				RequestedTelemetryIntervalSec: 30}, NewClaimCode: "ABCDE-FGHJK"}, nil
+		})
+	var outcomes []adminport.CompleteAdminActionRequest
+	e.audit.EXPECT().CompleteAdminAction(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.CompleteAdminActionRequest) (adminport.CompleteAdminActionResponse, error) {
+			order = append(order, "complete")
+			outcomes = append(outcomes, req)
+			return adminport.CompleteAdminActionResponse{}, nil
+		})
+	token := e.staff(t, operator)
+	path := "/api/v1/support/devices/" + device.String() + "/force-rebind"
+
+	status, body := e.do(t, http.MethodPost, path, token,
+		`{"expectedOrgId":"`+from.String()+`","newOrgId":"`+to.String()+`","reason":"смена юрлица клиента"}`)
+	require.Equal(t, http.StatusOK, status, string(body))
+	var res api.SupportForceRebindResult
+	require.NoError(t, json.Unmarshal(body, &res))
+	assert.Equal(t, "ABCDE-FGHJK", res.ClaimCode)
+	assert.True(t, res.CertificateRevoked)
+	assert.Equal(t, int64(4), res.Device.BindingGeneration)
+	assert.Equal(t, []string{"begin", "rebind", "complete"}, order)
+	require.Len(t, outcomes, 1)
+	assert.Equal(t, adminport.OutcomeSucceeded, outcomes[0].Outcome)
+	assert.JSONEq(t, `{"organizationId":"`+to.String()+`","bindingGeneration":4}`, string(outcomes[0].AfterState))
+
+	status, _ = e.do(t, http.MethodPost, path, token,
+		`{"expectedOrgId":"`+other.String()+`","newOrgId":"`+to.String()+`","reason":"смена юрлица клиента"}`)
+	assert.Equal(t, http.StatusNotFound, status)
+	require.Len(t, outcomes, 2)
+	assert.Equal(t, adminport.OutcomeFailed, outcomes[1].Outcome)
+}

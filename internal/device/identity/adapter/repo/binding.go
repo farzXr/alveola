@@ -188,6 +188,31 @@ func (DeviceRepo) Unbind(ctx context.Context, tx pgx.Tx, deviceID, tenantID uuid
 	return device(&m), nil
 }
 
+// Rebind — binding.Repository: принудительная перепривязка функцией
+// devices.rebind (И-2; роль alveola_platform_admin, контекст — целевая
+// организация) с копией статуса и сроком хранения целевой организации и
+// новым кодом. Возвращает строку ДО перепривязки; устройства нет, оно не
+// привязано или привязано не к организации from — domain.ErrDeviceNotFound.
+func (DeviceRepo) Rebind(ctx context.Context, tx pgx.Tx, r binding.Rebinding) (domain.Device, error) {
+	var m models.Device
+	err := tx.QueryRow(ctx, `
+		SELECT device_id, tenant_id, site_id, serial_number, room, status, tenant_status,
+		       requested_telemetry_interval_sec, reported_telemetry_interval_sec, binding_generation,
+		       retention_days, provisioned_at, bound_at, unbound_at
+		FROM devices.rebind($1, $2, $3, $4, $5, $6, $7)`, r.DeviceID, r.From, r.To, string(r.TenantStatus),
+		r.RetentionDays, r.CodeMAC, r.At.UTC()).
+		Scan(&m.DeviceID, &m.TenantID, &m.SiteID, &m.SerialNumber, &m.Room, &m.Status, &m.TenantStatus,
+			&m.RequestedTelemetryIntervalSec, &m.ReportedTelemetryIntervalSec, &m.BindingGeneration,
+			&m.RetentionDays, &m.ProvisionedAt, &m.BoundAt, &m.UnboundAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Device{}, domain.ErrDeviceNotFound
+	}
+	if err != nil {
+		return domain.Device{}, fmt.Errorf("devices.rebind: %w", err)
+	}
+	return device(&m), nil
+}
+
 // ReissueClaim — binding.Repository: новый код непривязанного устройства
 // (ResetClaimCode), счёт неуспешных попыток и блокировка сняты. Роль
 // alveola_binder (И-1) без контекста организации видит только

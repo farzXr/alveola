@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.28"
+  version: "1.3.29"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -1977,9 +1977,20 @@ paths:
       tags: [support]
       summary: Принудительно привязать устройство к организации (FR-34)
       description: >
-        Отзывает сертификат прежней привязки и выпускает новый (FR-17a).
-        Обязательно фиксируется в журнале аудита с указанием оператора и
-        причины (FR-35).
+        Переносит привязанное устройство из ожидаемой текущей организации
+        (expectedOrgId) в целевую (newOrgId): устройство не привязано к
+        ожидаемой организации либо его нет — 404 (FR-34: ошибка в
+        идентификаторе не перепривязывает произвольное устройство).
+        Отзывает операционный сертификат прежней привязки (FR-17a): запрет
+        подключения по идентификатору клиента на 5 минут и разрыв сессии;
+        новый сертификат устройство получает само при следующем первичном
+        обращении по заводскому сертификату — то есть подключится не
+        раньше чем через 5 минут. Площадка прежнего владельца очищается,
+        код привязки перевыпускается и возвращается один раз (FR-14b),
+        открытые тревоги прежней организации по устройству закрываются.
+        Целевая организация не принимает устройств — 409; исчерпан её
+        предел устройств — 429 quota-exceeded. Обязательно фиксируется в
+        журнале аудита с указанием оператора и причины (FR-35).
       # Требует область platform:support и подтверждённый второй фактор.
       # Требование выражено машинно-читаемым x-required-permission выше:
       # OpenAPI 3.1 допускает перечисление областей в требовании
@@ -1996,16 +2007,22 @@ paths:
           application/json:
             schema:
               type: object
-              required: [newOrgId, reason]
+              required: [expectedOrgId, newOrgId, reason]
               properties:
-                newOrgId: { type: string }
+                expectedOrgId:
+                  type: string
+                  format: uuid
+                  description: >
+                    Ожидаемая текущая организация устройства — та, что
+                    оператор видит в карточке (supportFindDevice).
+                newOrgId: { type: string, format: uuid }
                 reason: { $ref: '#/components/schemas/SupportReason' }
       responses:
         '200':
           description: Устройство перепривязано
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Device' }
+              schema: { $ref: '#/components/schemas/SupportForceRebindResult' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
@@ -4634,6 +4651,25 @@ components:
         limitsOverridden: { type: boolean }
         createdAt: { type: string, format: date-time }
 
+    SupportForceRebindResult:
+      type: object
+      required: [device, claimCode, certificateRevoked]
+      properties:
+        device: { $ref: '#/components/schemas/Device' }
+        claimCode:
+          type: string
+          description: >
+            Новый код привязки в виде для показа (ABCDE-FGHJK): прежний
+            недействителен. Возвращается один раз и в журнал аудита не
+            записывается.
+        certificateRevoked:
+          type: boolean
+          description: >
+            Отзыв сертификатов прежней привязки поставлен (выполняется по
+            событию в течение секунд); устройство подключится заново после
+            первичного выпуска, не раньше снятия запрета подключения
+            (5 минут).
+
     SupportOrganizationList:
       type: object
       required: [items]
@@ -5042,3 +5078,11 @@ components:
 #       2026-10-06: тело supportResetClaimCode — необязательный orgId
 #       (снятие блокировки попыток привязки организации обратившегося,
 #       FR-14a); описание операции. Схемы ответов не изменены.
+#
+# v1.3.29 Принудительная перепривязка (R1.4.5), 2026-10-06: тело
+#       supportForceRebindDevice — обязательный expectedOrgId (FR-34:
+#       ожидаемая текущая организация) и format uuid у newOrgId; ответ 200 —
+#       SupportForceRebindResult (устройство, новый код привязки FR-14b,
+#       признак отзыва сертификата) вместо Device: перевыпущенный код
+#       иначе вернуть было некуда. Описание операции: запрет подключения на
+#       5 минут и первичный выпуск заново.

@@ -135,7 +135,8 @@ type BindingChange struct {
 	// устройство отвязано.
 	TenantID uuid.UUID
 	SiteID   uuid.UUID
-	// PreviousTenantID — прежняя организация (у отвязки).
+	// PreviousTenantID — прежняя организация (у отвязки и принудительной
+	// перепривязки, R1.4.5).
 	PreviousTenantID uuid.UUID
 	PreviousSiteID   uuid.UUID
 	ChangedAt        time.Time
@@ -148,13 +149,35 @@ type BindingChange struct {
 // публикуется OFFLINE с причиной DEVICE_UNBOUND: иначе обход через 85 с
 // прислал бы ей тревогу о чужом устройстве, а открытая тревога о потере
 // связи не закрылась бы никогда (устройство к ней не вернётся).
+//
+// Принудительная перепривязка в другую организацию (FORCE_REBOUND,
+// R1.4.5) для прежней — та же отвязка: OFFLINE с причиной DEVICE_UNBOUND
+// закрывает её тревоги по устройству (о потере связи и по правилам) — и
+// только затем устройство ставится на наблюдение в новой организации с
+// чистым состоянием.
 func (tr *Tracker) OnBindingChanged(ctx context.Context, c BindingChange) error {
-	if c.TenantID != uuid.Nil {
+	rebound := c.TenantID != uuid.Nil && c.PreviousTenantID != uuid.Nil && c.PreviousTenantID != c.TenantID
+	if c.TenantID != uuid.Nil && !rebound {
 		if err := tr.store.Track(ctx, domain.DeviceRef{DeviceID: c.DeviceID, TenantID: c.TenantID, SiteID: c.SiteID}); err != nil {
 			return fmt.Errorf("runtime: привязка устройства: %w", err)
 		}
 		return nil
 	}
+	if rebound {
+		if err := tr.releasePrevious(ctx, c); err != nil {
+			return err
+		}
+		if err := tr.store.Track(ctx, domain.DeviceRef{DeviceID: c.DeviceID, TenantID: c.TenantID, SiteID: c.SiteID}); err != nil {
+			return fmt.Errorf("runtime: перепривязка устройства: %w", err)
+		}
+		return nil
+	}
+	return tr.releasePrevious(ctx, c)
+}
+
+// releasePrevious снимает устройство с наблюдения и публикует прежней
+// организации OFFLINE с причиной DEVICE_UNBOUND.
+func (tr *Tracker) releasePrevious(ctx context.Context, c BindingChange) error {
 	prev, found, err := tr.store.Remove(ctx, c.DeviceID)
 	if err != nil {
 		return fmt.Errorf("runtime: отвязка устройства: %w", err)

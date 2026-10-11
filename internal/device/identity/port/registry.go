@@ -81,6 +81,36 @@ type DeviceRegistry interface {
 	// реализует его модуль identity: коды привязки принадлежат ему
 	// (00-conventions.md, раздел 2.1).
 	ResetClaimCode(ctx context.Context, req ResetClaimCodeRequest) (ResetClaimCodeResponse, error)
+	// ForceRebindDevice — принудительная перепривязка устройства к другой
+	// организации консолью поддержки (FR-34, US-702; R1.4.5) со сверкой
+	// ОЖИДАЕМОЙ текущей организации: устройство не привязано к ней либо
+	// его нет — apperr.NotFound. Отзывает сертификаты прежней привязки
+	// (событие FORCE_REBOUND с certificate_revoked = true, FR-17a) и
+	// перевыпускает код (FR-14b); новый сертификат устройство получает
+	// само первичным выпуском. Целевая организация не принимает устройств
+	// — apperr.Conflict, её предел исчерпан — apperr.QuotaExceeded.
+	ForceRebindDevice(ctx context.Context, req ForceRebindDeviceRequest) (ForceRebindDeviceResponse, error)
+}
+
+// ForceRebindDeviceRequest — alveola.deviceidentity.v1.ForceRebindDeviceRequest.
+// reason_code пишет в журнал консоль; idempotency_key не перенесён (повтор
+// отсекает Gateway).
+type ForceRebindDeviceRequest struct {
+	DeviceID uuid.UUID
+	// FromTenantID — ожидаемая текущая организация (FR-34).
+	FromTenantID uuid.UUID
+	ToTenantID   uuid.UUID
+	// SupportOperator — сотрудник платформы (обязателен).
+	SupportOperator string
+}
+
+// ForceRebindDeviceResponse — alveola.deviceidentity.v1.ForceRebindDeviceResponse.
+// revoked_serials_hex не заполняется: отзыв выполняется по событию после
+// фиксации (outbox), к моменту ответа его ещё нет.
+type ForceRebindDeviceResponse struct {
+	Device Device
+	// NewClaimCode — новый код в виде для показа человеку; один раз.
+	NewClaimCode string
 }
 
 // FindDeviceBySerialRequest — alveola.deviceidentity.v1.FindDeviceBySerialRequest.

@@ -428,3 +428,14 @@ checks.ignored_auth.enabled = true
 [[operations]]
 include-operation-id = "supportResetClaimCode"
 checks.ignored_auth.enabled = true
+
+# Принудительная перепривязка (R1.4.5): реестр устройств — мок
+# (перепривязка успешна, новый код), журнал — мок. deviceId — строка схемы:
+# всё, что не UUID, — 404; expectedOrgId и newOrgId — UUID схемы (format
+# uuid), неразбираемые — 400. Сверку ожидаемой организации (404), отказ
+# целевой организации (409), предел устройств (429), отзыв сертификата и
+# повторный выпуск проверяют интеграционные тесты US-702 и модуля
+# device/identity.
+[[operations]]
+include-operation-id = "supportForceRebindDevice"
+checks.ignored_auth.enabled = true

@@ -3196,6 +3196,16 @@ type SupportDeviceViewCertificateStatus string
 // SupportDeviceViewStatus defines model for SupportDeviceView.Status.
 type SupportDeviceViewStatus string
 
+// SupportForceRebindResult defines model for SupportForceRebindResult.
+type SupportForceRebindResult struct {
+	// CertificateRevoked Отзыв сертификатов прежней привязки поставлен (выполняется по событию в течение секунд); устройство подключится заново после первичного выпуска, не раньше снятия запрета подключения (5 минут).
+	CertificateRevoked bool `json:"certificateRevoked"`
+
+	// ClaimCode Новый код привязки в виде для показа (ABCDE-FGHJK): прежний недействителен. Возвращается один раз и в журнал аудита не записывается.
+	ClaimCode string `json:"claimCode"`
+	Device    Device `json:"device"`
+}
+
 // SupportOrganization Метаданные организации для техподдержки, без данных её пользователей (BR-25)
 type SupportOrganization struct {
 	CreatedAt        *time.Time              `json:"createdAt,omitempty"`
@@ -4003,7 +4013,9 @@ type SupportFindDeviceParams struct {
 
 // SupportForceRebindDeviceJSONBody defines parameters for SupportForceRebindDevice.
 type SupportForceRebindDeviceJSONBody struct {
-	NewOrgId string `json:"newOrgId"`
+	// ExpectedOrgId Ожидаемая текущая организация устройства — та, что оператор видит в карточке (supportFindDevice).
+	ExpectedOrgId openapi_types.UUID `json:"expectedOrgId"`
+	NewOrgId      openapi_types.UUID `json:"newOrgId"`
 
 	// Reason Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается).
 	Reason SupportReason `json:"reason"`
@@ -20492,7 +20504,7 @@ type SupportForceRebindDeviceResponseObject interface {
 	VisitSupportForceRebindDeviceResponse(w http.ResponseWriter) error
 }
 
-type SupportForceRebindDevice200JSONResponse Device
+type SupportForceRebindDevice200JSONResponse SupportForceRebindResult
 
 func (response SupportForceRebindDevice200JSONResponse) VisitSupportForceRebindDeviceResponse(w http.ResponseWriter) error {
 

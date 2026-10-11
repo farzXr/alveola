@@ -847,6 +847,60 @@ func checkPlatformAdmin(t *testing.T, e *env) {
 	})
 	assert.Equal(t, "42501", pgCode(err), "И-2: рабочая роль выполняет devices.find_by_serial")
 
+	// Принудительная перепривязка (R1.4.5; TC-FR34-02): функция
+	// devices.rebind — рабочей роли недоступна; неверная ожидаемая
+	// организация — пустой результат без изменения строки; контекст
+	// транзакции, отличный от целевой организации, — отказ; верный вызов —
+	// устройство в целевой организации без площадки и помещения.
+	moved := uuid.New()
+	_, err = e.admin.Exec(ctx, `
+		INSERT INTO devices.devices (device_id, tenant_id, site_id, room, serial_number, status, tenant_status,
+		                             retention_days, binding_generation, bound_at)
+		VALUES ($1, $2, gen_random_uuid(), 'Палата 4', 'platform-admin-device-2', 'BOUND', 'TRIAL', 14, 1, now())`,
+		moved, e.tenants.A.ID)
+	require.NoError(t, err)
+	rebind := func(tx pgx.Tx, from, to uuid.UUID) (int, error) {
+		rows, err := tx.Query(ctx, `SELECT device_id FROM devices.rebind($1, $2, $3, 'TRIAL', 14, $4, now())`, moved, from, to, hmac)
+		if err != nil {
+			return 0, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		return len(ids), err
+	}
+	err = e.pool.InTenantTx(ctx, e.tenants.B.ID, func(tx pgx.Tx) error {
+		_, err := rebind(tx, e.tenants.A.ID, e.tenants.B.ID)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "И-2: рабочая роль выполняет devices.rebind")
+	// И-2 tenant-isolation.md: перепривязка с неверной ожидаемой организацией.
+	require.NoError(t, e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.A.ID, func(tx pgx.Tx) error {
+		n, err := rebind(tx, e.tenants.B.ID, e.tenants.A.ID)
+		assert.Zero(t, n, "TC-FR34-02: устройство не в ожидаемой организации")
+		return err
+	}))
+	// И-2 tenant-isolation.md: контекст транзакции не целевая организация.
+	err = e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.A.ID, func(tx pgx.Tx) error {
+		_, err := rebind(tx, e.tenants.A.ID, e.tenants.B.ID)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "И-2: контекст организации не совпадает с целевой")
+	// И-2 tenant-isolation.md: перепривязка в контексте целевой организации.
+	require.NoError(t, e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.B.ID, func(tx pgx.Tx) error {
+		n, err := rebind(tx, e.tenants.A.ID, e.tenants.B.ID)
+		assert.Equal(t, 1, n)
+		return err
+	}))
+	var (
+		movedTenant uuid.UUID
+		movedSite   *uuid.UUID
+		movedRoom   *string
+	)
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_id, site_id, room FROM devices.devices WHERE device_id = $1`, moved).
+		Scan(&movedTenant, &movedSite, &movedRoom))
+	assert.Equal(t, e.tenants.B.ID, movedTenant)
+	assert.Nil(t, movedSite, "площадка прежнего владельца очищена")
+	assert.Nil(t, movedRoom)
+
 	// Разрешённая операция: отвязка своей организацией.
 	// И-2 tenant-isolation.md: отвязка с организацией из контекста.
 	require.NoError(t, e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.A.ID, func(tx pgx.Tx) error {

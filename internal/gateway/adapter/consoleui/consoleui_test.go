@@ -62,7 +62,7 @@ func TestHandler_NoInlineCode(t *testing.T) {
 	assert.NotRegexp(t, `<script>`, body)
 	assert.NotRegexp(t, `\son[a-z]+=`, body)
 	assert.NotContains(t, body, "style=")
-	for _, name := range []string{"/console.js", "/orgs.js", "/audit.js", "/devices.js"} {
+	for _, name := range []string{"/console.js", "/orgs.js", "/audit.js", "/devices.js", "/rebind.js"} {
 		_, js := get(t, http.MethodGet, name)
 		assert.NotContains(t, js, "innerHTML", "%s: данные организаций — только textContent", name)
 	}

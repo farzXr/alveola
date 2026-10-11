@@ -410,3 +410,33 @@ func (s *Server) SupportResetClaimCode(ctx context.Context, req api.SupportReset
 	id := device.String()
 	return api.SupportResetClaimCode200JSONResponse{DeviceId: &id, ClaimCode: &code}, nil
 }
+
+// SupportForceRebindDevice — POST /support/devices/{deviceId}/force-rebind:
+// принудительная перепривязка устройства в другую организацию (FR-34,
+// US-702; x-required-permission platform:support) со сверкой ожидаемой
+// текущей организации; отзыв сертификата прежней привязки (FR-17a) и
+// новый код привязки (FR-14b) — в ответе один раз.
+func (s *Server) SupportForceRebindDevice(ctx context.Context, req api.SupportForceRebindDeviceRequestObject) (api.SupportForceRebindDeviceResponseObject, error) {
+	c, op, err := s.console(ctx)
+	if err != nil {
+		return nil, err
+	}
+	deviceID, err := parseID(req.DeviceId)
+	if err != nil {
+		return nil, err
+	}
+	var body string
+	if req.Body != nil {
+		body = req.Body.Reason
+	}
+	reason, err := reasonOf(req.Body != nil, body)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.ForceRebind(ctx, op, deviceID, req.Body.ExpectedOrgId, req.Body.NewOrgId, reason)
+	if err != nil {
+		return nil, err
+	}
+	return api.SupportForceRebindDevice200JSONResponse{Device: device(resp.Device), ClaimCode: resp.NewClaimCode,
+		CertificateRevoked: true}, nil
+}

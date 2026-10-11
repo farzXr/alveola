@@ -753,7 +753,7 @@ export interface paths {
         put?: never;
         /**
          * Принудительно привязать устройство к организации (FR-34)
-         * @description Отзывает сертификат прежней привязки и выпускает новый (FR-17a). Обязательно фиксируется в журнале аудита с указанием оператора и причины (FR-35).
+         * @description Переносит привязанное устройство из ожидаемой текущей организации (expectedOrgId) в целевую (newOrgId): устройство не привязано к ожидаемой организации либо его нет — 404 (FR-34: ошибка в идентификаторе не перепривязывает произвольное устройство). Отзывает операционный сертификат прежней привязки (FR-17a): запрет подключения по идентификатору клиента на 5 минут и разрыв сессии; новый сертификат устройство получает само при следующем первичном обращении по заводскому сертификату — то есть подключится не раньше чем через 5 минут. Площадка прежнего владельца очищается, код привязки перевыпускается и возвращается один раз (FR-14b), открытые тревоги прежней организации по устройству закрываются. Целевая организация не принимает устройств — 409; исчерпан её предел устройств — 429 quota-exceeded. Обязательно фиксируется в журнале аудита с указанием оператора и причины (FR-35).
          */
         post: operations["supportForceRebindDevice"];
         delete?: never;
@@ -2144,6 +2144,13 @@ export interface components {
             limitsOverridden?: boolean;
             /** Format: date-time */
             createdAt?: string;
+        };
+        SupportForceRebindResult: {
+            device: components["schemas"]["Device"];
+            /** @description Новый код привязки в виде для показа (ABCDE-FGHJK): прежний недействителен. Возвращается один раз и в журнал аудита не записывается. */
+            claimCode: string;
+            /** @description Отзыв сертификатов прежней привязки поставлен (выполняется по событию в течение секунд); устройство подключится заново после первичного выпуска, не раньше снятия запрета подключения (5 минут). */
+            certificateRevoked: boolean;
         };
         SupportOrganizationList: {
             items: components["schemas"]["SupportOrganization"][];
@@ -4490,6 +4497,12 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description Ожидаемая текущая организация устройства — та, что оператор видит в карточке (supportFindDevice).
+                     */
+                    expectedOrgId: string;
+                    /** Format: uuid */
                     newOrgId: string;
                     reason: components["schemas"]["SupportReason"];
                 };
@@ -4502,7 +4515,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Device"];
+                    "application/json": components["schemas"]["SupportForceRebindResult"];
                 };
             };
             400: components["responses"]["BadRequest"];

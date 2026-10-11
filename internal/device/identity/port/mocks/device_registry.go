@@ -307,6 +307,63 @@ func (_c *DeviceRegistry_FindDeviceBySerial_Call) RunAndReturn(run func(context.
 	return _c
 }
 
+// ForceRebindDevice provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) ForceRebindDevice(ctx context.Context, req port.ForceRebindDeviceRequest) (port.ForceRebindDeviceResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ForceRebindDevice")
+	}
+
+	var r0 port.ForceRebindDeviceResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ForceRebindDeviceRequest) (port.ForceRebindDeviceResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ForceRebindDeviceRequest) port.ForceRebindDeviceResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ForceRebindDeviceResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ForceRebindDeviceRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_ForceRebindDevice_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ForceRebindDevice'
+type DeviceRegistry_ForceRebindDevice_Call struct {
+	*mock.Call
+}
+
+// ForceRebindDevice is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ForceRebindDeviceRequest
+func (_e *DeviceRegistry_Expecter) ForceRebindDevice(ctx interface{}, req interface{}) *DeviceRegistry_ForceRebindDevice_Call {
+	return &DeviceRegistry_ForceRebindDevice_Call{Call: _e.mock.On("ForceRebindDevice", ctx, req)}
+}
+
+func (_c *DeviceRegistry_ForceRebindDevice_Call) Run(run func(ctx context.Context, req port.ForceRebindDeviceRequest)) *DeviceRegistry_ForceRebindDevice_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ForceRebindDeviceRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_ForceRebindDevice_Call) Return(_a0 port.ForceRebindDeviceResponse, _a1 error) *DeviceRegistry_ForceRebindDevice_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_ForceRebindDevice_Call) RunAndReturn(run func(context.Context, port.ForceRebindDeviceRequest) (port.ForceRebindDeviceResponse, error)) *DeviceRegistry_ForceRebindDevice_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetDevice provides a mock function with given fields: ctx, req
 func (_m *DeviceRegistry) GetDevice(ctx context.Context, req port.GetDeviceRequest) (port.GetDeviceResponse, error) {
 	ret := _m.Called(ctx, req)

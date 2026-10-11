@@ -10,6 +10,7 @@
   <script src="/orgs.js" defer></script>
   <script src="/audit.js" defer></script>
   <script src="/devices.js" defer></script>
+  <script src="/rebind.js" defer></script>
 </head>
 <body>
   <header>
@@ -79,6 +80,17 @@
         <button type="submit">Перевыпустить код</button>
       </form>
       <p id="claim-code" class="warning" hidden></p>
+      <form id="force-rebind" hidden>
+        <h2>Принудительная перепривязка</h2>
+        <p>Устройство уйдёт из текущей организации (указана в карточке и сверяется сервером) в целевую.
+          Его сертификат будет отозван: подключение запрещено на 5 минут, затем устройство само получит новый
+          сертификат — показания в целевой организации появятся не раньше чем через 5 минут, а если устройство
+          выключено — после включения. Открытые тревоги прежней организации по устройству закроются.</p>
+        <label>Целевая организация (идентификатор) <input name="newOrgId" required autocomplete="off"></label>
+        <label>Основание (не короче 10 символов) <input name="reason" required minlength="10" autocomplete="off"></label>
+        <button type="submit">Перепривязать</button>
+      </form>
+      <p id="rebind-result" class="warning" hidden></p>
     </section>
 
     <section id="tab-audit" data-panel="audit" hidden>

@@ -155,7 +155,13 @@ const (
 //     запрос с тем же ключом);
 //   - у привязанного устройства уже были сертификаты — ErrRebootstrapBound:
 //     у похищенного устройства есть и заводской ключ, и повторный выпуск
-//     вернул бы его к публикации в организацию жертвы;
+//     вернул бы его к публикации в организацию жертвы. Исключение —
+//     последний сертификат отозван принудительной перепривязкой (REBOUND,
+//     R1.4.5): перепривязка — решение поддержки («сброс через поддержку»
+//     10f/01), после неё устройство обязано пройти первичный выпуск заново
+//     (10f/12, reissueRule), иначе оно не подключилось бы никогда. Выпуск
+//     после перепривязки — однократный: следующий сертификат становится
+//     последним, и правило снова действует;
 //   - иначе — выпустить: первый выпуск (в том числе устройства,
 //     привязанного по коду до первого включения) либо повторный для
 //     непривязанного.
@@ -171,8 +177,14 @@ func Decide(d DeviceRecord, denied bool, previous []Certificate, publicKeyHash s
 			return DecisionReturnExisting, &previous[i], nil
 		}
 	}
-	if d.Bound && len(previous) > 0 {
+	if d.Bound && len(previous) > 0 && !reboundLast(previous) {
 		return 0, nil, ErrRebootstrapBound
 	}
 	return DecisionIssue, nil, nil
+}
+
+// reboundLast — последний (самый новый) сертификат отозван
+// принудительной перепривязкой. previous — новые первыми.
+func reboundLast(previous []Certificate) bool {
+	return previous[0].State == StateRevoked && previous[0].RevocationReason == ReasonRebound
 }
