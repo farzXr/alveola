@@ -185,11 +185,12 @@ func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, device
 // newMonitoringRules — порт модуля monitoring: правила (R0.7.1; предел
 // правил на устройство — из порта модуля tenant, принадлежность
 // устройства — из реестра устройств, закрытие тревог удалённого правила —
-// жизненный цикл тревог, R0.7.3) и чтение тревог (R0.6.7, R0.7.2).
+// жизненный цикл тревог, R0.7.3), чтение тревог (R0.6.7, R0.7.2) и
+// подтверждение (R0.7.5).
 func newMonitoringRules(pool *pg.Pool, tenants tenantport.Tenant, devices *deviceapp.Service,
 	alerts *monitoringalerts.Service, clk clock.Clock) monitoringport.MonitoringRules {
 	repo := monitoringrepo.New()
-	return monitoringapp.New(monitoringrules.New(pool, repo, devices, tenants, alerts, clk), alertquery.New(pool, repo))
+	return monitoringapp.New(monitoringrules.New(pool, repo, devices, tenants, alerts, clk), alertquery.New(pool, repo), alerts)
 }
 
 // newRuleRegistry — модуль monitoring без порта пределов и реестра
@@ -199,7 +200,7 @@ func newMonitoringRules(pool *pg.Pool, tenants tenantport.Tenant, devices *devic
 // замкнул бы граф Wire в цикл (как newDeviceRegistry и newDeviceBinding).
 func newRuleRegistry(pool *pg.Pool, clk clock.Clock) *monitoringapp.Service {
 	repo := monitoringrepo.New()
-	return monitoringapp.New(monitoringrules.New(pool, repo, nil, nil, nil, clk), alertquery.New(pool, repo))
+	return monitoringapp.New(monitoringrules.New(pool, repo, nil, nil, nil, clk), alertquery.New(pool, repo), nil)
 }
 
 // newRedis — клиент Redis: серверные сессии BFF (R0.4.2), далее ключи

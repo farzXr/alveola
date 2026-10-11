@@ -38,14 +38,22 @@ type Args struct {
 // Kind — тип задания river.
 func (Args) Kind() string { return Kind }
 
-// Scheduler ставит напоминания в очередь rules (10c/11, Scheduler).
+// Queue — очередь заданий схемы rules (*jobs.Client): постановка и отмена
+// в транзакции изменения тревоги.
+type Queue interface {
+	jobs.Enqueuer
+	CancelByArg(ctx context.Context, tx pgx.Tx, kind, key, value string) (int, error)
+}
+
+// Scheduler ставит и отменяет напоминания в очереди rules (10c/11,
+// Scheduler).
 type Scheduler struct {
-	jobs  jobs.Enqueuer
+	jobs  Queue
 	clock clock.Clock
 }
 
 // New собирает планировщик над клиентом очереди схемы rules.
-func New(q jobs.Enqueuer, clk clock.Clock) *Scheduler { return &Scheduler{jobs: q, clock: clk} }
+func New(q Queue, clk clock.Clock) *Scheduler { return &Scheduler{jobs: q, clock: clk} }
 
 // Schedule ставит следующее напоминание по тревоге a через after в
 // транзакции tx (10c/09, transactionalFlow, шаг 4). after = 0 —
@@ -64,4 +72,15 @@ func (s *Scheduler) Schedule(ctx context.Context, tx pgx.Tx, a domainalerts.Aler
 			ScheduledAt: s.clock.Now().Add(after),
 			UniqueOpts:  jobs.UniqueOpts{ByArgs: true},
 		})
+}
+
+// Cancel отменяет запланированные напоминания по тревоге alertID в
+// транзакции tx — подтверждения или закрытия (10c/11, cancelSemantics:
+// «Подтверждение → отмена, закрытие → отмена»). Отмена избавляет от
+// лишнего пробуждения задания, но механизмом корректности не является:
+// задание, уже взятое в работу, проверяет состояние тревоги под
+// блокировкой её строки (alerts.Service.Remind).
+func (s *Scheduler) Cancel(ctx context.Context, tx pgx.Tx, alertID uuid.UUID) error {
+	_, err := s.jobs.CancelByArg(ctx, tx, Kind, "alert_id", alertID.String())
+	return err
 }

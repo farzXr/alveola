@@ -116,3 +116,69 @@ func TestServe_US502_US508_AlertFromValidatedReading(t *testing.T) {
 		require.Zero(t, events+alerts, "непроверенное показание не оценивается (FR-22)")
 	}
 }
+
+// US-602: «Given тревога активна, When Operator нажимает «Подтвердить»,
+// Then тревога помечена acknowledged, событие доходит до Notifications и
+// запланированные напоминания по ней отменяются». Сквозь процесс serve:
+// тревога по правилу с периодом напоминания 300 с — задание напоминания
+// запланировано; подтверждение (200) — состояние acknowledged с
+// подтвердившим, задание отменено, AlertStateChanged доставлен
+// потребителю notification.alerts; повтор — 200 с той же тревогой;
+// другая организация подтвердить не может (404, как несуществующую).
+func TestServe_US602_AcknowledgeAlert(t *testing.T) {
+	a, base := startApp(t)
+	require.NoError(t, run(context.Background(), []string{"migrate", "clickhouse", "up"}, io.Discard))
+	owner := uuid.New()
+	orgID, token := createOrgWithToken(t, a, base, owner)
+	org := base + "/api/v1/organizations/" + orgID
+	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	deviceID, password := registerDevice(t, orgID, "US602-1")
+	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
+		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0,"repeatIntervalSec":300}`, "")
+	require.Equal(t, http.StatusCreated, status, body)
+
+	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
+	publish := deviceClient(t, deviceID, password)
+	require.Equal(t, byte(0), publish(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
+	var alertID, jobState string
+	require.Eventually(t, func() bool {
+		return conn.QueryRow(t.Context(), `
+			SELECT a.alert_id::text, j.state::text FROM rules.alerts a
+			JOIN rules.river_job j ON j.args->>'alert_id' = a.alert_id::text
+			WHERE a.device_id = $1 AND j.kind = 'monitoring_alert_repeat'`, deviceID).Scan(&alertID, &jobState) == nil
+	}, 20*time.Second, 200*time.Millisecond, "тревога и запланированное напоминание")
+	assert.Equal(t, "scheduled", jobState)
+
+	ack := org + "/alerts/" + alertID + "/ack"
+	status, _, body = apiCall(t, http.MethodPost, ack, token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"state":"acknowledged"`)
+	assert.Contains(t, body, `"acknowledgedByUserId":"`+owner.String()+`"`)
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT state::text FROM rules.river_job WHERE kind = 'monitoring_alert_repeat' AND args->>'alert_id' = $1`,
+		alertID).Scan(&jobState))
+	assert.Equal(t, "cancelled", jobState, "запланированное напоминание отменено")
+	require.Eventually(t, func() bool {
+		var n int
+		return conn.QueryRow(t.Context(), `
+			SELECT count(*) FROM platform.bus_deliveries d JOIN rules.outbox o ON o.id = d.event_id
+			WHERE d.consumer = 'notification.alerts' AND d.status = 'PROCESSED'
+			  AND o.event_type = 'alveola.alert.v1.AlertStateChanged' AND o.relation_key = $1`, alertID).Scan(&n) == nil && n == 1
+	}, 20*time.Second, 200*time.Millisecond, "AlertStateChanged доставлен потребителю Notifications")
+
+	status, _, body = apiCall(t, http.MethodPost, ack, token, "", "")
+	require.Equal(t, http.StatusOK, status, "повторное подтверждение: %s", body)
+	assert.Contains(t, body, `"acknowledgedByUserId":"`+owner.String()+`"`)
+
+	otherID, otherToken := createOrgWithToken(t, a, base, uuid.New())
+	other := base + "/api/v1/organizations/" + otherID + "/alerts/"
+	fs, _, foreign := apiCall(t, http.MethodPost, other+alertID+"/ack", otherToken, "", "")
+	ms, _, missing := apiCall(t, http.MethodPost, other+uuid.NewString()+"/ack", otherToken, "", "")
+	require.Equal(t, http.StatusNotFound, fs, foreign)
+	require.Equal(t, http.StatusNotFound, ms, missing)
+	assert.Equal(t, problemBody(t, missing), problemBody(t, foreign))
+}

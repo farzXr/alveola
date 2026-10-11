@@ -20,6 +20,7 @@ import (
 	"alveola/internal/monitoring/app/repeat"
 	"alveola/internal/monitoring/domain"
 	"alveola/internal/monitoring/port"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/jobs"
@@ -222,4 +223,105 @@ func TestRepeat_SkipsNotFiringAndStale(t *testing.T) {
 	}, 20*time.Second, 100*time.Millisecond)
 	indexes, _ = e.triggered(t, stale)
 	assert.Equal(t, []int32{0}, indexes, "устаревшее задание не напоминает")
+}
+
+// stateChanged — события AlertStateChanged тревоги в rules.outbox.
+func (e *env) stateChanged(t *testing.T, alertID uuid.UUID) []port.AlertStateChangedEvent {
+	t.Helper()
+	rows, err := e.admin.Query(t.Context(), `
+		SELECT payload FROM rules.outbox WHERE relation_key = $1 AND event_type = $2 ORDER BY id`,
+		alertID.String(), port.EventTypeAlertStateChanged)
+	require.NoError(t, err)
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	require.NoError(t, err)
+	out := make([]port.AlertStateChangedEvent, 0, len(payloads))
+	for _, p := range payloads {
+		var ev port.AlertStateChangedEvent
+		require.NoError(t, json.Unmarshal(p, &ev))
+		out = append(out, ev)
+	}
+	return out
+}
+
+// US-602, TC-FR29-01 (уровень модуля): «Given тревога активна, When
+// Operator нажимает «Подтвердить», Then тревога помечена acknowledged,
+// событие доходит до Notifications и запланированные напоминания по ней
+// отменяются». В одной транзакции: состояние и подтвердивший, отмена
+// задания river, AlertStateChanged (ACKNOWLEDGED, актор USER) с бо́льшим
+// seq. Повторное подтверждение — та же тревога без нового события;
+// закрытая — 409; чужая организация — 404.
+func TestAcknowledge_US602_CancelsRemindersAndPublishes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	alertID := e.breach(t, 5*time.Minute)
+	user := uuid.New()
+	e.clock.Advance(time.Minute)
+
+	resp, err := e.svc.AcknowledgeAlert(t.Context(), port.AcknowledgeAlertRequest{AlertID: alertID, TenantID: e.tenant,
+		AcknowledgedByUserID: user})
+	require.NoError(t, err)
+	a := resp.Alert
+	assert.Equal(t, port.AlertStateAcknowledged, a.State)
+	assert.Equal(t, user, a.AcknowledgedBy)
+	assert.Equal(t, e.clock.Now(), a.AcknowledgedAt)
+	js := e.jobs(t, alertID)
+	require.Len(t, js, 1)
+	assert.Equal(t, "cancelled", js[0].state, "запланированное напоминание отменено")
+
+	events := e.stateChanged(t, alertID)
+	require.Len(t, events, 1)
+	assert.Equal(t, "ACKNOWLEDGED", events[0].Payload.State)
+	assert.Equal(t, "USER", events[0].Payload.ActorType)
+	require.NotNil(t, events[0].Payload.ActorID)
+	assert.Equal(t, user, *events[0].Payload.ActorID)
+	assert.Nil(t, events[0].Payload.Resolution)
+	_, seqs := e.triggered(t, alertID)
+	assert.Greater(t, events[0].Seq, seqs[0])
+	assert.Equal(t, a.Seq, events[0].Seq)
+
+	again, err := e.svc.AcknowledgeAlert(t.Context(), port.AcknowledgeAlertRequest{AlertID: alertID, TenantID: e.tenant,
+		AcknowledgedByUserID: uuid.New()})
+	require.NoError(t, err, "повторное подтверждение идемпотентно")
+	assert.Equal(t, user, again.Alert.AcknowledgedBy, "подтвердивший не перезаписан")
+	assert.Len(t, e.stateChanged(t, alertID), 1, "нового события нет")
+
+	_, err = e.svc.AcknowledgeAlert(t.Context(), port.AcknowledgeAlertRequest{AlertID: alertID, TenantID: uuid.New(),
+		AcknowledgedByUserID: user})
+	assert.True(t, apperr.Is(err, apperr.NotFound), "тревога чужой организации")
+
+	_, err = e.admin.Exec(t.Context(), `
+		UPDATE rules.alerts SET state = 'RESOLVED', resolution = 'MANUAL', resolved_at = now() WHERE alert_id = $1`, alertID)
+	require.NoError(t, err)
+	_, err = e.svc.AcknowledgeAlert(t.Context(), port.AcknowledgeAlertRequest{AlertID: alertID, TenantID: e.tenant,
+		AcknowledgedByUserID: user})
+	assert.True(t, apperr.Is(err, apperr.Conflict), "закрытая тревога")
+	assert.Contains(t, apperr.DetailOf(err), "уже закрыта")
+}
+
+// TC-FR29-02: подтверждение одновременно с выполнением задания
+// напоминания не даёт напоминания после подтверждения. Кто бы ни взял
+// блокировку строки тревоги первым, событие напоминания (если оно есть)
+// имеет seq меньше, чем событие подтверждения, а следующего задания нет.
+func TestAcknowledge_TC_FR29_02_ConcurrentWithReminder(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	alertID := e.breach(t, 5*time.Minute)
+	e.due(t, alertID)
+	_, err := e.svc.AcknowledgeAlert(t.Context(), port.AcknowledgeAlertRequest{AlertID: alertID, TenantID: e.tenant,
+		AcknowledgedByUserID: uuid.New()})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		for _, j := range e.jobs(t, alertID) {
+			if j.state == "scheduled" || j.state == "available" || j.state == "running" {
+				return false
+			}
+		}
+		return true
+	}, 20*time.Second, 100*time.Millisecond, "заданий в ожидании нет")
+	ack := e.stateChanged(t, alertID)
+	require.Len(t, ack, 1)
+	indexes, seqs := e.triggered(t, alertID)
+	for i, seq := range seqs {
+		assert.Less(t, seq, ack[0].Seq, "напоминание %d — до подтверждения", indexes[i])
+	}
 }

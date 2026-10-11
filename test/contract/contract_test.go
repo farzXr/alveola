@@ -81,7 +81,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
 	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
-	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts"}
+	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -370,6 +370,15 @@ func TestSchemathesis(t *testing.T) {
 	monitoring.EXPECT().GetAlert(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req monitoringport.GetAlertRequest) (monitoringport.GetAlertResponse, error) {
 			return monitoringport.GetAlertResponse{Alert: thresholdAlert(req.AlertID)}, nil
+		}).Maybe()
+	// Подтверждение (R0.7.5): тревога пути в acknowledged с пользователем
+	// токена.
+	monitoring.EXPECT().AcknowledgeAlert(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.AcknowledgeAlertRequest) (monitoringport.AcknowledgeAlertResponse, error) {
+			a := thresholdAlert(req.AlertID)
+			a.State, a.AcknowledgedBy, a.AcknowledgedAt = monitoringport.AlertStateAcknowledged, req.AcknowledgedByUserID,
+				alertAt.Add(time.Minute)
+			return monitoringport.AcknowledgeAlertResponse{Alert: a}, nil
 		}).Maybe()
 	monitoring.EXPECT().ListAlerts(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req monitoringport.ListAlertsRequest) (monitoringport.ListAlertsResponse, error) {

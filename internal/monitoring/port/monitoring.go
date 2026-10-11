@@ -16,8 +16,8 @@ import (
 // процесса, на R2 — gRPC-клиент того же сервиса.
 //
 // Объявлены только реализованные методы: правила (R0.7.1), чтение
-// тревог (R0.6.7, фильтры журнала — R0.7.2); жизненный цикл тревоги
-// добавят задачи R0.7.3–R0.7.7.
+// тревог (R0.6.7, фильтры журнала — R0.7.2), подтверждение (R0.7.5).
+// Ручное закрытие (ResolveAlert) и правила площадки — R1.
 type MonitoringRules interface {
 	// CreateRule создаёт пороговое правило устройства (FR-21, FR-21a).
 	// Устройство чужой организации и несуществующее — apperr.NotFound
@@ -44,6 +44,12 @@ type MonitoringRules interface {
 	// GetAlert — тревога организации; чужая и несуществующая —
 	// apperr.NotFound (FR-51).
 	GetAlert(ctx context.Context, req GetAlertRequest) (GetAlertResponse, error)
+	// AcknowledgeAlert подтверждает тревогу (FR-29): FIRING →
+	// ACKNOWLEDGED, запланированные напоминания отменяются, событие
+	// AlertStateChanged уходит в Notifications. Повтор — тревога как есть
+	// (идемпотентно); закрытая — apperr.Conflict; чужая и
+	// несуществующая — apperr.NotFound.
+	AcknowledgeAlert(ctx context.Context, req AcknowledgeAlertRequest) (AcknowledgeAlertResponse, error)
 	// ListAlerts — тревоги организации постранично, новые первыми (по
 	// убыванию идентификатора — UUIDv7, порядок срабатывания; журнал
 	// тревог, FR-31). Тревоги других организаций не возвращаются (RLS
@@ -286,6 +292,20 @@ type GetAlertRequest struct {
 
 // GetAlertResponse — сообщение GetAlertResponse.
 type GetAlertResponse struct {
+	Alert Alert
+}
+
+// AcknowledgeAlertRequest — сообщение AcknowledgeAlertRequest. Поле
+// idempotency_key не перенесено: повтор отсекает Gateway (R0.4.3), а
+// повторное подтверждение идемпотентно и без него.
+type AcknowledgeAlertRequest struct {
+	AlertID              uuid.UUID
+	TenantID             uuid.UUID
+	AcknowledgedByUserID uuid.UUID
+}
+
+// AcknowledgeAlertResponse — сообщение AcknowledgeAlertResponse.
+type AcknowledgeAlertResponse struct {
 	Alert Alert
 }
 

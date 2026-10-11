@@ -37,6 +37,26 @@ func (s *Server) GetAlert(ctx context.Context, req api.GetAlertRequestObject) (a
 	return api.GetAlert200JSONResponse(alert(a)), nil
 }
 
+// AcknowledgeAlert — POST /organizations/{orgId}/alerts/{alertId}/ack:
+// подтверждение тревоги (FR-29; US-602; x-required-permission
+// device.acknowledge на устройстве тревоги — Owner, Admin и Operator).
+// Тревога переходит в acknowledged, запланированные напоминания
+// отменяются, событие смены состояния уходит в Notifications. Повторное
+// подтверждение — 200 с той же тревогой; закрытая — 409.
+func (s *Server) AcknowledgeAlert(ctx context.Context, req api.AcknowledgeAlertRequestObject) (api.AcknowledgeAlertResponseObject, error) {
+	tc, a, err := s.authorizeAlert(ctx, req.AlertId, authz.PermAcknowledge)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.rules.AcknowledgeAlert(ctx, monitoringport.AcknowledgeAlertRequest{
+		AlertID: a.ID, TenantID: tc.TenantID, AcknowledgedByUserID: tc.UserID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.AcknowledgeAlert200JSONResponse(alert(resp.Alert)), nil
+}
+
 // ListAlerts — GET /organizations/{orgId}/alerts: журнал тревог
 // организации, новые первыми (FR-31; x-required-permission
 // organization.view). Фильтры — состояния, устройство, интервал

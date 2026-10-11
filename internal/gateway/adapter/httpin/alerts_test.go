@@ -119,3 +119,57 @@ func TestListAlerts_Filters(t *testing.T) {
 	status, _, body = e.get(t, base+"?state=open", token)
 	assert.Equal(t, http.StatusBadRequest, status, string(body))
 }
+
+// US-602 (Gateway): подтверждение — право device.acknowledge на
+// устройстве тревоги; подтверждающий — пользователь токена; ответ —
+// тревога в acknowledged с подтвердившим. Наблюдателю — 403 без вызова
+// порта; закрытая тревога — 409 с пояснением; тревога чужой
+// организации — 404, как несуществующая.
+func TestAcknowledgeAlert(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.role(authz.OrgOperator)
+	tenant, user, device := uuid.New(), uuid.New(), uuid.New()
+	a := thresholdAlert(tenant, device)
+	e.rules.EXPECT().GetAlert(mock.Anything, monitoringport.GetAlertRequest{AlertID: a.ID, TenantID: tenant}).
+		Return(monitoringport.GetAlertResponse{Alert: a}, nil)
+	e.located.EXPECT().Locate(mock.Anything, tenant, authz.Device(device)).Return(authz.Placement{}, true, nil)
+	acked := a
+	acked.State, acked.AcknowledgedBy, acked.AcknowledgedAt = monitoringport.AlertStateAcknowledged, user,
+		a.TriggeredAt.Add(time.Minute)
+	e.rules.EXPECT().AcknowledgeAlert(mock.Anything, monitoringport.AcknowledgeAlertRequest{AlertID: a.ID,
+		TenantID: tenant, AcknowledgedByUserID: user}).Return(monitoringport.AcknowledgeAlertResponse{Alert: acked}, nil).Once()
+
+	path := "/api/v1/organizations/" + tenant.String() + "/alerts/" + a.ID.String() + "/ack"
+	status, _, body := e.do(t, http.MethodPost, path, e.idp.Token(t, user, tenant), "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), `"state":"acknowledged"`)
+	assert.Contains(t, string(body), `"acknowledgedByUserId":"`+user.String()+`"`)
+	assert.Contains(t, string(body), `"acknowledgedAt":"2026-10-04T09:01:00Z"`)
+
+	e.rules.EXPECT().AcknowledgeAlert(mock.Anything, mock.Anything).Return(monitoringport.AcknowledgeAlertResponse{},
+		apperr.Explained(apperr.Conflict, errors.New("x"), "Тревога уже закрыта: подтверждать нечего.")).Once()
+	status, _, body = e.do(t, http.MethodPost, path, e.idp.Token(t, user, tenant), "")
+	require.Equal(t, http.StatusConflict, status, string(body))
+	assert.Equal(t, "Тревога уже закрыта: подтверждать нечего.", problemOf(t, body)["detail"])
+
+	viewer := newEnv(t)
+	viewer.role(authz.OrgViewer)
+	viewer.rules.EXPECT().GetAlert(mock.Anything, mock.Anything).Return(monitoringport.GetAlertResponse{Alert: a}, nil).Once()
+	viewer.located.EXPECT().Locate(mock.Anything, tenant, authz.Device(device)).Return(authz.Placement{}, true, nil).Times(2)
+	status, _, body = viewer.do(t, http.MethodPost, path, viewer.idp.Token(t, user, tenant), "")
+	require.Equal(t, http.StatusForbidden, status, "наблюдатель не подтверждает: %s", body)
+
+	foreign, missing := uuid.New(), uuid.New()
+	for _, id := range []uuid.UUID{foreign, missing} {
+		e.rules.EXPECT().GetAlert(mock.Anything, monitoringport.GetAlertRequest{AlertID: id, TenantID: tenant}).
+			Return(monitoringport.GetAlertResponse{}, apperr.Wrap(apperr.NotFound, errors.New("тревога не найдена"))).Once()
+	}
+	fs, _, fbody := e.do(t, http.MethodPost, "/api/v1/organizations/"+tenant.String()+"/alerts/"+foreign.String()+"/ack",
+		e.idp.Token(t, user, tenant), "")
+	ms, _, mbody := e.do(t, http.MethodPost, "/api/v1/organizations/"+tenant.String()+"/alerts/"+missing.String()+"/ack",
+		e.idp.Token(t, user, tenant), "")
+	require.Equal(t, http.StatusNotFound, fs)
+	require.Equal(t, http.StatusNotFound, ms)
+	assert.Equal(t, problemOf(t, mbody), problemOf(t, fbody))
+}

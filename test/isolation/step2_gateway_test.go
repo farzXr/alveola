@@ -75,7 +75,7 @@ func newGateway(t *testing.T) *gateway {
 	lifecycle := alerts.New(alerts.Deps{Pool: e.pool, Rules: repo, States: repo, Alerts: repo, Events: events,
 		Clock: clock.System{}})
 	monitoring := monitoringapp.New(rules.New(e.pool, repo, devices, tenants, lifecycle, clock.System{}),
-		alertquery.New(e.pool, repo))
+		alertquery.New(e.pool, repo), lifecycle)
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
@@ -166,9 +166,9 @@ func TestStep2_ForeignRulesAreIndistinguishable(t *testing.T) {
 	assert.Equal(t, 1, n, "на устройстве tenant-B правило не создано")
 }
 
-// Шаг 2 для тревог (R0.7.2): тревога tenant-B не читается пользователем
-// tenant-A (404, как несуществующая) и не попадает в его журнал; своя
-// тревога читается и в журнале есть.
+// Шаг 2 для тревог (R0.7.2, R0.7.5): тревога tenant-B не читается и не
+// подтверждается пользователем tenant-A (404, как несуществующая) и не
+// попадает в его журнал; своя тревога читается и в журнале есть.
 func TestStep2_ForeignAlertsAreIndistinguishable(t *testing.T) {
 	t.Parallel()
 	g := newGateway(t)
@@ -182,6 +182,18 @@ func TestStep2_ForeignAlertsAreIndistinguishable(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, fs, string(fbody))
 	require.Equal(t, http.StatusNotFound, ms, string(mbody))
 	assert.Equal(t, problemFields(t, mbody), problemFields(t, fbody), "чужая тревога неотличима от несуществующей")
+
+	// «Подтвердить его тревогу» (R0.7.5): тот же 404, тревога tenant-B
+	// остаётся неподтверждённой.
+	fs, fbody = g.call(t, http.MethodPost, orgA+"/alerts/"+g.tenants.B.AlertIDs[0].String()+"/ack", "")
+	ms, mbody = g.call(t, http.MethodPost, orgA+"/alerts/"+uuid.NewString()+"/ack", "")
+	require.Equal(t, http.StatusNotFound, fs, string(fbody))
+	require.Equal(t, http.StatusNotFound, ms, string(mbody))
+	assert.Equal(t, problemFields(t, mbody), problemFields(t, fbody), "подтверждение чужой тревоги")
+	var state string
+	require.NoError(t, g.admin.QueryRow(t.Context(),
+		`SELECT state FROM rules.alerts WHERE alert_id = $1`, g.tenants.B.AlertIDs[0]).Scan(&state))
+	assert.Equal(t, "FIRING", state, "тревога tenant-B не подтверждена")
 
 	status, body = g.call(t, http.MethodGet, orgA+"/alerts", "")
 	require.Equal(t, http.StatusOK, status, string(body))

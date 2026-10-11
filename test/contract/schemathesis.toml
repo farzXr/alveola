@@ -218,3 +218,12 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "listAlerts"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Подтверждение тревоги (R0.7.5): acknowledgeAlert — организация из
+# токена теста, пользователь — владелец (право device.acknowledge); порт —
+# мок (тревога в acknowledged). Повтор, 409 закрытой тревоги и отмену
+# напоминаний проверяют тесты модуля, чужую тревогу — модульные тесты
+# Gateway и изоляционный тест шага 2.
+[[operations]]
+include-operation-id = "acknowledgeAlert"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

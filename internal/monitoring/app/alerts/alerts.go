@@ -9,8 +9,8 @@
 // записью: отказ между ними давал бы тревогу без оповещения.
 //
 // Объём: срабатывание с подавлением повтора (R0.3.5, R0.7.3), закрытие
-// тревог удалённого правила (R0.7.3), напоминания (R0.7.4).
-// Подтверждение — R0.7.5, закрытие по возврату — R0.7.6, тревога о
+// тревог удалённого правила (R0.7.3), напоминания (R0.7.4),
+// подтверждение (R0.7.5). Закрытие по возврату — R0.7.6, тревога о
 // потере связи — R0.7.7.
 package alerts
 
@@ -26,6 +26,8 @@ import (
 	"alveola/internal/monitoring/domain"
 	domainalerts "alveola/internal/monitoring/domain/alerts"
 	"alveola/internal/monitoring/domain/eval"
+	"alveola/internal/monitoring/port"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
@@ -86,10 +88,11 @@ type AlertRepository interface {
 	LockAlert(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domainalerts.Alert, error)
 }
 
-// Reminders — планирование напоминаний (app/repeat.Scheduler; 10c/09,
-// RepeatScheduler) в транзакции изменения тревоги.
+// Reminders — планирование и отмена напоминаний (app/repeat.Scheduler;
+// 10c/09, RepeatScheduler) в транзакции изменения тревоги.
 type Reminders interface {
 	Schedule(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, after time.Duration) error
+	Cancel(ctx context.Context, tx pgx.Tx, alertID uuid.UUID) error
 }
 
 // ErrAlertNotFound — тревоги нет (или она другой организации).
@@ -327,23 +330,71 @@ func (s *Service) CloseRuleAlerts(ctx context.Context, tx pgx.Tx, ruleID uuid.UU
 		if err := a.Resolve(domainalerts.ResolutionRuleDeleted, now); err != nil {
 			return err
 		}
-		if err := s.changeState(ctx, tx, a, domainalerts.System); err != nil {
+		if _, err := s.changeState(ctx, tx, a, domainalerts.System); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// changeState записывает перешедшую тревогу a с новым номером события и
-// публикует AlertStateChanged в той же транзакции.
-func (s *Service) changeState(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, actor domainalerts.Actor) error {
+// changeState записывает перешедшую тревогу a с новым номером события,
+// отменяет запланированные напоминания (тревога вышла из FIRING:
+// подтверждена или закрыта — 10c/11, cancelSemantics; R0.7.5) и
+// публикует AlertStateChanged — всё в транзакции перехода. Возвращает
+// тревогу с новым номером события.
+func (s *Service) changeState(ctx context.Context, tx pgx.Tx, a domainalerts.Alert,
+	actor domainalerts.Actor) (domainalerts.Alert, error) {
 	seq, err := s.alerts.NextSeq(ctx, tx)
 	if err != nil {
-		return err
+		return domainalerts.Alert{}, err
 	}
 	a.Seq = seq
 	if err := s.alerts.SaveLifecycle(ctx, tx, a); err != nil {
-		return err
+		return domainalerts.Alert{}, err
 	}
-	return s.publishStateChanged(ctx, tx, a, actor)
+	if s.reminders != nil && a.State != domainalerts.StateFiring {
+		if err := s.reminders.Cancel(ctx, tx, a.ID); err != nil {
+			return domainalerts.Alert{}, err
+		}
+	}
+	return a, s.publishStateChanged(ctx, tx, a, actor)
+}
+
+// AcknowledgeAlert — port.MonitoringRules (FR-29; US-602): подтверждение
+// тревоги пользователем req.AcknowledgedByUserID под блокировкой её
+// строки — FIRING → ACKNOWLEDGED, отмена запланированных напоминаний и
+// AlertStateChanged (актор USER) в одной транзакции. Повторное
+// подтверждение идемпотентно: тревога возвращается как есть, без
+// события. Закрытая — apperr.Conflict (409 «тревога уже разрешена»);
+// чужая и несуществующая — apperr.NotFound.
+func (s *Service) AcknowledgeAlert(ctx context.Context, req port.AcknowledgeAlertRequest) (port.AcknowledgeAlertResponse, error) {
+	if req.TenantID == uuid.Nil || req.AcknowledgedByUserID == uuid.Nil {
+		return port.AcknowledgeAlertResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/tenant_id", Detail: "организация и подтверждающий обязательны", Code: "required"})
+	}
+	var out domainalerts.Alert
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		a, err := s.alerts.LockAlert(ctx, tx, req.AlertID)
+		if errors.Is(err, ErrAlertNotFound) {
+			return apperr.Wrap(apperr.NotFound, err)
+		}
+		if err != nil {
+			return err
+		}
+		switch err := a.Acknowledge(req.AcknowledgedByUserID, s.clock.Now()); {
+		case errors.Is(err, domainalerts.ErrAlreadyAcknowledged):
+			out = a
+			return nil
+		case errors.Is(err, domainalerts.ErrAlreadyResolved):
+			return apperr.Explained(apperr.Conflict, err, "Тревога уже закрыта: подтверждать нечего.")
+		case err != nil:
+			return err
+		}
+		out, err = s.changeState(ctx, tx, a, domainalerts.Actor{Type: domainalerts.ActorUser, ID: req.AcknowledgedByUserID})
+		return err
+	})
+	if err != nil {
+		return port.AcknowledgeAlertResponse{}, fmt.Errorf("monitoring: подтверждение тревоги: %w", err)
+	}
+	return port.AcknowledgeAlertResponse{Alert: out}, nil
 }

@@ -22,6 +22,63 @@ func (_m *MonitoringRules) EXPECT() *MonitoringRules_Expecter {
 	return &MonitoringRules_Expecter{mock: &_m.Mock}
 }
 
+// AcknowledgeAlert provides a mock function with given fields: ctx, req
+func (_m *MonitoringRules) AcknowledgeAlert(ctx context.Context, req port.AcknowledgeAlertRequest) (port.AcknowledgeAlertResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AcknowledgeAlert")
+	}
+
+	var r0 port.AcknowledgeAlertResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.AcknowledgeAlertRequest) (port.AcknowledgeAlertResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.AcknowledgeAlertRequest) port.AcknowledgeAlertResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.AcknowledgeAlertResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.AcknowledgeAlertRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MonitoringRules_AcknowledgeAlert_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AcknowledgeAlert'
+type MonitoringRules_AcknowledgeAlert_Call struct {
+	*mock.Call
+}
+
+// AcknowledgeAlert is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.AcknowledgeAlertRequest
+func (_e *MonitoringRules_Expecter) AcknowledgeAlert(ctx interface{}, req interface{}) *MonitoringRules_AcknowledgeAlert_Call {
+	return &MonitoringRules_AcknowledgeAlert_Call{Call: _e.mock.On("AcknowledgeAlert", ctx, req)}
+}
+
+func (_c *MonitoringRules_AcknowledgeAlert_Call) Run(run func(ctx context.Context, req port.AcknowledgeAlertRequest)) *MonitoringRules_AcknowledgeAlert_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.AcknowledgeAlertRequest))
+	})
+	return _c
+}
+
+func (_c *MonitoringRules_AcknowledgeAlert_Call) Return(_a0 port.AcknowledgeAlertResponse, _a1 error) *MonitoringRules_AcknowledgeAlert_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MonitoringRules_AcknowledgeAlert_Call) RunAndReturn(run func(context.Context, port.AcknowledgeAlertRequest) (port.AcknowledgeAlertResponse, error)) *MonitoringRules_AcknowledgeAlert_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CountRules provides a mock function with given fields: ctx, req
 func (_m *MonitoringRules) CountRules(ctx context.Context, req port.CountRulesRequest) (port.CountRulesResponse, error) {
 	ret := _m.Called(ctx, req)

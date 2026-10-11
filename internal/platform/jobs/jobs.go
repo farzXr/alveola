@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertype"
 
 	"alveola/internal/platform/pg"
 )
@@ -183,6 +184,31 @@ func CompleteTx[T JobArgs](ctx context.Context, tx pgx.Tx, job *Job[T]) error {
 		return fmt.Errorf("jobs: завершение задания %s в транзакции: %w", job.Kind, err)
 	}
 	return nil
+}
+
+// CancelByArg отменяет в транзакции tx ещё не начатые задания типа kind
+// (available, scheduled, retryable, pending), у которых аргумент key
+// равен value (args ->> key), и возвращает число отменённых. Выполняемое
+// задание не трогается: его корректность обеспечивает исполнитель (у
+// напоминания — проверка состояния тревоги под блокировкой строки,
+// 10c/11, cancelSemantics). Отмена в транзакции доменного изменения:
+// откат изменения откатывает и отмену (R0.7.5, подтверждение тревоги).
+func (c *Client) CancelByArg(ctx context.Context, tx pgx.Tx, kind, key, value string) (int, error) {
+	params := river.NewJobListParams().Kinds(kind).
+		States(rivertype.JobStateAvailable, rivertype.JobStateScheduled, rivertype.JobStateRetryable,
+			rivertype.JobStatePending).
+		Where("args ->> @arg_key = @arg_value", river.NamedArgs{"arg_key": key, "arg_value": value}).
+		First(10000)
+	res, err := c.river.JobListTx(ctx, tx, params)
+	if err != nil {
+		return 0, fmt.Errorf("jobs: поиск заданий %s для отмены: %w", kind, err)
+	}
+	for _, j := range res.Jobs {
+		if _, err := c.river.JobCancelTx(ctx, tx, j.ID); err != nil {
+			return 0, fmt.Errorf("jobs: отмена задания %s %d: %w", kind, j.ID, err)
+		}
+	}
+	return len(res.Jobs), nil
 }
 
 // Run выполняет задания до отмены ctx, затем останавливается мягко:
