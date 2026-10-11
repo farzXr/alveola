@@ -211,10 +211,15 @@ func TestStep7_TC_FR51_01_ForbiddenOnlyInsideScope(t *testing.T) {
 	s := newStack(t, rolesReal)
 	a := s.tenants.A
 	viewer := uuid.New()
-	_, err := s.admin.Exec(t.Context(), `
-		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, display_name, org_role, status)
-		VALUES ($1, $2, $3, $4, 'Наблюдатель', 'VIEWER', 'ACTIVE')`,
-		viewer, a.ID, viewer.String(), "viewer-"+viewer.String()[:8]+"@example.test")
+	email := "viewer-" + viewer.String()[:8] + "@example.test"
+	sealed, err := s.emails.Seal(t.Context(), a.ID, viewer, email)
+	require.NoError(t, err)
+	mac, err := s.emails.Lookup(a.ID, email)
+	require.NoError(t, err)
+	_, err = s.admin.Exec(t.Context(), `
+		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email_ciphertext, email_hmac, display_name,
+		                           org_role, status)
+		VALUES ($1, $2, $3, $4, $5, 'Наблюдатель', 'VIEWER', 'ACTIVE')`, viewer, a.ID, viewer.String(), sealed, mac)
 	require.NoError(t, err)
 
 	for _, op := range []struct {
@@ -238,7 +243,7 @@ func TestStep7_TC_FR51_01_ForbiddenOnlyInsideScope(t *testing.T) {
 
 // TC-FR51-03 и TC-NFR-SEC7-04: движок авторизации недоступен — КАЖДАЯ
 // операция с {orgId} над собственными ресурсами отвечает 503
-// authz-unavailable, а не 403 и не 404 (отказ инфраструктуры не
+// authz-unavailable с Retry-After, а не 403 и не 404 (отказ инфраструктуры не
 // маскируется под отсутствие доступа) и не выполняется. Заодно это
 // доказывает, что каждая операция обращается к движку: обработчик,
 // пропускающий проверку права, ответил бы иначе.
@@ -257,6 +262,8 @@ func TestStep7_TC_FR51_03_AuthzUnavailable(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(r.body, &p))
 		assert.True(t, strings.HasSuffix(p.Type, "/authz-unavailable"), "%s: type %s", op.name, p.Type)
+		// Контракт: 503 — с Retry-After (R0.10.8).
+		assert.NotEmpty(t, r.header.Get("Retry-After"), "%s: 503 без Retry-After", op.name)
 	}
 	var n int
 	require.NoError(t, s.admin.QueryRow(t.Context(),

@@ -43,7 +43,17 @@ const (
 //
 // Одновременный запуск с двух реплик или из двух задач исключён
 // консультативной блокировкой сеанса: второй запуск ждёт первого.
-func Run(ctx context.Context, dsn, command string, out io.Writer) (err error) {
+// Параметры opts — ключи миграций, переносящих персональные данные в
+// шифротекст (WithFieldKeys, R0.10.8).
+func Run(ctx context.Context, dsn, command string, out io.Writer, opts ...Option) (err error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	goMigs := gooseGoMigrations()
+	for _, g := range contactMigrations(o) {
+		goMigs = append(goMigs, g.migration)
+	}
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		// Текст ошибки разбора содержит строку подключения: пользователя и
@@ -59,8 +69,9 @@ func Run(ctx context.Context, dsn, command string, out io.Writer) (err error) {
 	}
 	p, err := goose.NewProvider(goose.DialectPostgres, db, FS,
 		goose.WithSessionLocker(locker),
-		// Таблицы river — Go-миграциями (river.go).
-		goose.WithGoMigrations(gooseGoMigrations()...),
+		// Таблицы river — Go-миграциями (river.go); перенос адресов в
+		// шифротекст — contacts.go.
+		goose.WithGoMigrations(goMigs...),
 	)
 	if err != nil {
 		return fmt.Errorf("миграции: %w", err)
@@ -100,7 +111,7 @@ func printResults(out io.Writer, res []*goose.MigrationResult) {
 			status = "ошибка: " + r.Error.Error()
 		}
 		// Ошибка вывода не меняет результат миграции.
-		fmt.Fprintf(out, "%-4s %s (%s) %s\n", r.Direction, sourceName(r.Source), r.Duration.Round(1e6), status) //nolint:errcheck // см. комментарий
+		fmt.Fprintf(out, "%-4s %s (%s) %s\n", r.Direction, migrationName(r.Source), r.Duration.Round(1e6), status) //nolint:errcheck // см. комментарий
 	}
 }
 
@@ -114,7 +125,7 @@ func printStatus(ctx context.Context, out io.Writer, p *goose.Provider) error {
 		if s.State == goose.StateApplied {
 			applied = s.AppliedAt.UTC().Format("2006-01-02 15:04:05 MST")
 		}
-		if _, err := fmt.Fprintf(out, "%-40s %s\n", sourceName(s.Source), applied); err != nil {
+		if _, err := fmt.Fprintf(out, "%-40s %s\n", migrationName(s.Source), applied); err != nil {
 			return err
 		}
 	}

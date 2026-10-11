@@ -140,7 +140,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	limiter := newRateLimiter(universalClient, clock)
 	appService := newRuleRegistry(pool, clock)
-	service2, err := newTenantModule(pool, bus, cipher, service, appService, clock, logger)
+	service2, err := newTenantModule(cfg, pool, bus, cipher, tenantKeys, service, appService, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -206,7 +206,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	recoveryService := newRecovery(cfg, keycloakAdmin, logger)
-	identity := newIdentity(pool, recoveryService, clock)
+	identity := newIdentity(pool, tenantKeys, recoveryService, clock)
 	sessionManager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
 	if err != nil {
 		cleanup4()

@@ -122,3 +122,14 @@ func TestParseScenario(t *testing.T) {
 	_, err = sim.ParseScenario("storm")
 	require.Error(t, err)
 }
+
+// FR-18, FR-18a (R0.10.8): интервал показаний по умолчанию — 30 с внутри
+// допустимых 10…3600 с; признак живости — каждые 30 с независимо от
+// интервала показаний.
+func TestDeviceTiming(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, 30*time.Second, sim.DefaultInterval)
+	assert.Equal(t, 10*time.Second, sim.MinInterval)
+	assert.Equal(t, time.Hour, sim.MaxInterval)
+	assert.Equal(t, 30*time.Second, sim.HeartbeatPeriod)
+}

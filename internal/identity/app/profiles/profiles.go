@@ -32,17 +32,29 @@ type Repository interface {
 	Anonymize(ctx context.Context, tx pgx.Tx, userID uuid.UUID, at time.Time) error
 }
 
-// Service — профили.
-type Service struct {
-	pool  *pg.Pool
-	repo  Repository
-	clock clock.Clock
+// Emails — поле адреса профиля (*crypto.Field с меткой
+// domain.EmailField; FR-28c, R0.10.8): шифрование до транзакции.
+type Emails interface {
+	Seal(ctx context.Context, tenantID, rowID uuid.UUID, value string) ([]byte, error)
 }
 
-// New возвращает сервис.
-func New(pool *pg.Pool, repo Repository, clk clock.Clock) *Service {
-	return &Service{pool: pool, repo: repo, clock: clk}
+// Service — профили.
+type Service struct {
+	pool   *pg.Pool
+	repo   Repository
+	emails Emails
+	clock  clock.Clock
 }
+
+// New возвращает сервис. emails — поле адреса профиля; nil допустимо
+// только процессу, который профили не создаёт (обезличивание).
+func New(pool *pg.Pool, repo Repository, emails Emails, clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, emails: emails, clock: clk}
+}
+
+// errNoEmails — сервис собран без поля адреса, а профиль с адресом нужно
+// сохранить.
+var errNoEmails = errors.New("identity: поле адреса профиля не настроено (crypto.master_key)")
 
 // ResolveSubject — port.Identity.
 func (s *Service) ResolveSubject(ctx context.Context, req port.ResolveSubjectRequest) (port.ResolveSubjectResponse, error) {
@@ -59,6 +71,16 @@ func (s *Service) ResolveSubject(ctx context.Context, req port.ResolveSubjectReq
 		// Профилю нужна организация (10g/07: tenant_id NOT NULL, RLS):
 		// пользователь без неё получает проекцию утверждений.
 		return port.ResolveSubjectResponse{Profile: info(p, req.IdpAlias)}, nil
+	}
+	// Адрес — шифротекстом (FR-28c, R0.10.8), до транзакции: хранилище
+	// ключей открывает собственную.
+	if p.Email != "" {
+		if s.emails == nil {
+			return port.ResolveSubjectResponse{}, errNoEmails
+		}
+		if p.EmailCiphertext, err = s.emails.Seal(ctx, req.TenantID, p.UserID, p.Email); err != nil {
+			return port.ResolveSubjectResponse{}, fmt.Errorf("identity: шифрование адреса профиля: %w", err)
+		}
 	}
 	var (
 		saved   domain.Profile

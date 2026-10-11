@@ -50,6 +50,9 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *interval < sim.MinInterval || *interval > sim.MaxInterval {
+		return fmt.Errorf("-interval %v: FR-18 допускает от %v до %v", *interval, sim.MinInterval, sim.MaxInterval)
+	}
 	cfg := sim.Config{
 		BrokerURL: *broker, Interval: *interval, HeartbeatInterval: *heartbeat,
 		Scenario: s, Count: *count, FirmwareVersion: *firmware,

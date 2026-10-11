@@ -149,7 +149,8 @@ func TestServe_US101_Registration(t *testing.T) {
 	assert.Equal(t, "owner", user["orgRole"])
 	var profiles int
 	require.NoError(t, pgConn.QueryRow(t.Context(),
-		`SELECT count(*) FROM profiles.profiles WHERE tenant_id = $1 AND email = $2 AND NOT email_verified`, orgID, email).Scan(&profiles))
+		`SELECT count(*) FROM profiles.profiles WHERE tenant_id = $1 AND email_ciphertext IS NOT NULL AND NOT email_verified`,
+		orgID).Scan(&profiles))
 	assert.Equal(t, 1, profiles, "профиль создан при появлении организации в токене (just-in-time)")
 
 	// 4. Подтверждение адреса по ссылке из письма: Keycloak показывает

@@ -74,10 +74,7 @@ func TestServe_US902_TelemetryHistory(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, pgConn.Close(context.Background())) }()
 	user := uuid.New()
-	_, err = pgConn.Exec(t.Context(), `
-		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, org_role, status)
-		VALUES ($1, $2, $3, 'viewer@example.test', 'VIEWER', 'ACTIVE')`, user, tenantID, user.String())
-	require.NoError(t, err)
+	insertMember(t, a, tenantID, user, "viewer@example.test", "VIEWER")
 	token := a.idp.Token(t, user, uuid.MustParse(tenantID))
 	type point struct {
 		CO2Ppm  json.RawMessage `json:"co2Ppm"`

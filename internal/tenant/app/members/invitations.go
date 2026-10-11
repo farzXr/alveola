@@ -29,7 +29,7 @@ type Invitations interface {
 	Insert(ctx context.Context, tx pgx.Tx, inv domain.Invitation) error
 	// ExpireStale переводит просроченные к now действующие приглашения на
 	// адрес в EXPIRED.
-	ExpireStale(ctx context.Context, tx pgx.Tx, email string, now time.Time) error
+	ExpireStale(ctx context.Context, tx pgx.Tx, mac []byte, now time.Time) error
 	// FindByTokenHash — под ролью alveola_invitation_reader (И-5):
 	// идентификатор и организация действующего приглашения;
 	// domain.ErrInvitationNotFound.
@@ -122,6 +122,9 @@ func (s *Service) InviteUser(ctx context.Context, req port.InviteUserRequest) (p
 	if err != nil {
 		return port.InviteUserResponse{}, fmt.Errorf("tenant: запечатывание токена приглашения: %w", err)
 	}
+	if inv.SealedEmail, err = SealEmail(ctx, s.emails, req.TenantID, id, inv.Email); err != nil {
+		return port.InviteUserResponse{}, err
+	}
 	err = s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
 		t, err := s.tenants.Current(ctx, tx)
 		if err != nil {
@@ -134,14 +137,14 @@ func (s *Service) InviteUser(ctx context.Context, req port.InviteUserRequest) (p
 		if err := domain.CanGrant(actor.Role, "", inv.Role); err != nil {
 			return err
 		}
-		member, err := s.repo.ActiveEmailExists(ctx, tx, inv.Email)
+		member, err := s.repo.ActiveEmailExists(ctx, tx, inv.SealedEmail.MAC)
 		if err != nil {
 			return err
 		}
 		if member {
 			return domain.ErrAlreadyMember
 		}
-		if err := s.invitations.ExpireStale(ctx, tx, inv.Email, now); err != nil {
+		if err := s.invitations.ExpireStale(ctx, tx, inv.SealedEmail.MAC, now); err != nil {
 			return err
 		}
 		if _, err := s.quota.CheckUser(ctx, tx); err != nil {
@@ -235,19 +238,27 @@ func (s *Service) AcceptInvitation(ctx context.Context, req port.AcceptInvitatio
 		return port.AcceptInvitationResponse{}, acceptError(err)
 	}
 	now := s.clock.Now()
+	// Адрес учётной записи — шифротекстом участника и имитовставкой: ею же
+	// сверяется адрес приглашения (FR-28c — открытого адреса приглашения в
+	// хранилище нет).
+	sealed, err := SealEmail(ctx, s.emails, tenantID, userID, email)
+	if err != nil {
+		return port.AcceptInvitationResponse{}, err
+	}
 	var m domain.Member
 	err = s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		inv, err := s.invitations.GetForUpdate(ctx, tx, id)
 		if err != nil {
 			return err
 		}
-		if !inv.Acceptable(now) || inv.Email != email {
+		if !inv.Acceptable(now) || !s.emails.Equal(inv.SealedEmail.MAC, sealed.MAC) {
 			return domain.ErrInvitationNotFound
 		}
 		if _, err := s.quota.CheckUserAccept(ctx, tx); err != nil {
 			return err
 		}
-		m = domain.NewInvitedMember(inv, userID, req.DisplayName, now)
+		m = domain.NewInvitedMember(inv, userID, email, req.DisplayName, now)
+		m.SealedEmail = sealed
 		if err := s.repo.Insert(ctx, tx, m); err != nil {
 			return err
 		}
@@ -316,6 +327,10 @@ func (s *Service) ListInvitations(ctx context.Context, req port.ListInvitationsR
 		if i == int(limit) {
 			out.Page.NextCursor = encodeIDCursor(list[i-1].ID)
 			break
+		}
+		// Адрес — расшифровкой после транзакции (FR-28c, R0.10.8).
+		if inv.Email, err = s.openEmail(ctx, req.TenantID, inv.ID, inv.SealedEmail); err != nil {
+			return port.ListInvitationsResponse{}, err
 		}
 		out.Invitations = append(out.Invitations, invitationInfo(inv, now))
 	}

@@ -46,6 +46,15 @@ const HeartbeatPeriod = 30 * time.Second
 // DefaultInterval — интервал передачи показаний по умолчанию (FR-18).
 const DefaultInterval = 30 * time.Second
 
+// MinInterval, MaxInterval — допустимый интервал передачи показаний
+// устройства (FR-18: от 10 до 3600 с), как диапазон ALVEOLA_TELEMETRY_INTERVAL_SEC
+// прошивки (Kconfig). Команда devicesim другого не принимает; тесты,
+// которым нужен быстрый симулятор, задают Config.Interval напрямую.
+const (
+	MinInterval = 10 * time.Second
+	MaxInterval = time.Hour
+)
+
 // Config — параметры симулятора.
 type Config struct {
 	// BrokerURL — слушатель устройств: mqtt://host:1883.

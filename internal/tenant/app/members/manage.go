@@ -55,6 +55,10 @@ func (s *Service) ListMembers(ctx context.Context, req port.ListMembersRequest) 
 			out.NextCursor = encodeMemberCursor(MemberCursor{JoinedAt: last.JoinedAt, UserID: last.UserID})
 			break
 		}
+		// Адрес — расшифровкой после транзакции (FR-28c, R0.10.8).
+		if m.Email, err = s.openEmail(ctx, req.TenantID, m.UserID, m.SealedEmail); err != nil {
+			return port.ListMembersResponse{}, err
+		}
 		out.Members = append(out.Members, membershipInfo(m))
 	}
 	return out, nil
@@ -121,6 +125,9 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 	})
 	if err != nil {
 		return port.AssignRoleResponse{}, manageError(err, "смена роли")
+	}
+	if target.Email, err = s.openEmail(ctx, req.TenantID, target.UserID, target.SealedEmail); err != nil {
+		return port.AssignRoleResponse{}, err
 	}
 	return port.AssignRoleResponse{Membership: membershipInfo(target)}, nil
 }

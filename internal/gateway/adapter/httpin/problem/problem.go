@@ -6,7 +6,8 @@
 // новое значение — изменение контракта, а не этого файла.
 //
 // Задача R0.2.3 вводит отображение вида ошибки (platform/apperr) в тело,
-// R0.5.3 — заголовки Retry-After и X-RateLimit-* ответа 429 rate-limited.
+// R0.5.3 — заголовки Retry-After и X-RateLimit-* ответа 429 rate-limited,
+// R0.10.8 — Retry-After ответа 503 (UnavailableRetryAfter).
 // Время ответа 404 привязки устройства выравнивает модуль device
 // (binding.FailureFloor, R0.5.2); общий TimingEqualizer и заголовок
 // WWW-Authenticate добавляются вместе с эндпоинтами, которым они нужны.
@@ -162,6 +163,16 @@ func rateLimitHeaders(h http.Header, rl apperr.RateLimit) {
 	}
 }
 
+// UnavailableRetryAfter — через сколько секунд повторить запрос после 503
+// authz-unavailable (R0.10.8). Контракт (ответ ServiceUnavailable,
+// 05-api-contracts-overview.md) требует Retry-After: без
+// него клиент не отличает временный отказ инфраструктуры от постоянного
+// и либо повторяет немедленно, нагружая восстанавливающуюся зависимость,
+// либо не повторяет вовсе. Значения контракт не задаёт; 5 с — порядок
+// восстановления соединения с источником ролей (PostgreSQL на R0, движок
+// прав с R1) и не дольше, чем пользователь ждёт ответа экрана.
+const UnavailableRetryAfter = 5
+
 // Write пишет ответ об ошибке err.
 func (m *Mapper) Write(w http.ResponseWriter, r *http.Request, err error) {
 	p := m.Build(r, err)
@@ -173,6 +184,9 @@ func (m *Mapper) Write(w http.ResponseWriter, r *http.Request, err error) {
 	w.Header().Set("Cache-Control", "no-store")
 	if rl, ok := apperr.RateLimitOf(err); ok && apperr.KindOf(err) == apperr.RateLimited {
 		rateLimitHeaders(w.Header(), rl)
+	}
+	if apperr.KindOf(err) == apperr.Unavailable {
+		w.Header().Set("Retry-After", strconv.Itoa(UnavailableRetryAfter))
 	}
 	w.WriteHeader(p.Status)
 	if err := json.NewEncoder(w).Encode(p); err != nil {

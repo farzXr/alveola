@@ -32,9 +32,10 @@ var _ members.Invitations = InvitationRepo{}
 func NewInvitationRepo() InvitationRepo { return InvitationRepo{} }
 
 // pendingEmailKey — частичный уникальный индекс действующих приглашений
-// на адрес (0040701_tenants_invitations.sql). Bob порождает ошибки только
-// для ограничений, а не для индексов, поэтому имя сверяется здесь.
-const pendingEmailKey = "invitations_pending_email_key"
+// на адрес — по имитовставке адреса (0100802, R0.10.8). Bob порождает
+// ошибки только для ограничений, а не для индексов, поэтому имя
+// сверяется здесь.
+const pendingEmailKey = "invitations_pending_email_hmac_key"
 
 // Insert добавляет приглашение. Действующее приглашение на тот же адрес
 // в организации — domain.ErrInvitationExists.
@@ -43,7 +44,8 @@ func (InvitationRepo) Insert(ctx context.Context, tx pgx.Tx, inv domain.Invitati
 	_, err := models.Invitations.Insert(&models.InvitationSetter{
 		InvitationID:    &inv.ID,
 		TenantID:        &inv.TenantID,
-		Email:           &inv.Email,
+		EmailCiphertext: nullBytes(inv.SealedEmail.Ciphertext),
+		EmailHmac:       nullBytes(inv.SealedEmail.MAC),
 		Role:            &role,
 		TokenHash:       &inv.TokenHash,
 		InvitedByUserID: &inv.InvitedBy,
@@ -66,12 +68,13 @@ func (InvitationRepo) Insert(ctx context.Context, tx pgx.Tx, inv domain.Invitati
 }
 
 // ExpireStale переводит в EXPIRED действующие по хранилищу приглашения
-// на адрес email со сроком, истёкшим к now: иначе частичный уникальный
-// индекс не дал бы пригласить адрес повторно после истечения.
-func (InvitationRepo) ExpireStale(ctx context.Context, tx pgx.Tx, email string, now time.Time) error {
+// на адрес с имитовставкой mac со сроком, истёкшим к now: иначе
+// частичный уникальный индекс не дал бы пригласить адрес повторно после
+// истечения.
+func (InvitationRepo) ExpireStale(ctx context.Context, tx pgx.Tx, mac []byte, now time.Time) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE tenants.invitations SET status = 'EXPIRED'
-		WHERE lower(email) = lower($1) AND status = 'PENDING' AND expires_at <= $2`, email, now); err != nil {
+		WHERE email_hmac = $1 AND status = 'PENDING' AND expires_at <= $2`, mac, now); err != nil {
 		return fmt.Errorf("tenants.invitations: истечение срока: %w", err)
 	}
 	return nil
@@ -177,7 +180,8 @@ func (InvitationRepo) List(ctx context.Context, tx pgx.Tx, f members.InvitationF
 		where = " AND (" + strings.Join(conds, " OR ") + ")"
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT invitation_id, tenant_id, email, role, token_hash, invited_by_user_id, status, expires_at, accepted_at
+		SELECT invitation_id, tenant_id, email_ciphertext, email_hmac, role, token_hash, invited_by_user_id, status,
+		       expires_at, accepted_at
 		FROM tenants.invitations
 		WHERE invitation_id > $1`+where+`
 		ORDER BY invitation_id
@@ -187,7 +191,7 @@ func (InvitationRepo) List(ctx context.Context, tx pgx.Tx, f members.InvitationF
 	}
 	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (domain.Invitation, error) {
 		var m models.Invitation
-		if err := r.Scan(&m.InvitationID, &m.TenantID, &m.Email, &m.Role, &m.TokenHash, &m.InvitedByUserID,
+		if err := r.Scan(&m.InvitationID, &m.TenantID, &m.EmailCiphertext, &m.EmailHmac, &m.Role, &m.TokenHash, &m.InvitedByUserID,
 			&m.Status, &m.ExpiresAt, &m.AcceptedAt); err != nil {
 			return domain.Invitation{}, err
 		}
@@ -201,14 +205,14 @@ func (InvitationRepo) List(ctx context.Context, tx pgx.Tx, f members.InvitationF
 
 func invitation(row *models.Invitation) domain.Invitation {
 	return domain.Invitation{
-		ID:         row.InvitationID,
-		TenantID:   row.TenantID,
-		Email:      row.Email,
-		Role:       domain.OrgRole(row.Role),
-		TokenHash:  row.TokenHash,
-		InvitedBy:  row.InvitedByUserID,
-		Status:     domain.InvitationStatus(row.Status),
-		ExpiresAt:  row.ExpiresAt.UTC(),
-		AcceptedAt: fromNull(row.AcceptedAt),
+		ID:          row.InvitationID,
+		TenantID:    row.TenantID,
+		SealedEmail: domain.SealedEmail{Ciphertext: row.EmailCiphertext.V, MAC: row.EmailHmac.V},
+		Role:        domain.OrgRole(row.Role),
+		TokenHash:   row.TokenHash,
+		InvitedBy:   row.InvitedByUserID,
+		Status:      domain.InvitationStatus(row.Status),
+		ExpiresAt:   row.ExpiresAt.UTC(),
+		AcceptedAt:  fromNull(row.AcceptedAt),
 	}
 }

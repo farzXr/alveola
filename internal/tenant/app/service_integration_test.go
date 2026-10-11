@@ -20,6 +20,7 @@ import (
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/pgkeys"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
@@ -35,6 +36,9 @@ type env struct {
 	pool   *pg.Pool
 	clock  *clock.Fake
 	cipher *crypto.Cipher
+	// emails — поле адреса учётной записи (R0.10.8): тесты читают
+	// шифротекст из строк и открывают его.
+	emails *crypto.Field
 	svc    *app.Service
 	// devices — занятое устройствами по организациям (порт Device
 	// Identity в отчёте об использовании, R0.4.12).
@@ -99,6 +103,13 @@ func newEnv(t *testing.T) *env {
 	// Ключ запечатывания токенов приглашений (R0.4.7).
 	cipher, err := crypto.New([]byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
+	// Адреса участников и приглашений — шифротекстом ключом организации
+	// и имитовставкой (FR-28c, R0.10.8).
+	keys, err := crypto.NewTenantKeys(testkit.TestMasterKey, pgkeys.New(pool))
+	require.NoError(t, err)
+	mac, err := crypto.NewMAC(testkit.TestHMACKey)
+	require.NoError(t, err)
+	emails := crypto.NewField(keys, mac, domain.AccountEmailField)
 	devices := &fakeDevices{count: map[uuid.UUID]int32{}}
 	rules := &fakeRules{count: map[uuid.UUID]monitoringport.CountRulesResponse{}}
 	return &env{
@@ -106,13 +117,14 @@ func newEnv(t *testing.T) *env {
 		pool:    pool,
 		clock:   clk,
 		cipher:  cipher,
+		emails:  emails,
 		devices: devices,
 		rules:   rules,
 		svc: app.New(app.Deps{
 			Pool: pool, Tenants: repo.NewTenantRepo(), Members: repo.NewMemberRepo(),
 			Invitations: repo.NewInvitationRepo(), Plans: domain.DefaultPlanCatalog(), Devices: devices, Rules: rules,
 			Events: events,
-			Sealer: cipher, Clock: clk, Logger: slog.New(slog.DiscardHandler),
+			Sealer: cipher, Emails: emails, Clock: clk, Logger: slog.New(slog.DiscardHandler),
 		}),
 	}
 }

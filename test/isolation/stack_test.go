@@ -99,6 +99,9 @@ type stack struct {
 	authz     authz.Authorizer
 	devices   *deviceapp.Service
 	tenantSvc *tenantapp.Service
+	// emails — поле адреса учётной записи (R0.10.8): участники, которых
+	// тест заводит в обход API, получают адрес шифротекстом.
+	emails *crypto.Field
 }
 
 func newStack(t *testing.T, mode roleMode) *stack {
@@ -136,10 +139,11 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	registry := deviceapp.New(e.pool, devRepo, nil)
 	monRepo := monitoringrepo.New()
 	ruleCounter := monitoringapp.New(rules.New(e.pool, monRepo, nil, nil, nil, clk), alertquery.New(e.pool, monRepo), nil)
+	emails := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
 	tenants := tenantapp.New(tenantapp.Deps{
 		Pool: e.pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
 		Invitations: tenantrepo.NewInvitationRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
-		Devices: registry, Rules: ruleCounter, Events: publisher("tenants"), Sealer: cipher,
+		Devices: registry, Rules: ruleCounter, Events: publisher("tenants"), Sealer: cipher, Emails: emails,
 		Clock: clk, Logger: logger,
 	})
 	limiter := ratelimit.New(rdb, clk)
@@ -182,7 +186,7 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	}), pw, logger, httpin.Options{Auth: authn.Middleware(a, pw, authn.RealmClient), Tenant: binder.Middleware(pw)})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &stack{env: e, srv: srv, idp: idp, ch: chConn, authz: decider, devices: registry, tenantSvc: tenants}
+	return &stack{env: e, srv: srv, idp: idp, ch: chConn, authz: decider, devices: registry, tenantSvc: tenants, emails: emails}
 }
 
 // clickHouse — база телеметрии стенда со схемой из migrations/clickhouse.

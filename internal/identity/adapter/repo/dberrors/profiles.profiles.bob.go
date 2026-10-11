@@ -25,13 +25,6 @@ var ProfileErrors = &profileErrors{
 		s:       "profiles_anonymized_check",
 	},
 
-	ErrCheckProfilesEmailCheck: &CheckConstraintError{
-		schema:  "profiles",
-		table:   "profiles",
-		columns: []string{"email"},
-		s:       "profiles_email_check",
-	},
-
 	ErrCheckProfilesStatusCheck: &CheckConstraintError{
 		schema:  "profiles",
 		table:   "profiles",
@@ -46,8 +39,6 @@ type profileErrors struct {
 	ErrUniqueProfilesIdpSubjectIdKey *UniqueConstraintError
 
 	ErrCheckProfilesAnonymizedCheck *CheckConstraintError
-
-	ErrCheckProfilesEmailCheck *CheckConstraintError
 
 	ErrCheckProfilesStatusCheck *CheckConstraintError
 }

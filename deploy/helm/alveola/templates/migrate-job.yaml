@@ -73,7 +73,9 @@ spec:
             {{- include "alveola.configEnv" . | trim | nindent 12 }}
           envFrom:
             # ALVEOLA_PG__MIGRATE_DSN (владелец схем alveola_owner),
-            # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD.
+            # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD; ALVEOLA_CRYPTO__MASTER_KEY
+            # и ALVEOLA_CRYPTO__HMAC_KEY — перенос адресов учётных записей
+            # в шифротекст, миграция 0100803 (R0.10.8).
             - secretRef:
                 name: {{ .Values.secrets.migrate }}
           resources:

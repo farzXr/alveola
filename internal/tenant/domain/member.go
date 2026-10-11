@@ -85,12 +85,31 @@ type Member struct {
 	// UserID — пользователь платформы, он же учётная запись Keycloak (sub).
 	UserID       uuid.UUID
 	IdPSubjectID string
-	// Email — в нижнем регистре.
+	// Email — в нижнем регистре. В хранилище открытым текстом не
+	// попадает (FR-28c): там — SealedEmail, а Email заполняет прикладной
+	// слой после расшифровки (и пуст у прочитанного без неё).
 	Email       string
+	SealedEmail SealedEmail
 	DisplayName string
 	Role        OrgRole
 	Status      MemberStatus
 	JoinedAt    time.Time
+}
+
+// AccountEmailField — метка поля адреса учётной записи (crypto.Field) у
+// участников и приглашений: одна на обе таблицы, поэтому имитовставка
+// адреса приглашения сравнивается с имитовставкой адреса участника
+// (FR-28c, R0.10.8). Изменение метки делает нечитаемыми все сохранённые
+// адреса.
+const AccountEmailField = "alveola.account-email.v1"
+
+// SealedEmail — адрес почты в хранилище (FR-28c; US-611): шифротекст
+// ключом организации и имитовставка с ключом платформы — для поиска
+// («есть ли участник с этим адресом») и уникальности действующего
+// приглашения на адрес. Пустой — адреса нет (исключённый участник).
+type SealedEmail struct {
+	Ciphertext []byte
+	MAC        []byte
 }
 
 // NormalizeEmail проверяет адрес и приводит его к нижнему регистру: адрес
@@ -121,14 +140,15 @@ func NewOwner(tenantID, userID uuid.UUID, email, displayName string, now time.Ti
 }
 
 // NewInvitedMember — участник, принявший приглашение inv (FR-7): учётная
-// запись userID (sub токена), роль и адрес — из приглашения, активен с
-// момента now. Адрес берётся из приглашения, а не из токена: принять
-// приглашение может только учётная запись с этим адресом (проверяет
-// прикладной слой), и строки участника и приглашения совпадают.
-func NewInvitedMember(inv Invitation, userID uuid.UUID, displayName string, now time.Time) Member {
+// запись userID (sub токена) с адресом email, роль — из приглашения,
+// активен с момента now. Принять приглашение может только учётная запись
+// с адресом приглашения: прикладной слой сверяет имитовставки адресов
+// (адрес приглашения хранится только шифротекстом, FR-28c), поэтому адрес
+// участника — проверенный адрес учётной записи.
+func NewInvitedMember(inv Invitation, userID uuid.UUID, email, displayName string, now time.Time) Member {
 	return Member{
 		TenantID: inv.TenantID, UserID: userID, IdPSubjectID: userID.String(),
-		Email: inv.Email, DisplayName: strings.TrimSpace(displayName),
+		Email: email, DisplayName: strings.TrimSpace(displayName),
 		Role: inv.Role, Status: MemberActive, JoinedAt: now.UTC(),
 	}
 }
@@ -141,6 +161,7 @@ func NewInvitedMember(inv Invitation, userID uuid.UUID, displayName string, now 
 func (m *Member) Remove() {
 	m.Status = MemberRemoved
 	m.Email = ""
+	m.SealedEmail = SealedEmail{}
 	m.DisplayName = ""
 }
 

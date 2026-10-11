@@ -113,15 +113,17 @@ func TestParseOrgRole(t *testing.T) {
 	assert.False(t, domain.OrgRole("").Valid())
 }
 
-// Участник по приглашению: роль и адрес — из приглашения, субъект —
-// идентификатор пользователя, активен с момента принятия.
+// Участник по приглашению: роль — из приглашения, адрес — проверенный
+// адрес учётной записи (R0.10.8: адрес приглашения хранится только
+// шифротекстом), субъект — идентификатор пользователя, активен с момента
+// принятия.
 func TestNewInvitedMember(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC)
 	inv, err := domain.NewInvitation(uuid.New(), uuid.New(), "a@example.test", domain.RoleAdmin, uuid.New(), "h", now)
 	require.NoError(t, err)
 	user := uuid.New()
-	m := domain.NewInvitedMember(inv, user, " Пётр ", now.Add(time.Hour))
+	m := domain.NewInvitedMember(inv, user, "a@example.test", " Пётр ", now.Add(time.Hour))
 	assert.Equal(t, domain.Member{
 		TenantID: inv.TenantID, UserID: user, IdPSubjectID: user.String(), Email: "a@example.test",
 		DisplayName: "Пётр", Role: domain.RoleAdmin, Status: domain.MemberActive, JoinedAt: now.Add(time.Hour),

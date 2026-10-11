@@ -43,6 +43,7 @@ import (
 	identityonboarding "alveola/internal/identity/app/onboarding"
 	identityprofiles "alveola/internal/identity/app/profiles"
 	"alveola/internal/identity/app/recovery"
+	identitydomain "alveola/internal/identity/domain"
 	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	monitoringjobs "alveola/internal/monitoring/adapter/jobs"
@@ -99,6 +100,7 @@ import (
 	"alveola/internal/telemetry/ingestion/app/validate"
 	tenantjobs "alveola/internal/tenant/adapter/jobs"
 	tenantapp "alveola/internal/tenant/app"
+	tenantdomain "alveola/internal/tenant/domain"
 	tenantport "alveola/internal/tenant/port"
 )
 
@@ -231,14 +233,21 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 // правилами для отчёта об использовании (R0.4.12, R0.7.1) — у Device
 // Identity и Monitoring & Rules через их порты (экземпляры без привязки
 // по коду и без создания правил: оба сами зависят от модуля tenant,
-// newDeviceBinding и newMonitoringRules).
-func newTenantModule(pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, devices *deviceapp.Service,
-	rules *monitoringapp.Service, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
+// newDeviceBinding и newMonitoringRules). Адреса участников и
+// приглашений — шифротекстом ключом организации и имитовставкой с ключом
+// crypto.hmac_key (FR-28c, R0.10.8).
+func newTenantModule(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, keys *crypto.TenantKeys,
+	devices *deviceapp.Service, rules *monitoringapp.Service, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
 		return nil, err
 	}
-	return newTenantService(pool, events, cipher, devices, rules, clk, logger), nil
+	mac, err := crypto.MACFromConfig(cfg.Crypto)
+	if err != nil {
+		return nil, err
+	}
+	emails := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
+	return newTenantService(pool, events, cipher, emails, devices, rules, clk, logger), nil
 }
 
 // newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):
@@ -310,10 +319,17 @@ func loginURL(cfg config.Config) string {
 	return strings.TrimSuffix(cfg.HTTP.PublicBaseURL, "/") + httpin.BaseURL + "/auth/login"
 }
 
-// newIdentity — порт модуля identity: профили пользователей (R0.4.3),
-// восстановление доступа (R0.4.5).
-func newIdentity(pool *pg.Pool, rec *recovery.Service, clk clock.Clock) identityport.Identity {
-	return identityapp.New(pool, identityrepo.NewProfileRepo(), rec, clk)
+// newIdentity — порт модуля identity: профили пользователей (R0.4.3;
+// адрес — шифротекстом ключом организации, R0.10.8), восстановление
+// доступа (R0.4.5).
+func newIdentity(pool *pg.Pool, keys *crypto.TenantKeys, rec *recovery.Service, clk clock.Clock) identityport.Identity {
+	return identityapp.New(pool, identityrepo.NewProfileRepo(), profileEmails(keys), rec, clk)
+}
+
+// profileEmails — поле адреса профиля (FR-28c, R0.10.8): только
+// шифротекст, поиска по адресу профиля нет.
+func profileEmails(keys *crypto.TenantKeys) *crypto.Field {
+	return crypto.NewField(keys, nil, identitydomain.EmailField)
 }
 
 // newIdentityMembers — подписчик tenant.member.changed модуля identity:
@@ -326,7 +342,7 @@ func newIdentity(pool *pg.Pool, rec *recovery.Service, clk clock.Clock) identity
 func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin, bus *inproc.Bus, clk clock.Clock,
 	logger *slog.Logger) (*identitybus.Members, error) {
 	onb := identityonboarding.New(kc, cfg.OIDC.ClientID, loginURL(cfg), logger)
-	off := identityoffboarding.New(kc, identityprofiles.New(pool, identityrepo.NewProfileRepo(), clk), logger)
+	off := identityoffboarding.New(kc, identityprofiles.New(pool, identityrepo.NewProfileRepo(), nil, clk), logger)
 	members := identitybus.NewMembers(onb, off)
 	if err := bus.Subscribe(members.Subscription()); err != nil {
 		return nil, err

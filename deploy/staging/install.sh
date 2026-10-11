@@ -155,6 +155,11 @@ fi
 # и секрет клиента: без него alveola migrate отказывает при загрузке
 # конфигурации, и выкат не проходит хук миграций.
 ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-clients bff)"
+# Ключи задачи миграций (R0.10.8): миграция 0100803 переносит адреса
+# учётных записей в шифротекст ключом организации и имитовставку — теми же
+# ключами, что у приложения (копии значений alveola-app).
+ensure_key alveola-migrate ALVEOLA_CRYPTO__MASTER_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)"
+ensure_key alveola-migrate ALVEOLA_CRYPTO__HMAC_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)"
 
 # --- 3. Конфигурация брокера — из deploy/emqx, как в dev и тестах --------
 log "ConfigMap emqx-config"

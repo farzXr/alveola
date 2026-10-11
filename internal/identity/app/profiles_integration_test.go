@@ -15,10 +15,13 @@ import (
 	"alveola/internal/identity/adapter/repo"
 	"alveola/internal/identity/app"
 	identityprofiles "alveola/internal/identity/app/profiles"
+	"alveola/internal/identity/domain"
 	"alveola/internal/identity/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/pgkeys"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
 )
@@ -26,10 +29,11 @@ import (
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 
 type env struct {
-	db    testkit.PostgresDB
-	pool  *pg.Pool
-	clock *clock.Fake
-	svc   *app.Service
+	db     testkit.PostgresDB
+	pool   *pg.Pool
+	clock  *clock.Fake
+	emails *crypto.Field
+	svc    *app.Service
 }
 
 func newEnv(t *testing.T) *env {
@@ -39,8 +43,13 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	t.Cleanup(closePool)
 	clk := clock.NewFake(time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC))
+	// Адрес профиля — шифротекстом ключом организации (R0.10.8).
+	keys, err := crypto.NewTenantKeys(testkit.TestMasterKey, pgkeys.New(pool))
+	require.NoError(t, err)
+	emails := crypto.NewField(keys, nil, domain.EmailField)
 	// Восстановление доступа в этих тестах не вызывается.
-	return &env{db: db, pool: pool, clock: clk, svc: app.New(pool, repo.NewProfileRepo(), nil, clk)}
+	return &env{db: db, pool: pool, clock: clk, emails: emails,
+		svc: app.New(pool, repo.NewProfileRepo(), emails, nil, clk)}
 }
 
 // Первый вход пользователя организации создаёт профиль (just-in-time),
@@ -71,14 +80,24 @@ func TestResolveSubject_CreatesThenRefreshes(t *testing.T) {
 	assert.Equal(t, "Анна Петрова", second.Profile.DisplayName)
 	assert.Equal(t, first.Profile.CreatedAt, second.Profile.CreatedAt)
 
+	var sealed []byte
 	require.NoError(t, e.pool.InTenantTx(ctx, tenant, func(tx pgx.Tx) error {
 		var n int
 		var synced time.Time
 		require.NoError(t, tx.QueryRow(ctx, `SELECT count(*), max(synced_at) FROM profiles.profiles`).Scan(&n, &synced))
+		require.NoError(t, tx.QueryRow(ctx, `SELECT email_ciphertext FROM profiles.profiles WHERE user_id = $1`, sub).
+			Scan(&sealed))
 		assert.Equal(t, 1, n, "один профиль на пользователя")
 		assert.Equal(t, e.clock.Now(), synced.UTC())
 		return nil
 	}))
+	// US-611, FR-28c: адрес в строке — только шифротекстом ключом
+	// организации (открытой колонки нет с R0.10.8); он открывается полем
+	// адреса профиля этой строки.
+	assert.NotContains(t, string(sealed), "owner@example.test")
+	email, err := e.emails.Open(ctx, tenant, sub, sealed)
+	require.NoError(t, err)
+	assert.Equal(t, "owner@example.test", email)
 }
 
 // Пользователь без организации профиля не получает: ответ — проекция
@@ -117,7 +136,7 @@ func TestAnonymize(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ctx := t.Context()
-	profiles := identityprofiles.New(e.pool, repo.NewProfileRepo(), e.clock)
+	profiles := identityprofiles.New(e.pool, repo.NewProfileRepo(), nil, e.clock)
 	sub, tenant := uuid.New(), uuid.New()
 	req := port.ResolveSubjectRequest{IdpSubjectID: sub.String(), Email: "member@example.test", GivenName: "Пётр", TenantID: tenant}
 	_, err := e.svc.ResolveSubject(ctx, req)
@@ -133,11 +152,12 @@ func TestAnonymize(t *testing.T) {
 
 	require.NoError(t, e.pool.InTenantTx(ctx, tenant, func(tx pgx.Tx) error {
 		var (
-			email, name *string
-			status      string
-			at          time.Time
+			email  []byte
+			name   *string
+			status string
+			at     time.Time
 		)
-		require.NoError(t, tx.QueryRow(ctx, `SELECT email, display_name, status, anonymized_at FROM profiles.profiles
+		require.NoError(t, tx.QueryRow(ctx, `SELECT email_ciphertext, display_name, status, anonymized_at FROM profiles.profiles
 			WHERE user_id = $1`, sub).Scan(&email, &name, &status, &at))
 		assert.Nil(t, email)
 		assert.Nil(t, name)

@@ -25,18 +25,11 @@ var UserErrors = &userErrors{
 		s:       "users_tenant_user_key",
 	},
 
-	ErrCheckUsersEmailCheck: &CheckConstraintError{
+	ErrCheckUsersEmailSealedCheck: &CheckConstraintError{
 		schema:  "tenants",
 		table:   "users",
-		columns: []string{"email"},
-		s:       "users_email_check",
-	},
-
-	ErrCheckUsersEmailPresentCheck: &CheckConstraintError{
-		schema:  "tenants",
-		table:   "users",
-		columns: []string{"status", "email"},
-		s:       "users_email_present_check",
+		columns: []string{"status", "email_ciphertext", "email_hmac"},
+		s:       "users_email_sealed_check",
 	},
 
 	ErrCheckUsersOrgRoleCheck: &CheckConstraintError{
@@ -61,9 +54,7 @@ type userErrors struct {
 
 	ErrUniqueUsersTenantUserKey *UniqueConstraintError
 
-	ErrCheckUsersEmailCheck *CheckConstraintError
-
-	ErrCheckUsersEmailPresentCheck *CheckConstraintError
+	ErrCheckUsersEmailSealedCheck *CheckConstraintError
 
 	ErrCheckUsersOrgRoleCheck *CheckConstraintError
 

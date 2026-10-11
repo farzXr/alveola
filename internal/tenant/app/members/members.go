@@ -32,8 +32,9 @@ type Repository interface {
 	// Insert добавляет участника; domain.ErrUserHasTenant — пользователь
 	// уже состоит в организации (своей или чужой).
 	Insert(ctx context.Context, tx pgx.Tx, m domain.Member) error
-	// ActiveEmailExists — есть ли активный участник с адресом.
-	ActiveEmailExists(ctx context.Context, tx pgx.Tx, email string) (bool, error)
+	// ActiveEmailExists — есть ли активный участник с адресом, заданным
+	// имитовставкой (FR-28c).
+	ActiveEmailExists(ctx context.Context, tx pgx.Tx, mac []byte) (bool, error)
 	// UpdateRole сохраняет роль активного участника;
 	// domain.ErrMemberNotFound.
 	UpdateRole(ctx context.Context, tx pgx.Tx, userID uuid.UUID, role domain.OrgRole) error
@@ -71,6 +72,55 @@ type Sealer interface {
 	Seal(plaintext, aad []byte) ([]byte, error)
 }
 
+// Emails — поле адреса учётной записи (*crypto.Field с меткой
+// domain.AccountEmailField; FR-28c, R0.10.8): адрес шифруется ключом
+// организации до транзакции и расшифровывается после неё (хранилище
+// ключей открывает собственную транзакцию), ищется — по имитовставке.
+type Emails interface {
+	Seal(ctx context.Context, tenantID, rowID uuid.UUID, value string) ([]byte, error)
+	Open(ctx context.Context, tenantID, rowID uuid.UUID, sealed []byte) (string, error)
+	Lookup(tenantID uuid.UUID, value string) ([]byte, error)
+	Equal(a, b []byte) bool
+}
+
+// errNoEmails — сервис собран без поля адреса (служебная подкоманда без
+// ключей), а операции нужен адрес.
+var errNoEmails = errors.New("tenant: поле адреса учётной записи не настроено (crypto.master_key, crypto.hmac_key)")
+
+// SealEmail — адрес email строки rowID организации tenantID в виде
+// хранилища: шифротекст и имитовставка (FR-28c). Вызывается до
+// транзакции модуля.
+func SealEmail(ctx context.Context, e Emails, tenantID, rowID uuid.UUID, email string) (domain.SealedEmail, error) {
+	if e == nil {
+		return domain.SealedEmail{}, errNoEmails
+	}
+	ct, err := e.Seal(ctx, tenantID, rowID, email)
+	if err != nil {
+		return domain.SealedEmail{}, fmt.Errorf("tenant: шифрование адреса: %w", err)
+	}
+	mac, err := e.Lookup(tenantID, email)
+	if err != nil {
+		return domain.SealedEmail{}, fmt.Errorf("tenant: имитовставка адреса: %w", err)
+	}
+	return domain.SealedEmail{Ciphertext: ct, MAC: mac}, nil
+}
+
+// openEmail — адрес строки rowID из хранилища; шифротекста нет (участник
+// исключён) — пустой адрес. Вызывается после транзакции модуля.
+func (s *Service) openEmail(ctx context.Context, tenantID, rowID uuid.UUID, se domain.SealedEmail) (string, error) {
+	if len(se.Ciphertext) == 0 {
+		return "", nil
+	}
+	if s.emails == nil {
+		return "", errNoEmails
+	}
+	email, err := s.emails.Open(ctx, tenantID, rowID, se.Ciphertext)
+	if err != nil {
+		return "", fmt.Errorf("tenant: расшифровка адреса: %w", err)
+	}
+	return email, nil
+}
+
 // Deps — зависимости сервиса.
 type Deps struct {
 	Pool        *pg.Pool
@@ -84,6 +134,9 @@ type Deps struct {
 	// Sealer — nil: приглашения недоступны (служебные подкоманды
 	// процесса без ключа платформы).
 	Sealer Sealer
+	// Emails — поле адреса учётной записи (R0.10.8); nil — операции с
+	// адресом недоступны (служебные подкоманды без ключей).
+	Emails Emails
 	Clock  clock.Clock
 	// Random — источник случайности токенов; nil — crypto/rand.
 	Random io.Reader
@@ -98,6 +151,7 @@ type Service struct {
 	events      msgbus.Publisher
 	quota       UserQuota
 	sealer      Sealer
+	emails      Emails
 	clock       clock.Clock
 	random      io.Reader
 }
@@ -106,7 +160,7 @@ type Service struct {
 func New(d Deps) *Service {
 	return &Service{
 		pool: d.Pool, repo: d.Members, invitations: d.Invitations, tenants: d.Tenants,
-		events: d.Events, quota: d.Quota, sealer: d.Sealer, clock: d.Clock, random: d.Random,
+		events: d.Events, quota: d.Quota, sealer: d.Sealer, emails: d.Emails, clock: d.Clock, random: d.Random,
 	}
 }
 

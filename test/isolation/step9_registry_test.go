@@ -526,22 +526,23 @@ func checkInvitationReader(t *testing.T, e *env) {
 	} {
 		token := "tc-fr7-02-" + strings.ToLower(status) + "-0123456789abcdef0123456789"
 		_, err := e.admin.Exec(ctx, `
-			INSERT INTO tenants.invitations (invitation_id, tenant_id, email, role, token_hash, invited_by_user_id,
-			                                 status, expires_at, accepted_at)
-			VALUES (gen_random_uuid(), $1, $2, 'VIEWER', $3, $4, $5, `+row.expires+`, `+row.accepted+`)`,
-			e.tenants.A.ID, strings.ToLower(status)+"-tc-fr7-02@example.test", hash(token), owner, status)
+			INSERT INTO tenants.invitations (invitation_id, tenant_id, email_ciphertext, email_hmac, role, token_hash,
+			                                 invited_by_user_id, status, expires_at, accepted_at)
+			VALUES (gen_random_uuid(), $1, $2, $3, 'VIEWER', $4, $5, $6, `+row.expires+`, `+row.accepted+`)`,
+			e.tenants.A.ID, []byte("sealed-"+status), []byte("mac-"+status), hash(token), owner, status)
 		require.NoError(t, err)
 		_, err = find(token)
 		assert.ErrorIs(t, err, pgx.ErrNoRows, "TC-FR7-02: приглашение %s (срок %s) видно роли по верному токену", status, row.expires)
 	}
 
 	for _, stmt := range []string{
-		`SELECT email FROM tenants.invitations`,
+		`SELECT email_ciphertext FROM tenants.invitations`,
 		`SELECT role FROM tenants.invitations`,
 		`SELECT * FROM tenants.invitations`,
 		`UPDATE tenants.invitations SET status = 'ACCEPTED'`,
-		`INSERT INTO tenants.invitations (invitation_id, tenant_id, email, role, token_hash, invited_by_user_id, status, expires_at)
-		 VALUES (gen_random_uuid(), gen_random_uuid(), 'x@example.test', 'OWNER', repeat('0', 64), gen_random_uuid(), 'PENDING', now())`,
+		`INSERT INTO tenants.invitations (invitation_id, tenant_id, email_ciphertext, email_hmac, role, token_hash,
+		                                 invited_by_user_id, status, expires_at)
+		 VALUES (gen_random_uuid(), gen_random_uuid(), '\x01', '\x02', 'OWNER', repeat('0', 64), gen_random_uuid(), 'PENDING', now())`,
 		`SELECT count(*) FROM tenants.users`,
 		`SELECT count(*) FROM tenants.tenants`,
 	} {

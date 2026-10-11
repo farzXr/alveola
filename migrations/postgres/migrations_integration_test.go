@@ -5,15 +5,20 @@ package postgres_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	identitydomain "alveola/internal/identity/domain"
+	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/testkit"
+	tenantdomain "alveola/internal/tenant/domain"
 	pgmigrations "alveola/migrations/postgres"
 )
 
@@ -150,4 +155,119 @@ func TestRiverMigration(t *testing.T) {
 		assert.True(t, strings.HasPrefix(name, "river_") || name == "bus_deliveries" || name == "tenant_keys",
 			"рабочая роль читает platform.%s", name)
 	}
+}
+
+// Перенос адресов учётных записей в шифротекст (R0.10.8, FR-28c):
+// база в состоянии до R0.10.8 с открытыми адресами участника,
+// приглашения и профиля. Без ключей миграция переноса отказывает и
+// называет, что нужно; с ключами — каждый адрес становится шифротекстом
+// (и имитовставкой у участника и приглашения), который открывают поля с
+// метками модулей tenant и identity, открытые колонки удалены, FORCE ROW
+// LEVEL SECURITY на месте.
+func TestRun_AccountEmailsSealed(t *testing.T) {
+	t.Parallel()
+	db := testkit.PostgresDatabase(t)
+	ctx := t.Context()
+	var out bytes.Buffer
+	for range 3 { // 0100805, 0100804, 0100803 — до переноса
+		require.NoError(t, pgmigrations.Run(ctx, db.OwnerDSN, pgmigrations.CommandDown, &out))
+	}
+	admin, err := pgx.Connect(ctx, db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+	tenant, user, invitation := uuid.New(), uuid.New(), uuid.New()
+	for _, ins := range []struct {
+		query string
+		args  []any
+	}{
+		{`INSERT INTO tenants.tenants (tenant_id, name, plan, status, trial_ends_at)
+		  VALUES ($1, 'Школа', 'TRIAL', 'TRIAL', now() + interval '14 days')`, []any{tenant}},
+		{`INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, org_role, status)
+		  VALUES ($1, $2, $3, 'owner@example.test', 'OWNER', 'ACTIVE')`, []any{user, tenant, user.String()}},
+		{`INSERT INTO tenants.invitations (invitation_id, tenant_id, email, role, token_hash, invited_by_user_id,
+		                                  status, expires_at)
+		  VALUES ($1, $2, 'guest@example.test', 'VIEWER', repeat('a', 64), $3, 'PENDING', now() + interval '7 days')`,
+			[]any{invitation, tenant, user}},
+		{`INSERT INTO profiles.profiles (user_id, tenant_id, idp_subject_id, email, status)
+		  VALUES ($1, $2, $3, 'owner@example.test', 'ACTIVE')`, []any{user, tenant, user.String()}},
+	} {
+		_, err = admin.Exec(ctx, ins.query, ins.args...)
+		require.NoError(t, err, ins.query)
+	}
+
+	err = pgmigrations.Run(ctx, db.OwnerDSN, pgmigrations.CommandUp, &out)
+	require.Error(t, err, "без ключей перенос невозможен")
+	assert.Contains(t, err.Error(), "адресов открытым текстом: 3")
+
+	require.NoError(t, pgmigrations.Run(ctx, db.OwnerDSN, pgmigrations.CommandUp, &out,
+		pgmigrations.WithFieldKeys(testkit.TestMasterKey, testkit.TestHMACKey)))
+	assert.Contains(t, out.String(), "0100803_tenants_account_email_backfill.go")
+
+	keys, err := crypto.NewTenantKeys(testkit.TestMasterKey, keyStore{conn: admin})
+	require.NoError(t, err)
+	mac, err := crypto.NewMAC(testkit.TestHMACKey)
+	require.NoError(t, err)
+	account := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
+	profile := crypto.NewField(keys, nil, identitydomain.EmailField)
+	for _, c := range []struct {
+		query string
+		row   uuid.UUID
+		field *crypto.Field
+		email string
+	}{
+		{`SELECT email_ciphertext, email_hmac FROM tenants.users WHERE user_id = $1`, user, account, "owner@example.test"},
+		{`SELECT email_ciphertext, email_hmac FROM tenants.invitations WHERE invitation_id = $1`, invitation, account, "guest@example.test"},
+		{`SELECT email_ciphertext, NULL::bytea FROM profiles.profiles WHERE user_id = $1`, user, profile, "owner@example.test"},
+	} {
+		var sealed, sum []byte
+		require.NoError(t, admin.QueryRow(ctx, c.query, c.row).Scan(&sealed, &sum))
+		got, err := c.field.Open(ctx, tenant, c.row, sealed)
+		require.NoError(t, err, c.query)
+		assert.Equal(t, c.email, got)
+		if sum != nil {
+			want, err := c.field.Lookup(tenant, c.email)
+			require.NoError(t, err)
+			assert.Equal(t, want, sum, "имитовставка адреса")
+		}
+	}
+	var plaintext int
+	require.NoError(t, admin.QueryRow(ctx, `
+		SELECT count(*) FROM information_schema.columns
+		WHERE (table_schema, table_name) IN (('tenants', 'users'), ('tenants', 'invitations'), ('profiles', 'profiles'))
+		  AND column_name = 'email'`).Scan(&plaintext))
+	assert.Zero(t, plaintext, "открытых колонок адреса нет")
+	var unforced int
+	require.NoError(t, admin.QueryRow(ctx, `
+		SELECT count(*) FROM pg_class
+		WHERE oid IN ('tenants.users'::regclass, 'tenants.invitations'::regclass, 'profiles.profiles'::regclass,
+		              'platform.tenant_keys'::regclass)
+		  AND NOT relforcerowsecurity`).Scan(&unforced))
+	assert.Zero(t, unforced, "FORCE ROW LEVEL SECURITY восстановлен")
+}
+
+// keyStore — ключи организаций для проверки: соединение суперпользователя
+// (RLS не действует), запросы с организацией в аргументах.
+type keyStore struct{ conn *pgx.Conn }
+
+func (s keyStore) Latest(ctx context.Context, tenantID uuid.UUID) (crypto.WrappedKey, bool, error) {
+	return s.one(ctx, `SELECT version, wrapped_key, kek_id FROM platform.tenant_keys WHERE tenant_id = $1
+		ORDER BY version DESC LIMIT 1`, tenantID)
+}
+
+func (s keyStore) Version(ctx context.Context, tenantID uuid.UUID, version int32) (crypto.WrappedKey, bool, error) {
+	return s.one(ctx, `SELECT version, wrapped_key, kek_id FROM platform.tenant_keys WHERE tenant_id = $1 AND version = $2`,
+		tenantID, version)
+}
+
+func (keyStore) Insert(context.Context, uuid.UUID, crypto.WrappedKey) (bool, error) {
+	return false, errors.New("проверка ключей не создаёт")
+}
+
+func (s keyStore) one(ctx context.Context, query string, args ...any) (crypto.WrappedKey, bool, error) {
+	var k crypto.WrappedKey
+	err := s.conn.QueryRow(ctx, query, args...).Scan(&k.Version, &k.Wrapped, &k.KEKID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return crypto.WrappedKey{}, false, nil
+	}
+	return k, err == nil, err
 }

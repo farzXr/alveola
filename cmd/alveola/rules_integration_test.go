@@ -60,14 +60,8 @@ func registerDevice(t *testing.T, orgID, serial string) (deviceID, password stri
 // (R0.7.1). Возвращает токен участника.
 func adminWithCO2Rule(t *testing.T, a addrs, tenantID, deviceID string) string {
 	t.Helper()
-	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
-	require.NoError(t, err)
-	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
 	user := uuid.New()
-	_, err = conn.Exec(t.Context(), `
-		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, org_role, status)
-		VALUES ($1, $2, $3, $4, 'ADMIN', 'ACTIVE')`, user, tenantID, user.String(), user.String()+"@example.test")
-	require.NoError(t, err)
+	insertMember(t, a, tenantID, user, user.String()+"@example.test", "ADMIN")
 	token := a.idp.Token(t, user, uuid.MustParse(tenantID))
 	status, _, body := apiCall(t, http.MethodPost, "http://"+a.public+"/api/v1/organizations/"+tenantID+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`, "")

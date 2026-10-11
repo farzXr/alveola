@@ -1,0 +1,63 @@
+# Модульные тесты правил (promtool test rules, make lint-alerts):
+# AL-ALERT-E2E срабатывает, когда P95 сквозной задержки регистрации
+# тревоги выше 4 с не меньше 5 минут (NFR-PERF-1), и только тогда.
+rule_files:
+  - monitoring.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Норма: каждую минуту одна тревога за 0,25–0,5 с — оповещения нет.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="0.25"}'
+        values: '0x30'
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="0.5"}'
+        values: '0+1x30'
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="5"}'
+        values: '0+1x30'
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="+Inf"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AL-ALERT-E2E
+        exp_alerts: []
+
+  # Нет тревог — нет и оповещения (quantile без наблюдений — NaN).
+  - interval: 1m
+    input_series:
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="5"}'
+        values: '0x30'
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="+Inf"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AL-ALERT-E2E
+        exp_alerts: []
+
+  # Нарушение: тревоги — за 4,5–5 с. Через 5 минут после того, как P95
+  # вышел за 4 с, — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="4.5"}'
+        values: '0x30'
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="5"}'
+        values: '0+1x30'
+      - series: 'alveola_pipeline_alert_latency_seconds_bucket{le="+Inf"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AL-ALERT-E2E
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AL-ALERT-E2E
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Тревоги регистрируются дольше 4 с
+              description: >-
+                P95 сквозной задержки «приём показания → фиксация тревоги» за
+                10 минут — 4.975 с (внутренний показатель 4 с, обещание
+                NFR-PERF-1 — 5 с).
+              runbook: 13-runbook.md, 4.17 «Нарушение срока регистрации тревоги»

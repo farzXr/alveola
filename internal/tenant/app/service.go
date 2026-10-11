@@ -58,6 +58,11 @@ type Deps struct {
 	// (*crypto.Cipher); nil — приглашения недоступны (служебные
 	// подкоманды).
 	Sealer members.Sealer
+	// Emails — адрес учётной записи шифротекстом и имитовставкой
+	// (*crypto.Field с меткой domain.AccountEmailField; FR-28c, R0.10.8);
+	// nil — операции с адресом недоступны (служебные подкоманды без
+	// ключей).
+	Emails members.Emails
 	Clock  clock.Clock
 	// Random — источник случайности токенов приглашений; nil —
 	// crypto/rand.
@@ -81,11 +86,11 @@ type Service struct {
 func New(d Deps) *Service {
 	q := quota.New(d.Pool, d.Tenants, d.Members, d.Devices, d.Rules, d.Plans, d.Clock)
 	return &Service{
-		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Clock),
+		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Emails, d.Clock),
 		quota:   q,
 		members: members.New(members.Deps{
 			Pool: d.Pool, Members: d.Members, Invitations: d.Invitations, Tenants: d.Tenants,
-			Events: d.Events, Quota: q, Sealer: d.Sealer, Clock: d.Clock, Random: d.Random,
+			Events: d.Events, Quota: q, Sealer: d.Sealer, Emails: d.Emails, Clock: d.Clock, Random: d.Random,
 		}),
 		trial:   trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
 		billing: billing.New(d.Pool, d.Tenants),

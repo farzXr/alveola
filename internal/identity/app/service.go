@@ -19,10 +19,11 @@ type Service struct {
 	recovery *recovery.Service
 }
 
-// New собирает сервис модуля. recovery — восстановление доступа; его
-// цикл обработки (recovery.Service.Run) запускает приложение.
-func New(pool *pg.Pool, repo profiles.Repository, rec *recovery.Service, clk clock.Clock) *Service {
-	return &Service{profiles: profiles.New(pool, repo, clk), recovery: rec}
+// New собирает сервис модуля. emails — поле адреса профиля (R0.10.8);
+// recovery — восстановление доступа; его цикл обработки
+// (recovery.Service.Run) запускает приложение.
+func New(pool *pg.Pool, repo profiles.Repository, emails profiles.Emails, rec *recovery.Service, clk clock.Clock) *Service {
+	return &Service{profiles: profiles.New(pool, repo, emails, clk), recovery: rec}
 }
 
 // RequestPasswordReset — port.Identity.

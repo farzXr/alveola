@@ -62,13 +62,15 @@ const (
 type Invitation struct {
 	ID       uuid.UUID
 	TenantID uuid.UUID
-	// Email — в нижнем регистре.
-	Email     string
-	Role      OrgRole
-	TokenHash string
-	InvitedBy uuid.UUID
-	Status    InvitationStatus
-	ExpiresAt time.Time
+	// Email — в нижнем регистре; в хранилище — только SealedEmail
+	// (FR-28c), как у участника.
+	Email       string
+	SealedEmail SealedEmail
+	Role        OrgRole
+	TokenHash   string
+	InvitedBy   uuid.UUID
+	Status      InvitationStatus
+	ExpiresAt   time.Time
 	// AcceptedAt — момент принятия; нулевое — не принято.
 	AcceptedAt time.Time
 }

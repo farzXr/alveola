@@ -45,11 +45,14 @@ func (MemberRepo) Insert(ctx context.Context, tx pgx.Tx, m domain.Member) error 
 		UserID:       &m.UserID,
 		TenantID:     &m.TenantID,
 		IdpSubjectID: &m.IdPSubjectID,
-		Email:        &sql.Null[string]{V: m.Email, Valid: m.Email != ""},
-		DisplayName:  &sql.Null[string]{V: m.DisplayName, Valid: m.DisplayName != ""},
-		OrgRole:      &role,
-		Status:       &status,
-		JoinedAt:     &joined,
+		// Адрес — только шифротекстом и имитовставкой (FR-28c, R0.10.8):
+		// их готовит прикладной слой до транзакции.
+		EmailCiphertext: nullBytes(m.SealedEmail.Ciphertext),
+		EmailHmac:       nullBytes(m.SealedEmail.MAC),
+		DisplayName:     &sql.Null[string]{V: m.DisplayName, Valid: m.DisplayName != ""},
+		OrgRole:         &role,
+		Status:          &status,
+		JoinedAt:        &joined,
 	}).Exec(ctx, pg.Bob(tx))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && (dberrors.UserErrors.ErrUniqueUsersPkey.Is(pgErr) ||
@@ -81,7 +84,7 @@ func member(row *models.User) domain.Member {
 		TenantID:     row.TenantID,
 		UserID:       row.UserID,
 		IdPSubjectID: row.IdpSubjectID,
-		Email:        row.Email.V,
+		SealedEmail:  domain.SealedEmail{Ciphertext: row.EmailCiphertext.V, MAC: row.EmailHmac.V},
 		DisplayName:  row.DisplayName.V,
 		Role:         domain.OrgRole(row.OrgRole),
 		Status:       domain.MemberStatus(row.Status),
@@ -90,10 +93,11 @@ func member(row *models.User) domain.Member {
 }
 
 // ActiveEmailExists сообщает, есть ли в организации контекста активный
-// участник с адресом email (адреса хранятся в нижнем регистре).
-func (MemberRepo) ActiveEmailExists(ctx context.Context, tx pgx.Tx, email string) (bool, error) {
+// участник с адресом, имитовставка которого — mac (FR-28c: поиск по
+// имитовставке, открытого адреса в хранилище нет).
+func (MemberRepo) ActiveEmailExists(ctx context.Context, tx pgx.Tx, mac []byte) (bool, error) {
 	ok, err := models.Users.Query(
-		models.SelectWhere.Users.Email.EQ(email),
+		models.SelectWhere.Users.EmailHmac.EQ(mac),
 		models.SelectWhere.Users.Status.EQ(string(domain.MemberActive)),
 	).Exists(ctx, pg.Bob(tx))
 	if err != nil {
@@ -117,11 +121,12 @@ func (MemberRepo) UpdateRole(ctx context.Context, tx pgx.Tx, userID uuid.UUID, r
 }
 
 // Remove исключает активного участника userID организации контекста:
-// состояние REMOVED, почта и отображаемое имя затираются одним запросом
+// состояние REMOVED, почта (шифротекст и имитовставка) и отображаемое имя
+// затираются одним запросом
 // (10e/08, removeFlow, шаги 2–3). Участника нет — domain.ErrMemberNotFound.
 func (MemberRepo) Remove(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	tag, err := tx.Exec(ctx, `
-		UPDATE tenants.users SET status = 'REMOVED', email = NULL, display_name = NULL
+		UPDATE tenants.users SET status = 'REMOVED', email_ciphertext = NULL, email_hmac = NULL, display_name = NULL
 		WHERE user_id = $1 AND status = 'ACTIVE'`, userID)
 	if err != nil {
 		return fmt.Errorf("tenants.users: исключение: %w", err)
@@ -193,3 +198,6 @@ func (MemberRepo) CountUsers(ctx context.Context, tx pgx.Tx, now time.Time) (mem
 	}
 	return members, pending, nil
 }
+
+// nullBytes — значение bytea для модели Bob: пустой срез — NULL.
+func nullBytes(b []byte) *sql.Null[[]byte] { return &sql.Null[[]byte]{V: b, Valid: len(b) > 0} }

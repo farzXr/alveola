@@ -25,14 +25,15 @@ import (
 
 // User is an object representing the database table.
 type User struct {
-	UserID       uuid.UUID        `db:"user_id,pk" `
-	TenantID     uuid.UUID        `db:"tenant_id" `
-	IdpSubjectID string           `db:"idp_subject_id" `
-	Email        sql.Null[string] `db:"email" `
-	DisplayName  sql.Null[string] `db:"display_name" `
-	OrgRole      string           `db:"org_role" `
-	Status       string           `db:"status" `
-	JoinedAt     time.Time        `db:"joined_at" `
+	UserID          uuid.UUID        `db:"user_id,pk" `
+	TenantID        uuid.UUID        `db:"tenant_id" `
+	IdpSubjectID    string           `db:"idp_subject_id" `
+	DisplayName     sql.Null[string] `db:"display_name" `
+	OrgRole         string           `db:"org_role" `
+	Status          string           `db:"status" `
+	JoinedAt        time.Time        `db:"joined_at" `
+	EmailCiphertext sql.Null[[]byte] `db:"email_ciphertext" `
+	EmailHmac       sql.Null[[]byte] `db:"email_hmac" `
 
 	R userR `db:"-" `
 }
@@ -65,7 +66,7 @@ type userRLoaded struct {
 
 func buildUserColumns(tableName string) userColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"user_id", "tenant_id", "idp_subject_id", "email", "display_name", "org_role", "status", "joined_at",
+		"user_id", "tenant_id", "idp_subject_id", "display_name", "org_role", "status", "joined_at", "email_ciphertext", "email_hmac",
 	)
 
 	if tableName != "" {
@@ -73,30 +74,32 @@ func buildUserColumns(tableName string) userColumns {
 	}
 
 	return userColumns{
-		ColumnsExpr:  columnsExpr,
-		tableAlias:   tableName,
-		UserID:       buildUserColumn(tableName, "user_id"),
-		TenantID:     buildUserColumn(tableName, "tenant_id"),
-		IdpSubjectID: buildUserColumn(tableName, "idp_subject_id"),
-		Email:        buildUserColumn(tableName, "email"),
-		DisplayName:  buildUserColumn(tableName, "display_name"),
-		OrgRole:      buildUserColumn(tableName, "org_role"),
-		Status:       buildUserColumn(tableName, "status"),
-		JoinedAt:     buildUserColumn(tableName, "joined_at"),
+		ColumnsExpr:     columnsExpr,
+		tableAlias:      tableName,
+		UserID:          buildUserColumn(tableName, "user_id"),
+		TenantID:        buildUserColumn(tableName, "tenant_id"),
+		IdpSubjectID:    buildUserColumn(tableName, "idp_subject_id"),
+		DisplayName:     buildUserColumn(tableName, "display_name"),
+		OrgRole:         buildUserColumn(tableName, "org_role"),
+		Status:          buildUserColumn(tableName, "status"),
+		JoinedAt:        buildUserColumn(tableName, "joined_at"),
+		EmailCiphertext: buildUserColumn(tableName, "email_ciphertext"),
+		EmailHmac:       buildUserColumn(tableName, "email_hmac"),
 	}
 }
 
 type userColumns struct {
 	expr.ColumnsExpr
-	tableAlias   string
-	UserID       userColumn
-	TenantID     userColumn
-	IdpSubjectID userColumn
-	Email        userColumn
-	DisplayName  userColumn
-	OrgRole      userColumn
-	Status       userColumn
-	JoinedAt     userColumn
+	tableAlias      string
+	UserID          userColumn
+	TenantID        userColumn
+	IdpSubjectID    userColumn
+	DisplayName     userColumn
+	OrgRole         userColumn
+	Status          userColumn
+	JoinedAt        userColumn
+	EmailCiphertext userColumn
+	EmailHmac       userColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -142,18 +145,19 @@ func (c userColumn) ShouldOmitParens() bool {
 // All values are optional, and do not have to be set
 // Generated columns are not included
 type UserSetter struct {
-	UserID       *uuid.UUID        `db:"user_id,pk" `
-	TenantID     *uuid.UUID        `db:"tenant_id" `
-	IdpSubjectID *string           `db:"idp_subject_id" `
-	Email        *sql.Null[string] `db:"email" `
-	DisplayName  *sql.Null[string] `db:"display_name" `
-	OrgRole      *string           `db:"org_role" `
-	Status       *string           `db:"status" `
-	JoinedAt     *time.Time        `db:"joined_at" `
+	UserID          *uuid.UUID        `db:"user_id,pk" `
+	TenantID        *uuid.UUID        `db:"tenant_id" `
+	IdpSubjectID    *string           `db:"idp_subject_id" `
+	DisplayName     *sql.Null[string] `db:"display_name" `
+	OrgRole         *string           `db:"org_role" `
+	Status          *string           `db:"status" `
+	JoinedAt        *time.Time        `db:"joined_at" `
+	EmailCiphertext *sql.Null[[]byte] `db:"email_ciphertext" `
+	EmailHmac       *sql.Null[[]byte] `db:"email_hmac" `
 }
 
 func (s UserSetter) SetColumns() []string {
-	vals := make([]string, 0, 8)
+	vals := make([]string, 0, 9)
 	if s.UserID != nil {
 		vals = append(vals, "user_id")
 	}
@@ -162,9 +166,6 @@ func (s UserSetter) SetColumns() []string {
 	}
 	if s.IdpSubjectID != nil {
 		vals = append(vals, "idp_subject_id")
-	}
-	if s.Email != nil {
-		vals = append(vals, "email")
 	}
 	if s.DisplayName != nil {
 		vals = append(vals, "display_name")
@@ -177,6 +178,12 @@ func (s UserSetter) SetColumns() []string {
 	}
 	if s.JoinedAt != nil {
 		vals = append(vals, "joined_at")
+	}
+	if s.EmailCiphertext != nil {
+		vals = append(vals, "email_ciphertext")
+	}
+	if s.EmailHmac != nil {
+		vals = append(vals, "email_hmac")
 	}
 	return vals
 }
@@ -204,15 +211,6 @@ func (s UserSetter) Overwrite(t *User) {
 				return *new(string)
 			}
 			return *s.IdpSubjectID
-		}()
-	}
-	if s.Email != nil {
-		t.Email = func() sql.Null[string] {
-			if s.Email == nil {
-				return *new(sql.Null[string])
-			}
-			v := s.Email
-			return *v
 		}()
 	}
 	if s.DisplayName != nil {
@@ -246,6 +244,24 @@ func (s UserSetter) Overwrite(t *User) {
 				return *new(time.Time)
 			}
 			return *s.JoinedAt
+		}()
+	}
+	if s.EmailCiphertext != nil {
+		t.EmailCiphertext = func() sql.Null[[]byte] {
+			if s.EmailCiphertext == nil {
+				return *new(sql.Null[[]byte])
+			}
+			v := s.EmailCiphertext
+			return *v
+		}()
+	}
+	if s.EmailHmac != nil {
+		t.EmailHmac = func() sql.Null[[]byte] {
+			if s.EmailHmac == nil {
+				return *new(sql.Null[[]byte])
+			}
+			v := s.EmailHmac
+			return *v
 		}()
 	}
 }
@@ -285,17 +301,6 @@ func (s *UserSetter) Apply(q *dialect.InsertQuery) {
 					return *new(string)
 				}
 				return *s.IdpSubjectID
-			}()).WriteSQL(ctx, w, d, start)
-		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
-			if s.Email == nil {
-				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
-			}
-			return psql.Arg(func() sql.Null[string] {
-				if s.Email == nil {
-					return *new(sql.Null[string])
-				}
-				v := s.Email
-				return *v
 			}()).WriteSQL(ctx, w, d, start)
 		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
 			if s.DisplayName == nil {
@@ -338,6 +343,28 @@ func (s *UserSetter) Apply(q *dialect.InsertQuery) {
 				}
 				return *s.JoinedAt
 			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.EmailCiphertext == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[[]byte] {
+				if s.EmailCiphertext == nil {
+					return *new(sql.Null[[]byte])
+				}
+				v := s.EmailCiphertext
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.EmailHmac == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[[]byte] {
+				if s.EmailHmac == nil {
+					return *new(sql.Null[[]byte])
+				}
+				v := s.EmailHmac
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -346,7 +373,7 @@ func (s UserSetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s UserSetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 8)
+	exprs := make([]bob.Expression, 0, 9)
 
 	if s.UserID != nil {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -366,13 +393,6 @@ func (s UserSetter) Expressions(prefix ...string) []bob.Expression {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
 			psql.Quote(append(prefix, "idp_subject_id")...),
 			psql.Arg(s.IdpSubjectID),
-		}})
-	}
-
-	if s.Email != nil {
-		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
-			psql.Quote(append(prefix, "email")...),
-			psql.Arg(s.Email),
 		}})
 	}
 
@@ -404,6 +424,20 @@ func (s UserSetter) Expressions(prefix ...string) []bob.Expression {
 		}})
 	}
 
+	if s.EmailCiphertext != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "email_ciphertext")...),
+			psql.Arg(s.EmailCiphertext),
+		}})
+	}
+
+	if s.EmailHmac != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "email_hmac")...),
+			psql.Arg(s.EmailHmac),
+		}})
+	}
+
 	return exprs
 }
 
@@ -414,7 +448,7 @@ func userScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, func(a
 		idx int
 		dst func(o *User) any
 	}
-	targets := make([]target, 0, 8)
+	targets := make([]target, 0, 9)
 	for i, col := range cols {
 		switch col {
 		case "user_id":
@@ -423,8 +457,6 @@ func userScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, func(a
 			targets = append(targets, target{i, func(o *User) any { return &o.TenantID }})
 		case "idp_subject_id":
 			targets = append(targets, target{i, func(o *User) any { return &o.IdpSubjectID }})
-		case "email":
-			targets = append(targets, target{i, func(o *User) any { return &o.Email }})
 		case "display_name":
 			targets = append(targets, target{i, func(o *User) any { return &o.DisplayName }})
 		case "org_role":
@@ -433,6 +465,10 @@ func userScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, func(a
 			targets = append(targets, target{i, func(o *User) any { return &o.Status }})
 		case "joined_at":
 			targets = append(targets, target{i, func(o *User) any { return &o.JoinedAt }})
+		case "email_ciphertext":
+			targets = append(targets, target{i, func(o *User) any { return &o.EmailCiphertext }})
+		case "email_hmac":
+			targets = append(targets, target{i, func(o *User) any { return &o.EmailHmac }})
 		}
 	}
 
@@ -890,16 +926,17 @@ func (user0 *User) AttachTenant(ctx context.Context, exec bob.Executor, tenant1 
 }
 
 type userWhere[Q psql.Filterable] struct {
-	cols         userColumns
-	UserID       psql.WhereMod[Q, uuid.UUID]
-	TenantID     psql.WhereMod[Q, uuid.UUID]
-	IdpSubjectID psql.WhereMod[Q, string]
-	Email        psql.WhereNullMod[Q, string]
-	DisplayName  psql.WhereNullMod[Q, string]
-	OrgRole      psql.WhereMod[Q, string]
-	Status       psql.WhereMod[Q, string]
-	JoinedAt     psql.WhereMod[Q, time.Time]
-	R            userWhereR[Q]
+	cols            userColumns
+	UserID          psql.WhereMod[Q, uuid.UUID]
+	TenantID        psql.WhereMod[Q, uuid.UUID]
+	IdpSubjectID    psql.WhereMod[Q, string]
+	DisplayName     psql.WhereNullMod[Q, string]
+	OrgRole         psql.WhereMod[Q, string]
+	Status          psql.WhereMod[Q, string]
+	JoinedAt        psql.WhereMod[Q, time.Time]
+	EmailCiphertext psql.WhereNullMod[Q, []byte]
+	EmailHmac       psql.WhereNullMod[Q, []byte]
+	R               userWhereR[Q]
 }
 
 func (userWhere[Q]) AliasedAs(alias string) userWhere[Q] {
@@ -908,16 +945,17 @@ func (userWhere[Q]) AliasedAs(alias string) userWhere[Q] {
 
 func buildUserWhere[Q psql.Filterable](cols userColumns) userWhere[Q] {
 	return userWhere[Q]{
-		cols:         cols,
-		UserID:       psql.Where[Q, uuid.UUID](cols.UserID.Expression),
-		TenantID:     psql.Where[Q, uuid.UUID](cols.TenantID.Expression),
-		IdpSubjectID: psql.Where[Q, string](cols.IdpSubjectID.Expression),
-		Email:        psql.WhereNull[Q, string](cols.Email.Expression),
-		DisplayName:  psql.WhereNull[Q, string](cols.DisplayName.Expression),
-		OrgRole:      psql.Where[Q, string](cols.OrgRole.Expression),
-		Status:       psql.Where[Q, string](cols.Status.Expression),
-		JoinedAt:     psql.Where[Q, time.Time](cols.JoinedAt.Expression),
-		R:            userWhereR[Q]{cols: cols},
+		cols:            cols,
+		UserID:          psql.Where[Q, uuid.UUID](cols.UserID.Expression),
+		TenantID:        psql.Where[Q, uuid.UUID](cols.TenantID.Expression),
+		IdpSubjectID:    psql.Where[Q, string](cols.IdpSubjectID.Expression),
+		DisplayName:     psql.WhereNull[Q, string](cols.DisplayName.Expression),
+		OrgRole:         psql.Where[Q, string](cols.OrgRole.Expression),
+		Status:          psql.Where[Q, string](cols.Status.Expression),
+		JoinedAt:        psql.Where[Q, time.Time](cols.JoinedAt.Expression),
+		EmailCiphertext: psql.WhereNull[Q, []byte](cols.EmailCiphertext.Expression),
+		EmailHmac:       psql.WhereNull[Q, []byte](cols.EmailHmac.Expression),
+		R:               userWhereR[Q]{cols: cols},
 	}
 }
 

@@ -36,26 +36,27 @@ func NewProfileRepo() ProfileRepo { return ProfileRepo{} }
 // Обновляются только поля проекции (почта, её подтверждение, имя,
 // отметка сверки): организация и статус профиля при входе не меняются, а
 // обезличенный профиль (ANONYMIZED) из утверждений не восстанавливается.
+// Почта — шифротекстом p.EmailCiphertext (FR-28c, R0.10.8); возвращается
+// открытый адрес из p — проекция утверждений, которую сохранили.
 func (ProfileRepo) Upsert(ctx context.Context, tx pgx.Tx, p domain.Profile) (domain.Profile, bool, error) {
 	var (
 		out      = p
 		inserted bool
-		email    sql.Null[string]
 		name     sql.Null[string]
 		status   string
 	)
 	err := tx.QueryRow(ctx, `
-		INSERT INTO profiles.profiles (user_id, tenant_id, idp_subject_id, email, email_verified,
+		INSERT INTO profiles.profiles (user_id, tenant_id, idp_subject_id, email_ciphertext, email_verified,
 		                               display_name, status, created_at, synced_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
 		ON CONFLICT (user_id) DO UPDATE
-		    SET email = EXCLUDED.email, email_verified = EXCLUDED.email_verified,
+		    SET email_ciphertext = EXCLUDED.email_ciphertext, email_verified = EXCLUDED.email_verified,
 		        display_name = EXCLUDED.display_name, synced_at = EXCLUDED.synced_at
 		    WHERE profiles.status <> 'ANONYMIZED'
-		RETURNING email, display_name, email_verified, status, created_at, synced_at, (xmax = 0)`,
-		p.UserID, p.TenantID, p.IdPSubjectID, nullString(p.Email), p.EmailVerified,
+		RETURNING display_name, email_verified, status, created_at, synced_at, (xmax = 0)`,
+		p.UserID, p.TenantID, p.IdPSubjectID, nullBytes(p.EmailCiphertext), p.EmailVerified,
 		nullString(p.DisplayName), string(p.Status), p.CreatedAt,
-	).Scan(&email, &name, &out.EmailVerified, &status, &out.CreatedAt, &out.SyncedAt, &inserted)
+	).Scan(&name, &out.EmailVerified, &status, &out.CreatedAt, &out.SyncedAt, &inserted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Обезличенный профиль: обновление пропущено условием WHERE.
 		return domain.Profile{}, false, fmt.Errorf("profiles.profiles: профиль обезличен")
@@ -66,7 +67,7 @@ func (ProfileRepo) Upsert(ctx context.Context, tx pgx.Tx, p domain.Profile) (dom
 		}
 		return domain.Profile{}, false, fmt.Errorf("profiles.profiles: сохранение: %w", err)
 	}
-	out.Email, out.DisplayName, out.Status = email.V, name.V, domain.Status(status)
+	out.DisplayName, out.Status = name.V, domain.Status(status)
 	out.CreatedAt, out.SyncedAt = out.CreatedAt.UTC(), out.SyncedAt.UTC()
 	return out, inserted, nil
 }
@@ -78,7 +79,7 @@ func (ProfileRepo) Upsert(ctx context.Context, tx pgx.Tx, p domain.Profile) (dom
 func (ProfileRepo) Anonymize(ctx context.Context, tx pgx.Tx, userID uuid.UUID, at time.Time) error {
 	if _, err := tx.Exec(ctx, `
 		UPDATE profiles.profiles
-		SET email = NULL, display_name = NULL, status = 'ANONYMIZED', anonymized_at = $2
+		SET email_ciphertext = NULL, display_name = NULL, status = 'ANONYMIZED', anonymized_at = $2
 		WHERE user_id = $1 AND status <> 'ANONYMIZED'`, userID, at.UTC()); err != nil {
 		return fmt.Errorf("profiles.profiles: обезличивание: %w", err)
 	}
@@ -86,6 +87,8 @@ func (ProfileRepo) Anonymize(ctx context.Context, tx pgx.Tx, userID uuid.UUID, a
 }
 
 func nullString(s string) sql.Null[string] { return sql.Null[string]{V: s, Valid: s != ""} }
+
+func nullBytes(b []byte) sql.Null[[]byte] { return sql.Null[[]byte]{V: b, Valid: len(b) > 0} }
 
 // isRLSViolation — отказ политики RLS (insufficient_privilege): строка с
 // тем же ключом принадлежит другой организации.

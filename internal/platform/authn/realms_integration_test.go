@@ -3,6 +3,7 @@
 package authn
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -201,6 +202,49 @@ func TestRealms_PasswordPolicyAndBruteForce(t *testing.T) {
 	status.Decode(t, &bf)
 	assert.True(t, bf.Disabled, "после серии неудач учётная запись заблокирована")
 	assert.Positive(t, bf.NumFailures)
+}
+
+// NFR-SEC-4 (R0.10.8): «стойкость хеширования (Argon2id, при
+// недоступности — bcrypt с параметром не ниже 12) предъявляется к
+// конфигурации провайдера и проверяется при его приёмке». Политика обеих
+// областей задаёт hashAlgorithm(argon2), и пароль новой учётной записи
+// действительно хранится хешем Argon2 (вариант id) — проверяется по
+// сохранённому учётному данному, а не только по тексту политики.
+func TestRealms_PasswordHashArgon2(t *testing.T) {
+	t.Parallel()
+	kc := testkit.Keycloak(t)
+	resp := kc.Token(t, "master", url.Values{
+		"grant_type": {"password"}, "client_id": {"admin-cli"},
+		"username": {kc.AdminUser}, "password": {kc.AdminPassword},
+	})
+	admin, _ := resp["access_token"].(string) //nolint:errcheck // пустой токен уронит запросы ниже
+
+	for _, realm := range []string{testkit.KeycloakClientRealm, testkit.KeycloakPlatformRealm} {
+		var rep struct {
+			PasswordPolicy string `json:"passwordPolicy"`
+		}
+		testkit.KeycloakRequest(t, kc.BaseURL, admin, http.MethodGet, "/admin/realms/"+realm, nil, http.StatusOK).Decode(t, &rep)
+		assert.Contains(t, rep.PasswordPolicy, "hashAlgorithm(argon2)", "политика паролей области %s", realm)
+
+		email := "argon-" + uuid.NewString()[:8] + "@example.test"
+		const password = "Пароль-хеширования-1234" //nolint:gosec // пароль учётной записи тестового Keycloak
+		id := kc.Admin().CreateUser(t, realm, testkit.KeycloakUser{Email: email, Password: password})
+		var creds []struct {
+			Type           string `json:"type"`
+			CredentialData string `json:"credentialData"`
+		}
+		testkit.KeycloakRequest(t, kc.BaseURL, admin, http.MethodGet, "/admin/realms/"+realm+"/users/"+id+"/credentials",
+			nil, http.StatusOK).Decode(t, &creds)
+		require.Len(t, creds, 1)
+		assert.Equal(t, "password", creds[0].Type)
+		var data struct {
+			Algorithm            string              `json:"algorithm"`
+			AdditionalParameters map[string][]string `json:"additionalParameters"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(creds[0].CredentialData), &data), creds[0].CredentialData)
+		assert.Equal(t, "argon2", data.Algorithm, "хеш пароля в области %s", realm)
+		assert.Equal(t, []string{"id"}, data.AdditionalParameters["type"], "вариант Argon2id")
+	}
 }
 
 // tokens — токены ответа конечной точки токенов.

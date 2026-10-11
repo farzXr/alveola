@@ -40,17 +40,26 @@ func TestRegister_PendingVerificationWithOwner(t *testing.T) {
 	assert.Equal(t, port.PlanTrial, tn.Plan)
 	assert.True(t, tn.TrialEndsAt.IsZero(), "пробный период начнётся с подтверждения адреса")
 
+	var sealed, mac []byte
 	require.NoError(t, e.pool.InTenantTx(ctx, tn.TenantID, func(tx pgx.Tx) error {
-		var email, role, status, subject string
+		var role, status, subject string
 		require.NoError(t, tx.QueryRow(ctx,
-			`SELECT email, org_role, status, idp_subject_id FROM tenants.users WHERE user_id = $1`, owner).
-			Scan(&email, &role, &status, &subject))
-		assert.Equal(t, "owner@example.test", email, "адрес в нижнем регистре")
+			`SELECT email_ciphertext, email_hmac, org_role, status, idp_subject_id FROM tenants.users WHERE user_id = $1`, owner).
+			Scan(&sealed, &mac, &role, &status, &subject))
 		assert.Equal(t, "OWNER", role)
 		assert.Equal(t, "ACTIVE", status)
 		assert.Equal(t, owner.String(), subject)
 		return nil
 	}))
+	// FR-28c (R0.10.8): адрес владельца — шифротекстом этой строки и
+	// имитовставкой адреса в нижнем регистре; открытого адреса в строке нет.
+	assert.NotContains(t, string(sealed), "owner@example.test")
+	email, err := e.emails.Open(ctx, tn.TenantID, owner, sealed)
+	require.NoError(t, err)
+	assert.Equal(t, "owner@example.test", email, "адрес в нижнем регистре")
+	want, err := e.emails.Lookup(tn.TenantID, "owner@example.test")
+	require.NoError(t, err)
+	assert.Equal(t, want, mac)
 
 	// Исходящую таблицу рабочая роль только пополняет (R0.2.8): запись
 	// читается суперпользователем.
@@ -173,8 +182,8 @@ func TestUsersTable_Isolation(t *testing.T) {
 	user := uuid.New()
 	err := e.pool.InTenantTx(ctx, tn.TenantID, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
-			INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, org_role, status)
-			VALUES ($1, $2, $3, 'x@example.test', 'VIEWER', 'ACTIVE')`, user, uuid.New(), user.String())
+			INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email_ciphertext, email_hmac, org_role, status)
+			VALUES ($1, $2, $3, '\x01', '\x02', 'VIEWER', 'ACTIVE')`, user, uuid.New(), user.String())
 		return err
 	})
 	require.Error(t, err)

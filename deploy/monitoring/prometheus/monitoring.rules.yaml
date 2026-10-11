@@ -1,0 +1,39 @@
+# Правила Prometheus Monitoring & Rules (R0.10.8).
+#
+# Сквозная задержка регистрации тревоги (NFR-PERF-1, US-502;
+# 07-slo-catalog.md, раздел 13: P95 «приём показания → фиксация
+# транзакции создания тревоги» — не больше 4 с, внешнее обещание — 5 с;
+# измеряется гистограммой, а не трейсами). Источник — гистограмма
+# alveola_pipeline_alert_latency_seconds подписчика monitoring.readings
+# (internal/monitoring/adapter/bus, R0.3.8): от received_at показания до
+# фиксации транзакции тревоги. Реестр — 07-slo-catalog.md, раздел 2.3;
+# плейбук — 13-runbook.md, 4.17.
+#
+# Гистограмма введена R0.3.8, а правило по ней — пробел, найденный
+# аудитом обязательных требований R0 (R0.10.8): без правила нарушение
+# NFR-PERF-1 обнаруживается только нагрузочным испытанием (R0.10.3), а не
+# в эксплуатации.
+groups:
+  - name: alveola-monitoring
+    interval: 1m
+    rules:
+      - record: alveola:alert_latency:p95_10m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(alveola_pipeline_alert_latency_seconds_bucket[10m])))
+
+      # Внутренний показатель нарушен: P95 за 10 минут выше 4 с, держится
+      # 5 минут (одиночная медленная тревога — не нарушение). Без тревог за
+      # окно quantile даёт NaN, и сравнение ложно — тишина не тревожит.
+      - alert: AL-ALERT-E2E
+        expr: alveola:alert_latency:p95_10m > 4
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Тревоги регистрируются дольше 4 с
+          description: >-
+            P95 сквозной задержки «приём показания → фиксация тревоги» за
+            10 минут — {{ $value | humanize }} с (внутренний показатель 4 с,
+            обещание NFR-PERF-1 — 5 с).
+          runbook: 13-runbook.md, 4.17 «Нарушение срока регистрации тревоги»

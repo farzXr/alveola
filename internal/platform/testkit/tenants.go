@@ -197,19 +197,51 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 
+	// Ключ организации (R0.8.1) — тем же путём, что crypto.TenantKeys
+	// модулей: версия 1 создаётся при первом шифровании в этой же
+	// транзакции. Адреса учётных записей — шифротекстом и имитовставкой
+	// (FR-28c, R0.10.8): поля с метками модулей tenant
+	// (domain.AccountEmailField) и identity (domain.EmailField) —
+	// повторены строками, модели модулей фикстуре недоступны; совпадение
+	// меток проверяют модули, читающие фикстуру (набор изоляции).
+	keys, err := crypto.NewTenantKeys(TestMasterKey, txKeyStore{tx: tx})
+	if err != nil {
+		return err
+	}
+	mac, err := crypto.NewMAC(TestHMACKey)
+	if err != nil {
+		return err
+	}
+	accountEmails := crypto.NewField(keys, mac, "alveola.account-email.v1")
+	profileEmails := crypto.NewField(keys, nil, "alveola.profile-email.v1")
+
 	// Владелец организации и его профиль (R0.4.3) — те же значения, что
 	// дают регистрация организации и первый вход владельца.
-	ownerID := uuid.New()
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, display_name, org_role, status)
-		VALUES ($1, $2, $3, $4, 'Владелец', 'OWNER', 'ACTIVE')`,
-		ownerID, tenant.ID, ownerID.String(), strings.ToLower(tenant.Name)+"-owner@example.test"); err != nil {
+	ownerID, ownerEmail := uuid.New(), strings.ToLower(tenant.Name)+"-owner@example.test"
+	ownerSealed, err := accountEmails.Seal(ctx, tenant.ID, ownerID, ownerEmail)
+	if err != nil {
+		return err
+	}
+	ownerMAC, err := accountEmails.Lookup(tenant.ID, ownerEmail)
+	if err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO profiles.profiles (user_id, tenant_id, idp_subject_id, email, email_verified, display_name, status)
+		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email_ciphertext, email_hmac, display_name,
+		                           org_role, status)
+		VALUES ($1, $2, $3, $4, $5, 'Владелец', 'OWNER', 'ACTIVE')`,
+		ownerID, tenant.ID, ownerID.String(), ownerSealed, ownerMAC); err != nil {
+		return err
+	}
+	profileSealed, err := profileEmails.Seal(ctx, tenant.ID, ownerID, ownerEmail)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO profiles.profiles (user_id, tenant_id, idp_subject_id, email_ciphertext, email_verified,
+		                               display_name, status)
 		VALUES ($1, $2, $3, $4, true, 'Владелец', 'ACTIVE')`,
-		ownerID, tenant.ID, ownerID.String(), strings.ToLower(tenant.Name)+"-owner@example.test"); err != nil {
+		ownerID, tenant.ID, ownerID.String(), profileSealed); err != nil {
 		return err
 	}
 	tenant.UserIDs = append(tenant.UserIDs, ownerID)
@@ -219,12 +251,20 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 	// — неделя.
 	invitationID, token := uuid.New(), tenant.Name+"-invitation-token-0123456789abcdef"
 	sum := sha256.Sum256([]byte(token))
+	guestEmail := strings.ToLower(tenant.Name) + "-guest@example.test"
+	guestSealed, err := accountEmails.Seal(ctx, tenant.ID, invitationID, guestEmail)
+	if err != nil {
+		return err
+	}
+	guestMAC, err := accountEmails.Lookup(tenant.ID, guestEmail)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO tenants.invitations (invitation_id, tenant_id, email, role, token_hash, invited_by_user_id,
-		                                 status, expires_at)
-		VALUES ($1, $2, $3, 'VIEWER', $4, $5, 'PENDING', now() + interval '7 days')`,
-		invitationID, tenant.ID, strings.ToLower(tenant.Name)+"-guest@example.test", hex.EncodeToString(sum[:]),
-		ownerID); err != nil {
+		INSERT INTO tenants.invitations (invitation_id, tenant_id, email_ciphertext, email_hmac, role, token_hash,
+		                                 invited_by_user_id, status, expires_at)
+		VALUES ($1, $2, $3, $4, 'VIEWER', $5, $6, 'PENDING', now() + interval '7 days')`,
+		invitationID, tenant.ID, guestSealed, guestMAC, hex.EncodeToString(sum[:]), ownerID); err != nil {
 		return err
 	}
 	tenant.InvitationIDs = append(tenant.InvitationIDs, invitationID)
@@ -237,15 +277,7 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 	// (channels.addressAAD); имитовставка — ключом TestHMACKey по тому же
 	// сообщению, что channels.Manager.mac: менеджер каналов над фикстурой
 	// (набор изоляции) находит этот канал, а не заводит второй.
-	keys, err := crypto.NewTenantKeys(TestMasterKey, txKeyStore{tx: tx})
-	if err != nil {
-		return err
-	}
-	mac, err := crypto.NewMAC(TestHMACKey)
-	if err != nil {
-		return err
-	}
-	channelID, ownerEmail := uuid.New(), strings.ToLower(tenant.Name)+"-owner@example.test"
+	channelID := uuid.New()
 	sealed, err := keys.Seal(ctx, tenant.ID, []byte(ownerEmail), []byte("alveola.contact.v1|"+channelID.String()))
 	if err != nil {
 		return err

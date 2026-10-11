@@ -25,11 +25,11 @@ var InvitationErrors = &invitationErrors{
 		s:       "invitations_accepted_check",
 	},
 
-	ErrCheckInvitationsEmailCheck: &CheckConstraintError{
+	ErrCheckInvitationsEmailSealedCheck: &CheckConstraintError{
 		schema:  "tenants",
 		table:   "invitations",
-		columns: []string{"email"},
-		s:       "invitations_email_check",
+		columns: []string{"email_ciphertext", "email_hmac"},
+		s:       "invitations_email_sealed_check",
 	},
 
 	ErrCheckInvitationsRoleCheck: &CheckConstraintError{
@@ -61,7 +61,7 @@ type invitationErrors struct {
 
 	ErrCheckInvitationsAcceptedCheck *CheckConstraintError
 
-	ErrCheckInvitationsEmailCheck *CheckConstraintError
+	ErrCheckInvitationsEmailSealedCheck *CheckConstraintError
 
 	ErrCheckInvitationsRoleCheck *CheckConstraintError
 

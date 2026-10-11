@@ -19,6 +19,7 @@ import (
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
+	"alveola/internal/tenant/app/members"
 	"alveola/internal/tenant/domain"
 	"alveola/internal/tenant/port"
 )
@@ -53,13 +54,17 @@ type Service struct {
 	repo    Repository
 	members MemberWriter
 	events  msgbus.Publisher
+	emails  members.Emails
 	clock   clock.Clock
 }
 
 // New возвращает сервис. events — публикатор исходящей таблицы
-// tenants.outbox (событие tenant.member.changed при регистрации).
-func New(pool *pg.Pool, repo Repository, members MemberWriter, events msgbus.Publisher, clk clock.Clock) *Service {
-	return &Service{pool: pool, repo: repo, members: members, events: events, clock: clk}
+// tenants.outbox (событие tenant.member.changed при регистрации), emails —
+// поле адреса владельца (R0.10.8; nil — регистрация с владельцем
+// недоступна, служебное создание организации — доступно).
+func New(pool *pg.Pool, repo Repository, mw MemberWriter, events msgbus.Publisher, emails members.Emails,
+	clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, members: mw, events: events, emails: emails, clock: clk}
 }
 
 // CreateTenant создаёт организацию. Идентификатор — UUIDv7, присваивает
@@ -114,6 +119,12 @@ func (s *Service) register(ctx context.Context, req port.CreateTenantRequest) (p
 	owner, err := domain.NewOwner(id, req.OwnerUserID, req.OwnerEmail, req.OwnerDisplayName, now)
 	if err != nil {
 		return port.CreateTenantResponse{}, invalid(err)
+	}
+	// Адрес владельца — шифротекстом и имитовставкой (FR-28c, R0.10.8),
+	// до транзакции: ключ организации создаётся хранилищем ключей в
+	// собственной транзакции, и строки организации для этого не нужно.
+	if owner.SealedEmail, err = members.SealEmail(ctx, s.emails, id, owner.UserID, owner.Email); err != nil {
+		return port.CreateTenantResponse{}, err
 	}
 	payload, err := json.Marshal(port.TenantMemberChanged{
 		TenantID: id, UserID: owner.UserID, ChangeKind: port.MemberAdded,

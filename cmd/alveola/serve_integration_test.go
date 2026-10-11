@@ -21,9 +21,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/pgkeys"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/otel"
+	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
+	tenantdomain "alveola/internal/tenant/domain"
 )
 
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
@@ -106,17 +110,60 @@ func setEnv(t *testing.T) addrs {
 	return a
 }
 
-// memberEmail — адрес учётной записи единственного активного участника
-// организации tenantID: адресат её оповещений (R0.8.3).
+// memberEmail — адрес единственного активного участника организации
+// tenantID: адресат её оповещений (R0.8.3). Адрес в строке — шифротекстом
+// (R0.10.8), открывается полем адреса учётной записи.
 func memberEmail(t *testing.T, a addrs, tenantID string) string {
 	t.Helper()
 	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
-	var email string
+	var (
+		user   uuid.UUID
+		sealed []byte
+	)
 	require.NoError(t, conn.QueryRow(t.Context(),
-		`SELECT email FROM tenants.users WHERE tenant_id = $1 AND status = 'ACTIVE'`, tenantID).Scan(&email))
+		`SELECT user_id, email_ciphertext FROM tenants.users WHERE tenant_id = $1 AND status = 'ACTIVE'`, tenantID).
+		Scan(&user, &sealed))
+	email, err := accountEmails(t, a).Open(t.Context(), uuid.MustParse(tenantID), user, sealed)
+	require.NoError(t, err)
 	return email
+}
+
+// accountEmails — поле адреса учётной записи (FR-28c, R0.10.8) с ключами
+// конфигурации теста: шифрование адресов участников, которых тест
+// заводит в обход API, и чтение адресов из строк.
+func accountEmails(t *testing.T, a addrs) *crypto.Field {
+	t.Helper()
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	pool, closePool, err := pg.New(t.Context(), config.PG{DSN: config.Secret(a.db.AppDSN), MaxConns: 2})
+	require.NoError(t, err)
+	t.Cleanup(closePool)
+	keys, err := crypto.TenantKeysFromConfig(cfg.Crypto, pgkeys.New(pool))
+	require.NoError(t, err)
+	mac, err := crypto.MACFromConfig(cfg.Crypto)
+	require.NoError(t, err)
+	return crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
+}
+
+// insertMember — активный участник user организации tenantID с ролью role
+// в обход API: адрес — шифротекстом и имитовставкой, как его пишет модуль
+// tenant (R0.10.8).
+func insertMember(t *testing.T, a addrs, tenantID string, user uuid.UUID, email, role string) {
+	t.Helper()
+	f, tenant := accountEmails(t, a), uuid.MustParse(tenantID)
+	sealed, err := f.Seal(t.Context(), tenant, user, email)
+	require.NoError(t, err)
+	mac, err := f.Lookup(tenant, email)
+	require.NoError(t, err)
+	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
+	_, err = conn.Exec(t.Context(), `
+		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email_ciphertext, email_hmac, org_role, status)
+		VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE')`, user, tenant, user.String(), sealed, mac, role)
+	require.NoError(t, err)
 }
 
 func get(ctx context.Context, url string) (int, error) {
@@ -212,14 +259,14 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	monitoring, err := newMonitoring(lifecycle, bus, newClock(), tel)
 	require.NoError(t, err)
-	tenants, err := newTenantModule(pool, bus, cipher, devices, newRuleRegistry(pool, newClock()), newClock(), tel.Logger)
+	keys, err := newTenantKeys(cfg, pool)
+	require.NoError(t, err)
+	tenants, err := newTenantModule(cfg, pool, bus, cipher, keys, devices, newRuleRegistry(pool, newClock()), newClock(), tel.Logger)
 	require.NoError(t, err)
 	// Исполнитель доставки регистрирует модуль Notifications: клиент river
 	// без исполнителей не запускается. Адресаты — участники организации
 	// (R0.8.3): отбору нужны порт модуля tenant и контактные каналы.
 	email, err := newEmail(cfg, newClock())
-	require.NoError(t, err)
-	keys, err := newTenantKeys(cfg, pool)
 	require.NoError(t, err)
 	webPush, err := newWebPush(cfg)
 	require.NoError(t, err)

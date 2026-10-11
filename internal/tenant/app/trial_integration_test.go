@@ -87,6 +87,14 @@ func TestUS215_TrialPeriod(t *testing.T) {
 	limits, err = e.svc.GetPlanLimits(ctx, port.GetPlanLimitsRequest{TenantID: tn.TenantID})
 	require.NoError(t, err)
 	assert.Equal(t, int32(14), limits.HistoryRetentionDays, "собранные данные хранятся по сроку пробного тарифа")
+	// FR-42 (R0.10.8): «собранные данные при этом не удаляются» — участники
+	// на месте и читаются (устройства остаются привязанными и показания
+	// принимаются — device/identity, TestUpdateTenantStatus).
+	members, err := e.svc.ListMembers(ctx, port.ListMembersRequest{TenantID: tn.TenantID})
+	require.NoError(t, err)
+	require.Len(t, members.Members, 1, "владелец остаётся участником")
+	assert.Equal(t, port.RoleOwner, members.Members[0].Role)
+	assert.NotEmpty(t, members.Members[0].Email, "адрес владельца читается")
 
 	evs := statusEvents(t, e, tn.TenantID)
 	require.Len(t, evs, 2, "подтверждение адреса и окончание пробного периода")

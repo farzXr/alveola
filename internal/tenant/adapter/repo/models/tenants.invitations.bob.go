@@ -27,13 +27,14 @@ import (
 type Invitation struct {
 	InvitationID    uuid.UUID           `db:"invitation_id,pk" `
 	TenantID        uuid.UUID           `db:"tenant_id" `
-	Email           string              `db:"email" `
 	Role            string              `db:"role" `
 	TokenHash       string              `db:"token_hash" `
 	InvitedByUserID uuid.UUID           `db:"invited_by_user_id" `
 	Status          string              `db:"status" `
 	ExpiresAt       time.Time           `db:"expires_at" `
 	AcceptedAt      sql.Null[time.Time] `db:"accepted_at" `
+	EmailCiphertext sql.Null[[]byte]    `db:"email_ciphertext" `
+	EmailHmac       sql.Null[[]byte]    `db:"email_hmac" `
 
 	R invitationR `db:"-" `
 }
@@ -66,7 +67,7 @@ type invitationRLoaded struct {
 
 func buildInvitationColumns(tableName string) invitationColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"invitation_id", "tenant_id", "email", "role", "token_hash", "invited_by_user_id", "status", "expires_at", "accepted_at",
+		"invitation_id", "tenant_id", "role", "token_hash", "invited_by_user_id", "status", "expires_at", "accepted_at", "email_ciphertext", "email_hmac",
 	)
 
 	if tableName != "" {
@@ -78,13 +79,14 @@ func buildInvitationColumns(tableName string) invitationColumns {
 		tableAlias:      tableName,
 		InvitationID:    buildInvitationColumn(tableName, "invitation_id"),
 		TenantID:        buildInvitationColumn(tableName, "tenant_id"),
-		Email:           buildInvitationColumn(tableName, "email"),
 		Role:            buildInvitationColumn(tableName, "role"),
 		TokenHash:       buildInvitationColumn(tableName, "token_hash"),
 		InvitedByUserID: buildInvitationColumn(tableName, "invited_by_user_id"),
 		Status:          buildInvitationColumn(tableName, "status"),
 		ExpiresAt:       buildInvitationColumn(tableName, "expires_at"),
 		AcceptedAt:      buildInvitationColumn(tableName, "accepted_at"),
+		EmailCiphertext: buildInvitationColumn(tableName, "email_ciphertext"),
+		EmailHmac:       buildInvitationColumn(tableName, "email_hmac"),
 	}
 }
 
@@ -93,13 +95,14 @@ type invitationColumns struct {
 	tableAlias      string
 	InvitationID    invitationColumn
 	TenantID        invitationColumn
-	Email           invitationColumn
 	Role            invitationColumn
 	TokenHash       invitationColumn
 	InvitedByUserID invitationColumn
 	Status          invitationColumn
 	ExpiresAt       invitationColumn
 	AcceptedAt      invitationColumn
+	EmailCiphertext invitationColumn
+	EmailHmac       invitationColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -147,25 +150,23 @@ func (c invitationColumn) ShouldOmitParens() bool {
 type InvitationSetter struct {
 	InvitationID    *uuid.UUID           `db:"invitation_id,pk" `
 	TenantID        *uuid.UUID           `db:"tenant_id" `
-	Email           *string              `db:"email" `
 	Role            *string              `db:"role" `
 	TokenHash       *string              `db:"token_hash" `
 	InvitedByUserID *uuid.UUID           `db:"invited_by_user_id" `
 	Status          *string              `db:"status" `
 	ExpiresAt       *time.Time           `db:"expires_at" `
 	AcceptedAt      *sql.Null[time.Time] `db:"accepted_at" `
+	EmailCiphertext *sql.Null[[]byte]    `db:"email_ciphertext" `
+	EmailHmac       *sql.Null[[]byte]    `db:"email_hmac" `
 }
 
 func (s InvitationSetter) SetColumns() []string {
-	vals := make([]string, 0, 9)
+	vals := make([]string, 0, 10)
 	if s.InvitationID != nil {
 		vals = append(vals, "invitation_id")
 	}
 	if s.TenantID != nil {
 		vals = append(vals, "tenant_id")
-	}
-	if s.Email != nil {
-		vals = append(vals, "email")
 	}
 	if s.Role != nil {
 		vals = append(vals, "role")
@@ -185,6 +186,12 @@ func (s InvitationSetter) SetColumns() []string {
 	if s.AcceptedAt != nil {
 		vals = append(vals, "accepted_at")
 	}
+	if s.EmailCiphertext != nil {
+		vals = append(vals, "email_ciphertext")
+	}
+	if s.EmailHmac != nil {
+		vals = append(vals, "email_hmac")
+	}
 	return vals
 }
 
@@ -203,14 +210,6 @@ func (s InvitationSetter) Overwrite(t *Invitation) {
 				return *new(uuid.UUID)
 			}
 			return *s.TenantID
-		}()
-	}
-	if s.Email != nil {
-		t.Email = func() string {
-			if s.Email == nil {
-				return *new(string)
-			}
-			return *s.Email
 		}()
 	}
 	if s.Role != nil {
@@ -262,6 +261,24 @@ func (s InvitationSetter) Overwrite(t *Invitation) {
 			return *v
 		}()
 	}
+	if s.EmailCiphertext != nil {
+		t.EmailCiphertext = func() sql.Null[[]byte] {
+			if s.EmailCiphertext == nil {
+				return *new(sql.Null[[]byte])
+			}
+			v := s.EmailCiphertext
+			return *v
+		}()
+	}
+	if s.EmailHmac != nil {
+		t.EmailHmac = func() sql.Null[[]byte] {
+			if s.EmailHmac == nil {
+				return *new(sql.Null[[]byte])
+			}
+			v := s.EmailHmac
+			return *v
+		}()
+	}
 }
 
 func (s *InvitationSetter) Apply(q *dialect.InsertQuery) {
@@ -289,16 +306,6 @@ func (s *InvitationSetter) Apply(q *dialect.InsertQuery) {
 					return *new(uuid.UUID)
 				}
 				return *s.TenantID
-			}()).WriteSQL(ctx, w, d, start)
-		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
-			if s.Email == nil {
-				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
-			}
-			return psql.Arg(func() string {
-				if s.Email == nil {
-					return *new(string)
-				}
-				return *s.Email
 			}()).WriteSQL(ctx, w, d, start)
 		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
 			if s.Role == nil {
@@ -361,6 +368,28 @@ func (s *InvitationSetter) Apply(q *dialect.InsertQuery) {
 				v := s.AcceptedAt
 				return *v
 			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.EmailCiphertext == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[[]byte] {
+				if s.EmailCiphertext == nil {
+					return *new(sql.Null[[]byte])
+				}
+				v := s.EmailCiphertext
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.EmailHmac == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[[]byte] {
+				if s.EmailHmac == nil {
+					return *new(sql.Null[[]byte])
+				}
+				v := s.EmailHmac
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -369,7 +398,7 @@ func (s InvitationSetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s InvitationSetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 9)
+	exprs := make([]bob.Expression, 0, 10)
 
 	if s.InvitationID != nil {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -382,13 +411,6 @@ func (s InvitationSetter) Expressions(prefix ...string) []bob.Expression {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
 			psql.Quote(append(prefix, "tenant_id")...),
 			psql.Arg(s.TenantID),
-		}})
-	}
-
-	if s.Email != nil {
-		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
-			psql.Quote(append(prefix, "email")...),
-			psql.Arg(s.Email),
 		}})
 	}
 
@@ -434,6 +456,20 @@ func (s InvitationSetter) Expressions(prefix ...string) []bob.Expression {
 		}})
 	}
 
+	if s.EmailCiphertext != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "email_ciphertext")...),
+			psql.Arg(s.EmailCiphertext),
+		}})
+	}
+
+	if s.EmailHmac != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "email_hmac")...),
+			psql.Arg(s.EmailHmac),
+		}})
+	}
+
 	return exprs
 }
 
@@ -444,15 +480,13 @@ func invitationScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, 
 		idx int
 		dst func(o *Invitation) any
 	}
-	targets := make([]target, 0, 9)
+	targets := make([]target, 0, 10)
 	for i, col := range cols {
 		switch col {
 		case "invitation_id":
 			targets = append(targets, target{i, func(o *Invitation) any { return &o.InvitationID }})
 		case "tenant_id":
 			targets = append(targets, target{i, func(o *Invitation) any { return &o.TenantID }})
-		case "email":
-			targets = append(targets, target{i, func(o *Invitation) any { return &o.Email }})
 		case "role":
 			targets = append(targets, target{i, func(o *Invitation) any { return &o.Role }})
 		case "token_hash":
@@ -465,6 +499,10 @@ func invitationScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, 
 			targets = append(targets, target{i, func(o *Invitation) any { return &o.ExpiresAt }})
 		case "accepted_at":
 			targets = append(targets, target{i, func(o *Invitation) any { return &o.AcceptedAt }})
+		case "email_ciphertext":
+			targets = append(targets, target{i, func(o *Invitation) any { return &o.EmailCiphertext }})
+		case "email_hmac":
+			targets = append(targets, target{i, func(o *Invitation) any { return &o.EmailHmac }})
 		}
 	}
 
@@ -904,13 +942,14 @@ type invitationWhere[Q psql.Filterable] struct {
 	cols            invitationColumns
 	InvitationID    psql.WhereMod[Q, uuid.UUID]
 	TenantID        psql.WhereMod[Q, uuid.UUID]
-	Email           psql.WhereMod[Q, string]
 	Role            psql.WhereMod[Q, string]
 	TokenHash       psql.WhereMod[Q, string]
 	InvitedByUserID psql.WhereMod[Q, uuid.UUID]
 	Status          psql.WhereMod[Q, string]
 	ExpiresAt       psql.WhereMod[Q, time.Time]
 	AcceptedAt      psql.WhereNullMod[Q, time.Time]
+	EmailCiphertext psql.WhereNullMod[Q, []byte]
+	EmailHmac       psql.WhereNullMod[Q, []byte]
 	R               invitationWhereR[Q]
 }
 
@@ -923,13 +962,14 @@ func buildInvitationWhere[Q psql.Filterable](cols invitationColumns) invitationW
 		cols:            cols,
 		InvitationID:    psql.Where[Q, uuid.UUID](cols.InvitationID.Expression),
 		TenantID:        psql.Where[Q, uuid.UUID](cols.TenantID.Expression),
-		Email:           psql.Where[Q, string](cols.Email.Expression),
 		Role:            psql.Where[Q, string](cols.Role.Expression),
 		TokenHash:       psql.Where[Q, string](cols.TokenHash.Expression),
 		InvitedByUserID: psql.Where[Q, uuid.UUID](cols.InvitedByUserID.Expression),
 		Status:          psql.Where[Q, string](cols.Status.Expression),
 		ExpiresAt:       psql.Where[Q, time.Time](cols.ExpiresAt.Expression),
 		AcceptedAt:      psql.WhereNull[Q, time.Time](cols.AcceptedAt.Expression),
+		EmailCiphertext: psql.WhereNull[Q, []byte](cols.EmailCiphertext.Expression),
+		EmailHmac:       psql.WhereNull[Q, []byte](cols.EmailHmac.Expression),
 		R:               invitationWhereR[Q]{cols: cols},
 	}
 }

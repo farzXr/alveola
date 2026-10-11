@@ -108,13 +108,15 @@ func TestUS211_RemoveMember(t *testing.T) {
 	require.NoError(t, e.pool.InTenantTx(ctx, tn.TenantID, func(tx pgx.Tx) error {
 		var (
 			status, role string
-			email, name  *string
+			email, mac   []byte
+			name         *string
 		)
-		require.NoError(t, tx.QueryRow(ctx, `SELECT status, org_role, email, display_name FROM tenants.users WHERE user_id = $1`,
-			member).Scan(&status, &role, &email, &name))
+		require.NoError(t, tx.QueryRow(ctx, `SELECT status, org_role, email_ciphertext, email_hmac, display_name
+			FROM tenants.users WHERE user_id = $1`, member).Scan(&status, &role, &email, &mac, &name))
 		assert.Equal(t, "REMOVED", status)
 		assert.Equal(t, "OPERATOR", role, "роль на момент исключения сохранена")
 		assert.Nil(t, email, "почта затёрта")
+		assert.Nil(t, mac, "имитовставка почты затёрта")
 		assert.Nil(t, name, "имя затёрто")
 		return nil
 	}))

@@ -53,14 +53,23 @@ type Profile struct {
 	TenantID uuid.UUID
 	// IdPSubjectID — sub; ключ связи с учётной записью — он, а не почта
 	// (10g/02, subjectIsKey).
-	IdPSubjectID  string
-	Email         string
-	EmailVerified bool
-	DisplayName   string
-	Status        Status
-	CreatedAt     time.Time
-	SyncedAt      time.Time
+	IdPSubjectID string
+	// Email — в нижнем регистре; в хранилище — только EmailCiphertext
+	// (FR-28c, R0.10.8): проекция адреса из утверждений токена, открытым
+	// текстом не сохраняется.
+	Email           string
+	EmailCiphertext []byte
+	EmailVerified   bool
+	DisplayName     string
+	Status          Status
+	CreatedAt       time.Time
+	SyncedAt        time.Time
 }
+
+// EmailField — метка поля адреса в профиле (crypto.Field; FR-28c,
+// R0.10.8). Поиска по адресу профиля нет — только шифротекст. Изменение
+// метки делает нечитаемыми сохранённые адреса.
+const EmailField = "alveola.profile-email.v1"
 
 // ToProfile — профиль из утверждений c (10g/02, Mapper): чистая функция.
 // Идентификатор пользователя — sub (00-conventions.md, раздел 9), почта —

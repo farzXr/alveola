@@ -134,11 +134,16 @@ func TestServe_US211_RoleChangeAndRemoval(t *testing.T) {
 	pgConn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, pgConn.Close(context.Background())) }()
+	// Адрес хранится шифротекстом и имитовставкой (R0.10.8): исключённого
+	// не находит ни имитовставка его адреса, ни шифротекст его профиля.
+	mac, err := accountEmails(t, a).Lookup(uuid.MustParse(orgID), email)
+	require.NoError(t, err)
 	require.Eventually(t, func() bool {
 		var n int
 		require.NoError(t, pgConn.QueryRow(t.Context(), `
-			SELECT (SELECT count(*) FROM tenants.users WHERE email = $1)
-			     + (SELECT count(*) FROM profiles.profiles WHERE email = $1)`, email).Scan(&n))
+			SELECT (SELECT count(*) FROM tenants.users WHERE email_hmac = $1 OR (user_id = $2 AND email_ciphertext IS NOT NULL))
+			     + (SELECT count(*) FROM profiles.profiles WHERE user_id = $2 AND email_ciphertext IS NOT NULL)`,
+			mac, memberID).Scan(&n))
 		return n == 0
 	}, 30*time.Second, 300*time.Millisecond, "почта исключённого не встречается в участниках и профилях")
 	list = owner.Get(t, members)

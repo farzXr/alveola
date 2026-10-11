@@ -22,16 +22,16 @@ import (
 
 // Profile is an object representing the database table.
 type Profile struct {
-	UserID        uuid.UUID           `db:"user_id,pk" `
-	TenantID      uuid.UUID           `db:"tenant_id" `
-	IdpSubjectID  string              `db:"idp_subject_id" `
-	Email         sql.Null[string]    `db:"email" `
-	EmailVerified bool                `db:"email_verified" `
-	DisplayName   sql.Null[string]    `db:"display_name" `
-	Status        string              `db:"status" `
-	AnonymizedAt  sql.Null[time.Time] `db:"anonymized_at" `
-	CreatedAt     time.Time           `db:"created_at" `
-	SyncedAt      time.Time           `db:"synced_at" `
+	UserID          uuid.UUID           `db:"user_id,pk" `
+	TenantID        uuid.UUID           `db:"tenant_id" `
+	IdpSubjectID    string              `db:"idp_subject_id" `
+	EmailVerified   bool                `db:"email_verified" `
+	DisplayName     sql.Null[string]    `db:"display_name" `
+	Status          string              `db:"status" `
+	AnonymizedAt    sql.Null[time.Time] `db:"anonymized_at" `
+	CreatedAt       time.Time           `db:"created_at" `
+	SyncedAt        time.Time           `db:"synced_at" `
+	EmailCiphertext sql.Null[[]byte]    `db:"email_ciphertext" `
 }
 
 // ProfileSlice is an alias for a slice of pointers to Profile.
@@ -46,7 +46,7 @@ type ProfilesQuery = *psql.ViewQuery[*Profile, ProfileSlice]
 
 func buildProfileColumns(tableName string) profileColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"user_id", "tenant_id", "idp_subject_id", "email", "email_verified", "display_name", "status", "anonymized_at", "created_at", "synced_at",
+		"user_id", "tenant_id", "idp_subject_id", "email_verified", "display_name", "status", "anonymized_at", "created_at", "synced_at", "email_ciphertext",
 	)
 
 	if tableName != "" {
@@ -54,34 +54,34 @@ func buildProfileColumns(tableName string) profileColumns {
 	}
 
 	return profileColumns{
-		ColumnsExpr:   columnsExpr,
-		tableAlias:    tableName,
-		UserID:        buildProfileColumn(tableName, "user_id"),
-		TenantID:      buildProfileColumn(tableName, "tenant_id"),
-		IdpSubjectID:  buildProfileColumn(tableName, "idp_subject_id"),
-		Email:         buildProfileColumn(tableName, "email"),
-		EmailVerified: buildProfileColumn(tableName, "email_verified"),
-		DisplayName:   buildProfileColumn(tableName, "display_name"),
-		Status:        buildProfileColumn(tableName, "status"),
-		AnonymizedAt:  buildProfileColumn(tableName, "anonymized_at"),
-		CreatedAt:     buildProfileColumn(tableName, "created_at"),
-		SyncedAt:      buildProfileColumn(tableName, "synced_at"),
+		ColumnsExpr:     columnsExpr,
+		tableAlias:      tableName,
+		UserID:          buildProfileColumn(tableName, "user_id"),
+		TenantID:        buildProfileColumn(tableName, "tenant_id"),
+		IdpSubjectID:    buildProfileColumn(tableName, "idp_subject_id"),
+		EmailVerified:   buildProfileColumn(tableName, "email_verified"),
+		DisplayName:     buildProfileColumn(tableName, "display_name"),
+		Status:          buildProfileColumn(tableName, "status"),
+		AnonymizedAt:    buildProfileColumn(tableName, "anonymized_at"),
+		CreatedAt:       buildProfileColumn(tableName, "created_at"),
+		SyncedAt:        buildProfileColumn(tableName, "synced_at"),
+		EmailCiphertext: buildProfileColumn(tableName, "email_ciphertext"),
 	}
 }
 
 type profileColumns struct {
 	expr.ColumnsExpr
-	tableAlias    string
-	UserID        profileColumn
-	TenantID      profileColumn
-	IdpSubjectID  profileColumn
-	Email         profileColumn
-	EmailVerified profileColumn
-	DisplayName   profileColumn
-	Status        profileColumn
-	AnonymizedAt  profileColumn
-	CreatedAt     profileColumn
-	SyncedAt      profileColumn
+	tableAlias      string
+	UserID          profileColumn
+	TenantID        profileColumn
+	IdpSubjectID    profileColumn
+	EmailVerified   profileColumn
+	DisplayName     profileColumn
+	Status          profileColumn
+	AnonymizedAt    profileColumn
+	CreatedAt       profileColumn
+	SyncedAt        profileColumn
+	EmailCiphertext profileColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -127,16 +127,16 @@ func (c profileColumn) ShouldOmitParens() bool {
 // All values are optional, and do not have to be set
 // Generated columns are not included
 type ProfileSetter struct {
-	UserID        *uuid.UUID           `db:"user_id,pk" `
-	TenantID      *uuid.UUID           `db:"tenant_id" `
-	IdpSubjectID  *string              `db:"idp_subject_id" `
-	Email         *sql.Null[string]    `db:"email" `
-	EmailVerified *bool                `db:"email_verified" `
-	DisplayName   *sql.Null[string]    `db:"display_name" `
-	Status        *string              `db:"status" `
-	AnonymizedAt  *sql.Null[time.Time] `db:"anonymized_at" `
-	CreatedAt     *time.Time           `db:"created_at" `
-	SyncedAt      *time.Time           `db:"synced_at" `
+	UserID          *uuid.UUID           `db:"user_id,pk" `
+	TenantID        *uuid.UUID           `db:"tenant_id" `
+	IdpSubjectID    *string              `db:"idp_subject_id" `
+	EmailVerified   *bool                `db:"email_verified" `
+	DisplayName     *sql.Null[string]    `db:"display_name" `
+	Status          *string              `db:"status" `
+	AnonymizedAt    *sql.Null[time.Time] `db:"anonymized_at" `
+	CreatedAt       *time.Time           `db:"created_at" `
+	SyncedAt        *time.Time           `db:"synced_at" `
+	EmailCiphertext *sql.Null[[]byte]    `db:"email_ciphertext" `
 }
 
 func (s ProfileSetter) SetColumns() []string {
@@ -149,9 +149,6 @@ func (s ProfileSetter) SetColumns() []string {
 	}
 	if s.IdpSubjectID != nil {
 		vals = append(vals, "idp_subject_id")
-	}
-	if s.Email != nil {
-		vals = append(vals, "email")
 	}
 	if s.EmailVerified != nil {
 		vals = append(vals, "email_verified")
@@ -170,6 +167,9 @@ func (s ProfileSetter) SetColumns() []string {
 	}
 	if s.SyncedAt != nil {
 		vals = append(vals, "synced_at")
+	}
+	if s.EmailCiphertext != nil {
+		vals = append(vals, "email_ciphertext")
 	}
 	return vals
 }
@@ -197,15 +197,6 @@ func (s ProfileSetter) Overwrite(t *Profile) {
 				return *new(string)
 			}
 			return *s.IdpSubjectID
-		}()
-	}
-	if s.Email != nil {
-		t.Email = func() sql.Null[string] {
-			if s.Email == nil {
-				return *new(sql.Null[string])
-			}
-			v := s.Email
-			return *v
 		}()
 	}
 	if s.EmailVerified != nil {
@@ -258,6 +249,15 @@ func (s ProfileSetter) Overwrite(t *Profile) {
 			return *s.SyncedAt
 		}()
 	}
+	if s.EmailCiphertext != nil {
+		t.EmailCiphertext = func() sql.Null[[]byte] {
+			if s.EmailCiphertext == nil {
+				return *new(sql.Null[[]byte])
+			}
+			v := s.EmailCiphertext
+			return *v
+		}()
+	}
 }
 
 func (s *ProfileSetter) Apply(q *dialect.InsertQuery) {
@@ -295,17 +295,6 @@ func (s *ProfileSetter) Apply(q *dialect.InsertQuery) {
 					return *new(string)
 				}
 				return *s.IdpSubjectID
-			}()).WriteSQL(ctx, w, d, start)
-		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
-			if s.Email == nil {
-				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
-			}
-			return psql.Arg(func() sql.Null[string] {
-				if s.Email == nil {
-					return *new(sql.Null[string])
-				}
-				v := s.Email
-				return *v
 			}()).WriteSQL(ctx, w, d, start)
 		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
 			if s.EmailVerified == nil {
@@ -369,6 +358,17 @@ func (s *ProfileSetter) Apply(q *dialect.InsertQuery) {
 				}
 				return *s.SyncedAt
 			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.EmailCiphertext == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[[]byte] {
+				if s.EmailCiphertext == nil {
+					return *new(sql.Null[[]byte])
+				}
+				v := s.EmailCiphertext
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -397,13 +397,6 @@ func (s ProfileSetter) Expressions(prefix ...string) []bob.Expression {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
 			psql.Quote(append(prefix, "idp_subject_id")...),
 			psql.Arg(s.IdpSubjectID),
-		}})
-	}
-
-	if s.Email != nil {
-		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
-			psql.Quote(append(prefix, "email")...),
-			psql.Arg(s.Email),
 		}})
 	}
 
@@ -449,6 +442,13 @@ func (s ProfileSetter) Expressions(prefix ...string) []bob.Expression {
 		}})
 	}
 
+	if s.EmailCiphertext != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "email_ciphertext")...),
+			psql.Arg(s.EmailCiphertext),
+		}})
+	}
+
 	return exprs
 }
 
@@ -468,8 +468,6 @@ func profileScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, fun
 			targets = append(targets, target{i, func(o *Profile) any { return &o.TenantID }})
 		case "idp_subject_id":
 			targets = append(targets, target{i, func(o *Profile) any { return &o.IdpSubjectID }})
-		case "email":
-			targets = append(targets, target{i, func(o *Profile) any { return &o.Email }})
 		case "email_verified":
 			targets = append(targets, target{i, func(o *Profile) any { return &o.EmailVerified }})
 		case "display_name":
@@ -482,6 +480,8 @@ func profileScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, fun
 			targets = append(targets, target{i, func(o *Profile) any { return &o.CreatedAt }})
 		case "synced_at":
 			targets = append(targets, target{i, func(o *Profile) any { return &o.SyncedAt }})
+		case "email_ciphertext":
+			targets = append(targets, target{i, func(o *Profile) any { return &o.EmailCiphertext }})
 		}
 	}
 
@@ -757,17 +757,17 @@ func (o ProfileSlice) ReloadAll(ctx context.Context, exec bob.Executor) error {
 }
 
 type profileWhere[Q psql.Filterable] struct {
-	cols          profileColumns
-	UserID        psql.WhereMod[Q, uuid.UUID]
-	TenantID      psql.WhereMod[Q, uuid.UUID]
-	IdpSubjectID  psql.WhereMod[Q, string]
-	Email         psql.WhereNullMod[Q, string]
-	EmailVerified psql.WhereMod[Q, bool]
-	DisplayName   psql.WhereNullMod[Q, string]
-	Status        psql.WhereMod[Q, string]
-	AnonymizedAt  psql.WhereNullMod[Q, time.Time]
-	CreatedAt     psql.WhereMod[Q, time.Time]
-	SyncedAt      psql.WhereMod[Q, time.Time]
+	cols            profileColumns
+	UserID          psql.WhereMod[Q, uuid.UUID]
+	TenantID        psql.WhereMod[Q, uuid.UUID]
+	IdpSubjectID    psql.WhereMod[Q, string]
+	EmailVerified   psql.WhereMod[Q, bool]
+	DisplayName     psql.WhereNullMod[Q, string]
+	Status          psql.WhereMod[Q, string]
+	AnonymizedAt    psql.WhereNullMod[Q, time.Time]
+	CreatedAt       psql.WhereMod[Q, time.Time]
+	SyncedAt        psql.WhereMod[Q, time.Time]
+	EmailCiphertext psql.WhereNullMod[Q, []byte]
 }
 
 func (profileWhere[Q]) AliasedAs(alias string) profileWhere[Q] {
@@ -776,16 +776,16 @@ func (profileWhere[Q]) AliasedAs(alias string) profileWhere[Q] {
 
 func buildProfileWhere[Q psql.Filterable](cols profileColumns) profileWhere[Q] {
 	return profileWhere[Q]{
-		cols:          cols,
-		UserID:        psql.Where[Q, uuid.UUID](cols.UserID.Expression),
-		TenantID:      psql.Where[Q, uuid.UUID](cols.TenantID.Expression),
-		IdpSubjectID:  psql.Where[Q, string](cols.IdpSubjectID.Expression),
-		Email:         psql.WhereNull[Q, string](cols.Email.Expression),
-		EmailVerified: psql.Where[Q, bool](cols.EmailVerified.Expression),
-		DisplayName:   psql.WhereNull[Q, string](cols.DisplayName.Expression),
-		Status:        psql.Where[Q, string](cols.Status.Expression),
-		AnonymizedAt:  psql.WhereNull[Q, time.Time](cols.AnonymizedAt.Expression),
-		CreatedAt:     psql.Where[Q, time.Time](cols.CreatedAt.Expression),
-		SyncedAt:      psql.Where[Q, time.Time](cols.SyncedAt.Expression),
+		cols:            cols,
+		UserID:          psql.Where[Q, uuid.UUID](cols.UserID.Expression),
+		TenantID:        psql.Where[Q, uuid.UUID](cols.TenantID.Expression),
+		IdpSubjectID:    psql.Where[Q, string](cols.IdpSubjectID.Expression),
+		EmailVerified:   psql.Where[Q, bool](cols.EmailVerified.Expression),
+		DisplayName:     psql.WhereNull[Q, string](cols.DisplayName.Expression),
+		Status:          psql.Where[Q, string](cols.Status.Expression),
+		AnonymizedAt:    psql.WhereNull[Q, time.Time](cols.AnonymizedAt.Expression),
+		CreatedAt:       psql.Where[Q, time.Time](cols.CreatedAt.Expression),
+		SyncedAt:        psql.Where[Q, time.Time](cols.SyncedAt.Expression),
+		EmailCiphertext: psql.WhereNull[Q, []byte](cols.EmailCiphertext.Expression),
 	}
 }

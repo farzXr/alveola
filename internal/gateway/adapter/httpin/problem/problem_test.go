@@ -168,3 +168,17 @@ func TestMapper_RateLimitedHeaders(t *testing.T) {
 	rec, _ = write(t, m, newRequest(t), apperr.OverQuota(apperr.Quota{Resource: "devices", Current: 5, Limit: 5}, nil, ""))
 	assert.Empty(t, rec.Header().Get("Retry-After"), "у квоты Retry-After нет")
 }
+
+// TC-FR51-03 (R0.10.8): недоступность движка прав — 503 authz-unavailable
+// с Retry-After (контракт, ответ ServiceUnavailable), а не 403 и не 404.
+func TestMapper_UnavailableRetryAfter(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	rec, p := write(t, m, newRequest(t), apperr.Wrap(apperr.Unavailable, errors.New("источник ролей")))
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.Equal(t, TypeBase+"authz-unavailable", p.Type)
+	assert.Equal(t, strconv.Itoa(UnavailableRetryAfter), rec.Header().Get("Retry-After"))
+
+	rec, _ = write(t, m, newRequest(t), apperr.Wrap(apperr.NotFound, errors.New("x")))
+	assert.Empty(t, rec.Header().Get("Retry-After"), "у 404 Retry-After нет: он выдал бы отличие ответа")
+}
