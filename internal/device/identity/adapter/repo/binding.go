@@ -188,6 +188,30 @@ func (DeviceRepo) Unbind(ctx context.Context, tx pgx.Tx, deviceID, tenantID uuid
 	return device(&m), nil
 }
 
+// Block — binding.Repository: блокировка скомпрометированного устройства
+// функцией devices.block (И-2; роль alveola_platform_admin, контекст —
+// организация события; R1.6.2). Возвращает строку ДО блокировки;
+// устройства нет, оно не привязано или привязано не к tenantID —
+// domain.ErrDeviceNotFound.
+func (DeviceRepo) Block(ctx context.Context, tx pgx.Tx, deviceID, tenantID uuid.UUID, at time.Time) (domain.Device, error) {
+	var m models.Device
+	err := tx.QueryRow(ctx, `
+		SELECT device_id, tenant_id, site_id, serial_number, room, status, tenant_status,
+		       requested_telemetry_interval_sec, reported_telemetry_interval_sec, binding_generation,
+		       retention_days, provisioned_at, bound_at, unbound_at
+		FROM devices.block($1, $2, $3)`, deviceID, tenantID, at.UTC()).
+		Scan(&m.DeviceID, &m.TenantID, &m.SiteID, &m.SerialNumber, &m.Room, &m.Status, &m.TenantStatus,
+			&m.RequestedTelemetryIntervalSec, &m.ReportedTelemetryIntervalSec, &m.BindingGeneration,
+			&m.RetentionDays, &m.ProvisionedAt, &m.BoundAt, &m.UnboundAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Device{}, domain.ErrDeviceNotFound
+	}
+	if err != nil {
+		return domain.Device{}, fmt.Errorf("devices.block: %w", err)
+	}
+	return device(&m), nil
+}
+
 // Rebind — binding.Repository: принудительная перепривязка функцией
 // devices.rebind (И-2; роль alveola_platform_admin, контекст — целевая
 // организация) с копией статуса и сроком хранения целевой организации и

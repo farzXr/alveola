@@ -164,8 +164,10 @@ func (p Provisioning) Hook(next http.Handler, logger *slog.Logger) http.Handler 
 // реестр devices.device_certificates (строка И-10; R1.1.3) и отзыв
 // (R1.1.5): подписка provisioning.revocations на device.binding.changed,
 // публикация списка отзыва брокеру, запрет и разрыв сессии через HTTP API
-// брокера; ротация (R1.1.6) с заданием окна перекрытия. Корень и ключ провизионера читаются здесь: ошибка — отказ
-// запуска, а не отказ первого выпуска.
+// брокера; ротация (R1.1.6) с заданием окна перекрытия; отзыв по запросу
+// организации с событием device.certificate.revoked (R1.6.2). Корень и
+// ключ провизионера читаются здесь: ошибка — отказ запуска, а не отказ
+// первого выпуска.
 func newProvisioning(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk clock.Clock,
 	tel *otel.Telemetry) (Provisioning, error) {
 	p := cfg.Provisioning
@@ -189,6 +191,13 @@ func newProvisioning(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk cloc
 	repo := provisioningrepo.Certificates{}
 	issuer := pki.NewIssuer(pool, repo, authority, p.CertificateTTL, clk, tel.Logger)
 	revoker := pki.NewRevoker(pool, repo, authority, publisher, broker, p.RevocationBanTTL, clk, tel.Logger)
+	// Отзыв по запросу организации публикует device.certificate.revoked
+	// в devices.outbox (R1.6.2).
+	events, err := bus.Publisher(devicesOutbox)
+	if err != nil {
+		return Provisioning{}, err
+	}
+	revoker.SetEvents(events)
 	rotator := pki.NewRotator(pool, repo, authority, publisher, revoker, p.CertificateTTL, p.RotationOverlap, clk, tel.Logger)
 	svc := provisioningapp.New(issuer, revoker, rotator, p.MQTTURL, clk)
 	if err := bus.Subscribe(provisioningbus.NewRevocations(svc).Subscription()); err != nil {

@@ -200,13 +200,17 @@ func (c *Consumers) HandleReading(ctx context.Context, e msgbus.Event) error {
 //   - ONLINE, RECONNECT — закрытие тревоги о потере связи (DEVICE_ONLINE);
 //   - OFFLINE, DEVICE_UNBOUND — закрытие всех открытых тревог устройства
 //     (DEVICE_UNBOUND) и сброс состояния оценки его правил;
+//   - OFFLINE, CERTIFICATE_REVOKED — сертификат отозван без отвязки
+//     (R1.6.2; FR-22e, US-507): то же, основание DEVICE_UNBOUND (10c/06,
+//     reasonPolicy) — устройство с отозванным сертификатом не вернётся в
+//     сеть, и ни тревога о потере связи, ни тревога по правилу иначе не
+//     закрылись бы никогда;
 //   - прочее (UNKNOWN, неизвестная причина от более новой схемы) — не
 //     создаёт и не закрывает.
 //
-// CERTIFICATE_REVOKED и TENANT_SUSPENDED (06, раздел 3.4) Device Runtime
-// на R0 не публикует; их закрытие — с отзывом сертификатов (R1.6.2,
-// US-507, FR-22e). Повтор события идемпотентен: вторая тревога о потере
-// связи не создаётся (ключ подавления), закрывать уже закрытое нечего.
+// TENANT_SUSPENDED (06, раздел 3.4) Device Runtime на R1 не публикует.
+// Повтор события идемпотентен: вторая тревога о потере связи не создаётся
+// (ключ подавления), закрывать уже закрытое нечего.
 func (c *Consumers) HandleStatus(ctx context.Context, e msgbus.Event) error {
 	v, err := msgbus.Decode[runtimeport.DeviceStatusChanged](e)
 	if err != nil {
@@ -229,7 +233,7 @@ func (c *Consumers) HandleStatus(ctx context.Context, e msgbus.Event) error {
 		_, _, err = c.alerts.OnDeviceOfflineReason(ctx, v.TenantID, v.DeviceID, site, at, domainalerts.OfflineReason(v.Reason))
 	case v.Status == runtimeport.StateOnline && v.Reason == runtimeport.ReasonReconnect:
 		_, err = c.alerts.OnDeviceOnline(ctx, v.TenantID, v.DeviceID)
-	case v.Reason == runtimeport.ReasonDeviceUnbound:
+	case v.Reason == runtimeport.ReasonDeviceUnbound || v.Reason == runtimeport.ReasonCertificateRevoked:
 		_, err = c.alerts.OnDeviceUnbound(ctx, v.TenantID, v.DeviceID)
 	}
 	return err

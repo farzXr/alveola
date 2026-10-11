@@ -144,6 +144,8 @@ const (
 	ReasonHeartbeatTimeout = domain.ReasonHeartbeatTimeout
 	ReasonReconnect        = domain.ReasonReconnect
 	ReasonDeviceUnbound    = domain.ReasonDeviceUnbound
+	// ReasonCertificateRevoked — сертификат отозван без отвязки (R1.6.2).
+	ReasonCertificateRevoked = domain.ReasonCertificateRevoked
 	// ReasonCleanDisconnect, ReasonNotReturnedAfterMaintenance — присутствие
 	// в брокере (R1.2.5).
 	ReasonCleanDisconnect             = domain.ReasonCleanDisconnect

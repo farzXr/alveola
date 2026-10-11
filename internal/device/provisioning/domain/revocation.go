@@ -28,6 +28,29 @@ func (r RevocationReason) Valid() bool {
 // раз в 90 дней.
 func (r RevocationReason) TerminatesSession() bool { return r != ReasonSuperseded }
 
+// Announced — отзыв с этой причиной публикуется событием
+// device.certificate.revoked (R1.6.2): организация отзывает сертификат
+// своего устройства, не отвязывая его (скомпрометирован, утерян, выведен
+// из эксплуатации), и Device Runtime переводит устройство в OFFLINE с
+// причиной CERTIFICATE_REVOKED — открытые тревоги закрываются (FR-22e).
+// Отзыв при отвязке, перепривязке и удалении организации сам вызван
+// событием смены привязки (оно и закрывает тревоги), а плановая ротация
+// (SUPERSEDED) не порождает ни события, ни тревоги (TC-FR17c-02).
+func (r RevocationReason) Announced() bool {
+	switch r {
+	case ReasonCompromised, ReasonLost, ReasonDecommissioned:
+		return true
+	case ReasonUnbound, ReasonRebound, ReasonSuperseded, ReasonTenantDeleted:
+		return false
+	default:
+		return false
+	}
+}
+
+// ErrDeviceNotInTenant — устройство не принадлежит организации, от имени
+// которой запрошен отзыв (для вызывающего — «не найдено», FR-51).
+var ErrDeviceNotInTenant = errors.New("устройство не принадлежит организации")
+
 // ErrUnknownCertificate — сертификата с этим серийным номером у устройства
 // нет.
 var ErrUnknownCertificate = errors.New("сертификат не найден у устройства")

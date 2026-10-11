@@ -207,3 +207,30 @@ func (tr *Tracker) releasePrevious(ctx context.Context, c BindingChange) error {
 	}
 	return nil
 }
+
+// OnCertificateRevoked — организация tenantID отозвала сертификат
+// устройства id, не отвязывая его, в момент at (device.certificate.revoked,
+// R1.6.2; 10h/06, reasonMatters): устройство переводится в OFFLINE с
+// причиной CERTIFICATE_REVOKED и снимается с обхода — иначе через порог
+// обход прислал бы тревогу о потере связи об устройстве, которое не
+// подключится по определению, — и организации публикуется переход:
+// Monitoring & Rules закрывает открытые тревоги устройства (FR-22e). Запись
+// не удаляется: устройство по-прежнему привязано, и после нового выпуска
+// сертификата признак живости вернёт его в ONLINE. Записи нет (хранилище
+// утрачено) — событие всё равно публикуется: закрыть тревоги нужно в
+// любом случае. Запись другой организации (устройство с тех пор
+// перепривязано) — ничего: тревоги прежней закрыла смена привязки. Отказ
+// публикации возвращается шине — повтор доставки повторит и переход.
+func (tr *Tracker) OnCertificateRevoked(ctx context.Context, id, tenantID uuid.UUID, at time.Time) error {
+	t, publish, err := tr.store.CertificateRevoked(ctx, domain.DeviceRef{DeviceID: id, TenantID: tenantID}, at)
+	if err != nil {
+		return fmt.Errorf("runtime: отзыв сертификата устройства: %w", err)
+	}
+	if !publish {
+		return nil
+	}
+	if err := tr.producer.Publish(ctx, t); err != nil {
+		return fmt.Errorf("runtime: событие отзыва сертификата: %w", err)
+	}
+	return nil
+}

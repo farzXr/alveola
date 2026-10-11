@@ -178,8 +178,9 @@ func (s *Service) RevokeCertificate(ctx context.Context, req port.RevokeCertific
 		return port.RevokeCertificateResponse{}, apperr.InvalidInput(apperr.Violation{
 			Pointer: "/deviceId", Detail: "устройство обязательно", Code: "required"})
 	}
-	res, err := s.revoker.Revoke(ctx, pki.RevokeInput{DeviceID: req.DeviceID, SerialHex: req.CertificateSerialHex, Reason: reason})
-	if errors.Is(err, domain.ErrUnknownCertificate) {
+	res, err := s.revoker.Revoke(ctx, pki.RevokeInput{DeviceID: req.DeviceID, SerialHex: req.CertificateSerialHex, Reason: reason,
+		TenantID: req.TenantID, RequestedBy: req.RequestedByUserID})
+	if errors.Is(err, domain.ErrUnknownCertificate) || errors.Is(err, domain.ErrDeviceNotInTenant) {
 		return port.RevokeCertificateResponse{}, apperr.Wrap(apperr.NotFound, err)
 	}
 	if err != nil {

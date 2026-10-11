@@ -202,6 +202,7 @@ Connect**, квоты Kafka `per-client` не способны различит�
 | `device.status.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Monitoring & Rules |
 | `device.command.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Device Identity (запрошенный и подтверждённый интервал в карточке устройства; R1.2.3) |
 | `device.binding.changed.v1` | `device_id` | Device Identity | Telemetry Ingestion (инвалидация кэша), Device Runtime, Monitoring & Rules |
+| `device.certificate.revoked.v1` | `tenant_id` + `device_id` | Device Provisioning | Device Runtime (OFFLINE с причиной `CERTIFICATE_REVOKED` — закрытие тревог устройства, FR-22e), Device Identity (блокировка при `COMPROMISED`, T-18c); R1.6.2 |
 | `tenant.status.changed.v1` | `tenant_id` | Tenant Management | Device Identity (денормализация статуса), Scheduler (пересчёт срока хранения показаний по эффективному сроку тарифа, решение Р-7: событие — единственное, несущее тариф), Notifications (уведомления биллинга, с R3) |
 | `alerts.events.v1` | `alert_id` | Monitoring & Rules | Notifications |
 | `rules.changed.v1` | `tenant_id` | Monitoring & Rules | Monitoring & Rules (рассылка инвалидации кэша), Tenant Management (счётчик правил площадки для FR-59) |
@@ -718,6 +719,39 @@ R0–R1»). При `CERTIFICATE_REVOKED`, `DEVICE_UNBOUND` и
 }
 ```
 
+### 3.6a `device.certificate.revoked` — DeviceCertificateRevoked.avsc (R1.6.2)
+
+Организация отзывает сертификаты своего устройства, не отвязывая его
+(`revokeDeviceCertificateByReason`: скомпрометировано, утеряно, выведено
+из эксплуатации). Событие записывает Device Provisioning в
+`devices.outbox` в одной транзакции с отметкой отзыва в реестре
+сертификатов. Отзыв при отвязке, перепривязке и удалении организации
+события не порождает — его порождает `device.binding.changed`; плановая
+ротация (`SUPERSEDED`) не порождает ни события, ни тревоги
+(`TC-FR17c-02`).
+
+```json
+{
+  "type": "record",
+  "name": "DeviceCertificateRevoked",
+  "namespace": "alveola.device.v1",
+  "fields": [
+    { "name": "device_id", "type": "string" },
+    { "name": "tenant_id", "type": "string", "doc": "Организация, отозвавшая сертификат: устройство ей принадлежит" },
+    { "name": "reason", "type": { "type": "enum", "name": "RevocationReason", "symbols": ["UNKNOWN", "COMPROMISED", "LOST", "DECOMMISSIONED"], "default": "UNKNOWN" }, "doc": "COMPROMISED — устройство блокируется (BLOCKED, без организации) и его заводской сертификат запрещается: без этого устройство с похищенным заводским ключом прошло бы первичный выпуск заново (T-18c)" },
+    { "name": "revoked_serials", "type": { "type": "array", "items": "string" }, "doc": "Серийные номера отозванных сертификатов (hex)" },
+    { "name": "requested_by_user_id", "type": ["null", "string"], "default": null, "doc": "Пользователь организации, запросивший отзыв (актор USER): по событию журнал действий организации (ACTIVITY_LOG) запишет действие (R2.7.1)" },
+    { "name": "revoked_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}
+```
+
+Device Runtime переводит устройство в `OFFLINE` с причиной
+`CERTIFICATE_REVOKED` и снимает с обхода по сроку признака живости
+(раздел 3.4): иначе через порог пришла бы тревога о потере связи об
+устройстве, которое не подключится по определению. Monitoring & Rules
+закрывает открытые тревоги устройства основанием `DEVICE_UNBOUND`.
+
 ### 3.7 `notifications.requested` — NotificationRequested.avsc
 
 Путь для уведомлений, не связанных с тревогой: письмо-приглашение (FR-7),
@@ -870,6 +904,7 @@ REMOVED, раздел 3.8), её шаги — `identity`, `notifications`, `expo
 | `device.heartbeat.v1` | — | Device Runtime: потеря отдельного признака живости безвредна — следующий придёт через 30 с; очередь неразобранных для потока такой частоты сама стала бы нагрузкой |
 | `device.status.changed.v1` | `device.status.changed.dlq.v1` | Monitoring & Rules |
 | `device.binding.changed.v1` | `device.binding.changed.dlq.v1` | Telemetry Ingestion, Device Runtime, Monitoring & Rules |
+| `device.certificate.revoked.v1` | `device.certificate.revoked.dlq.v1` | Device Runtime, Device Identity (R1.6.2) |
 | `tenant.status.changed.v1` | `tenant.status.changed.dlq.v1` | Device Identity, Scheduler, Notifications |
 | `alerts.events.v1` | `alerts.events.dlq.v1` | Notifications |
 | `rules.changed.v1` | `rules.changed.dlq.v1` | Tenant Management. Для Monitoring & Rules очередь не нужна — потеря сообщения инвалидации ограничена временем жизни записи кэша; для Tenant Management она означает расхождение счётчика правил площадки, то есть ложный отказ либо ложное разрешение удаления площадки (FR-59), и требует разбора |

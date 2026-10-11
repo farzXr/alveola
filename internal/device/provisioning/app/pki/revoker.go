@@ -2,6 +2,7 @@ package pki
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,7 +13,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"alveola/internal/device/provisioning/domain"
+	"alveola/internal/device/provisioning/port"
 	"alveola/internal/platform/clock"
+	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
 )
 
@@ -49,6 +52,13 @@ type RevokeInput struct {
 	// устройства.
 	SerialHex string
 	Reason    domain.RevocationReason
+	// TenantID — организация, запросившая отзыв (R1.6.2): устройство
+	// обязано ей принадлежать, и отзыв с причиной, о которой объявляется
+	// (RevocationReason.Announced), публикует device.certificate.revoked.
+	// uuid.Nil — отзыв по смене привязки или ротации.
+	TenantID uuid.UUID
+	// RequestedBy — пользователь, запросивший отзыв; uuid.Nil — автоматика.
+	RequestedBy uuid.UUID
 }
 
 // RevokeResult — итог отзыва (10f/04, RevokeResult;
@@ -80,7 +90,17 @@ type Revoker struct {
 	banTTL time.Duration
 	clock  clock.Clock
 	logger *slog.Logger
+	events msgbus.Publisher
 }
+
+// SetEvents подключает публикатор devices.outbox для события
+// device.certificate.revoked (R1.6.2). Без него отзыв по запросу
+// организации с объявляемой причиной отказывает: отозвать молча, не
+// закрыв тревоги устройства, хуже, чем не отозвать.
+func (r *Revoker) SetEvents(p msgbus.Publisher) { r.events = p }
+
+// errNoEvents — публикатор событий не подключён (SetEvents).
+var errNoEvents = errors.New("pki: публикатор события отзыва не подключён")
 
 // NewRevoker — отзыв со сроком запрета идентификатора клиента banTTL (не
 // меньше MinBanTTL).
@@ -124,13 +144,24 @@ func (r *Revoker) Revoke(ctx context.Context, in RevokeInput) (RevokeResult, err
 	if !in.Reason.Valid() {
 		return RevokeResult{}, fmt.Errorf("pki: причина отзыва %q", in.Reason)
 	}
+	announce := in.TenantID != uuid.Nil && in.Reason.Announced()
+	if announce && r.events == nil {
+		return RevokeResult{}, errNoEvents
+	}
 	now := r.clock.Now().UTC()
 	res := RevokeResult{RevokedAt: now}
-	// И-10 tenant-isolation.md: отзыв, как и выпуск, — без контекста
-	// организации: устройство к этому моменту уже отвязано.
-	err := r.pool.InSystemTx(ctx, pg.RoleProvisioner, func(tx pgx.Tx) error {
+	body := func(tx pgx.Tx) error {
 		if err := r.repo.LockDevice(ctx, tx, in.DeviceID); err != nil {
 			return err
+		}
+		if in.TenantID != uuid.Nil {
+			d, found, err := r.repo.Device(ctx, tx, in.DeviceID)
+			if err != nil {
+				return err
+			}
+			if !found || d.TenantID != in.TenantID {
+				return domain.ErrDeviceNotInTenant
+			}
 		}
 		certs, err := r.repo.Certificates(ctx, tx, in.DeviceID)
 		if err != nil {
@@ -148,8 +179,32 @@ func (r *Revoker) Revoke(ctx context.Context, in RevokeInput) (RevokeResult, err
 		if len(ids) == 0 {
 			return nil
 		}
-		return r.repo.Revoke(ctx, tx, ids, in.Reason, now)
-	})
+		if err := r.repo.Revoke(ctx, tx, ids, in.Reason, now); err != nil {
+			return err
+		}
+		if !announce {
+			return nil
+		}
+		// Событие — в той же транзакции, что отметка отзыва, от имени
+		// рабочей роли с контекстом организации (у роли выпуска прав на
+		// исходящую таблицу нет, 00-conventions.md, раздел 10.3): отзыв без
+		// события оставил бы тревоги устройства открытыми навсегда.
+		if err := pg.LeaveSystemRole(ctx, tx); err != nil {
+			return err
+		}
+		return r.publishRevoked(ctx, tx, in, serials, now)
+	}
+	var err error
+	if in.TenantID != uuid.Nil {
+		// И-10 tenant-isolation.md: отзыв по запросу организации — та же
+		// роль выпуска, с контекстом организации для записи события.
+		err = r.pool.InSystemTenantTx(ctx, pg.RoleProvisioner, in.TenantID, body)
+	} else {
+		// И-10 tenant-isolation.md: отзыв при смене привязки и ротации —
+		// без контекста организации: устройство к этому моменту уже
+		// отвязано.
+		err = r.pool.InSystemTx(ctx, pg.RoleProvisioner, body)
+	}
 	if err != nil {
 		return RevokeResult{}, err
 	}
@@ -183,6 +238,27 @@ func (r *Revoker) Revoke(ctx context.Context, in RevokeInput) (RevokeResult, err
 	r.logger.InfoContext(ctx, "сертификаты устройства отозваны", "device_id", in.DeviceID, "reason", in.Reason,
 		"serials", res.RevokedSerials, "session_terminated", res.SessionTerminated, "ban_until", res.BanUntil)
 	return res, nil
+}
+
+// publishRevoked записывает device.certificate.revoked в devices.outbox
+// транзакции tx.
+func (r *Revoker) publishRevoked(ctx context.Context, tx pgx.Tx, in RevokeInput, serials []string, at time.Time) error {
+	ev := port.DeviceCertificateRevoked{
+		DeviceID: in.DeviceID, TenantID: in.TenantID, Reason: string(in.Reason), RevokedSerials: serials,
+		RevokedAt: msgbus.At(at),
+	}
+	if in.RequestedBy != uuid.Nil {
+		by := in.RequestedBy
+		ev.RequestedByUserID = &by
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("pki: тело события отзыва: %w", err)
+	}
+	return r.events.Publish(ctx, tx, msgbus.Event{
+		Topic: port.TopicDeviceCertificateRevoked, Type: port.EventTypeDeviceCertificateRevoked,
+		TenantID: in.TenantID, Key: msgbus.PartitionKey(in.TenantID, in.DeviceID), Payload: payload, OccurredAt: at,
+	})
 }
 
 // revokeInCA вносит сертификаты в список отзыва центра. Отказ центра (уже

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	devicemocks "alveola/internal/device/identity/port/mocks"
+	provisioningmocks "alveola/internal/device/provisioning/port/mocks"
 	runtimeport "alveola/internal/device/runtime/port"
 	runtimemocks "alveola/internal/device/runtime/port/mocks"
 	"alveola/internal/gateway/adapter/httpin"
@@ -50,6 +51,9 @@ type env struct {
 	rules *monitoringmocks.MonitoringRules
 	// notifications — порт Notifications: контактные каналы (R0.8.1).
 	notifications *notificationmocks.Notifications
+	// provisioning — порт Device Provisioning: отзыв сертификатов
+	// организацией (R1.6.2).
+	provisioning *provisioningmocks.DeviceProvisioning
 }
 
 // newEnv — маршруты Gateway на собственном mux с настоящей проверкой
@@ -84,10 +88,12 @@ func newEnv(t *testing.T) *env {
 	runtime := runtimemocks.NewDeviceRuntime(t)
 	rules := monitoringmocks.NewMonitoringRules(t)
 	notifications := notificationmocks.NewNotifications(t)
+	provisioning := provisioningmocks.NewDeviceProvisioning(t)
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: rules,
+		Provisioning:  provisioning,
 		Notifications: notifications, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located, Site: located}),
 		Confirmer: binder,
 	}), pw, logger, httpin.Options{
@@ -97,7 +103,7 @@ func newEnv(t *testing.T) *env {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, idp: idp, port: agg, tenants: tenants, roles: roles, devices: devices, located: located,
-		runtime: runtime, rules: rules, notifications: notifications}
+		runtime: runtime, rules: rules, notifications: notifications, provisioning: provisioning}
 }
 
 // owner — пользователь — владелец любой организации.

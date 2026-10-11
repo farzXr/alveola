@@ -1,5 +1,7 @@
 // Package bus — входящие события модуля device/identity:
-// tenant.status.changed (копия статуса организации у устройств).
+// tenant.status.changed (копия статуса организации у устройств) и
+// device.certificate.revoked (блокировка скомпрометированного устройства,
+// R1.6.2).
 package bus
 
 import (

@@ -53,6 +53,8 @@ var (
 	removeSource string
 	//go:embed presence.lua
 	presenceSource string
+	//go:embed revoke.lua
+	revokeSource string
 
 	heartbeatScript = redis.NewScript(heartbeatSource)
 	sweepScript     = redis.NewScript(sweepSource)
@@ -61,6 +63,7 @@ var (
 	seedScript      = redis.NewScript(seedSource)
 	removeScript    = redis.NewScript(removeSource)
 	presenceScript  = redis.NewScript(presenceSource)
+	revokeScript    = redis.NewScript(revokeSource)
 )
 
 // RedisStatusStore — liveness.Store на Redis.
@@ -222,6 +225,35 @@ func (s *RedisStatusStore) CleanDisconnect(ctx context.Context, id uuid.UUID, at
 		From: domain.Status(prev), To: domain.StatusOffline, Reason: domain.ReasonCleanDisconnect,
 		LastSeenAt: fromMillis(last), ChangedAt: at,
 	}, true, true, nil
+}
+
+// CertificateRevoked — liveness.Store (R1.6.2).
+func (s *RedisStatusStore) CertificateRevoked(ctx context.Context, ref domain.DeviceRef, at time.Time) (domain.Transition, bool, error) {
+	at = time.UnixMilli(at.UnixMilli()).UTC()
+	res, err := revokeScript.Run(ctx, s.c, keys(ref.DeviceID), ref.DeviceID.String(), at.UnixMilli(), ref.TenantID.String()).Slice()
+	if err != nil {
+		return domain.Transition{}, false, fmt.Errorf("runtime: отзыв сертификата в Redis: %w", err)
+	}
+	code, _ := res[0].(int64) //nolint:errcheck // сценарий возвращает целое первым элементом
+	t := domain.Transition{Ref: ref, From: domain.StatusUnknown, To: domain.StatusOffline,
+		Reason: domain.ReasonCertificateRevoked, LastSeenAt: at, ChangedAt: at}
+	switch code {
+	case 0:
+		return t, true, nil
+	case 2:
+		return domain.Transition{}, false, nil
+	}
+	if len(res) != 4 {
+		return domain.Transition{}, false, fmt.Errorf("runtime: неожиданный ответ сценария отзыва: %v", res)
+	}
+	prev, _ := res[1].(string)   //nolint:errcheck // строка сценария
+	siteID, _ := res[2].(string) //nolint:errcheck // строка сценария
+	last, _ := res[3].(string)   //nolint:errcheck // строка сценария
+	t.From, t.Ref.SiteID = domain.Status(prev), parseSite(siteID)
+	if seen := fromMillis(last); !seen.IsZero() {
+		t.LastSeenAt = seen
+	}
+	return t, true, nil
 }
 
 // Track — liveness.Store.

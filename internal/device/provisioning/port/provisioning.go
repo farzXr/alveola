@@ -29,8 +29,11 @@ type DeviceProvisioning interface {
 	// список отзыва, публикация списка брокеру, запрет идентификатора
 	// клиента и разрыв сессии — для всех причин, кроме SUPERSEDED. Повтор
 	// безопасен: уже отозванные сертификаты не меняются, а шаги брокера
-	// идемпотентны. Отказы: причина неизвестна либо устройство не указано —
-	// Invalid; сертификата с этим серийным номером у устройства нет —
+	// идемпотентны. Отзыв по запросу организации (TenantID) с причиной
+	// COMPROMISED, LOST или DECOMMISSIONED публикует
+	// device.certificate.revoked (R1.6.2). Отказы: причина неизвестна либо
+	// устройство не указано — Invalid; сертификата с этим серийным номером
+	// у устройства нет или устройство не принадлежит организации TenantID —
 	// NotFound; центр или брокер недоступны — Unavailable (повторить).
 	RevokeCertificate(ctx context.Context, req RevokeCertificateRequest) (RevokeCertificateResponse, error)
 	// RotateCertificate — плановая ротация (FR-17c, US-304; 10f/03) по
@@ -122,16 +125,22 @@ type CertificateInUseResponse struct {
 }
 
 // RevokeCertificateRequest — alveola.deviceidentity.v1.RevokeCertificateRequest.
-// Инициатор (requested_by) пока не передаётся: на R1.1.5 отзыв вызывает
-// только отвязка (событие device.binding.changed несёт организацию, а
-// журнал аудита отвязки ведёт Gateway); поле добавит консоль поддержки
-// (R1.4.5).
 type RevokeCertificateRequest struct {
 	DeviceID uuid.UUID
 	// CertificateSerialHex — один сертификат; пусто — все действующие.
 	CertificateSerialHex string
 	// Reason — RevocationReason без префикса (UNBOUND, REBOUND, …).
 	Reason string
+	// TenantID — организация, от имени которой запрошен отзыв
+	// (revokeDeviceCertificateByReason, R1.6.2; поле tenant_id .proto):
+	// устройство обязано ей принадлежать (иначе NotFound), а отзыв с
+	// причиной COMPROMISED, LOST или DECOMMISSIONED публикует в той же
+	// транзакции device.certificate.revoked. uuid.Nil — отзыв по смене
+	// привязки или ротации: без проверки организации и без события.
+	TenantID uuid.UUID
+	// RequestedByUserID — пользователь организации, запросивший отзыв
+	// (requested_by .proto, актор USER); uuid.Nil — автоматика.
+	RequestedByUserID uuid.UUID
 }
 
 // RevokeCertificateResponse — alveola.deviceidentity.v1.RevokeCertificateResponse.

@@ -499,20 +499,21 @@ func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) 
 // ограничением частоты по адресу (R0.5.3). Ограничение частоты
 // клиентского API (R1.3.11) — пределы организации по тарифу, анонимных
 // путей и дорогих операций на счётчиках Redis приложения; ratelimit.enabled
-// = false его выключает.
+// = false его выключает. Отзыв сертификатов устройств организацией
+// (R1.6.2) — через порт модуля выпуска; без точки входа устройств — 503.
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
 	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
-	links httpin.ExportLinks) (PublicServer, error) {
+	links httpin.ExportLinks, prov Provisioning) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
-		Notifications: notifications, WebPushPublicKey: cfg.WebPush.VAPIDPublicKey, Authz: authorizer,
-		Sessions: sessions, Confirmer: binder, ExportLinks: links,
+		Provisioning: prov.Port, Notifications: notifications, WebPushPublicKey: cfg.WebPush.VAPIDPublicKey,
+		Authz: authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
@@ -657,7 +658,9 @@ func newDeviceRegistry(pool *pg.Pool, bus *inproc.Bus) (*deviceapp.Service, erro
 //
 // Неуспешные попытки ограничиваются по устройству (счётчик в
 // devices.device_claims) и по пользователю, организации и адресу
-// (счётчики Redis общего ограничителя частоты, R0.5.3).
+// (счётчики Redis общего ограничителя частоты, R0.5.3). Здесь же —
+// подписка device.compromised: блокировка устройства, сертификат которого
+// отозван как скомпрометированный (R1.6.2).
 func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, tenants tenantport.Tenant,
 	limiter *ratelimit.Limiter, clk clock.Clock, logger *slog.Logger) (*binding.Manager, error) {
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
@@ -676,7 +679,13 @@ func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, tenants
 	}
 	repo := devicerepo.NewDeviceRepo()
 	attempts := claim.New(pool, repo, limiter, clk, logger)
-	return binding.New(pool, repo, tenants, events, relations, mac, attempts, clk), nil
+	m := binding.New(pool, repo, tenants, events, relations, mac, attempts, clk)
+	// Отзыв сертификата с причиной COMPROMISED блокирует устройство
+	// (R1.6.2, T-18c).
+	if err := bus.Subscribe(devicebus.NewCompromised(m).Subscription()); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // runtimeOutbox — исходящая таблица модуля device/runtime
@@ -692,7 +701,8 @@ func newRuntimeStore(rdb redis.UniversalClient) *runtimecache.RedisStatusStore {
 // newDeviceRuntime собирает Device Runtime (R0.5.5): подписчик признаков
 // живости MQTT → индекс присутствия в Redis; обход индекса раз в 5 с с
 // засевом из реестра (И-8); device.status.changed — через runtime.outbox;
-// подписка на device.binding.changed регистрируется в шине до её запуска.
+// подписки на device.binding.changed и device.certificate.revoked
+// (R1.6.2) регистрируются в шине до её запуска.
 func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *runtimecache.RedisStatusStore,
 	cmds *commands.Service, clk clock.Clock, logger *slog.Logger) (*DeviceRuntime, error) {
 	events, err := bus.Publisher(runtimeOutbox)
@@ -705,6 +715,11 @@ func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *
 	// возврате на связь.
 	tracker.SetCommands(cmds)
 	if err := bus.Subscribe(runtimebus.NewBindings(tracker).Subscription()); err != nil {
+		return nil, err
+	}
+	// Отзыв сертификата без отвязки (R1.6.2): OFFLINE с причиной
+	// CERTIFICATE_REVOKED.
+	if err := bus.Subscribe(runtimebus.NewRevocations(tracker).Subscription()); err != nil {
 		return nil, err
 	}
 	heartbeats, err := runtimemqtt.New(cfg.MQTT, tracker, runtimemqtt.Options{

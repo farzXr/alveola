@@ -685,8 +685,14 @@ type RevokeCertificateRequest struct {
 	CertificateSerialHex string           `protobuf:"bytes,2,opt,name=certificate_serial_hex,json=certificateSerialHex,proto3" json:"certificate_serial_hex,omitempty"`
 	Reason               RevocationReason `protobuf:"varint,3,opt,name=reason,proto3,enum=alveola.deviceidentity.v1.RevocationReason" json:"reason,omitempty"`
 	RequestedBy          *v1.Actor        `protobuf:"bytes,4,opt,name=requested_by,json=requestedBy,proto3" json:"requested_by,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Организация, от имени которой отзывает пользователь
+	// (revokeDeviceCertificateByReason, R1.6.2): устройство обязано ей
+	// принадлежать, а отзыв с причиной COMPROMISED, LOST или DECOMMISSIONED
+	// публикует device.certificate.revoked. Пусто — отзыв по смене привязки
+	// или ротации.
+	TenantId      string `protobuf:"bytes,6,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RevokeCertificateRequest) Reset() {
@@ -745,6 +751,13 @@ func (x *RevokeCertificateRequest) GetRequestedBy() *v1.Actor {
 		return x.RequestedBy
 	}
 	return nil
+}
+
+func (x *RevokeCertificateRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
 }
 
 type RevokeCertificateResponse struct {
@@ -2720,12 +2733,13 @@ const file_alveola_deviceidentity_v1_device_identity_proto_rawDesc = "" +
 	"\x19RotateCertificateResponse\x12U\n" +
 	"\vcertificate\x18\x01 \x01(\v23.alveola.deviceidentity.v1.IssueCertificateResponseR\vcertificate\x12I\n" +
 	"!superseded_certificate_serial_hex\x18\x02 \x01(\tR\x1esupersededCertificateSerialHex\x12V\n" +
-	"\x10superseded_state\x18\x03 \x01(\x0e2+.alveola.deviceidentity.v1.CertificateStateR\x0fsupersededState\"\x8a\x02\n" +
+	"\x10superseded_state\x18\x03 \x01(\x0e2+.alveola.deviceidentity.v1.CertificateStateR\x0fsupersededState\"\xa7\x02\n" +
 	"\x18RevokeCertificateRequest\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x124\n" +
 	"\x16certificate_serial_hex\x18\x02 \x01(\tR\x14certificateSerialHex\x12C\n" +
 	"\x06reason\x18\x03 \x01(\x0e2+.alveola.deviceidentity.v1.RevocationReasonR\x06reason\x12;\n" +
-	"\frequested_by\x18\x04 \x01(\v2\x18.alveola.common.v1.ActorR\vrequestedByJ\x04\b\x05\x10\x06R\x13requested_by_string\"\xe3\x02\n" +
+	"\frequested_by\x18\x04 \x01(\v2\x18.alveola.common.v1.ActorR\vrequestedBy\x12\x1b\n" +
+	"\ttenant_id\x18\x06 \x01(\tR\btenantIdJ\x04\b\x05\x10\x06R\x13requested_by_string\"\xe3\x02\n" +
 	"\x19RevokeCertificateResponse\x12.\n" +
 	"\x13revoked_serials_hex\x18\x01 \x03(\tR\x11revokedSerialsHex\x129\n" +
 	"\n" +

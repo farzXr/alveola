@@ -63,6 +63,9 @@ func (Certificates) Device(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) (
 		return domain.DeviceRecord{}, false, fmt.Errorf("devices.devices: чтение устройства: %w", err)
 	}
 	d.Bound = tenant != nil
+	if tenant != nil {
+		d.TenantID = *tenant
+	}
 	return d, true, nil
 }
 

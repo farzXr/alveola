@@ -808,3 +808,34 @@ func TestMonitoring_TC_FR22d_01_ManualResolveResetsEvaluation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, port.ResolutionManual, resp.Alert.Resolution, "тревога о потере связи закрывается вручную")
 }
+
+// US-507, FR-22e (R1.6.2): отзыв сертификата без отвязки (OFFLINE,
+// CERTIFICATE_REVOKED) закрывает открытые тревоги устройства — о потере
+// связи и по правилу — основанием DEVICE_UNBOUND (10c/06, reasonPolicy) и
+// сбрасывает состояние оценки; новой тревоги о потере связи нет. Другое
+// устройство не затронуто.
+func TestMonitoring_US507_CertificateRevokedClosesDeviceAlerts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device, other := uuid.New(), uuid.New(), uuid.New()
+	e.rule(t, tenant, device)
+	e.rule(t, tenant, other)
+	e.reading(t, tenant, device, 1200, false)
+	e.reading(t, tenant, other, 1200, false)
+	e.waitReadings(t, 2)
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonHeartbeatTimeout)
+	e.waitStatuses(t, 1)
+	require.Equal(t, 3, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'FIRING'`))
+
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonCertificateRevoked)
+	e.waitStatuses(t, 2)
+	assert.Equal(t, 2, e.count(t, tenant, `
+		SELECT count(*) FROM rules.alerts WHERE device_id = $1 AND state = 'RESOLVED' AND resolution = 'DEVICE_UNBOUND'`,
+		device), "тревога о потере связи и по правилу")
+	assert.Equal(t, 2, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE device_id = $1`, device),
+		"новой тревоги о потере связи нет")
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE device_id = $1 AND state = 'FIRING'`,
+		other), "другое устройство")
+	assert.Zero(t, e.count(t, tenant, `SELECT count(*) FROM rules.rule_eval_state WHERE device_id = $1`, device),
+		"состояние оценки сброшено")
+}

@@ -333,6 +333,17 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 include-operation-id = "resolveAlert"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# Отзыв сертификата устройства организацией (R1.6.2):
+# revokeDeviceCertificateByReason — организация из токена теста, любое
+# устройство принадлежит ей (локатор теста), пользователь — владелец
+# (право device.manage); порт Device Provisioning — мок (отозван один
+# сертификат). Четыре шага отзыва, событие и закрытие тревог проверяют
+# интеграционные тесты модулей и cmd/alveola, чужое устройство —
+# модульный тест Gateway и изоляционный тест шага 2.
+[[operations]]
+include-operation-id = "revokeDeviceCertificateByReason"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
 # Контактные каналы (R0.8.1): listContactChannels, createContactChannel,
 # verifyContactChannel, removeContactChannel — организация из токена
 # теста; порт Notifications — мок (перечень — адрес учётной записи и

@@ -98,7 +98,8 @@ var eraserTables = []string{
 }
 
 // devicesFunctionsPresent — И-2 работает через функции SECURITY DEFINER
-// devices.unbind и devices.rebind, а не через права на таблицу.
+// devices.unbind и devices.rebind (и devices.block, R1.6.2), а не через
+// права на таблицу.
 func devicesFunctionsPresent(ctx context.Context, conn *pgx.Conn) (bool, error) {
 	var n int
 	err := conn.QueryRow(ctx, `
@@ -991,7 +992,9 @@ func checkBinder(t *testing.T, e *env) {
 }
 
 // checkPlatformAdmin — И-2 (R0.5.4; TC-FR34-02): отвязка — только
-// функцией devices.unbind и только под ролью alveola_platform_admin.
+// функцией devices.unbind (перепривязка — devices.rebind, R1.4.5;
+// блокировка — devices.block, R1.6.2) и только под ролью
+// alveola_platform_admin.
 // Вызов под рабочей ролью приложения отклоняется; с неверной ожидаемой
 // организацией — пустой результат без изменения строки; с контекстом
 // организации, отличным от ожидаемой, — отказ. Прав на таблицы у роли
@@ -1165,6 +1168,58 @@ func checkPlatformAdmin(t *testing.T, e *env) {
 	var tenant *uuid.UUID
 	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_id FROM devices.devices WHERE device_id = $1`, device).Scan(&tenant))
 	assert.Nil(t, tenant)
+
+	// Блокировка скомпрометированного устройства (R1.6.2, T-18c): функция
+	// devices.block — рабочей роли недоступна; неверная ожидаемая
+	// организация — пустой результат без изменения строки; контекст
+	// организации, отличный от ожидаемой, — отказ; верный вызов —
+	// устройство без организации в статусе BLOCKED.
+	compromised := uuid.New()
+	_, err = e.admin.Exec(ctx, `
+		INSERT INTO devices.devices (device_id, tenant_id, serial_number, status, tenant_status, retention_days,
+		                             binding_generation, bound_at)
+		VALUES ($1, $2, 'platform-admin-device-3', 'BOUND', 'TRIAL', 14, 1, now())`, compromised, e.tenants.A.ID)
+	require.NoError(t, err)
+	block := func(tx pgx.Tx, expected uuid.UUID) (int, error) {
+		rows, err := tx.Query(ctx, `SELECT device_id FROM devices.block($1, $2, now())`, compromised, expected)
+		if err != nil {
+			return 0, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		return len(ids), err
+	}
+	compromisedStatus := func() string {
+		var s string
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT status FROM devices.devices WHERE device_id = $1`, compromised).Scan(&s))
+		return s
+	}
+	err = e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+		_, err := block(tx, e.tenants.A.ID)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "И-2: рабочая роль выполняет devices.block")
+	// И-2 tenant-isolation.md: блокировка с неверной ожидаемой организацией.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RolePlatformAdmin, func(tx pgx.Tx) error {
+		n, err := block(tx, e.tenants.B.ID)
+		assert.Zero(t, n, "устройство не в ожидаемой организации")
+		return err
+	}))
+	assert.Equal(t, "BOUND", compromisedStatus(), "строка не изменилась")
+	// И-2 tenant-isolation.md: контекст организации не совпадает с ожидаемой.
+	err = e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.B.ID, func(tx pgx.Tx) error {
+		_, err := block(tx, e.tenants.A.ID)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "И-2: контекст организации не совпадает с ожидаемой")
+	// И-2 tenant-isolation.md: блокировка с организацией события отзыва.
+	require.NoError(t, e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.A.ID, func(tx pgx.Tx) error {
+		n, err := block(tx, e.tenants.A.ID)
+		assert.Equal(t, 1, n)
+		return err
+	}))
+	assert.Equal(t, "BLOCKED", compromisedStatus())
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_id FROM devices.devices WHERE device_id = $1`, compromised).Scan(&tenant))
+	assert.Nil(t, tenant, "заблокированное устройство без организации")
 }
 
 // checkDLQReader — И-11 (R1.4.4): роль чтения отказов обработки видит

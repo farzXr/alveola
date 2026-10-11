@@ -9,6 +9,7 @@ import (
 
 	"alveola/api"
 	deviceport "alveola/internal/device/identity/port"
+	provisioningport "alveola/internal/device/provisioning/port"
 	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/support"
@@ -33,6 +34,8 @@ type Server struct {
 	devices   deviceport.DeviceRegistry
 	runtime   runtimeport.DeviceRuntime
 	rules     monitoringport.MonitoringRules
+	// provisioning — отзыв сертификатов устройств (R1.6.2).
+	provisioning provisioningport.DeviceProvisioning
 	// notifications — контактные каналы Notifications (R0.8.1).
 	notifications notificationport.Notifications
 	// webPushKey — публичный ключ VAPID; пусто — push выключен (R0.8.6).
@@ -68,6 +71,10 @@ type Deps struct {
 	Runtime runtimeport.DeviceRuntime
 	// Monitoring — правила и тревоги Monitoring & Rules (R0.7).
 	Monitoring monitoringport.MonitoringRules
+	// Provisioning — отзыв сертификатов устройств организацией (R1.6.2);
+	// nil — точка входа устройств выключена (provisioning.addr), отзыв
+	// отвечает 503.
+	Provisioning provisioningport.DeviceProvisioning
 	// Notifications — контактные каналы модуля Notifications (R0.8.1).
 	Notifications notificationport.Notifications
 	// WebPushPublicKey — публичный ключ VAPID сервера приложения Web Push
@@ -92,7 +99,7 @@ type Deps struct {
 // NewServer собирает обработчики над портами модулей.
 func NewServer(d Deps) *Server {
 	s := &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
-		rules: d.Monitoring, notifications: d.Notifications, webPushKey: d.WebPushPublicKey, authz: d.Authz,
+		rules: d.Monitoring, provisioning: d.Provisioning, notifications: d.Notifications, webPushKey: d.WebPushPublicKey, authz: d.Authz,
 		sessions:  d.Sessions,
 		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks, clock: d.Clock}
 	if s.clock == nil {

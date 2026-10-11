@@ -331,7 +331,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	problemWriter := newProblemWriter(logger)
 	binder := newBinder(tenant, clock, logger)
 	exportLinks := newExportLinks(cfg, exportBucket)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning)
 	if err != nil {
 		cleanup4()
 		cleanup3()

@@ -42,6 +42,8 @@ import (
 	adminmocks "alveola/internal/admin/port/mocks"
 	deviceport "alveola/internal/device/identity/port"
 	devicemocks "alveola/internal/device/identity/port/mocks"
+	provisioningport "alveola/internal/device/provisioning/port"
+	provisioningmocks "alveola/internal/device/provisioning/port/mocks"
 	runtimeport "alveola/internal/device/runtime/port"
 	runtimemocks "alveola/internal/device/runtime/port/mocks"
 	"alveola/internal/gateway/adapter/httpin"
@@ -89,7 +91,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
 	"createDeviceCommand", "listDeviceCommands", "getDeviceCommand",
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
-	"resolveAlert",
+	"resolveAlert", "revokeDeviceCertificateByReason",
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
 	"listNotificationDeliveries", "getPushConfig",
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
@@ -685,11 +687,21 @@ func TestSchemathesis(t *testing.T) {
 		public[pattern] = h
 	}
 
+	// Отзыв сертификата организацией (R1.6.2): отозван один сертификат,
+	// запрет и разрыв сессии — с момента ответа.
+	provisioning := provisioningmocks.NewDeviceProvisioning(t)
+	provisioning.EXPECT().RevokeCertificate(mock.Anything, mock.Anything).RunAndReturn(
+		func(context.Context, provisioningport.RevokeCertificateRequest) (provisioningport.RevokeCertificateResponse, error) {
+			at := time.Now().UTC().Truncate(time.Second)
+			return provisioningport.RevokeCertificateResponse{RevokedSerialsHex: []string{"0a1b2c"}, RevokedAt: at,
+				EffectiveAt: at, ActiveSessionTerminated: true, ClientIDBanned: true}, nil
+		}).Maybe()
+
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
-		Notifications: notifications,
+		Provisioning: provisioning, Notifications: notifications,
 		// Публичный ключ VAPID (R0.8.6): getPushConfig отдаёт его клиенту.
 		WebPushPublicKey: "BIYSftUzj-gIs4oh75VMgXczX-HqmBqa01CSDeN8_2bU3HV02hC1QNhxSQWmH42nNTcmqeYB1cGDmoQl_dqsk-8",
 		Authz:            authz.NewEmbedded(roles, authz.Locators{Device: located, Site: sitesLocated}),

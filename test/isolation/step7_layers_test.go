@@ -58,6 +58,7 @@ var orgOperations = []operation{
 	{"ListSiteRoles", http.MethodGet, "/sites/{siteId}/members", ""},
 	{"GrantSiteRole", http.MethodPut, "/sites/{siteId}/members/{userId}", `{"role":"viewer"}`},
 	{"RevokeSiteRole", http.MethodDelete, "/sites/{siteId}/members/{userId}", ""},
+	{"RevokeDeviceCertificateByReason", http.MethodPost, "/devices/{deviceId}/certificate/revoke", `{"reason":"lost"}`},
 	{"GetDeviceStatus", http.MethodGet, "/devices/{deviceId}/status", ""},
 	{"GetDevicesStatus", http.MethodGet, "/devices/status", ""},
 	{"CreateDeviceCommand", http.MethodPost, "/devices/{deviceId}/commands", `{"kind":"setTelemetryInterval","telemetryIntervalSec":60}`},

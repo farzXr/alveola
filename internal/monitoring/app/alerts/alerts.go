@@ -475,8 +475,10 @@ func (s *Service) OnDeviceOnline(ctx context.Context, tenantID, deviceID uuid.UU
 }
 
 // OnDeviceUnbound — устройство отвязано от организации (OFFLINE,
-// DEVICE_UNBOUND): все открытые тревоги устройства — и о потере связи, и
-// по правилам — закрываются основанием DEVICE_UNBOUND, состояние оценки
+// DEVICE_UNBOUND) или его сертификат отозван без отвязки (OFFLINE,
+// CERTIFICATE_REVOKED, R1.6.2): все открытые тревоги устройства — и о
+// потере связи, и по правилам — закрываются основанием DEVICE_UNBOUND
+// (10c/06, reasonPolicy), состояние оценки
 // его правил сбрасывается (06-data-contracts.md, раздел 3.4: «активные
 // тревоги устройства закрываются… иначе они остались бы в состоянии
 // FIRING навсегда»; 10c/06, closeOnAdminActionRule). Возвращает число

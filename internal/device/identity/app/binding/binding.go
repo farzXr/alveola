@@ -87,6 +87,10 @@ type Repository interface {
 	// возвращает строку ДО отвязки; domain.ErrDeviceNotFound — устройства
 	// нет, оно не привязано или чужое.
 	Unbind(ctx context.Context, tx pgx.Tx, deviceID, tenantID uuid.UUID, codeMAC []byte, at time.Time) (domain.Device, error)
+	// Block — блокировка скомпрометированного устройства функцией
+	// devices.block (R1.6.2): строка ДО блокировки; устройства нет, оно не
+	// привязано или привязано к другой организации — domain.ErrDeviceNotFound.
+	Block(ctx context.Context, tx pgx.Tx, deviceID, tenantID uuid.UUID, at time.Time) (domain.Device, error)
 	// Rebind — принудительная перепривязка функцией devices.rebind (роль
 	// alveola_platform_admin, И-2) и новый код; возвращает строку ДО
 	// перепривязки; domain.ErrDeviceNotFound — устройства нет, оно не
@@ -483,6 +487,66 @@ func (m *Manager) Unbind(ctx context.Context, req port.UnbindDeviceRequest) (dom
 		return domain.Device{}, "", fmt.Errorf("device: отвязка устройства: %w", err)
 	}
 	return d, code, nil
+}
+
+// Block блокирует скомпрометированное устройство организации tenantID в
+// момент at (R1.6.2; T-18c): организация отозвала его сертификат с
+// причиной COMPROMISED (событие device.certificate.revoked). Одна
+// транзакция, как у отвязки:
+//
+//  1. под ролью alveola_platform_admin (И-2) функция devices.block
+//     сверяет организацию, снимает организацию, площадку и помещение,
+//     переводит устройство в BLOCKED и увеличивает номер привязки;
+//  2. роль возвращается к рабочей, и в devices.outbox записываются
+//     device.binding.changed (UNBOUND) от имени прежней организации и
+//     удаление отношений устройства движка авторизации.
+//
+// Для потребителей смены привязки блокировка — отвязка: Device Runtime
+// снимает устройство с наблюдения (DEVICE_UNBOUND), Monitoring & Rules
+// закрывает его тревоги, кэши разрешения и решений сбрасываются.
+// certificate_revoked = true: сертификаты уже отозваны (с причиной
+// COMPROMISED — по ней работает перечень запрещённых заводских
+// сертификатов), повторный отзыв с причиной UNBOUND находит пустой набор
+// и только повторяет шаги брокера. Устройство уже заблокировано,
+// отвязано или перепривязано — ничего не делается, false: повтор события
+// безопасен.
+func (m *Manager) Block(ctx context.Context, tenantID, deviceID uuid.UUID, at time.Time) (bool, error) {
+	blocked := false
+	// И-2 tenant-isolation.md: блокировка функцией devices.block с
+	// организацией события отзыва.
+	err := m.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, tenantID, func(tx pgx.Tx) error {
+		old, err := m.repo.Block(ctx, tx, deviceID, tenantID, at)
+		if errors.Is(err, domain.ErrDeviceNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := pg.LeaveSystemRole(ctx, tx); err != nil {
+			return err
+		}
+		d := domain.Blocked(old, at)
+		if err := m.relations.UnbindDevice(ctx, tx, tenantID, d.ID); err != nil {
+			return err
+		}
+		ev := port.DeviceBindingChanged{
+			DeviceID:           d.ID,
+			ChangeKind:         port.BindingUnbound,
+			PreviousTenantID:   &old.TenantID,
+			BindingGeneration:  d.BindingGeneration,
+			CertificateRevoked: true,
+			ChangedAt:          msgbus.At(at),
+		}
+		if old.SiteID != uuid.Nil {
+			ev.PreviousSiteID = &old.SiteID
+		}
+		blocked = true
+		return publish(ctx, tx, m.events, ev, tenantID, at)
+	})
+	if err != nil {
+		return false, fmt.Errorf("device: блокировка устройства: %w", err)
+	}
+	return blocked, nil
 }
 
 // Rebinding — параметры функции devices.rebind.

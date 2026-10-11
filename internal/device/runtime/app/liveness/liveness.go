@@ -51,6 +51,13 @@ type Store interface {
 	// false — записи нет; changed = false — устройство уже не на связи или
 	// событие опоздало (признак живости или подключение моложе него).
 	CleanDisconnect(ctx context.Context, id uuid.UUID, at time.Time, window time.Duration) (t domain.Transition, changed, tracked bool, err error)
+	// CertificateRevoked — сертификат привязанного устройства отозван без
+	// отвязки (R1.6.2): OFFLINE с причиной CERTIFICATE_REVOKED, запись
+	// снимается с обхода, но остаётся. Возвращает переход для события:
+	// записи нет (хранилище утрачено) — переход из UNKNOWN с организацией
+	// ref; publish = false — запись другой организации (устройство с тех
+	// пор перепривязано), событие не нужно.
+	CertificateRevoked(ctx context.Context, ref domain.DeviceRef, at time.Time) (t domain.Transition, publish bool, err error)
 	// Requeue возвращает переход t, событие о котором опубликовать не
 	// удалось: прежнее состояние и запись в индексе — следующий обход
 	// отберёт устройство снова.

@@ -297,6 +297,13 @@ message RevokeCertificateRequest {
 
   reserved 5;
   reserved "requested_by_string";
+
+  // Организация, от имени которой отзывает пользователь
+  // (revokeDeviceCertificateByReason, R1.6.2): устройство обязано ей
+  // принадлежать, а отзыв с причиной COMPROMISED, LOST или DECOMMISSIONED
+  // публикует device.certificate.revoked. Пусто — отзыв по смене привязки
+  // или ротации.
+  string tenant_id = 6;
 }
 
 message RevokeCertificateResponse {

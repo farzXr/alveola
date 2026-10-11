@@ -366,3 +366,54 @@ func TestPresence_NotReturnedAfterMaintenance(t *testing.T) {
 	assert.Equal(t, []string{"ONLINE", "RECONNECT"}, []string{evs[2].Status, evs[2].Reason})
 	assert.Equal(t, []string{"OFFLINE", "HEARTBEAT_TIMEOUT"}, []string{evs[3].Status, evs[3].Reason})
 }
+
+// R1.6.2 (FR-22e, US-507; 10h/06, reasonMatters): сертификат устройства
+// отозван организацией без отвязки — OFFLINE с причиной
+// CERTIFICATE_REVOKED и снятие с обхода: порог признака живости тревоги о
+// потере связи не даёт. Запись остаётся: признак живости после нового
+// выпуска сертификата — ONLINE (RECONNECT). Отзыв, пришедший от прежней
+// организации перепривязанного устройства, ничего не меняет; отзыв
+// устройства без записи (хранилище утрачено) — событие из UNKNOWN, чтобы
+// тревоги всё равно закрылись.
+func TestCertificateRevokedStopsSweeping(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	device := e.tenants.A.DeviceIDs[0]
+	_, err := e.sweeper.SweepOnce(ctx)
+	require.NoError(t, err)
+	require.NoError(t, e.tracker.OnHeartbeat(ctx, device, e.clock.Now()))
+	e.clock.Advance(10 * time.Second)
+	revokedAt := e.clock.Now()
+
+	require.NoError(t, e.tracker.OnCertificateRevoked(ctx, device, e.tenants.B.ID, revokedAt))
+	assert.Len(t, e.events(t, device), 1, "отзыв от другой организации — без события")
+
+	require.NoError(t, e.tracker.OnCertificateRevoked(ctx, device, e.tenants.A.ID, revokedAt))
+	e.sweepUntil(t, t0.Add(5*time.Minute))
+	evs := e.events(t, device)
+	require.Len(t, evs, 2, "ONLINE и CERTIFICATE_REVOKED — тревоги о потере связи нет")
+	assert.Equal(t, "OFFLINE", evs[1].Status)
+	assert.Equal(t, "CERTIFICATE_REVOKED", evs[1].Reason)
+	assert.Equal(t, e.tenants.A.ID, evs[1].TenantID)
+	assert.Equal(t, t0.UnixMilli(), evs[1].LastSeenAt)
+	assert.Equal(t, revokedAt.UnixMilli(), evs[1].ChangedAt)
+	l, found, err := e.store.Get(ctx, device)
+	require.NoError(t, err)
+	require.True(t, found, "устройство привязано — запись остаётся")
+	assert.Equal(t, domain.StatusOffline, l.Status)
+	assert.Equal(t, domain.ReasonCertificateRevoked, l.Reason)
+
+	require.NoError(t, e.tracker.OnHeartbeat(ctx, device, e.clock.Now()))
+	evs = e.events(t, device)
+	require.Len(t, evs, 3)
+	assert.Equal(t, "ONLINE", evs[2].Status, "новый сертификат — снова на связи")
+	assert.Equal(t, "RECONNECT", evs[2].Reason)
+
+	lost := uuid.New()
+	require.NoError(t, e.tracker.OnCertificateRevoked(ctx, lost, e.tenants.B.ID, e.clock.Now()))
+	evs = e.events(t, lost)
+	require.Len(t, evs, 1, "записи нет — событие всё равно")
+	assert.Equal(t, "CERTIFICATE_REVOKED", evs[0].Reason)
+	assert.Equal(t, e.tenants.B.ID, evs[0].TenantID)
+}

@@ -27,7 +27,7 @@ type probe struct {
 }
 
 // directProbes — все операции R0 над ресурсом организации по прямому
-// идентификатору: устройства (карточка, отвязка, состояние связи, история
+// идентификатору: устройства (карточка, отвязка, отзыв сертификата — R1.6.2, состояние связи, история
 // телеметрии), правила, тревоги, их подтверждение и ручное закрытие (R1.6.1), участники,
 // приглашения, контактные каналы, площадки и закрепление устройств за
 // площадками (R1.3.5), заявки на выгрузку данных (R1.5.2). Создание правила на чужом устройстве и
@@ -58,6 +58,7 @@ func directProbes() []probe {
 		{"состояние связи устройства", http.MethodGet, under("/devices/", "/status"), "", device},
 		{"история телеметрии", http.MethodGet, history, "", device},
 		{"команды устройства", http.MethodGet, under("/devices/", "/commands"), "", device},
+		{"отзыв сертификата устройства", http.MethodPost, under("/devices/", "/certificate/revoke"), `{"reason":"lost"}`, device},
 		{"постановка команды устройству", http.MethodPost, under("/devices/", "/commands"),
 			`{"kind":"setTelemetryInterval","telemetryIntervalSec":60}`, device},
 		{"чтение правила", http.MethodGet, under("/rules/", ""), "", rule},

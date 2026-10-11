@@ -95,3 +95,12 @@ func Unbound(d Device, at time.Time) Device {
 	d.UnboundAt = at.UTC()
 	return d
 }
+
+// Blocked — устройство d после блокировки в момент at (R1.6.2): как
+// после отвязки, но со статусом BLOCKED — привязать его заново и выпустить
+// ему сертификат нельзя.
+func Blocked(d Device, at time.Time) Device {
+	d = Unbound(d, at)
+	d.Status = StatusBlocked
+	return d
+}
