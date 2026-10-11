@@ -3,7 +3,7 @@ import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { json, mockApi, problem } from '../test/api.ts';
-import { ORG_ID, owner } from '../test/fixtures.ts';
+import { ORG_ID, SITE_A, member, owner, siteMember } from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
 afterEach(() => {
@@ -61,9 +61,9 @@ const statuses: Schema<'DeviceStatusList'> = {
   ],
 };
 
-function dashboardApi(readings: Schema<'LatestReading'>[] = [fresh, stale]) {
+function dashboardApi(readings: Schema<'LatestReading'>[] = [fresh, stale], user: Schema<'CurrentUser'> = owner) {
   return mockApi({
-    'GET /me': () => json(200, owner),
+    'GET /me': () => json(200, user),
     [`GET ${DEVICES}`]: () => json(200, { items: devices, nextCursor: null }),
     [`GET ${LATEST}`]: () => json(200, { items: readings }),
     [`GET ${STATUS}`]: () => json(200, statuses),
@@ -142,6 +142,37 @@ describe('DashboardPage', () => {
     expect(await screen.findByText('В организации пока нет устройств')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Привязать устройство' })).toHaveAttribute('href', '/devices/bind');
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('US-904: роль только на площадке — строки, отданные сервером, без привязки при пустом перечне', async () => {
+    const engineer = siteMember([{ siteId: SITE_A, siteName: 'Корпус А', role: 'viewer' }]);
+    // Сервер сужает перечни до площадок пользователя (FR-10a): клиент
+    // показывает то, что пришло, и не дозапрашивает организацию.
+    const api = dashboardApi([fresh], engineer);
+    api.on(`GET ${DEVICES}`, () => json(200, { items: [{ ...devices[0]!, siteId: SITE_A }], nextCursor: null }));
+    api.on(`GET ${STATUS}`, () => json(200, { items: [statuses.items[0]] }));
+    renderAt('/');
+
+    expect(await screen.findByRole('link', { name: 'Переговорная' })).toBeInTheDocument();
+    expect(screen.getAllByRole('row')).toHaveLength(2);
+    expect(api.calls(`GET ${DEVICES}`)[0]?.query.has('includeUnassigned')).toBe(false);
+
+    api.on(`GET ${DEVICES}`, () => json(200, { items: [], nextCursor: null }));
+    api.on(`GET ${LATEST}`, () => json(200, { items: [] }));
+    api.on(`GET ${STATUS}`, () => json(200, { items: [] }));
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить' }));
+    expect(await screen.findByText('На ваших площадках пока нет устройств')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Привязать устройство' })).not.toBeInTheDocument();
+  });
+
+  it('наблюдатель организации без устройств — без кнопки привязки', async () => {
+    const api = dashboardApi([], member('viewer'));
+    api.on(`GET ${DEVICES}`, () => json(200, { items: [], nextCursor: null }));
+    api.on(`GET ${STATUS}`, () => json(200, { items: [] }));
+    renderAt('/');
+
+    expect(await screen.findByText(/Привязать устройство может владелец или администратор/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Привязать устройство' })).not.toBeInTheDocument();
   });
 
   it('обновляется каждые 30 с', async () => {

@@ -13,7 +13,12 @@
 //     устройство отключилось штатно (перезагрузка, обновление прошивки) и
 //     не вернулось за 10 минут (R1.2.5);
 //   - доступ следует за устройством: тревогу устройства, отвязанного от
-//     организации, карточкой не открыть (404), она остаётся в журнале.
+//     организации, карточкой не открыть (404), она остаётся в журнале;
+//   - siteIds — отбор по площадке тревоги (Alert.siteId, FR-57); носителю
+//     роли площадки сервер сужает журнал до его площадок сам, а
+//     нераспределённые устройства ему не видны (R1.3.7). Право на
+//     подтверждение — device.acknowledge на устройство тревоги: роли
+//     организации operate и выше либо дежурный и администратор площадки.
 import { ApiError, unwrap, type Schema } from '@alveola/api-client';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from './api.ts';
@@ -78,6 +83,8 @@ export interface AlertFilters {
   states: AlertState[];
   /** Пусто — все устройства. */
   deviceId: string;
+  /** Пусто — все площадки области действия (параметр siteIds не передаётся). */
+  siteId: string;
   /** Начало и конец интервала срабатывания, ISO 8601; undefined — без границы. */
   from?: string;
   to?: string;
@@ -88,7 +95,7 @@ export interface AlertFilters {
  * закрытые): с ними работает оператор, и именно их число дашборд
  * показывает в колонке «Тревоги» (R0.9.3).
  */
-export const DEFAULT_ALERT_FILTERS: AlertFilters = { states: ['firing', 'acknowledged'], deviceId: '' };
+export const DEFAULT_ALERT_FILTERS: AlertFilters = { states: ['firing', 'acknowledged'], deviceId: '', siteId: '' };
 
 /** Записей журнала на страницу (контракт, параметр limit — по умолчанию 50). */
 export const ALERT_PAGE = 50;
@@ -100,11 +107,17 @@ export const ALERT_PAGE = 50;
  */
 export const ALERTS_REFRESH_MS = 30_000;
 
-/** Параметры запроса listAlerts из фильтров журнала. */
+/**
+ * Параметры запроса listAlerts из фильтров журнала. Площадка в отборе —
+ * одна: siteIds из одного элемента одинаков в форме explode: false
+ * контракта (siteIds=a,b) и в форме openapi-fetch по умолчанию
+ * (siteIds=a&siteIds=b), поэтому своя сериализация не нужна.
+ */
 export function alertQuery(filters: AlertFilters, cursor: string | undefined) {
   return {
     state: filters.states.length > 0 ? filters.states : undefined,
     deviceId: filters.deviceId === '' ? undefined : filters.deviceId,
+    siteIds: filters.siteId === '' ? undefined : [filters.siteId],
     from: filters.from,
     to: filters.to,
     limit: ALERT_PAGE,
@@ -171,6 +184,11 @@ export function useAcknowledgeAlert(orgId: string) {
 export function acknowledgeError(error: unknown): string | undefined {
   if (!(error instanceof ApiError)) return undefined;
   if (error.status === 409) return 'Тревога уже закрыта — подтверждать нечего. Журнал обновлён.';
-  if (error.status === 403) return 'Подтверждать тревоги могут владелец, администраторы и операторы организации.';
+  if (error.status === 403) {
+    return (
+      'Подтверждать тревоги могут владелец, администраторы и операторы организации, а также дежурные и ' +
+      'администраторы площадки тревоги.'
+    );
+  }
   return undefined;
 }

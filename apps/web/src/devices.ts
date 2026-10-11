@@ -55,11 +55,13 @@ export function useDeviceRows(orgId: string) {
  * После привязки и отвязки устаревают все представления устройств:
  * перечень, дашборд, карточка; после отвязки — ещё правила и тревоги
  * (открытые тревоги устройства закрываются с основанием deviceUnbound,
- * R0.7.7), и использование пределов (число устройств, R0.9.6).
+ * R0.7.7), и использование пределов (число устройств, R0.9.6). То же
+ * после переноса устройства на другую площадку (R1.3.12): площадка
+ * правил устройства (effectiveSiteId) и открытых тревог следует за ним.
  * Перезагрузка идёт в фоне: результат изменения (новый код, переход на
  * страницу устройства) не ждёт её окончания.
  */
-function invalidateDevices(queryClient: QueryClient, orgId: string): void {
+export function invalidateDevices(queryClient: QueryClient, orgId: string): void {
   const keys = [
     devicesQueryKey(orgId),
     dashboardQueryKey(orgId),
@@ -104,6 +106,8 @@ export interface BindInput {
   serialNumber: string;
   claimCode: string;
   room?: string;
+  /** Площадка, за которой устройство закрепляется сразу (FR-54); нет — нераспределённое. */
+  siteId?: string;
 }
 
 /**
@@ -111,7 +115,7 @@ export interface BindInput {
  * «нет устройства, привязано к другой организации, код неверен, попытки
  * заблокированы» (FR-14a, FR-51); 429 quota-exceeded — предел устройств
  * тарифа (problem.quota); 409 — организация не принимает устройства
- * (причина в detail); 422 — нарушения по полям.
+ * (причина в detail); 422 — нарушения по полям (/siteId — площадки нет).
  */
 export function useBindDevice(orgId: string) {
   const queryClient = useQueryClient();

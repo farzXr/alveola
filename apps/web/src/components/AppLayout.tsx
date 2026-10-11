@@ -1,8 +1,17 @@
 // Макет защищённой части: шапка, боковая навигация, область экрана.
-import { AppShell, Burger, Button, Group, NavLink, Text, Title } from '@mantine/core';
+//
+// Разделы, которые требуют роли организации (участники, использование
+// тарифа — organization.view), пользователю только с ролями на площадках
+// не показываются: сервер ответил бы ему 404. Свои оповещения (self)
+// видны любому участнику — с ролью организации или хотя бы одной
+// площадки. Внизу навигации — его роли (orgRole и siteGrants из GET /me,
+// для отображения).
+import { AppShell, Burger, Button, Group, NavLink, Stack, Text, Title } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { Link, Outlet, useMatch } from 'react-router';
 import { PATHS } from '../paths.ts';
+import { canSomewhere, useAccess, type Action } from '../permissions.ts';
+import { ROLES, SITE_ROLE_LABELS } from '../roles.ts';
 import { useInstallPrompt } from '../pwa/install.ts';
 import { useServiceWorkerMessages } from '../pwa/messages.ts';
 import { useCurrentUser, useOrganizationId } from '../session.ts';
@@ -14,17 +23,25 @@ interface NavItem {
   label: string;
   /** Совпадение только с самим адресом, без вложенных: для корня. */
   end?: boolean;
+  /**
+   * Право, без которого раздел не показывается (в организации или хотя бы
+   * на одной площадке); нет — раздел виден всем.
+   */
+  requires?: Action;
 }
 
 const NAV: NavItem[] = [
   { to: PATHS.dashboard, label: 'Дашборд', end: true },
   { to: PATHS.devices, label: 'Устройства' },
+  { to: PATHS.sites, label: 'Площадки' },
   { to: PATHS.rules, label: 'Правила' },
   { to: PATHS.alerts, label: 'Тревоги' },
-  { to: PATHS.members, label: 'Участники' },
+  { to: PATHS.members, label: 'Участники', requires: 'viewOrganization' },
   { to: PATHS.deliveryLog, label: 'Журнал доставки' },
-  { to: PATHS.organization, label: 'Организация' },
-  { to: PATHS.channels, label: 'Мои оповещения' },
+  { to: PATHS.organization, label: 'Организация', requires: 'viewOrganization' },
+  // Свои каналы и подписка на push — self (R1.3.8): раздел виден и
+  // пользователю только с ролями на площадках.
+  { to: PATHS.channels, label: 'Мои оповещения', requires: 'manageOwnChannels' },
 ];
 
 function NavItemLink({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) {
@@ -41,9 +58,28 @@ function NavItemLink({ item, onNavigate }: { item: NavItem; onNavigate: () => vo
   );
 }
 
+/** Роли пользователя: в организации и на площадках (siteGrants с именами площадок). */
+function MyAccess() {
+  const user = useCurrentUser();
+  const grants = user.siteGrants ?? [];
+  return (
+    <Stack gap={2} aria-label="Ваш доступ">
+      <Text size="xs" c="dimmed">
+        Ваша роль: {user.orgRole ? ROLES[user.orgRole].label.toLowerCase() : 'только площадки'}
+      </Text>
+      {grants.map((grant) => (
+        <Text key={grant.siteId} size="xs" c="dimmed">
+          {grant.siteName ?? 'Площадка'} — {SITE_ROLE_LABELS[grant.role].label.toLowerCase()}
+        </Text>
+      ))}
+    </Stack>
+  );
+}
+
 export function AppLayout() {
   const [opened, { toggle, close }] = useDisclosure();
   const user = useCurrentUser();
+  const access = useAccess();
   // Сообщения сервис-воркера (R0.9.7): код подтверждения push и переход
   // по щелчку на оповещении — на любом экране организации.
   useServiceWorkerMessages(useOrganizationId());
@@ -75,9 +111,14 @@ export function AppLayout() {
         </Group>
       </AppShell.Header>
       <AppShell.Navbar p="xs" component="nav" aria-label="Разделы">
-        {NAV.map((item) => (
-          <NavItemLink key={item.to} item={item} onNavigate={close} />
-        ))}
+        <AppShell.Section grow>
+          {NAV.filter((item) => item.requires === undefined || canSomewhere(access, item.requires)).map((item) => (
+            <NavItemLink key={item.to} item={item} onNavigate={close} />
+          ))}
+        </AppShell.Section>
+        <AppShell.Section p="xs">
+          <MyAccess />
+        </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>
         <EmailVerificationBanner />

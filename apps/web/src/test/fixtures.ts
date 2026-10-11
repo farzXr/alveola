@@ -19,6 +19,34 @@ export function member(orgRole: Schema<'Role'>): Schema<'CurrentUser'> {
   return { ...owner, email: `${orgRole}@example.com`, orgRole };
 }
 
+// Площадки организации (R1.3.12): «Корпус А» и «Корпус Б».
+export const SITE_A = '0192f0c8-0000-7000-8000-00000000005a';
+export const SITE_B = '0192f0c8-0000-7000-8000-00000000005b';
+export const SITES = `/organizations/${ORG_ID}/sites`;
+export const siteA: Schema<'Site'> = { siteId: SITE_A, name: 'Корпус А', deviceCount: 1 };
+export const siteB: Schema<'Site'> = { siteId: SITE_B, name: 'Корпус Б', deviceCount: 0 };
+
+/** Ответ listSites с данными площадками. */
+export function sitesList(...items: Schema<'Site'>[]): { items: Schema<'Site'>[]; nextCursor: null } {
+  return { items, nextCursor: null };
+}
+
+/**
+ * Участник без роли организации, только с ролями на площадках (FR-55):
+ * сервер сужает ему перечни до его площадок, а действия решает роль на
+ * площадке ресурса.
+ */
+export function siteMember(grants: NonNullable<Schema<'CurrentUser'>['siteGrants']>): Schema<'CurrentUser'> {
+  return {
+    userId: USER_ID,
+    email: 'engineer@example.com',
+    organizationId: ORG_ID,
+    organizationName: owner.organizationName,
+    emailVerified: true,
+    siteGrants: grants,
+  };
+}
+
 /** Учётная запись без организации: создана на странице Keycloak, организация не зарегистрирована. */
 export const newcomer: Schema<'CurrentUser'> = {
   userId: USER_ID,

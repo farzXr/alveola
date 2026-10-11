@@ -4,8 +4,12 @@
 // Правила контракта и сервера (R0.4.8–R0.4.11), на которые опирается
 // экран:
 //   - listMembers — активные участники (право organization.view, видят
-//     все); приглашения, их отзыв, смена роли и исключение —
+//     все роли организации; участнику только с ролями на площадках —
+//     404); приглашения, их отзыв, смена роли и исключение —
 //     organization.administer (владелец и администратор, решение Р-5);
+//   - роль организации можно снять (updateMemberRole с role: none,
+//     контракт 1.3.24): область действия участника — только площадки, на
+//     которых у него есть роли (FR-55);
 //   - роль владельца назначает и отзывает только владелец (иначе 403);
 //   - последнего владельца нельзя понизить или исключить — 409, причина
 //     в detail (FR-50);
@@ -20,20 +24,24 @@ import { ApiError, unwrap, type Schema } from '@alveola/api-client';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from './api.ts';
 import { MAX_PAGE, collectPages } from './pagination.ts';
-import type { OrgRole } from './permissions.ts';
+import type { MemberRole, OrgRole } from './permissions.ts';
+import { ROLES, type RoleInfo } from './roles.ts';
 import { sessionQueryKey } from './session.ts';
 import { usageQueryKey } from './usage.ts';
 
 export type Member = Schema<'Member'>;
 export type Invitation = Schema<'Invitation'>;
 
-/** Роли организации по-русски (SA/10-role-policy.md, измерение 1). */
-export const ROLES: Record<OrgRole, { label: string; description: string }> = {
-  owner: { label: 'Владелец', description: 'всё, включая подписку, роли владельцев и данные организации' },
-  admin: { label: 'Администратор', description: 'устройства, правила, участники (кроме владельцев)' },
-  operator: { label: 'Дежурный', description: 'просмотр и подтверждение тревог' },
-  viewer: { label: 'Наблюдатель', description: 'только просмотр' },
+/** Снятие роли организации в выборе роли участника (MemberRoleAssignment none). */
+export const NO_ORG_ROLE: RoleInfo = {
+  label: 'Без роли организации',
+  description: 'доступ только к площадкам, где есть роль',
 };
+
+/** Подпись и пояснение назначаемой роли участника, в том числе none. */
+export function memberRoleInfo(role: MemberRole): RoleInfo {
+  return role === 'none' ? NO_ORG_ROLE : ROLES[role];
+}
 
 /**
  * Роль участника по-русски. Роли уровня организации может не быть
@@ -53,14 +61,19 @@ export function membersQueryKey(orgId: string) {
   return ['members', orgId] as const;
 }
 
-/** Участники организации — все страницы (участников не больше предела тарифа). */
-export function useMembers(orgId: string) {
+/**
+ * Участники организации — все страницы (участников не больше предела
+ * тарифа). enabled = false — перечень этому пользователю не нужен или
+ * недоступен (роль только на площадках: сервер ответил бы 404).
+ */
+export function useMembers(orgId: string, enabled = true) {
   return useQuery({
     queryKey: membersQueryKey(orgId),
     queryFn: () =>
       collectPages((cursor) =>
         unwrap(api.GET('/organizations/{orgId}/members', { params: { path: { orgId }, query: { limit: MAX_PAGE, cursor } } })),
       ),
+    enabled,
   });
 }
 
@@ -129,7 +142,8 @@ export function useRevokeInvitation(orgId: string) {
 
 export interface RoleChange {
   userId: string;
-  role: OrgRole;
+  /** Новая роль организации; none — снять её (остаются роли на площадках). */
+  role: MemberRole;
 }
 
 /**

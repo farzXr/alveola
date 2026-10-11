@@ -72,6 +72,7 @@ describe('RequireAuth', () => {
     expect(links.map((link) => link.textContent)).toEqual([
       'Дашборд',
       'Устройства',
+      'Площадки',
       'Правила',
       'Тревоги',
       'Участники',

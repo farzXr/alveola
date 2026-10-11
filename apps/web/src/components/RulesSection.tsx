@@ -4,14 +4,17 @@
 // правила организации или выбранного устройства, устройство нового правила
 // выбирается в форме).
 //
-// Кнопки изменения видны только ролям с правом device.manage — владельцу
-// и администраторам (permissions.ts); наблюдатель и оператор видят
-// перечень без них.
+// Кнопки изменения видны только ролям с правом device.manage на
+// устройство правила (permissions.ts): владельцу и администраторам
+// организации — у всех правил, администратору площадки — у правил
+// устройств его площадки (площадка правила — effectiveSiteId; US-208:
+// администратор на корпусе А и наблюдатель на корпусе Б меняет правила
+// только корпуса А). Наблюдатель и оператор видят перечень без них.
 import { Alert, Badge, Button, Center, Group, Loader, Modal, Paper, Stack, Table, Text, Title } from '@mantine/core';
 import { useState } from 'react';
 import type { DeviceRow } from '../devices.ts';
 import { errorMessage } from '../errors.ts';
-import { useCan } from '../permissions.ts';
+import { can, canSomewhere, useAccess } from '../permissions.ts';
 import {
   DEFAULT_FOR_DURATION_SEC,
   DEFAULT_REPEAT_INTERVAL_SEC,
@@ -32,6 +35,11 @@ interface RulesSectionProps {
   orgId: string;
   /** Правила одного устройства; undefined — все правила организации. */
   deviceId?: string;
+  /**
+   * Площадка устройства deviceId (страница устройства): право на новое
+   * правило. undefined — площадка берётся из devices.
+   */
+  siteId?: string | null;
   /**
    * Устройства организации: столбец «Устройство» и выбор устройства в
    * форме нового правила (страница правил). undefined — страница
@@ -90,8 +98,10 @@ function DeleteRuleConfirm({ orgId, rule, onClose }: DeleteRuleProps) {
   );
 }
 
-export function RulesSection({ orgId, deviceId, devices }: RulesSectionProps) {
-  const canManage = useCan('manageRules');
+export function RulesSection({ orgId, deviceId, siteId, devices }: RulesSectionProps) {
+  const access = useAccess();
+  // Столбец действий — если хоть одно правило может оказаться изменяемым.
+  const canManage = canSomewhere(access, 'manageRules');
   const rules = useRules(orgId, deviceId);
   // Окна: что показывать и открыто ли. Содержимое остаётся прежним,
   // пока окно гаснет после закрытия, — иначе оно опустело бы на время
@@ -112,22 +122,32 @@ export function RulesSection({ orgId, deviceId, devices }: RulesSectionProps) {
   };
 
   const names = new Map(devices?.map((d) => [d.device.deviceId, d.name]));
-  const deviceOptions = devices?.map((d) => ({ value: d.device.deviceId, label: d.name }));
+  // Новое правило — только для устройств, на которые есть device.manage.
+  const manageable = devices?.filter((d) => can(access, 'manageRules', d.device.siteId));
+  const deviceOptions = manageable?.map((d) => ({ value: d.device.deviceId, label: d.name }));
   // Устройство нового правила: заданное (страница устройства, фильтр
   // страницы правил) либо выбираемое в форме — тогда первое по порядку.
-  const newRuleDevice = deviceId ?? devices?.[0]?.device.deviceId ?? '';
+  const newRuleDevice = deviceId ?? manageable?.[0]?.device.deviceId ?? '';
   const noDevices = devices !== undefined && devices.length === 0;
+  const deviceSite =
+    siteId !== undefined ? siteId : (devices?.find((d) => d.device.deviceId === deviceId)?.device.siteId ?? null);
+  // Роли организации видят кнопку и без устройств (она недоступна, пока
+  // устройств нет); роли площадки — если есть устройство их площадки.
+  const canCreate =
+    deviceId === undefined
+      ? can(access, 'manageRules') || (manageable?.length ?? 0) > 0
+      : can(access, 'manageRules', deviceSite);
 
   return (
     <Stack gap="sm">
       <Group justify="space-between">
         <Title order={3}>Правила тревог</Title>
-        {canManage && (
+        {canCreate && (
           <Button
             onClick={() => {
               openEditor({ kind: 'create', deviceId: newRuleDevice });
             }}
-            disabled={noDevices}
+            disabled={noDevices || newRuleDevice === ''}
           >
             Добавить правило
           </Button>
@@ -189,30 +209,32 @@ export function RulesSection({ orgId, deviceId, devices }: RulesSectionProps) {
                   </Table.Td>
                   {canManage && (
                     <Table.Td>
-                      <Group gap="xs" justify="flex-end" wrap="nowrap">
-                        <Button
-                          size="xs"
-                          variant="default"
-                          aria-label={`Изменить правило ${ruleCondition(rule)}`}
-                          onClick={() => {
-                            openEditor({ kind: 'edit', ruleId: rule.id });
-                          }}
-                        >
-                          Изменить
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="subtle"
-                          color="red"
-                          aria-label={`Удалить правило ${ruleCondition(rule)}`}
-                          onClick={() => {
-                            setDeleting(rule);
-                            setDeleteOpened(true);
-                          }}
-                        >
-                          Удалить
-                        </Button>
-                      </Group>
+                      {can(access, 'manageRules', rule.effectiveSiteId) && (
+                        <Group gap="xs" justify="flex-end" wrap="nowrap">
+                          <Button
+                            size="xs"
+                            variant="default"
+                            aria-label={`Изменить правило ${ruleCondition(rule)}`}
+                            onClick={() => {
+                              openEditor({ kind: 'edit', ruleId: rule.id });
+                            }}
+                          >
+                            Изменить
+                          </Button>
+                          <Button
+                            size="xs"
+                            variant="subtle"
+                            color="red"
+                            aria-label={`Удалить правило ${ruleCondition(rule)}`}
+                            onClick={() => {
+                              setDeleting(rule);
+                              setDeleteOpened(true);
+                            }}
+                          >
+                            Удалить
+                          </Button>
+                        </Group>
+                      )}
                     </Table.Td>
                   )}
                 </Table.Tr>

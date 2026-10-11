@@ -3,7 +3,21 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json, mockApi, problem } from '../test/api.ts';
-import { CSRF_TOKEN, ORG_ID, clearCsrfCookie, member, owner, setCsrfCookie } from '../test/fixtures.ts';
+import {
+  CSRF_TOKEN,
+  ORG_ID,
+  SITES,
+  SITE_A,
+  SITE_B,
+  clearCsrfCookie,
+  member,
+  owner,
+  setCsrfCookie,
+  siteA,
+  siteB,
+  siteMember,
+  sitesList,
+} from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
 beforeEach(() => {
@@ -80,6 +94,7 @@ function alertsApi(user: Schema<'CurrentUser'> = owner, items: Schema<'Alert'>[]
     [`GET ${DEVICES}`]: () => json(200, { items: devices, nextCursor: null }),
     [`GET ${STATUS}`]: () => json(200, { items: [] }),
     [`GET ${ALERTS}`]: () => json(200, { items, nextCursor: null }),
+    [`GET ${SITES}`]: () => json(200, sitesList(siteA, siteB)),
   });
 }
 
@@ -238,6 +253,48 @@ describe('AlertsPage', () => {
     expect(screen.getByText('CO₂ 1 240 ppm, порог 1 000 ppm')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Показать ещё' })).not.toBeInTheDocument();
     expect(api.calls(`GET ${ALERTS}`).map((c) => c.query.get('cursor'))).toEqual([null, 'page-2']);
+  });
+
+  it('отбор по площадке — siteIds в запросе (FR-57)', async () => {
+    const api = alertsApi();
+    renderAt('/alerts');
+
+    const filter = await screen.findByRole('combobox', { name: 'Площадка' });
+    expect(within(filter).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Все площадки',
+      'Корпус А',
+      'Корпус Б',
+    ]);
+    expect(api.calls(`GET ${ALERTS}`)[0]?.query.has('siteIds')).toBe(false);
+    await userEvent.selectOptions(filter, SITE_B);
+    await vi.waitFor(() => {
+      expect(api.calls(`GET ${ALERTS}`).at(-1)?.query.get('siteIds')).toBe(SITE_B);
+    });
+  });
+
+  it('роль на площадке: «Подтвердить» только у тревог площадки, где дежурный или администратор', async () => {
+    const onA: Schema<'Alert'> = { ...breach, siteId: SITE_A };
+    const onB: Schema<'Alert'> = {
+      ...breach,
+      id: '0192f0c8-0000-7000-8000-0000000000e4',
+      deviceId: HALL,
+      siteId: SITE_B,
+      value: 1500,
+    };
+    alertsApi(
+      siteMember([
+        { siteId: SITE_A, siteName: 'Корпус А', role: 'operator' },
+        { siteId: SITE_B, siteName: 'Корпус Б', role: 'viewer' },
+      ]),
+      [onA, onB],
+    );
+    renderAt('/alerts');
+
+    // Значения — с неразрывным пробелом разрядов (formatNumber): поиск по \s.
+    const a = (await screen.findByText(/CO₂ 1\s240 ppm/)).closest('tr')!;
+    expect(within(a).getByRole('button', { name: 'Подтвердить' })).toBeInTheDocument();
+    const b = screen.getByText(/CO₂ 1\s500 ppm/).closest('tr')!;
+    expect(within(b).queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument();
   });
 
   it('пустой журнал', async () => {

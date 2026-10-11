@@ -1,6 +1,11 @@
 // Дашборд — основной экран продукта (US-901, US-905, FR-25a): текущие
 // CO₂, температура, влажность и индекс по каждому устройству, состояние
 // подключения, признак устаревания показания, число открытых тревог.
+//
+// Пользователю только с ролями на площадках сервер отдаёт устройства его
+// площадок, без нераспределённых (US-904, FR-10a): экран показывает то,
+// что пришло, и не предлагает ему привязку — она требует роли
+// администратора организации.
 import { Alert, Anchor, Badge, Button, Center, Group, Loader, Paper, Stack, Table, Text, Title } from '@mantine/core';
 import { Link } from 'react-router';
 import { AqiBadge } from '../components/AqiBadge.tsx';
@@ -10,6 +15,7 @@ import { useDashboard, type DashboardRow } from '../dashboard.ts';
 import { errorMessage } from '../errors.ts';
 import { formatDateTime, formatNumber, formatTime } from '../format.ts';
 import { PATHS, devicePath } from '../paths.ts';
+import { can, useAccess } from '../permissions.ts';
 import { useOrganizationId } from '../session.ts';
 
 const STALE_HINT = 'Показание старше трёх интервалов передачи: значение не отражает текущее состояние помещения';
@@ -87,16 +93,35 @@ function Row({ row }: { row: DashboardRow }) {
 }
 
 function EmptyState() {
+  const access = useAccess();
+  // Роль только на площадках: пусто именно на её площадках.
+  if (access.orgRole === undefined) {
+    return (
+      <Paper withBorder p="xl">
+        <Stack align="flex-start">
+          <Text fw={500}>На ваших площадках пока нет устройств</Text>
+          <Text size="sm" c="dimmed">
+            Устройства закрепляет за площадками владелец или администратор организации — их показания появятся здесь.
+          </Text>
+        </Stack>
+      </Paper>
+    );
+  }
+  const canBind = can(access, 'bindDevice');
   return (
     <Paper withBorder p="xl">
       <Stack align="flex-start">
         <Text fw={500}>В организации пока нет устройств</Text>
         <Text size="sm" c="dimmed">
-          Привяжите устройство по серийному номеру и коду с наклейки на корпусе — его показания появятся здесь.
+          {canBind
+            ? 'Привяжите устройство по серийному номеру и коду с наклейки на корпусе — его показания появятся здесь.'
+            : 'Привязать устройство может владелец или администратор организации — его показания появятся здесь.'}
         </Text>
-        <Button component={Link} to={PATHS.bindDevice}>
-          Привязать устройство
-        </Button>
+        {canBind && (
+          <Button component={Link} to={PATHS.bindDevice}>
+            Привязать устройство
+          </Button>
+        )}
       </Stack>
     </Paper>
   );

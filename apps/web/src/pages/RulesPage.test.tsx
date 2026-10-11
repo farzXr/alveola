@@ -4,7 +4,17 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThresholdRule } from '../rules.ts';
 import { json, mockApi, noContent, problem } from '../test/api.ts';
-import { CSRF_TOKEN, ORG_ID, clearCsrfCookie, member, owner, setCsrfCookie } from '../test/fixtures.ts';
+import {
+  CSRF_TOKEN,
+  ORG_ID,
+  SITE_A,
+  SITE_B,
+  clearCsrfCookie,
+  member,
+  owner,
+  setCsrfCookie,
+  siteMember,
+} from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
 beforeEach(() => {
@@ -59,10 +69,14 @@ const humidity: ThresholdRule = {
   enabled: false,
 };
 
-function rulesApi(user: Schema<'CurrentUser'> = owner, rules: ThresholdRule[] = [co2, humidity]) {
+function rulesApi(
+  user: Schema<'CurrentUser'> = owner,
+  rules: ThresholdRule[] = [co2, humidity],
+  items: Schema<'Device'>[] = devices,
+) {
   return mockApi({
     'GET /me': () => json(200, user),
-    [`GET ${DEVICES}`]: () => json(200, { items: devices, nextCursor: null }),
+    [`GET ${DEVICES}`]: () => json(200, { items, nextCursor: null }),
     [`GET ${STATUS}`]: () => json(200, { items: [] }),
     [`GET ${RULES}`]: (request) => {
       const deviceId = new URL(request.url).searchParams.get('deviceId');
@@ -306,5 +320,41 @@ describe('RulesPage', () => {
     expect(screen.queryByRole('button', { name: 'Добавить правило' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Изменить правило/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Удалить правило/ })).not.toBeInTheDocument();
+  });
+
+  it('US-208: администратор на корпусе А и наблюдатель на Б — правила меняет только на А', async () => {
+    const api = rulesApi(
+      siteMember([
+        { siteId: SITE_A, siteName: 'Корпус А', role: 'admin' },
+        { siteId: SITE_B, siteName: 'Корпус Б', role: 'viewer' },
+      ]),
+      [
+        { ...co2, effectiveSiteId: SITE_A },
+        { ...humidity, effectiveSiteId: SITE_B },
+      ],
+      [
+        { ...devices[0]!, siteId: SITE_A },
+        { ...devices[1]!, siteId: SITE_B },
+      ],
+    );
+    api.on(`DELETE ${RULE}`, () => noContent());
+    renderAt('/rules');
+
+    expect(await screen.findByText('Влажность < 30 %')).toBeInTheDocument();
+    expect(within(ruleRow('Влажность < 30 %')).queryByRole('button')).not.toBeInTheDocument();
+    // Новое правило — только для устройств корпуса А.
+    await userEvent.click(screen.getByRole('button', { name: 'Добавить правило' }));
+    const form = within(screen.getByRole('dialog', { name: 'Новое правило' }));
+    expect(form.getAllByRole('option', { name: /Переговорная|ALV-0002/ }).map((o) => o.textContent)).toEqual([
+      'Переговорная',
+    ]);
+    await userEvent.click(form.getByRole('button', { name: 'Отмена' }));
+
+    await userEvent.click(screen.getByRole('button', { name: /^Удалить правило CO₂ > 1\s000 ppm$/ }));
+    const confirm = within(screen.getByRole('dialog', { name: 'Удаление правила' }));
+    await userEvent.click(confirm.getByRole('button', { name: 'Удалить' }));
+    await vi.waitFor(() => {
+      expect(api.calls(`DELETE ${RULE}`)).toHaveLength(1);
+    });
   });
 });

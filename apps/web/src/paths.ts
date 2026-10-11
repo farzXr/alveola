@@ -20,8 +20,15 @@ export const PATHS = {
   alert: '/alerts/:alertId',
   /** Участники и приглашения (R0.9.6). */
   members: '/members',
-  /** Журнал доставки оповещений (R0.9.6); ?alertId= — оповещения одной тревоги. */
+  /**
+   * Журнал доставки оповещений (R0.9.6); ?alertId= — оповещения одной
+   * тревоги, ?siteId= — тревог одной площадки (R1.3.12).
+   */
   deliveryLog: '/delivery-log',
+  /** Площадки организации (R1.3.12). */
+  sites: '/sites',
+  /** Площадка: её устройства и роли на ней (R1.3.12). */
+  site: '/sites/:siteId',
   /** Использование пределов тарифа и подписка (R0.9.6). */
   organization: '/organization',
   /** Свои каналы оповещений (R0.9.6), подписка на push (R0.9.7). */
@@ -41,6 +48,11 @@ export function devicePath(deviceId: string): string {
 /** Адрес карточки тревоги. */
 export function alertPath(alertId: string): string {
   return PATHS.alert.replace(':alertId', encodeURIComponent(alertId));
+}
+
+/** Адрес страницы площадки. */
+export function sitePath(siteId: string): string {
+  return PATHS.site.replace(':siteId', encodeURIComponent(siteId));
 }
 
 /** Журнал доставки оповещений одной тревоги. */

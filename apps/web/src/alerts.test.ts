@@ -41,10 +41,11 @@ describe('describeAlert', () => {
 });
 
 describe('alertQuery', () => {
-  it('по умолчанию — открытые тревоги, без устройства и границ', () => {
+  it('по умолчанию — открытые тревоги, без устройства, площадки и границ', () => {
     expect(alertQuery(DEFAULT_ALERT_FILTERS, undefined)).toEqual({
       state: ['firing', 'acknowledged'],
       deviceId: undefined,
+      siteIds: undefined,
       from: undefined,
       to: undefined,
       limit: 50,
@@ -53,7 +54,11 @@ describe('alertQuery', () => {
   });
 
   it('пустой набор состояний — параметр state не передаётся (все состояния)', () => {
-    const q = alertQuery({ states: [], deviceId: 'd', from: '2026-10-01T00:00:00.000Z' }, 'c2');
+    const q = alertQuery({ states: [], deviceId: 'd', siteId: '', from: '2026-10-01T00:00:00.000Z' }, 'c2');
     expect(q).toMatchObject({ state: undefined, deviceId: 'd', from: '2026-10-01T00:00:00.000Z', cursor: 'c2' });
+  });
+
+  it('площадка — siteIds из одного элемента (FR-57)', () => {
+    expect(alertQuery({ ...DEFAULT_ALERT_FILTERS, siteId: 's1' }, undefined).siteIds).toEqual(['s1']);
   });
 });

@@ -1,9 +1,11 @@
-// Журнал тревог (FR-31) с фильтрами по состоянию, устройству и периоду и
-// подтверждением тревоги (US-602, FR-22a, FR-29).
+// Журнал тревог (FR-31) с фильтрами по состоянию, площадке (FR-57,
+// R1.3.12), устройству и периоду и подтверждением тревоги (US-602,
+// FR-22a, FR-29).
 //
-// Кнопка «Подтвердить» — у активных тревог и только для ролей с правом
-// device.acknowledge (владелец, администратор, оператор); наблюдатель
-// видит журнал без неё.
+// Кнопка «Подтвердить» — у активных тревог и только при праве
+// device.acknowledge на устройство тревоги (владелец, администратор,
+// оператор организации; дежурный и администратор площадки тревоги);
+// наблюдатель видит журнал без неё.
 import {
   Alert,
   Anchor,
@@ -42,8 +44,9 @@ import { useDeviceRows } from '../devices.ts';
 import { errorMessage } from '../errors.ts';
 import { formatDateTime } from '../format.ts';
 import { alertPath, devicePath } from '../paths.ts';
-import { useCan } from '../permissions.ts';
+import { can, canSomewhere, useAccess } from '../permissions.ts';
 import { useOrganizationId } from '../session.ts';
+import { useSites } from '../sites.ts';
 
 const UNBOUND_DEVICE = 'Отвязанное устройство';
 
@@ -71,10 +74,13 @@ function Filters({
   filters,
   onChange,
   devices,
+  sites,
 }: {
   filters: AlertFilters;
   onChange: (next: AlertFilters) => void;
   devices: { value: string; label: string }[];
+  /** Площадки области действия; пусто — отбора по площадке нет. */
+  sites: { value: string; label: string }[];
 }) {
   const [period, setPeriod] = useState<AlertPeriod>('all');
   const [from, setFrom] = useState('');
@@ -128,6 +134,16 @@ function Filters({
               ))}
             </Group>
           </Checkbox.Group>
+          {sites.length > 0 && (
+            <NativeSelect
+              label="Площадка"
+              data={[{ value: '', label: 'Все площадки' }, ...sites]}
+              value={filters.siteId}
+              onChange={(event) => {
+                onChange({ ...filters, siteId: event.currentTarget.value });
+              }}
+            />
+          )}
           <NativeSelect
             label="Устройство"
             data={[{ value: '', label: 'Все устройства' }, ...devices]}
@@ -186,14 +202,18 @@ function Filters({
 
 export function AlertsPage() {
   const orgId = useOrganizationId();
-  const canAcknowledge = useCan('acknowledgeAlert');
+  const access = useAccess();
+  // Столбец действий — если хоть одну тревогу можно подтвердить.
+  const canAcknowledge = canSomewhere(access, 'acknowledgeAlert');
   const [filters, setFilters] = useState<AlertFilters>(DEFAULT_ALERT_FILTERS);
   const devices = useDeviceRows(orgId);
+  const sites = useSites(orgId);
   const journal = useAlertJournal(orgId, filters);
   const ack = useAcknowledgeAlert(orgId);
 
   const names = new Map(devices.data?.map((d) => [d.device.deviceId, d.name]));
   const options = devices.data?.map((d) => ({ value: d.device.deviceId, label: d.name })) ?? [];
+  const siteOptions = sites.data?.map((site) => ({ value: site.siteId, label: site.name })) ?? [];
   const alerts = journal.data?.pages.flatMap((p) => p.items) ?? [];
 
   return (
@@ -202,7 +222,7 @@ export function AlertsPage() {
         <Title order={2}>Тревоги</Title>
         {journal.isFetching && !journal.isPending && <Loader size="sm" aria-label="Обновление журнала" />}
       </Group>
-      <Filters filters={filters} onChange={setFilters} devices={options} />
+      <Filters filters={filters} onChange={setFilters} devices={options} sites={siteOptions} />
 
       {ack.isError && (
         <Alert color="red" title="Тревога не подтверждена" role="alert">
@@ -269,7 +289,7 @@ export function AlertsPage() {
                     </Table.Td>
                     {canAcknowledge && (
                       <Table.Td>
-                        {alert.state === 'firing' && (
+                        {alert.state === 'firing' && can(access, 'acknowledgeAlert', alert.siteId) && (
                           <Button
                             size="xs"
                             loading={ack.isPending && ack.variables === alert.id}

@@ -80,12 +80,12 @@ describe('MembersPage', () => {
     expect(within(rowOf('Анна Смирнова')).getByText('anna@example.com')).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Роль Анна Смирнова' })).toHaveValue('admin');
     expect(screen.getByRole('combobox', { name: 'Роль boris@example.com' })).toHaveValue('viewer');
-    // Владелец назначает и роль владельца.
+    // Владелец назначает и роль владельца; роль организации можно снять.
     expect(
       within(screen.getByRole('combobox', { name: 'Роль boris@example.com' }))
         .getAllByRole('option')
         .map((o) => o.textContent),
-    ).toEqual(['Владелец', 'Администратор', 'Дежурный', 'Наблюдатель']);
+    ).toEqual(['Владелец', 'Администратор', 'Дежурный', 'Наблюдатель', 'Без роли организации']);
 
     expect(await screen.findByText('new@example.com')).toBeInTheDocument();
     expect(within(rowOf('new@example.com')).getByText('Дежурный')).toBeInTheDocument();
@@ -199,6 +199,36 @@ describe('MembersPage', () => {
     expect(screen.getByRole('combobox', { name: 'Роль Ольга Петрова' })).toHaveValue('owner');
   });
 
+  it('снимает роль организации (none) и назначает её участнику только с площадками (FR-55)', async () => {
+    const api = membersApi();
+    const engineer: Schema<'Member'> = {
+      userId: '0192f0c8-0000-7000-8000-000000000013',
+      email: 'engineer@example.com',
+      status: 'active',
+    };
+    api.on(`GET ${MEMBERS}`, () => json(200, { items: [...people, engineer], nextCursor: null }));
+    api.on(`PATCH ${MEMBERS}/${BORIS}`, () => json(200, { ...people[2], role: undefined }));
+    api.on(`PATCH ${MEMBERS}/${engineer.userId}`, () => json(200, { ...engineer, role: 'viewer' }));
+    renderAt('/members');
+
+    // Участник без роли организации — значение «Без роли организации».
+    const select = await screen.findByRole('combobox', { name: 'Роль engineer@example.com' });
+    expect(select).toHaveValue('none');
+    expect(screen.getByText(/«Без роли организации» — участнику доступны только площадки/)).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Роль boris@example.com' }), 'none');
+    await vi.waitFor(() => {
+      expect(api.calls(`PATCH ${MEMBERS}/${BORIS}`)).toHaveLength(1);
+    });
+    expect(api.calls(`PATCH ${MEMBERS}/${BORIS}`)[0]?.body).toEqual({ role: 'none' });
+
+    await userEvent.selectOptions(select, 'viewer');
+    await vi.waitFor(() => {
+      expect(api.calls(`PATCH ${MEMBERS}/${engineer.userId}`)).toHaveLength(1);
+    });
+    expect(api.calls(`PATCH ${MEMBERS}/${engineer.userId}`)[0]?.body).toEqual({ role: 'viewer' });
+  });
+
   it('исключает после подтверждения', async () => {
     const api = membersApi();
     api.on(`DELETE ${MEMBERS}/${BORIS}`, () => noContent());
@@ -244,6 +274,12 @@ describe('MembersPage', () => {
     expect(screen.queryByRole('button', { name: 'Исключить Ольга Петрова' })).not.toBeInTheDocument();
     expect(
       within(screen.getByRole('combobox', { name: 'Роль boris@example.com' }))
+        .getAllByRole('option')
+        .map((o) => o.textContent),
+    ).toEqual(['Администратор', 'Дежурный', 'Наблюдатель', 'Без роли организации']);
+    // Приглашение роль none не принимает.
+    expect(
+      within(screen.getByRole('combobox', { name: 'Роль' }))
         .getAllByRole('option')
         .map((o) => o.textContent),
     ).toEqual(['Администратор', 'Дежурный', 'Наблюдатель']);

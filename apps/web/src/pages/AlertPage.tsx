@@ -14,7 +14,7 @@ import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { errorMessage } from '../errors.ts';
 import { formatDateTime } from '../format.ts';
 import { PATHS, deliveryLogPath, devicePath } from '../paths.ts';
-import { useCan } from '../permissions.ts';
+import { can, useAccess } from '../permissions.ts';
 import { useOrganizationId } from '../session.ts';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
@@ -31,7 +31,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 export function AlertPage() {
   const orgId = useOrganizationId();
   const { alertId = '' } = useParams();
-  const canAcknowledge = useCan('acknowledgeAlert');
+  const access = useAccess();
   const alert = useAlert(orgId, alertId);
   const ack = useAcknowledgeAlert(orgId);
 
@@ -56,8 +56,8 @@ export function AlertPage() {
         {back}
         {notFound ? (
           <Alert color="gray" title="Тревога недоступна" role="alert">
-            Тревоги нет, либо она относится к устройству, которое отвязано от организации: такие тревоги остаются в
-            журнале, но карточкой не открываются.
+            Тревоги нет, либо она относится к устройству, которое отвязано от организации или вне вашей области
+            действия: тревоги отвязанных устройств остаются в журнале, но карточкой не открываются.
           </Alert>
         ) : (
           <ErrorAlert error={alert.error} title="Не удалось загрузить тревогу" />
@@ -78,7 +78,9 @@ export function AlertPage() {
             <SeverityBadge severity={a.severity} />
           </Group>
         </div>
-        {canAcknowledge && a.state === 'firing' && (
+        {/* Право — на устройство тревоги: площадка тревоги следует за
+            устройством, пока тревога открыта (R1.3.7). */}
+        {a.state === 'firing' && can(access, 'acknowledgeAlert', a.siteId) && (
           <Button
             loading={ack.isPending}
             onClick={() => {

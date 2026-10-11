@@ -1,9 +1,10 @@
-import { act, screen } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dropSession } from '../session.ts';
 import { json, mockApi, noContent, problem } from '../test/api.ts';
-import { CSRF_TOKEN, clearCsrfCookie, owner, setCsrfCookie } from '../test/fixtures.ts';
+import { CSRF_TOKEN, ORG_ID, SITE_A, SITE_B, clearCsrfCookie, owner, setCsrfCookie, siteMember } from '../test/fixtures.ts';
+import { VAPID_KEY, fakePush, unfakePush } from '../test/push.ts';
 import { renderAt } from '../test/render.tsx';
 
 beforeEach(() => {
@@ -13,6 +14,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  unfakePush();
   clearCsrfCookie();
 });
 
@@ -73,6 +75,69 @@ describe('выход', () => {
 
     expect(await screen.findByRole('heading', { name: 'Вход' })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/login');
+  });
+});
+
+describe('доступ по ролям (R1.3.12)', () => {
+  it('роль только на площадках: без разделов организации, свои оповещения есть, роли площадок внизу навигации', async () => {
+    mockApi({
+      'GET /me': () =>
+        json(
+          200,
+          siteMember([
+            { siteId: SITE_A, siteName: 'Корпус А', role: 'admin' },
+            { siteId: SITE_B, siteName: 'Корпус Б', role: 'viewer' },
+          ]),
+        ),
+    });
+    renderAt('/settings/x');
+
+    const nav = await screen.findByRole('navigation', { name: 'Разделы' });
+    expect(within(nav).getAllByRole('link').map((link) => link.textContent)).toEqual([
+      'Дашборд',
+      'Устройства',
+      'Площадки',
+      'Правила',
+      'Тревоги',
+      'Журнал доставки',
+      'Мои оповещения',
+    ]);
+    const access = within(nav).getByLabelText('Ваш доступ');
+    expect(access).toHaveTextContent('Ваша роль: только площадки');
+    expect(access).toHaveTextContent('Корпус А — администратор площадки');
+    expect(access).toHaveTextContent('Корпус Б — наблюдатель площадки');
+  });
+
+  it('роль только на площадке: «Мои оповещения» — свои каналы и подписка на push (self, R1.3.8)', async () => {
+    fakePush();
+    const notifications = `/organizations/${ORG_ID}/notifications`;
+    const api = mockApi({
+      'GET /me': () => json(200, siteMember([{ siteId: SITE_A, siteName: 'Корпус А', role: 'viewer' }])),
+      [`GET ${notifications}/channels`]: () =>
+        json(200, {
+          items: [{ id: '0192f0c8-0000-7000-8000-0000000000f1', channel: 'email', maskedAddress: 'e***@example.com', verificationStatus: 'verified' }],
+          nextCursor: null,
+        }),
+      [`GET ${notifications}/push-config`]: () =>
+        json(200, { webPush: { vapidPublicKey: VAPID_KEY }, crossBorderNotice: { version: '2026-10-01', text: 'Предупреждение' } }),
+    });
+    renderAt('/');
+
+    const nav = await screen.findByRole('navigation', { name: 'Разделы' });
+    await userEvent.click(within(nav).getByRole('link', { name: 'Мои оповещения' }));
+
+    expect(await screen.findByRole('heading', { name: 'Мои оповещения' })).toBeInTheDocument();
+    expect(await screen.findByText('e***@example.com')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Включить уведомления' })).toBeInTheDocument();
+    expect(api.calls(`GET ${notifications}/push-config`)).toHaveLength(1);
+  });
+
+  it('роль организации — внизу навигации', async () => {
+    mockApi({ 'GET /me': () => json(200, owner) });
+    renderAt('/settings/x');
+
+    const nav = await screen.findByRole('navigation', { name: 'Разделы' });
+    expect(within(nav).getByLabelText('Ваш доступ')).toHaveTextContent('Ваша роль: владелец');
   });
 });
 

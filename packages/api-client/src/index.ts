@@ -16,15 +16,18 @@ export {
 } from './client.ts';
 export {
   ApiError,
+  blockingReferencesOf,
   fieldErrors,
   isProblem,
   isUnauthorized,
   quotaOf,
   unwrap,
+  type BlockingReference,
   type Problem,
   type ProblemType,
   type Quota,
   type QuotaProblem,
+  type SiteDeleteConflict,
   type ValidationProblem,
 } from './problem.ts';
 

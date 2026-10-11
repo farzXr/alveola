@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ApiError, fieldErrors, quotaOf, type QuotaProblem, type ValidationProblem } from './index.ts';
+import {
+  ApiError,
+  blockingReferencesOf,
+  fieldErrors,
+  quotaOf,
+  type QuotaProblem,
+  type SiteDeleteConflict,
+  type ValidationProblem,
+} from './index.ts';
 
 const validation: ValidationProblem = {
   type: 'https://api.alveola.ru/problems/validation-failed',
@@ -68,5 +76,40 @@ describe('quotaOf', () => {
     expect(quotaOf(limited)).toBeUndefined();
     expect(quotaOf(broken)).toBeUndefined();
     expect(quotaOf(new TypeError('Failed to fetch'))).toBeUndefined();
+  });
+});
+
+describe('blockingReferencesOf', () => {
+  it('возвращает удерживающие площадку ресурсы из ответа 409 site-not-empty', () => {
+    const error = new ApiError(409, {
+      type: 'https://api.alveola.ru/problems/site-not-empty',
+      title: 'Площадка не пуста',
+      status: 409,
+      detail: 'Открепите устройства и удалите правила площадки.',
+      blockingReferences: [
+        { resourceType: 'device', resourceId: 'd1' },
+        { resourceType: 'rule', resourceId: 'r1' },
+      ],
+    } as SiteDeleteConflict);
+    expect(blockingReferencesOf(error)).toEqual([
+      { resourceType: 'device', resourceId: 'd1' },
+      { resourceType: 'rule', resourceId: 'r1' },
+    ]);
+  });
+
+  it('site-not-empty без перечня — пустой перечень; прочие ошибки — undefined', () => {
+    const bare = new ApiError(409, {
+      type: 'https://api.alveola.ru/problems/site-not-empty',
+      title: 'Площадка не пуста',
+      status: 409,
+    });
+    const conflict = new ApiError(409, {
+      type: 'https://api.alveola.ru/problems/conflict',
+      title: 'Конфликт состояния',
+      status: 409,
+    });
+    expect(blockingReferencesOf(bare)).toEqual([]);
+    expect(blockingReferencesOf(conflict)).toBeUndefined();
+    expect(blockingReferencesOf(new TypeError('Failed to fetch'))).toBeUndefined();
   });
 });

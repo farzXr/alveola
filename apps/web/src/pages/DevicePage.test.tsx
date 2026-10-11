@@ -4,7 +4,20 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ThresholdRule } from '../rules.ts';
 import { json, mockApi, problem } from '../test/api.ts';
-import { CSRF_TOKEN, ORG_ID, clearCsrfCookie, member, owner, setCsrfCookie } from '../test/fixtures.ts';
+import {
+  CSRF_TOKEN,
+  ORG_ID,
+  SITES,
+  SITE_A,
+  clearCsrfCookie,
+  member,
+  owner,
+  setCsrfCookie,
+  siteA,
+  siteB,
+  siteMember,
+  sitesList,
+} from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
 afterEach(() => {
@@ -70,6 +83,8 @@ function deviceApi(
       const query = new URL(request.url).searchParams;
       return respond(query.get('resolution'), query);
     },
+    // Площадки (R1.3.12) — подпись площадки устройства и её выбор.
+    [`GET ${SITES}`]: () => json(200, sitesList(siteA, siteB)),
   });
 }
 
@@ -287,5 +302,64 @@ describe('DevicePage — правила устройства', () => {
     expect(await screen.findByText('CO₂ > 1 000 ppm')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Добавить правило' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^Изменить правило/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('DevicePage — площадка устройства (US-206)', () => {
+  beforeEach(() => {
+    setCsrfCookie();
+  });
+
+  afterEach(() => {
+    clearCsrfCookie();
+  });
+
+  it('владелец закрепляет устройство за площадкой; площадка — ссылка на её страницу', async () => {
+    const api = deviceApi(() => json(200, historyOf('hour', hourly(3))));
+    api.on(`PUT ${DEVICE}/site`, () => json(200, { ...device, siteId: SITE_A }));
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    expect(await screen.findByText('Площадка: не закреплено')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Изменить площадку' }));
+    const dialog = screen.getByRole('dialog', { name: 'Площадка устройства' });
+    await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Площадка' }), SITE_A);
+    api.on(`GET ${DEVICE}`, () => json(200, { ...device, siteId: SITE_A }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Закрепить' }));
+
+    expect(await screen.findByRole('link', { name: 'Корпус А' })).toHaveAttribute('href', `/sites/${SITE_A}`);
+    expect(api.calls(`PUT ${DEVICE}/site`)[0]?.body).toEqual({ siteId: SITE_A });
+  });
+
+  it('администратор площадки открепляет своё устройство и уходит к перечню: доступа больше нет', async () => {
+    const api = deviceApi(
+      () => json(200, historyOf('hour', hourly(3))),
+      siteMember([{ siteId: SITE_A, siteName: 'Корпус А', role: 'admin' }]),
+    );
+    api.on(`GET ${DEVICE}`, () => json(200, { ...device, siteId: SITE_A }));
+    api.on(`DELETE ${DEVICE}/site`, () => json(200, { ...device, siteId: null }));
+    api.on(`GET /organizations/${ORG_ID}/devices`, () => json(200, { items: [], nextCursor: null }));
+    api.on(`GET /organizations/${ORG_ID}/devices/status`, () => json(200, { items: [] }));
+    const { router } = renderAt(`/devices/${DEVICE_ID}`);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Изменить площадку' }));
+    const dialog = screen.getByRole('dialog', { name: 'Площадка устройства' });
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Вы потеряете доступ к устройству');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Открепить' }));
+
+    expect(await screen.findByRole('heading', { name: 'Устройства' })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe('/devices');
+    expect(api.calls(`DELETE ${DEVICE}/site`)).toHaveLength(1);
+  });
+
+  it('наблюдатель площадки — без «Изменить площадку»', async () => {
+    const api = deviceApi(
+      () => json(200, historyOf('hour', hourly(3))),
+      siteMember([{ siteId: SITE_A, siteName: 'Корпус А', role: 'viewer' }]),
+    );
+    api.on(`GET ${DEVICE}`, () => json(200, { ...device, siteId: SITE_A }));
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    expect(await screen.findByRole('link', { name: 'Корпус А' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Изменить площадку' })).not.toBeInTheDocument();
   });
 });

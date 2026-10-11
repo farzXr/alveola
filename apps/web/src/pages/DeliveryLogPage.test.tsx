@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { json, mockApi } from '../test/api.ts';
-import { ORG_ID, USER_ID, member, owner } from '../test/fixtures.ts';
+import { ORG_ID, SITES, SITE_A, USER_ID, member, owner, siteA, siteB, siteMember, sitesList } from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
 afterEach(() => {
@@ -76,6 +76,7 @@ function logApi(user: Schema<'CurrentUser'> = owner) {
         ? json(200, { items: [sent, suppressed, failed], nextCursor: 'page-2' })
         : json(200, { items: [invitation], nextCursor: null });
     },
+    [`GET ${SITES}`]: () => json(200, sitesList(siteA, siteB)),
   });
 }
 
@@ -150,6 +151,33 @@ describe('DeliveryLogPage', () => {
     await userEvent.type(screen.getByRole('textbox', { name: 'Тревога' }), ' other-alert ');
     await userEvent.click(screen.getByRole('button', { name: 'Показать' }));
     expect(router.state.location.search).toBe('?alertId=other-alert');
+  });
+
+  it('отбор по площадке тревоги — siteIds в запросе и ?siteId= в адресе', async () => {
+    const api = logApi();
+    const { router } = renderAt('/delivery-log?alertId=a7');
+
+    const filter = await screen.findByRole('combobox', { name: 'Площадка' });
+    await userEvent.selectOptions(filter, SITE_A);
+    await vi.waitFor(() => {
+      expect(api.calls(`GET ${LOG}`).at(-1)?.query.get('siteIds')).toBe(SITE_A);
+    });
+    expect(api.calls(`GET ${LOG}`).at(-1)?.query.get('alertId')).toBe('a7');
+    expect(router.state.location.search).toBe(`?alertId=a7&siteId=${SITE_A}`);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Все оповещения' }));
+    expect(router.state.location.search).toBe(`?siteId=${SITE_A}`);
+  });
+
+  it('роль только на площадках: перечень участников не запрашивается, адресаты без имён', async () => {
+    const api = logApi(siteMember([{ siteId: SITE_A, siteName: 'Корпус А', role: 'viewer' }]));
+    renderAt('/delivery-log');
+
+    expect(await screen.findByText('04.10.2026, 10:00:05')).toBeInTheDocument();
+    expect(within(rowOf('04.10.2026, 10:00:05')).getByText('Вы')).toBeInTheDocument();
+    expect(within(rowOf('push 410')).getByText('Участник организации')).toBeInTheDocument();
+    // listMembers требует organization.view: роли площадки сервер ответил бы 404.
+    expect(api.calls(`GET ${MEMBERS}`)).toHaveLength(0);
   });
 
   it('карточка тревоги ведёт в журнал доставки по ней', async () => {

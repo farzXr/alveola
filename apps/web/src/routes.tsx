@@ -97,6 +97,18 @@ export const routes: RouteObject[] = [
                 lazy: async () => ({ Component: (await import('./pages/ChannelsPage.tsx')).ChannelsPage }),
                 hydrateFallbackElement: <PageLoader />,
               },
+              // Площадки и роли на площадках (R1.3.12) — лениво, как
+              // остальные экраны организации.
+              {
+                path: PATHS.sites,
+                lazy: async () => ({ Component: (await import('./pages/SitesPage.tsx')).SitesPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
+              {
+                path: PATHS.site,
+                lazy: async () => ({ Component: (await import('./pages/SitePage.tsx')).SitePage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
               { path: '*', element: <NotFoundPage /> },
             ],
           },

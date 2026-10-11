@@ -3,7 +3,19 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json, mockApi, problem } from '../test/api.ts';
-import { CSRF_TOKEN, ORG_ID, clearCsrfCookie, member, owner, setCsrfCookie } from '../test/fixtures.ts';
+import {
+  CSRF_TOKEN,
+  ORG_ID,
+  SITES,
+  SITE_A,
+  clearCsrfCookie,
+  member,
+  owner,
+  setCsrfCookie,
+  siteA,
+  siteB,
+  sitesList,
+} from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
 beforeEach(() => {
@@ -47,6 +59,24 @@ async function fill(serial: string, code: string, room?: string) {
 }
 
 describe('BindDevicePage', () => {
+  it('закрепляет за выбранной площадкой сразу при привязке (FR-54)', async () => {
+    const api = bindApi(() => json(201, { ...bound, siteId: SITE_A }));
+    api.on(`GET ${SITES}`, () => json(200, sitesList(siteA, siteB)));
+    renderAt('/devices/bind');
+
+    const site = await screen.findByRole('combobox', { name: 'Площадка' });
+    expect(site).toHaveValue('');
+    await userEvent.selectOptions(site, SITE_A);
+    await fill('ALV-0042', 'ABCDE-FGHJK');
+
+    expect(await screen.findByRole('heading', { name: 'Склад' })).toBeInTheDocument();
+    expect(api.calls(`POST ${DEVICES}`)[0]?.body).toEqual({
+      serialNumber: 'ALV-0042',
+      claimCode: 'ABCDEFGHJK',
+      siteId: SITE_A,
+    });
+  });
+
   it('привязывает по серийному номеру и коду и открывает страницу устройства', async () => {
     const api = bindApi(() => json(201, bound));
     const { router } = renderAt('/devices/bind');

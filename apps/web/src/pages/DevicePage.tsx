@@ -7,6 +7,12 @@
 // не больше трёх действий (NFR-USAB-1) — «Добавить правило», порог (для
 // CO₂ форма уже предлагает 1000 ppm), «Сохранить».
 //
+// Под названием — площадка устройства (US-206, FR-54) и «Изменить
+// площадку» для тех, у кого право device.manage на устройство (роли
+// организации и администратор площадки устройства). Администратор
+// площадки, открепивший устройство, теряет к нему доступ (FR-10a) —
+// после открепления экран уводит его к перечню устройств.
+//
 // Экран загружается лениво (routes.tsx): uPlot нужен только здесь и не
 // входит в начальную загрузку приложения.
 import { unwrap } from '@alveola/api-client';
@@ -26,10 +32,11 @@ import {
 } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState, type SubmitEvent } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { api } from '../api.ts';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { HistoryChart } from '../components/HistoryChart.tsx';
+import { PlaceDeviceDialog } from '../components/PlaceDeviceDialog.tsx';
 import { RulesSection } from '../components/RulesSection.tsx';
 import { formatDateTime, formatDuration } from '../format.ts';
 import {
@@ -43,8 +50,10 @@ import {
   type Metric,
   type Resolution,
 } from '../history.ts';
-import { PATHS } from '../paths.ts';
+import { PATHS, sitePath } from '../paths.ts';
+import { can, useAccess } from '../permissions.ts';
 import { useOrganizationId } from '../session.ts';
+import { siteNames, useSites } from '../sites.ts';
 
 const DAY = 86_400;
 
@@ -258,6 +267,13 @@ export function DevicePage() {
   const orgId = useOrganizationId();
   const { deviceId = '' } = useParams();
   const device = useDevice(orgId, deviceId);
+  const access = useAccess();
+  const navigate = useNavigate();
+  const sites = useSites(orgId);
+  const names = siteNames(sites.data);
+  // Окно площадки: opened и ключ открытия, как у окон перечня устройств.
+  const [placing, setPlacing] = useState(false);
+  const [session, setSession] = useState(0);
 
   return (
     <Stack>
@@ -268,15 +284,53 @@ export function DevicePage() {
       {device.isError && <ErrorAlert error={device.error} title="Устройство недоступно" />}
       {device.data && (
         <>
-          <div>
-            <Title order={2}>{device.data.room ?? device.data.serialNumber}</Title>
-            <Text size="sm" c="dimmed">
-              Серийный номер {device.data.serialNumber}
-            </Text>
-          </div>
-          <RulesSection orgId={orgId} deviceId={deviceId} />
+          <Group justify="space-between" align="flex-start">
+            <div>
+              <Title order={2}>{device.data.room ?? device.data.serialNumber}</Title>
+              <Text size="sm" c="dimmed">
+                Серийный номер {device.data.serialNumber}
+              </Text>
+              <Text size="sm">
+                Площадка:{' '}
+                {device.data.siteId === null ? (
+                  'не закреплено'
+                ) : (
+                  <Anchor component={Link} to={sitePath(device.data.siteId)}>
+                    {names.get(device.data.siteId) ?? '…'}
+                  </Anchor>
+                )}
+              </Text>
+            </div>
+            {can(access, 'placeDevice', device.data.siteId) && (
+              <Button
+                variant="default"
+                onClick={() => {
+                  setSession((n) => n + 1);
+                  setPlacing(true);
+                }}
+              >
+                Изменить площадку
+              </Button>
+            )}
+          </Group>
+          <RulesSection orgId={orgId} deviceId={deviceId} siteId={device.data.siteId} />
           <Title order={3}>История показаний</Title>
           <History orgId={orgId} deviceId={deviceId} />
+          <PlaceDeviceDialog
+            key={session}
+            orgId={orgId}
+            opened={placing}
+            device={device.data}
+            name={device.data.room ?? device.data.serialNumber}
+            sites={sites.data ?? []}
+            onClose={() => {
+              setPlacing(false);
+            }}
+            onPlaced={(placed) => {
+              // Нераспределённое устройство без роли организации недоступно.
+              if (placed.siteId === null && access.orgRole === undefined) void navigate(PATHS.devices);
+            }}
+          />
         </>
       )}
     </Stack>

@@ -5,9 +5,12 @@
 // отзывом, смена роли и исключение — владельцу и администраторам
 // (organization.administer); роль владельца назначает, меняет и отзывает
 // только владелец, поэтому администратор не видит «Владелец» в выборе и
-// не может изменить или исключить владельца (grantableRoles). Места
-// пользователей — участники и действующие приглашения: занятость и
-// предупреждение о пределе показываются над формой приглашения.
+// не может изменить или исключить владельца (grantableRoles). Роль
+// организации можно снять — «Без роли организации» (role: none, FR-55):
+// участнику остаются только площадки, на которых у него есть роли
+// (выдаются на странице площадки, R1.3.12). Места пользователей —
+// участники и действующие приглашения: занятость и предупреждение о
+// пределе показываются над формой приглашения.
 import {
   Alert,
   Badge,
@@ -30,10 +33,10 @@ import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { errorMessage } from '../errors.ts';
 import { formatDateTime } from '../format.ts';
 import {
-  ROLES,
   inviteError,
   memberError,
   memberName,
+  memberRoleInfo,
   revokeError,
   roleLabel,
   useInvitations,
@@ -44,12 +47,13 @@ import {
   useUpdateMemberRole,
   type Member,
 } from '../members.ts';
-import { grantableRoles, useCan, type OrgRole } from '../permissions.ts';
+import { assignableRoles, grantableRoles, useCan, type MemberRole, type OrgRole } from '../permissions.ts';
+import { ROLES } from '../roles.ts';
 import { useCurrentUser, useOrganizationId } from '../session.ts';
 import { usageRows, useUsage, warningText } from '../usage.ts';
 
-function roleOptions(roles: readonly OrgRole[]) {
-  return roles.map((role) => ({ value: role, label: ROLES[role].label }));
+function roleOptions(roles: readonly MemberRole[]) {
+  return roles.map((role) => ({ value: role, label: memberRoleInfo(role).label }));
 }
 
 /** Места пользователей тарифа: занято, предел и предупреждение сервера. */
@@ -280,6 +284,12 @@ export function MembersPage() {
       <Title order={2}>Участники</Title>
       {canManage && <InviteForm orgId={orgId} actorRole={user.orgRole} />}
 
+      {canManage && (
+        <Text size="sm" c="dimmed">
+          «Без роли организации» — участнику доступны только площадки, на которых у него есть роли; роли на площадках
+          выдаются на странице площадки (раздел «Площадки»).
+        </Text>
+      )}
       {changeRole.isError && (
         <Alert color="red" title="Роль не изменена" role="alert">
           {memberError(changeRole.error) ?? errorMessage(changeRole.error)}
@@ -304,7 +314,7 @@ export function MembersPage() {
             </Table.Thead>
             <Table.Tbody>
               {members.data.map((member) => {
-                const roles = grantableRoles(user.orgRole, member.role);
+                const roles = assignableRoles(user.orgRole, member.role);
                 const self = member.userId === user.userId;
                 const name = memberName(member);
                 return (
@@ -327,17 +337,19 @@ export function MembersPage() {
                       )}
                     </Table.Td>
                     <Table.Td>
-                      {roles.length > 0 && member.role ? (
+                      {/* Участник без роли организации — значение none:
+                          роль ему назначают тем же выбором. */}
+                      {roles.length > 0 ? (
                         <NativeSelect
                           aria-label={`Роль ${name}`}
                           data={roleOptions(roles)}
-                          value={member.role}
+                          value={member.role ?? 'none'}
                           disabled={changeRole.isPending}
                           onChange={(event) => {
-                            changeRole.mutate({ userId: member.userId, role: event.currentTarget.value as OrgRole });
+                            changeRole.mutate({ userId: member.userId, role: event.currentTarget.value as MemberRole });
                           }}
                           size="xs"
-                          w={180}
+                          w={220}
                         />
                       ) : (
                         roleLabel(member.role)

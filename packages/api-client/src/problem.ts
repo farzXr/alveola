@@ -13,6 +13,9 @@ export type ValidationProblem = components['schemas']['ValidationProblem'];
 export type QuotaProblem = components['schemas']['QuotaProblem'];
 /** Исчерпанный предел тарифа из ответа 429 quota-exceeded. */
 export type Quota = NonNullable<QuotaProblem['quota']>;
+export type SiteDeleteConflict = components['schemas']['SiteDeleteConflict'];
+/** Ресурс, удерживающий площадку, из ответа 409 site-not-empty (FR-59). */
+export type BlockingReference = NonNullable<SiteDeleteConflict['blockingReferences']>[number];
 
 /** Проверка формы тела ошибки: обязательные поля Problem присутствуют и имеют нужный тип. */
 export function isProblem(value: unknown): value is Problem {
@@ -104,4 +107,19 @@ export function quotaOf(error: unknown): Quota | undefined {
   // Problem — базовая схема; поле quota есть у тела QuotaProblem, и
   // isProblem сохранил его вместе с остальным телом ответа.
   return (error.problem as QuotaProblem).quota;
+}
+
+/**
+ * Что удерживает площадку от удаления — перечень blockingReferences ответа
+ * 409 site-not-empty (схема SiteDeleteConflict, FR-59): закреплённые
+ * устройства и правила уровня площадки. Экран называет их, чтобы
+ * администратор знал, что открепить. Для любой другой ошибки — в том
+ * числе 409 conflict без перечня — undefined.
+ */
+export function blockingReferencesOf(error: unknown): BlockingReference[] | undefined {
+  if (!(error instanceof ApiError) || !error.is('https://api.alveola.ru/problems/site-not-empty')) return undefined;
+  // Problem — базовая схема; поле blockingReferences есть у тела
+  // SiteDeleteConflict, и isProblem сохранил его вместе с остальным телом.
+  const refs = (error.problem as SiteDeleteConflict).blockingReferences;
+  return Array.isArray(refs) ? refs : [];
 }

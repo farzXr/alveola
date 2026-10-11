@@ -50,4 +50,10 @@ describe('recipientOf', () => {
     expect(recipientOf({ ...base, userId: 'u9' }, members).name).toBe('Бывший участник');
     expect(recipientOf({ ...base, userId: 'u9' }, undefined)).toEqual({ name: '…' });
   });
+
+  it('перечень недоступен (роль только на площадках) — свой адресат «Вы», прочие без имён', () => {
+    expect(recipientOf(base, null, 'u1')).toEqual({ name: 'Вы' });
+    expect(recipientOf({ ...base, userId: 'u9' }, null, 'u1')).toEqual({ name: 'Участник организации' });
+    expect(recipientOf({ ...base, userId: null }, null, 'u1').name).toBe('Приглашённый');
+  });
 });

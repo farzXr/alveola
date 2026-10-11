@@ -6,8 +6,12 @@
 // один — 404 (FR-51): экран не может и не должен их различать и называет
 // все причины сразу. После привязки — страница устройства: там следующий
 // шаг, правило тревоги (US-501).
+//
+// Если в организации есть площадки, устройство можно сразу закрепить за
+// одной из них (DeviceBindRequest.siteId, FR-54, R1.3.12); без выбора
+// оно нераспределённое — его видят только роли организации (FR-10a).
 import { ApiError, fieldErrors } from '@alveola/api-client';
-import { Alert, Anchor, Button, Group, Paper, Stack, Text, TextInput, Title } from '@mantine/core';
+import { Alert, Anchor, Button, Group, NativeSelect, Paper, Stack, Text, TextInput, Title } from '@mantine/core';
 import { useState, type SubmitEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
@@ -15,6 +19,7 @@ import { CLAIM_CODE_LENGTH, parseClaimCode, useBindDevice } from '../devices.ts'
 import { PATHS, devicePath } from '../paths.ts';
 import { useCan } from '../permissions.ts';
 import { useOrganizationId } from '../session.ts';
+import { useSites } from '../sites.ts';
 
 /** Наибольшая длина подписи помещения (сервер: 422 /room). */
 const ROOM_MAX = 100;
@@ -25,11 +30,12 @@ interface FormErrors {
   serialNumber?: string;
   claimCode?: string;
   room?: string;
+  siteId?: string;
 }
 
 /**
  * Нарушения по полям из ответа 422: указатели — имена полей тела запроса
- * контракта (/serialNumber, /claimCode, /room).
+ * контракта (/serialNumber, /claimCode, /room, /siteId).
  */
 function serverErrors(error: unknown): FormErrors {
   const f = fieldErrors(error);
@@ -37,6 +43,7 @@ function serverErrors(error: unknown): FormErrors {
     serialNumber: f.serialNumber,
     claimCode: f.claimCode,
     room: f.room,
+    siteId: f.siteId,
   };
 }
 
@@ -45,9 +52,12 @@ export function BindDevicePage() {
   const canBind = useCan('bindDevice');
   const navigate = useNavigate();
   const bind = useBindDevice(orgId);
+  const sites = useSites(orgId);
   const [serial, setSerial] = useState('');
   const [code, setCode] = useState('');
   const [room, setRoom] = useState('');
+  // Пустая строка — не закреплять.
+  const [siteId, setSiteId] = useState('');
   const [errors, setErrors] = useState<FormErrors>({});
 
   if (!canBind) {
@@ -78,7 +88,12 @@ export function BindDevicePage() {
     setErrors(next);
     if (claimCode === undefined || Object.keys(next).length > 0) return;
     bind.mutate(
-      { serialNumber, claimCode, ...(roomLabel === '' ? {} : { room: roomLabel }) },
+      {
+        serialNumber,
+        claimCode,
+        ...(roomLabel === '' ? {} : { room: roomLabel }),
+        ...(siteId === '' ? {} : { siteId }),
+      },
       {
         onSuccess: (device) => {
           void navigate(devicePath(device.deviceId));
@@ -133,6 +148,21 @@ export function BindDevicePage() {
               }}
               error={errors.room ?? fromServer.room}
             />
+            {sites.data && sites.data.length > 0 && (
+              <NativeSelect
+                label="Площадка"
+                description="Необязательно: без площадки устройство видят только роли организации"
+                data={[
+                  { value: '', label: 'Не закреплять' },
+                  ...sites.data.map((site) => ({ value: site.siteId, label: site.name })),
+                ]}
+                value={siteId}
+                onChange={(event) => {
+                  setSiteId(event.currentTarget.value);
+                }}
+                error={fromServer.siteId}
+              />
+            )}
             {notFound && (
               <Alert color="red" title="Устройство не привязано" role="alert">
                 Проверьте серийный номер и код привязки. Если они введены верно, устройство уже привязано к другой
