@@ -40,6 +40,7 @@ node_modules/
 # (idf.py menuconfig пишет их в sdkconfig — в репозиторий только
 # sdkconfig.defaults), загруженные компоненты.
 firmware/**/build/
+firmware/**/build-*/
 firmware/**/sdkconfig
 firmware/**/sdkconfig.old
 firmware/**/managed_components/

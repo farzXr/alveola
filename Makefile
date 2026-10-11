@@ -347,8 +347,26 @@ fuzz: ## Шаг 3: fuzz-тесты свойств (монотонность и �
 	done
 
 .PHONY: firmware-test
-firmware-test: ## Хостовый тест логики прошивки тестового устройства (alveola_core, системный cc)
+firmware-test: ## Хостовые тесты прошивки: alveola_core (системный cc) и alveola_pki (mbedTLS 3.6.6, R1.1.7)
 	$(MAKE) -C firmware/alveola-device/components/alveola_core/test
+	$(MAKE) -C firmware/alveola-device/components/alveola_pki/test
+
+# Сборка прошивки (R1.1.7) в образе ESP-IDF 5.5.5 (решение ОВ-10):
+# build-dev — платы разработки (без защиты), build-release — партия пилота
+# (Secure Boot v2, Flash Encryption, ключ DS; образы подписываются вне
+# сборки, R1.0.3). Корень серверов встраивается в образ: SERVER_ROOT —
+# корень среды (по умолчанию dev, make dev-pki).
+FIRMWARE_DIR := firmware/alveola-device
+IDF_IMAGE    := espressif/idf:v5.5.5
+SERVER_ROOT  ?= deploy/compose/pki/server-root.crt
+.PHONY: firmware-build
+firmware-build: ## Сборка прошивки в Docker (ESP-IDF 5.5.5): build-dev и build-release; SERVER_ROOT — корень серверов среды
+	@test -f $(SERVER_ROOT) || { echo "нет $(SERVER_ROOT): make dev-pki либо SERVER_ROOT=<server-root.crt среды>"; exit 2; }
+	cp $(SERVER_ROOT) $(FIRMWARE_DIR)/main/certs/server-root.crt
+	docker run --rm -v $(CURDIR)/$(FIRMWARE_DIR):/project -w /project $(IDF_IMAGE) bash -c '\
+		idf.py -B build-dev -D IDF_TARGET=esp32s3 build && \
+		idf.py -B build-release -D IDF_TARGET=esp32s3 -D SDKCONFIG=build-release/sdkconfig \
+			-D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.release" build'
 
 # --- Шаг 11. Integration ----------------------------------------------
 

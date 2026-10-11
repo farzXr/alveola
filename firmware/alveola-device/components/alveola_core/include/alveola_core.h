@@ -1,6 +1,7 @@
 /*
  * alveola_core — логика прошивки тестового устройства, не зависящая от
- * ESP-IDF (R0.3.10): разбор ответа датчика SCD41 и тела публикаций MQTT.
+ * ESP-IDF (R0.3.10): разбор ответа датчика SCD41 и тела публикаций MQTT;
+ * обмен с точкой входа устройств и расписание ротации (R1.1.7).
  *
  * Компонент собирается и в ESP-IDF, и на машине разработчика (host test:
  * test/host_test.c, make -C test). Поэтому здесь нет ни FreeRTOS, ни
@@ -42,6 +43,7 @@ typedef enum {
     ALVEOLA_ERR_CRC = 1,      /* байт CRC не совпал: помеха на шине */
     ALVEOLA_ERR_NO_DATA = 2,  /* CO2 = 0: датчик ещё не готов (первые 5 с) */
     ALVEOLA_ERR_BUFFER = 3,   /* буфер вывода мал */
+    ALVEOLA_ERR_FORMAT = 4,   /* ответ сервера не разбирается (R1.1.7) */
 } alveola_err_t;
 
 /* CRC-8 Sensirion: полином 0x31, начальное значение 0xFF (datasheet,
@@ -82,6 +84,56 @@ int alveola_telemetry_json(char *buf, size_t size, const alveola_reading_t *r,
  */
 int alveola_heartbeat_json(char *buf, size_t size, int64_t sent_at_ms, const char *firmware_version,
                            int64_t uptime_sec, int rssi_dbm);
+
+/* ---- Выпуск и ротация операционного сертификата (R1.1.7, enroll.c) ----
+ *
+ * Обмен с точкой входа устройств device.<домен> (контракт bootstrapDevice
+ * и rotateDeviceCertificate, R1.1.3, R1.1.6): тело запроса — запрос на
+ * сертификат в PEM, закодированный base64 (format: byte), ответ —
+ * DeviceBootstrapResponse. Разбор и расписание — здесь, без ESP-IDF:
+ * проверяются на машине разработчика.
+ */
+
+/* Окно ротации: за 14 суток до истечения (FR-17c; 10f/03, thresholdRule) —
+ * то же значение проверяет точка входа (раньше — 409). */
+#define ALVEOLA_ROTATION_WINDOW_SEC (14LL * 24 * 3600)
+
+/* Сертификат, истекающий в expires_at (с UTC), пора ротировать в момент
+ * now: до истечения не больше окна. */
+bool alveola_rotation_due(int64_t expires_at, int64_t now);
+
+/* Разбор момента RFC 3339 (ответ expiresAt: «2026-12-31T23:59:59Z»,
+ * дробные секунды и смещение «+03:00» допускаются) в секунды Unix.
+ * Возвращает ALVEOLA_OK либо ALVEOLA_ERR_FORMAT. */
+alveola_err_t alveola_parse_rfc3339(const char *s, int64_t *unix_sec);
+
+/* Тело запроса выпуска и ротации: {"csr":"<base64 PEM>"}. Возвращает длину
+ * без завершающего нуля либо -1, если буфер мал. */
+int alveola_csr_body_json(char *buf, size_t size, const char *csr_pem);
+
+/* Значение строкового поля key объекта JSON верхнего уровня, с разбором
+ * экранирования (\n в PEM, \", \/, \uXXXX для ASCII). Возвращает длину
+ * значения без завершающего нуля; -1 — поля нет или оно не строка; -2 —
+ * буфер мал или экранирование неверно. Вложенные объекты ответа точки
+ * входа не содержит — полного разборщика JSON прошивке не нужно. */
+int alveola_json_string(const char *json, const char *key, char *out, size_t size);
+
+/* Ключ идемпотентности: UUID версии 4 из 16 случайных байт, 36 символов и
+ * завершающий ноль. */
+void alveola_uuid4(const uint8_t rnd[16], char out[37]);
+
+/* Ответ выпуска и ротации (DeviceBootstrapResponse), поля, которые нужны
+ * прошивке. Буферы — в структуре: сертификат с цепочкой — до 4 КБ. */
+typedef struct {
+    char device_id[40];
+    char certificate_pem[4096];
+    char mqtt_endpoint[128];
+    int64_t expires_at;
+} alveola_enrollment_t;
+
+/* Разбирает ответ точки входа. ALVEOLA_ERR_FORMAT — нет обязательного поля
+ * или срок не разбирается; ALVEOLA_ERR_BUFFER — поле длиннее буфера. */
+alveola_err_t alveola_parse_enrollment(const char *json, alveola_enrollment_t *out);
 
 #ifdef __cplusplus
 }

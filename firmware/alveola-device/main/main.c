@@ -1,15 +1,20 @@
 /*
- * Прошивка тестового устройства Alveola (R0.3.10, поток П).
+ * Прошивка тестового устройства Alveola (R0.3.10, поток П; R1.1.7).
  *
- * Wi-Fi → точное время (SNTP) → MQTT 5 к слушателю устройств EMQX с
- * токеном тестового контура (R0.3.3) → показания SCD41 раз в
- * CONFIG_ALVEOLA_TELEMETRY_INTERVAL_SEC (FR-18) и признак живости раз в
- * 30 с (FR-18a). Топики — devices/{device_id}/telemetry и
- * devices/{device_id}/heartbeat; чужие брокер отвергает (ACL, R0.3.3).
+ * Подготовка (один раз, на станции производства): заводская идентичность
+ * — ключ RSA-3072 (в периферии DS у партии) и заводской сертификат
+ * (main/identity.c). Далее при каждом включении: Wi-Fi → точное время
+ * (SNTP) → операционный сертификат: первичный выпуск на точке входа
+ * устройств по заводскому сертификату (R1.1.3), ротация по операционному
+ * за 14 суток до истечения (R1.1.6; main/opcert.c) → MQTT 5 по mTLS к
+ * слушателю устройств EMQX (8883, R1.1.4; адрес — из ответа выпуска) →
+ * показания SCD41 раз в CONFIG_ALVEOLA_TELEMETRY_INTERVAL_SEC (FR-18) и
+ * признак живости раз в 30 с (FR-18a). Топики — devices/{device_id}/…;
+ * идентификатор клиента брокер берёт из CN сертификата.
  *
- * Объём R0: без TLS (порт 1883) и без буфера показаний при потере связи —
- * показание, не принятое брокером, теряется, и buffered всегда false.
- * mTLS с ключом в периферии DS, OTA и буфер — R1.0.3, R1.1.x.
+ * Доверие к точке входа и брокеру — корень серверов, встроенный в образ
+ * (main/certs/server-root.crt). Буфер показаний при потере связи — R1.2.4,
+ * OTA — R1.2.
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -25,16 +30,19 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "identity.h"
 #include "mqtt_client.h"
 #include "nvs_flash.h"
+#include "opcert.h"
 #include "scd41.h"
 
 static const char *TAG = "alveola";
 
 /* Версия прошивки — в каждом показании и признаке живости (поле
  * firmware_version): по ней видно, что устройство обновилось. */
-#define FIRMWARE_VERSION "0.1.0"
+#define FIRMWARE_VERSION "0.2.0"
 
 /* FR-18a: период признака живости фиксирован и от интервала показаний не
  * зависит. */
@@ -51,6 +59,15 @@ static EventGroupHandle_t state;
 static esp_mqtt_client_handle_t mqtt;
 static char topic_telemetry[96];
 static char topic_heartbeat[96];
+
+/* Заводская идентичность и действующий операционный сертификат. Клиент
+ * MQTT держит указатели на буферы op: смена сертификата — под
+ * mqtt_lock, с перезапуском клиента (rotate_if_due). */
+static identity_t factory;
+static opcert_t op;
+static SemaphoreHandle_t mqtt_lock;
+
+extern const char server_root_pem[] asm("_binary_server_root_crt_start");
 
 /* now_ms — время по часам устройства, мс UTC; -1 — часы не
  * синхронизированы (поле не передаётся, опорное время — received_at). */
@@ -113,7 +130,7 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     esp_mqtt_event_handle_t ev = data;
     switch ((esp_mqtt_event_id_t)id) {
     case MQTT_EVENT_CONNECTED:
-        ESP_LOGI(TAG, "MQTT: подключено к %s", CONFIG_ALVEOLA_MQTT_URI);
+        ESP_LOGI(TAG, "MQTT: подключено к %s", op.mqtt_uri);
         xEventGroupSetBits(state, MQTT_CONNECTED_BIT);
         break;
     case MQTT_EVENT_DISCONNECTED:
@@ -124,13 +141,14 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         ESP_LOGD(TAG, "MQTT: брокер подтвердил msg_id=%d", ev->msg_id);
         break;
     case MQTT_EVENT_ERROR:
-        /* Отказ токена — CONNACK с кодом причины (MQTT 5): 0x86 — неверное
-         * имя или пароль, 0x87 — не авторизован. */
+        /* Отказ — CONNACK с кодом причины (MQTT 5): 0x8A — идентификатор
+         * запрещён (сертификат отозван при отвязке, R1.1.5); отказ TLS
+         * «revoked certificate» — ошибка транспорта. */
         if (ev->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
-            ESP_LOGE(TAG, "MQTT: брокер отверг подключение, код 0x%x — проверьте токен и device_id",
+            ESP_LOGE(TAG, "MQTT: брокер отверг подключение, код 0x%x — устройство отвязано либо сертификат отозван",
                      ev->error_handle->connect_return_code);
         } else {
-            ESP_LOGE(TAG, "MQTT: ошибка транспорта");
+            ESP_LOGE(TAG, "MQTT: ошибка транспорта (TLS: сертификат отозван или истёк?)");
         }
         break;
     default:
@@ -138,18 +156,38 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
+/* mqtt_stop останавливает клиент (вызывается под mqtt_lock). */
+static void mqtt_stop(void)
+{
+    if (mqtt != NULL) {
+        esp_mqtt_client_stop(mqtt);
+        esp_mqtt_client_destroy(mqtt);
+        mqtt = NULL;
+        xEventGroupClearBits(state, MQTT_CONNECTED_BIT);
+    }
+}
+
+/* mqtt_start подключается к брокеру по mTLS операционным сертификатом op
+ * (вызывается под mqtt_lock). */
 static void mqtt_start(void)
 {
-    snprintf(topic_telemetry, sizeof topic_telemetry, "devices/%s/telemetry", CONFIG_ALVEOLA_DEVICE_ID);
-    snprintf(topic_heartbeat, sizeof topic_heartbeat, "devices/%s/heartbeat", CONFIG_ALVEOLA_DEVICE_ID);
+    snprintf(topic_telemetry, sizeof topic_telemetry, "devices/%s/telemetry", factory.device_id);
+    snprintf(topic_heartbeat, sizeof topic_heartbeat, "devices/%s/heartbeat", factory.device_id);
     esp_mqtt_client_config_t cfg = {
-        .broker.address.uri = CONFIG_ALVEOLA_MQTT_URI,
-        /* Идентификатор клиента обязан совпадать с subject токена:
-         * слушатель устройств сверяет их (verify_claims, R0.3.3). */
+        .broker = {
+            .address.uri = op.mqtt_uri,
+            /* Сертификат брокера mqtt.<домен> — от центра серверов под
+             * корнем серверов (R1.1.1). */
+            .verification.certificate = server_root_pem,
+        },
+        /* Аутентификация — только сертификат (R1.1.4): пароля нет,
+         * идентификатор клиента брокер подставляет из CN. */
         .credentials = {
-            .client_id = CONFIG_ALVEOLA_DEVICE_ID,
-            .username = CONFIG_ALVEOLA_DEVICE_ID,
-            .authentication.password = CONFIG_ALVEOLA_DEVICE_TOKEN,
+            .client_id = factory.device_id,
+            .authentication = {
+                .certificate = op.chain_pem,
+                .key = op.key_pem,
+            },
         },
         .session = {
             .protocol_ver = MQTT_PROTOCOL_V_5,
@@ -161,17 +199,94 @@ static void mqtt_start(void)
     ESP_ERROR_CHECK(esp_mqtt_client_start(mqtt));
 }
 
+/* unix_now — время по часам устройства, с UTC; -1 — не синхронизированы. */
+static int64_t unix_now(void)
+{
+    int64_t ms = now_ms();
+    return ms < 0 ? -1 : ms / 1000;
+}
+
+/* obtain — операционный сертификат: из NVS либо первичным выпуском
+ * (нет сертификата, истёк). Повторяет с отсрочкой до успеха: без
+ * сертификата устройству делать нечего. 409 у первичного выпуска —
+ * привязанное устройство уже получало сертификат: выпуск только после
+ * сброса поддержкой (TC-FR13-03), поэтому повтор реже. */
+static void obtain(void)
+{
+    if (opcert_load(&op) == ESP_OK) {
+        int64_t now = unix_now();
+        if (now < 0 || now < op.expires_at) {
+            return;
+        }
+        ESP_LOGW(TAG, "операционный сертификат истёк — первичный выпуск заново");
+        opcert_free(&op);
+    }
+    for (int attempt = 0;; attempt++) {
+        esp_err_t err = opcert_bootstrap(&factory, &op);
+        if (err == ESP_OK) {
+            return;
+        }
+        int wait_sec = err == OPCERT_ERR_CONFLICT ? 3600 : (attempt < 5 ? 30 << attempt : 1800);
+        ESP_LOGE(TAG, "первичный выпуск не удался (%s), повтор через %d с", esp_err_to_name(err), wait_sec);
+        vTaskDelay(pdMS_TO_TICKS((uint32_t)wait_sec * 1000));
+    }
+}
+
+/* rotate_if_due — ротация за 14 суток до истечения (FR-17c). 401 —
+ * сертификат отозван или истёк: первичный выпуск по заводскому. Новый
+ * сертификат заменяет op с перезапуском клиента MQTT, если он работает. */
+static void rotate_if_due(void)
+{
+    int64_t now = unix_now();
+    if (now < 0 || !alveola_rotation_due(op.expires_at, now)) {
+        return;
+    }
+    ESP_LOGI(TAG, "до истечения сертификата не больше 14 суток — ротация");
+    opcert_t next = {0};
+    esp_err_t err = opcert_rotate(&factory, &op, &next);
+    if (err == OPCERT_ERR_UNAUTHORIZED) {
+        ESP_LOGW(TAG, "сертификат не принят точкой входа — первичный выпуск по заводскому");
+        err = opcert_bootstrap(&factory, &next);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "ротация не удалась (%s), следующая попытка — при следующей проверке", esp_err_to_name(err));
+        opcert_free(&next);
+        return;
+    }
+    /* Переключение: прежняя сессия закрывается самим устройством, новая —
+     * с новым сертификатом; первая публикация подтверждает его, и
+     * платформа отзывает прежний (SUPERSEDED, R1.1.6). */
+    xSemaphoreTake(mqtt_lock, portMAX_DELAY);
+    bool running = mqtt != NULL;
+    mqtt_stop();
+    opcert_free(&op);
+    op = next;
+    if (running) {
+        mqtt_start();
+    }
+    xSemaphoreGive(mqtt_lock);
+}
+
+/* cert_task проверяет срок сертификата раз в CONFIG_ALVEOLA_ROTATION_CHECK_HOURS. */
+static void cert_task(void *arg)
+{
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS((uint32_t)CONFIG_ALVEOLA_ROTATION_CHECK_HOURS * 3600 * 1000));
+        rotate_if_due();
+    }
+}
+
 /* publish — QoS 1: брокер подтверждает приём (PUBACK). Без связи
  * показание не ставится в очередь клиента: буфер — R1. */
 static void publish(const char *topic, const char *body, int len)
 {
-    if ((xEventGroupGetBits(state) & MQTT_CONNECTED_BIT) == 0) {
+    xSemaphoreTake(mqtt_lock, portMAX_DELAY);
+    if (mqtt == NULL || (xEventGroupGetBits(state) & MQTT_CONNECTED_BIT) == 0) {
         ESP_LOGW(TAG, "нет связи с брокером, сообщение в %s пропущено", topic);
-        return;
-    }
-    if (esp_mqtt_client_publish(mqtt, topic, body, len, 1, 0) < 0) {
+    } else if (esp_mqtt_client_publish(mqtt, topic, body, len, 1, 0) < 0) {
         ESP_LOGW(TAG, "публикация в %s не принята клиентом", topic);
     }
+    xSemaphoreGive(mqtt_lock);
 }
 
 static void telemetry_task(void *arg)
@@ -222,22 +337,36 @@ static void heartbeat_task(void *arg)
 
 void app_main(void)
 {
+    /* В сборке партии NVS зашифрован ключами из раздела nvs_keys
+     * (CONFIG_NVS_ENCRYPTION, схема на Flash Encryption): nvs_flash_init
+     * создаёт их при первом запуске. */
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
-    if (strlen(CONFIG_ALVEOLA_DEVICE_ID) == 0 || strlen(CONFIG_ALVEOLA_DEVICE_TOKEN) == 0) {
-        ESP_LOGE(TAG, "не заданы device_id и токен (idf.py menuconfig → Alveola)");
+    err = identity_load(&factory);
+    if (err == ESP_ERR_NOT_FOUND) {
+        /* Не подготовлено: станция производства (R1.0.3, раздел 4.4, шаг 8). */
+        ESP_ERROR_CHECK(identity_provision());
         return;
     }
+    ESP_ERROR_CHECK(err);
+    ESP_LOGI(TAG, "устройство %s, прошивка %s", factory.device_id, FIRMWARE_VERSION);
     state = xEventGroupCreate();
+    mqtt_lock = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(scd41_init(CONFIG_ALVEOLA_I2C_SDA_GPIO, CONFIG_ALVEOLA_I2C_SCL_GPIO));
     wifi_start();
     xEventGroupWaitBits(state, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE, portMAX_DELAY);
     time_sync();
+    obtain();
+    rotate_if_due();
+    xSemaphoreTake(mqtt_lock, portMAX_DELAY);
     mqtt_start();
+    xSemaphoreGive(mqtt_lock);
     xTaskCreate(telemetry_task, "telemetry", 4096, NULL, 5, NULL);
     xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 4, NULL);
+    /* Ротация порождает ключ RSA-3072 — стек как у главной задачи. */
+    xTaskCreate(cert_task, "cert", 12288, NULL, 3, NULL);
 }

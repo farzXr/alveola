@@ -1,0 +1,56 @@
+# Защищённая сборка устройств партии пилота (R1.0.3, решение ОВ-10;
+# FR-19b, FR-19c). Применяется поверх sdkconfig.defaults:
+#   idf.py -B build-release \
+#     -D SDKCONFIG=build-release/sdkconfig \
+#     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.release" build
+# Первая загрузка устройства с этим загрузчиком НЕОБРАТИМО прожигает eFuse
+# (R1.0.3, раздел 4.4): собирать и прошивать только по чек-листу.
+
+# --- Secure Boot v2 (RSA-3072, RSA-PSS) -------------------------------
+CONFIG_SECURE_BOOT=y
+CONFIG_SECURE_BOOT_V2_ENABLED=y
+CONFIG_SECURE_BOOT_V2_RSA_ENABLED=y
+# Образы подписываются вне сборки (espsecure.py sign_data) ключом,
+# который хранится офлайн у ответственного за выпуск: в CI и на рабочей
+# станции сборки закрытого ключа нет.
+# CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES is not set
+# Ключ DS (HMAC в eFuse, read-protected) прожигает прошивка устройства
+# при первичной подготовке — уже после включения Secure Boot. Без этого
+# параметра загрузчик на первой загрузке запретил бы read-protect
+# (WR_DIS_RD_DIS); прошивка сама прожигает WR_DIS_RD_DIS сразу после
+# ключа DS (R1.0.3, раздел 4.4, шаг 9).
+CONFIG_SECURE_BOOT_V2_ALLOW_EFUSE_RD_DIS=y
+
+# --- Flash Encryption, режим release ----------------------------------
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_AES128=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+# Загрузчик ПЗУ — только в защищённом режиме (Secure Download Mode):
+# чтение flash и eFuse по UART невозможно, запись — только целыми
+# зашифрованными образами.
+CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y
+
+# --- Защита от понижения версии ---------------------------------------
+# secure_version образа сравнивается с eFuse; 16 бит — не более 16
+# повышений за жизнь устройства: повышать только в выпусках,
+# устраняющих уязвимость (R1.0.3, раздел 4.6).
+CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y
+CONFIG_BOOTLOADER_APP_SECURE_VERSION=1
+CONFIG_BOOTLOADER_APP_SEC_VER_SIZE_EFUSE_FIELD=16
+
+# --- Шифрование NVS (операционный ключ и сертификат устройства) -------
+# Ключи NVS генерирует прошивка при первой загрузке и хранит в
+# зашифрованном разделе nvs_keys: отдельный блок eFuse не нужен.
+CONFIG_NVS_ENCRYPTION=y
+CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
+
+# --- Периферия DS для заводского ключа в TLS --------------------------
+CONFIG_ESP_TLS_USE_DS_PERIPHERAL=y
+# Заводской ключ — в DS (R1.1.7, main/identity.c): подготовка прожигает
+# ключ HMAC в eFuse и хранит только зашифрованные операнды DS.
+CONFIG_ALVEOLA_FACTORY_KEY_DS=y
+
+# --- Журнал загрузчика -------------------------------------------------
+# Сообщения загрузчика о включении защиты видны в мониторе первой
+# загрузки — по ним проверяется чек-лист.
+CONFIG_BOOTLOADER_LOG_LEVEL_INFO=y
