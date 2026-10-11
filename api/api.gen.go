@@ -1683,6 +1683,27 @@ func (e UsageReportPlan) Valid() bool {
 	}
 }
 
+// Defines values for UsageWarningResource.
+const (
+	UsageWarningResourceDevices UsageWarningResource = "devices"
+	UsageWarningResourceSites   UsageWarningResource = "sites"
+	UsageWarningResourceUsers   UsageWarningResource = "users"
+)
+
+// Valid indicates whether the value is a known member of the UsageWarningResource enum.
+func (e UsageWarningResource) Valid() bool {
+	switch e {
+	case UsageWarningResourceDevices:
+		return true
+	case UsageWarningResourceSites:
+		return true
+	case UsageWarningResourceUsers:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ValidationProblemType.
 const (
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable       ValidationProblemType = "https://api.alveola.ru/problems/authz-unavailable"
@@ -3003,22 +3024,46 @@ type ThresholdRuleUpdateSeverity string
 
 // UsageReport Лимит правил задаётся на устройство, а не на организацию (FR-24)
 type UsageReport struct {
-	DeviceCount            int              `json:"deviceCount"`
-	DeviceLimit            int              `json:"deviceLimit"`
-	HistoryRetentionDays   *int             `json:"historyRetentionDays,omitempty"`
-	LimitsOverridden       *bool            `json:"limitsOverridden,omitempty"`
-	MaxRulesOnSingleDevice *int             `json:"maxRulesOnSingleDevice,omitempty"`
+	DeviceCount            int   `json:"deviceCount"`
+	DeviceLimit            int   `json:"deviceLimit"`
+	HistoryRetentionDays   *int  `json:"historyRetentionDays,omitempty"`
+	LimitsOverridden       *bool `json:"limitsOverridden,omitempty"`
+	MaxRulesOnSingleDevice *int  `json:"maxRulesOnSingleDevice,omitempty"`
+
+	// PendingInvitationCount Действующие приглашения среди userCount
+	PendingInvitationCount *int             `json:"pendingInvitationCount,omitempty"`
 	Plan                   *UsageReportPlan `json:"plan,omitempty"`
 	RulesPerDeviceLimit    *int             `json:"rulesPerDeviceLimit,omitempty"`
 	SiteCount              int              `json:"siteCount"`
 	SiteLimit              int              `json:"siteLimit"`
 	TotalRuleCount         *int             `json:"totalRuleCount,omitempty"`
-	UserCount              int              `json:"userCount"`
-	UserLimit              int              `json:"userLimit"`
+
+	// UserCount Занятые места пользователей: участники и действующие приглашения — то же, что сверяется с пределом при приглашении (FR-11a).
+	UserCount int `json:"userCount"`
+	UserLimit int `json:"userLimit"`
+
+	// Warnings Ресурсы, использование которых достигло 80 % предела (FR-12; 14-pricing-model.md, раздел 4). Предупреждение не блокирует работу: при 100 % отклоняется только добавление нового (429 quota-exceeded). Пусто — предупреждений нет.
+	Warnings []UsageWarning `json:"warnings"`
 }
 
 // UsageReportPlan defines model for UsageReport.Plan.
 type UsageReportPlan string
+
+// UsageWarning defines model for UsageWarning.
+type UsageWarning struct {
+	Current int `json:"current"`
+
+	// Exhausted Предел достигнут — добавление нового отклоняется
+	Exhausted bool                 `json:"exhausted"`
+	Limit     int                  `json:"limit"`
+	Resource  UsageWarningResource `json:"resource"`
+
+	// Utilization Доля использования (1 — предел достигнут)
+	Utilization float32 `json:"utilization"`
+}
+
+// UsageWarningResource defines model for UsageWarning.Resource.
+type UsageWarningResource string
 
 // ValidationProblem defines model for ValidationProblem.
 type ValidationProblem struct {

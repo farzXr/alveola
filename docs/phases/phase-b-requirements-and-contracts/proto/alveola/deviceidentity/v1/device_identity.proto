@@ -111,6 +111,15 @@ service DeviceRegistryService {
   // организацию, и показания новой записываются чужой.
   rpc ResolveDevice(ResolveDeviceRequest) returns (ResolveDeviceResponse);
 
+  // ---- Использование ----
+
+  // Число устройств, привязанных к организации. Вызывается Tenant
+  // Management для отчёта об использовании (GetUsageReport, FR-11) и
+  // предупреждения на 80 % предела (FR-12): предел отдаёт владелец
+  // тарифа, занятое считает владелец устройств (решение Р-11), а иного
+  // способа узнать занятое у Tenant Management нет (R0.4.12).
+  rpc CountDevices(CountDevicesRequest) returns (CountDevicesResponse);
+
   // ---- Принудительные операции (только консоль поддержки) ----
 
   // Принудительная перепривязка (FR-34). Требует from_tenant_id для
@@ -456,6 +465,20 @@ message ResolveDeviceResponse {
 
   reserved 9;
   reserved "validation_failure";
+}
+
+// ============================================================
+// Использование
+// ============================================================
+
+message CountDevicesRequest {
+  string tenant_id = 1;
+}
+
+message CountDevicesResponse {
+  // Устройства в состоянии BOUND: то же занятое, что сверяется с пределом
+  // устройств тарифа при привязке (FR-15).
+  int32 bound_count = 1;
 }
 
 // ============================================================

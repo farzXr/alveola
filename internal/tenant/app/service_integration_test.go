@@ -5,6 +5,7 @@ package app_test
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -33,6 +35,29 @@ type env struct {
 	clock  *clock.Fake
 	cipher *crypto.Cipher
 	svc    *app.Service
+	// devices — занятое устройствами по организациям (порт Device
+	// Identity в отчёте об использовании, R0.4.12).
+	devices *fakeDevices
+}
+
+// fakeDevices — quota.Devices: число привязанных устройств, заданное
+// тестом (устройства — в схеме другого модуля, и модуль tenant видит их
+// только через порт).
+type fakeDevices struct {
+	mu    sync.Mutex
+	count map[uuid.UUID]int32
+}
+
+func (f *fakeDevices) set(tenant uuid.UUID, n int32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.count[tenant] = n
+}
+
+func (f *fakeDevices) CountDevices(_ context.Context, req deviceport.CountDevicesRequest) (deviceport.CountDevicesResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return deviceport.CountDevicesResponse{BoundCount: f.count[req.TenantID]}, nil
 }
 
 func newEnv(t *testing.T) *env {
@@ -52,14 +77,16 @@ func newEnv(t *testing.T) *env {
 	// Ключ запечатывания токенов приглашений (R0.4.7).
 	cipher, err := crypto.New([]byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
+	devices := &fakeDevices{count: map[uuid.UUID]int32{}}
 	return &env{
-		db:     db,
-		pool:   pool,
-		clock:  clk,
-		cipher: cipher,
+		db:      db,
+		pool:    pool,
+		clock:   clk,
+		cipher:  cipher,
+		devices: devices,
 		svc: app.New(app.Deps{
 			Pool: pool, Tenants: repo.NewTenantRepo(), Members: repo.NewMemberRepo(),
-			Invitations: repo.NewInvitationRepo(), Plans: domain.DefaultPlanCatalog(), Events: events,
+			Invitations: repo.NewInvitationRepo(), Plans: domain.DefaultPlanCatalog(), Devices: devices, Events: events,
 			Sealer: cipher, Clock: clk, Logger: slog.New(slog.DiscardHandler),
 		}),
 	}

@@ -3,11 +3,14 @@
 // занятое считает владелец объектов (решение Р-11): правила — Monitoring
 // & Rules, устройства — Device Identity. Пользователи и площадки — в
 // схеме tenants, и их пределы проверяет этот сервис (CheckUser — R0.4.11,
-// CheckSite — R1.3.5) общим механизмом check.
+// CheckSite — R1.3.5) общим механизмом check. Отчёт об использовании
+// (GetUsageReport, R0.4.12) собирает занятое всех ресурсов: устройства —
+// у Device Identity через её порт.
 package quota
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"slices"
@@ -16,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/pg"
@@ -40,11 +44,23 @@ type Counter interface {
 	CountUsers(ctx context.Context, tx pgx.Tx, now time.Time) (members, pending int, err error)
 }
 
+// Devices — занятое устройствами: порт Device Identity
+// (deviceport.DeviceRegistry, решение Р-11 — устройства считает их
+// владелец).
+type Devices interface {
+	CountDevices(ctx context.Context, req deviceport.CountDevicesRequest) (deviceport.CountDevicesResponse, error)
+}
+
+// errNoDevices — порт устройств не подключён: процесс собран без отчёта
+// об использовании (служебные подкоманды).
+var errNoDevices = errors.New("tenant: отчёт об использовании: порт устройств не подключён")
+
 // Service — пределы тарифа.
 type Service struct {
 	pool    *pg.Pool
 	repo    TenantReader
 	counter Counter
+	devices Devices
 	plans   domain.PlanCatalog
 	clock   clock.Clock
 }
@@ -52,8 +68,8 @@ type Service struct {
 // New возвращает сервис с тарифной таблицей plans. Часы — зависимость, а
 // не деталь: сравнение срока расширения с текущим моментом — часть
 // решения, и тест обязан временем управлять (10e/07, overrideExpiryRule).
-func New(pool *pg.Pool, repo TenantReader, counter Counter, plans domain.PlanCatalog, clk clock.Clock) *Service {
-	return &Service{pool: pool, repo: repo, counter: counter, plans: plans, clock: clk}
+func New(pool *pg.Pool, repo TenantReader, counter Counter, devices Devices, plans domain.PlanCatalog, clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, counter: counter, devices: devices, plans: plans, clock: clk}
 }
 
 // GetPlanLimits возвращает эффективные пределы организации req.TenantID.
@@ -87,6 +103,72 @@ func (s *Service) GetPlanLimits(ctx context.Context, req port.GetPlanLimitsReque
 		LimitsOverridden:     eff.Overridden,
 		OverrideExpiresAt:    eff.OverrideExpiresAt,
 	}, nil
+}
+
+// GetUsageReport — port.Tenant (FR-11; US-202): занятое и предел по
+// устройствам, пользователям и площадкам, предел правил на устройство и
+// срок хранения. Пользователи — участники и действующие приглашения
+// (как в CheckUser): отчёт показывает то, что сверяется с пределом.
+// Устройства считает Device Identity в своей транзакции: отчёт —
+// справочный, без блокировок, и не обязан быть одним снимком.
+// Площадок до R1.3 нет — занятое 0. Порог предупреждения (FR-12)
+// вычисляет вызывающий по Usage.NearLimit: предупреждение не блокирует
+// работу.
+func (s *Service) GetUsageReport(ctx context.Context, req port.GetUsageReportRequest) (port.GetUsageReportResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.GetUsageReportResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/tenant_id", Detail: "идентификатор организации не задан", Code: "required",
+		})
+	}
+	var (
+		t                domain.Tenant
+		members, pending int
+	)
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
+		if t, err = s.repo.Current(ctx, tx); err != nil {
+			return err
+		}
+		members, pending, err = s.counter.CountUsers(ctx, tx, s.clock.Now())
+		return err
+	})
+	if err != nil {
+		return port.GetUsageReportResponse{}, tenants.NotFound(err)
+	}
+	if s.devices == nil {
+		return port.GetUsageReportResponse{}, errNoDevices
+	}
+	devices, err := s.devices.CountDevices(ctx, deviceport.CountDevicesRequest{TenantID: req.TenantID})
+	if err != nil {
+		return port.GetUsageReportResponse{}, err
+	}
+	eff, err := s.plans.For(t.Plan, t.Override, s.clock.Now())
+	if err != nil {
+		return port.GetUsageReportResponse{}, err
+	}
+	report := port.UsageReport{
+		TenantID:             t.ID,
+		Plan:                 eff.Plan,
+		PendingInvitations:   int32(min(pending, 1<<31-1)), // #nosec G115 -- ограничено сверху
+		RulesPerDeviceLimit:  eff.RulesPerDevice,
+		HistoryRetentionDays: eff.RetentionDays,
+		LimitsOverridden:     eff.Overridden,
+	}
+	for _, r := range []struct {
+		dst      *domain.Usage
+		resource domain.QuotaResource
+		current  int
+	}{
+		{&report.Devices, domain.QuotaDevices, int(devices.BoundCount)},
+		{&report.Users, domain.QuotaUsers, members + pending},
+		{&report.Sites, domain.QuotaSites, 0},
+	} {
+		u, err := s.usage(t, r.resource, func(time.Time) (int, error) { return r.current, nil })
+		if err != nil {
+			return port.GetUsageReportResponse{}, err
+		}
+		*r.dst = u
+	}
+	return port.GetUsageReportResponse{Usage: report}, nil
 }
 
 // CheckUser — место для нового пользователя при приглашении (FR-11a;

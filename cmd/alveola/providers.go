@@ -167,13 +167,15 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 // исходящей таблицы tenants.outbox регистрируется в шине — события
 // регистрации организации (tenant.member.changed) и запросы писем
 // приглашения (notifications.requested, R0.4.7) передаёт она. Токены
-// приглашений запечатываются ключом платформы.
-func newTenantModule(pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
+// приглашений запечатываются ключом платформы. Занятое устройствами для
+// отчёта об использовании (R0.4.12) — у Device Identity через её порт.
+func newTenantModule(pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, devices deviceport.DeviceRegistry, clk clock.Clock,
+	logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
 		return nil, err
 	}
-	return newTenantService(pool, events, cipher, clk, logger), nil
+	return newTenantService(pool, events, cipher, devices, clk, logger), nil
 }
 
 // newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):

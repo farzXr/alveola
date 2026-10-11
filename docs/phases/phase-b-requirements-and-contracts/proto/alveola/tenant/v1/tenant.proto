@@ -286,12 +286,18 @@ message UsageReport {
   int32 rules_per_device_limit = 5;
   int32 max_rules_on_single_device = 6;
   int32 total_rule_count = 7;
+  // Занятые места пользователей: активные участники и действующие
+  // приглашения — то же, что сверяется с пределом при приглашении
+  // (FR-11a, R0.4.11). Из них приглашений — pending_invitation_count.
   int32 user_count = 8;
   int32 user_limit = 9;
   int32 history_retention_days = 10;
   bool limits_overridden = 11;
   int32 site_count = 12;
   int32 site_limit = 13;
+  // Действующие приглашения среди user_count: приглашение занимает место
+  // до принятия, отзыва или истечения (R0.4.12).
+  int32 pending_invitation_count = 14;
 }
 
 // ---- Пользователи и роли ----

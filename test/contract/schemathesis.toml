@@ -118,3 +118,10 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "resumeSubscription"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Использование (R0.4.12): getUsage — организация из токена теста, порт —
+# мок (устройства на 80 % предела, пользователи исчерпаны: оба элемента
+# warnings в ответе).
+[[operations]]
+include-operation-id = "getUsage"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

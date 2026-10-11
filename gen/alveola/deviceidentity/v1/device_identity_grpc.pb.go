@@ -354,6 +354,7 @@ const (
 	DeviceRegistryService_AssignDeviceToSite_FullMethodName   = "/alveola.deviceidentity.v1.DeviceRegistryService/AssignDeviceToSite"
 	DeviceRegistryService_DetachDeviceFromSite_FullMethodName = "/alveola.deviceidentity.v1.DeviceRegistryService/DetachDeviceFromSite"
 	DeviceRegistryService_ResolveDevice_FullMethodName        = "/alveola.deviceidentity.v1.DeviceRegistryService/ResolveDevice"
+	DeviceRegistryService_CountDevices_FullMethodName         = "/alveola.deviceidentity.v1.DeviceRegistryService/CountDevices"
 	DeviceRegistryService_ForceRebindDevice_FullMethodName    = "/alveola.deviceidentity.v1.DeviceRegistryService/ForceRebindDevice"
 	DeviceRegistryService_FindDeviceBySerial_FullMethodName   = "/alveola.deviceidentity.v1.DeviceRegistryService/FindDeviceBySerial"
 )
@@ -400,6 +401,12 @@ type DeviceRegistryServiceClient interface {
 	// задержанное событие смены привязки оставляет в кэше прежнюю
 	// организацию, и показания новой записываются чужой.
 	ResolveDevice(ctx context.Context, in *ResolveDeviceRequest, opts ...grpc.CallOption) (*ResolveDeviceResponse, error)
+	// Число устройств, привязанных к организации. Вызывается Tenant
+	// Management для отчёта об использовании (GetUsageReport, FR-11) и
+	// предупреждения на 80 % предела (FR-12): предел отдаёт владелец
+	// тарифа, занятое считает владелец устройств (решение Р-11), а иного
+	// способа узнать занятое у Tenant Management нет (R0.4.12).
+	CountDevices(ctx context.Context, in *CountDevicesRequest, opts ...grpc.CallOption) (*CountDevicesResponse, error)
 	// Принудительная перепривязка (FR-34). Требует from_tenant_id для
 	// сверки: без него ошибка оператора в идентификаторе устройства
 	// перепривязывает произвольное устройство, и обнаруживается это по
@@ -503,6 +510,16 @@ func (c *deviceRegistryServiceClient) ResolveDevice(ctx context.Context, in *Res
 	return out, nil
 }
 
+func (c *deviceRegistryServiceClient) CountDevices(ctx context.Context, in *CountDevicesRequest, opts ...grpc.CallOption) (*CountDevicesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CountDevicesResponse)
+	err := c.cc.Invoke(ctx, DeviceRegistryService_CountDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *deviceRegistryServiceClient) ForceRebindDevice(ctx context.Context, in *ForceRebindDeviceRequest, opts ...grpc.CallOption) (*ForceRebindDeviceResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ForceRebindDeviceResponse)
@@ -565,6 +582,12 @@ type DeviceRegistryServiceServer interface {
 	// задержанное событие смены привязки оставляет в кэше прежнюю
 	// организацию, и показания новой записываются чужой.
 	ResolveDevice(context.Context, *ResolveDeviceRequest) (*ResolveDeviceResponse, error)
+	// Число устройств, привязанных к организации. Вызывается Tenant
+	// Management для отчёта об использовании (GetUsageReport, FR-11) и
+	// предупреждения на 80 % предела (FR-12): предел отдаёт владелец
+	// тарифа, занятое считает владелец устройств (решение Р-11), а иного
+	// способа узнать занятое у Tenant Management нет (R0.4.12).
+	CountDevices(context.Context, *CountDevicesRequest) (*CountDevicesResponse, error)
 	// Принудительная перепривязка (FR-34). Требует from_tenant_id для
 	// сверки: без него ошибка оператора в идентификаторе устройства
 	// перепривязывает произвольное устройство, и обнаруживается это по
@@ -611,6 +634,9 @@ func (UnimplementedDeviceRegistryServiceServer) DetachDeviceFromSite(context.Con
 }
 func (UnimplementedDeviceRegistryServiceServer) ResolveDevice(context.Context, *ResolveDeviceRequest) (*ResolveDeviceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveDevice not implemented")
+}
+func (UnimplementedDeviceRegistryServiceServer) CountDevices(context.Context, *CountDevicesRequest) (*CountDevicesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CountDevices not implemented")
 }
 func (UnimplementedDeviceRegistryServiceServer) ForceRebindDevice(context.Context, *ForceRebindDeviceRequest) (*ForceRebindDeviceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ForceRebindDevice not implemented")
@@ -783,6 +809,24 @@ func _DeviceRegistryService_ResolveDevice_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DeviceRegistryService_CountDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CountDevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeviceRegistryServiceServer).CountDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeviceRegistryService_CountDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeviceRegistryServiceServer).CountDevices(ctx, req.(*CountDevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DeviceRegistryService_ForceRebindDevice_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ForceRebindDeviceRequest)
 	if err := dec(in); err != nil {
@@ -857,6 +901,10 @@ var DeviceRegistryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveDevice",
 			Handler:    _DeviceRegistryService_ResolveDevice_Handler,
+		},
+		{
+			MethodName: "CountDevices",
+			Handler:    _DeviceRegistryService_CountDevices_Handler,
 		},
 		{
 			MethodName: "ForceRebindDevice",

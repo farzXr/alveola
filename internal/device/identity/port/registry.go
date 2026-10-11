@@ -13,7 +13,7 @@ import (
 // реализует internal/device/identity/app.Service внутри процесса, на R2 —
 // gRPC-клиент того же сервиса.
 //
-// Объявлен только реализованный метод. BindDevice, UnbindDevice,
+// Объявлены только реализованные методы. BindDevice, UnbindDevice,
 // GetDevice и прочие добавляются задачами, которые их реализуют
 // (R0.5.2, R0.5.4, R0.6.7, R1).
 type DeviceRegistry interface {
@@ -24,6 +24,11 @@ type DeviceRegistry interface {
 	// разрешении — не ошибка, а Valid = false с причиной Failure; ошибка
 	// означает недоступность реестра (apperr.Unavailable либо Internal).
 	ResolveDevice(ctx context.Context, req ResolveDeviceRequest) (ResolveDeviceResponse, error)
+	// CountDevices — число устройств, привязанных к организации (FR-11,
+	// R0.4.12): занятое для отчёта об использовании, который собирает
+	// Tenant Management (решение Р-11: занятое считает владелец
+	// устройств). Чужая и несуществующая организация — ноль.
+	CountDevices(ctx context.Context, req CountDevicesRequest) (CountDevicesResponse, error)
 }
 
 // FailureClass — причина отказа разрешения; значения совпадают с
@@ -70,4 +75,15 @@ type ResolveDeviceResponse struct {
 	Failure FailureClass
 	// CacheTTLSeconds — срок, на который результат разрешено кэшировать.
 	CacheTTLSeconds int32
+}
+
+// CountDevicesRequest — alveola.deviceidentity.v1.CountDevicesRequest.
+type CountDevicesRequest struct {
+	TenantID uuid.UUID
+}
+
+// CountDevicesResponse — alveola.deviceidentity.v1.CountDevicesResponse.
+type CountDevicesResponse struct {
+	// BoundCount — устройства в состоянии BOUND.
+	BoundCount int32
 }

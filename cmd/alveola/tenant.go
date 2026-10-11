@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -80,15 +81,18 @@ func newTenantOutboxService(pool *pg.Pool, clk clock.Clock) (*tenantapp.Service,
 	if err != nil {
 		return nil, err
 	}
-	return newTenantService(pool, events, nil, clk, slog.Default()), nil
+	return newTenantService(pool, events, nil, nil, clk, slog.Default()), nil
 }
 
 // newTenantService — модуль tenant с тарифной таблицей
 // 14-pricing-model.md; events — публикатор tenants.outbox (в serve — шины,
 // в служебных командах — inproc.OutboxPublisher); sealer — ключ
 // запечатывания токенов приглашений (nil — приглашения недоступны:
-// служебным подкомандам они не нужны, и ключ платформы им не обязателен).
-func newTenantService(pool *pg.Pool, events msgbus.Publisher, sealer *crypto.Cipher, clk clock.Clock, logger *slog.Logger) *tenantapp.Service {
+// служебным подкомандам они не нужны, и ключ платформы им не обязателен);
+// devices — порт Device Identity для отчёта об использовании (R0.4.12;
+// nil — отчёт недоступен: служебным подкомандам он не нужен).
+func newTenantService(pool *pg.Pool, events msgbus.Publisher, sealer *crypto.Cipher, devices deviceport.DeviceRegistry,
+	clk clock.Clock, logger *slog.Logger) *tenantapp.Service {
 	d := tenantapp.Deps{
 		Pool: pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
 		Invitations: tenantrepo.NewInvitationRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
@@ -96,6 +100,9 @@ func newTenantService(pool *pg.Pool, events msgbus.Publisher, sealer *crypto.Cip
 	}
 	if sealer != nil {
 		d.Sealer = sealer
+	}
+	if devices != nil {
+		d.Devices = devices
 	}
 	return tenantapp.New(d)
 }

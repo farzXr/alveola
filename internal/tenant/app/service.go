@@ -46,7 +46,11 @@ type Deps struct {
 	Members     MemberRepository
 	Invitations members.Invitations
 	Plans       domain.PlanCatalog
-	Events      msgbus.Publisher
+	// Devices — занятое устройствами для отчёта об использовании
+	// (GetUsageReport, R0.4.12): порт Device Identity
+	// (deviceport.DeviceRegistry).
+	Devices quota.Devices
+	Events  msgbus.Publisher
 	// Sealer — запечатывание токенов приглашений ключом платформы
 	// (*crypto.Cipher); nil — приглашения недоступны (служебные
 	// подкоманды).
@@ -72,7 +76,7 @@ type Service struct {
 
 // New собирает сервис модуля.
 func New(d Deps) *Service {
-	q := quota.New(d.Pool, d.Tenants, d.Members, d.Plans, d.Clock)
+	q := quota.New(d.Pool, d.Tenants, d.Members, d.Devices, d.Plans, d.Clock)
 	return &Service{
 		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Clock),
 		quota:   q,
@@ -153,6 +157,11 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 // RemoveMember — port.Tenant.
 func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
 	return s.members.RemoveMember(ctx, req)
+}
+
+// GetUsageReport — port.Tenant.
+func (s *Service) GetUsageReport(ctx context.Context, req port.GetUsageReportRequest) (port.GetUsageReportResponse, error) {
+	return s.quota.GetUsageReport(ctx, req)
 }
 
 // GetSubscription — port.Tenant.

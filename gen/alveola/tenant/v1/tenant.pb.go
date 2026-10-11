@@ -1596,12 +1596,18 @@ type UsageReport struct {
 	RulesPerDeviceLimit    int32 `protobuf:"varint,5,opt,name=rules_per_device_limit,json=rulesPerDeviceLimit,proto3" json:"rules_per_device_limit,omitempty"`
 	MaxRulesOnSingleDevice int32 `protobuf:"varint,6,opt,name=max_rules_on_single_device,json=maxRulesOnSingleDevice,proto3" json:"max_rules_on_single_device,omitempty"`
 	TotalRuleCount         int32 `protobuf:"varint,7,opt,name=total_rule_count,json=totalRuleCount,proto3" json:"total_rule_count,omitempty"`
-	UserCount              int32 `protobuf:"varint,8,opt,name=user_count,json=userCount,proto3" json:"user_count,omitempty"`
-	UserLimit              int32 `protobuf:"varint,9,opt,name=user_limit,json=userLimit,proto3" json:"user_limit,omitempty"`
-	HistoryRetentionDays   int32 `protobuf:"varint,10,opt,name=history_retention_days,json=historyRetentionDays,proto3" json:"history_retention_days,omitempty"`
-	LimitsOverridden       bool  `protobuf:"varint,11,opt,name=limits_overridden,json=limitsOverridden,proto3" json:"limits_overridden,omitempty"`
-	SiteCount              int32 `protobuf:"varint,12,opt,name=site_count,json=siteCount,proto3" json:"site_count,omitempty"`
-	SiteLimit              int32 `protobuf:"varint,13,opt,name=site_limit,json=siteLimit,proto3" json:"site_limit,omitempty"`
+	// Занятые места пользователей: активные участники и действующие
+	// приглашения — то же, что сверяется с пределом при приглашении
+	// (FR-11a, R0.4.11). Из них приглашений — pending_invitation_count.
+	UserCount            int32 `protobuf:"varint,8,opt,name=user_count,json=userCount,proto3" json:"user_count,omitempty"`
+	UserLimit            int32 `protobuf:"varint,9,opt,name=user_limit,json=userLimit,proto3" json:"user_limit,omitempty"`
+	HistoryRetentionDays int32 `protobuf:"varint,10,opt,name=history_retention_days,json=historyRetentionDays,proto3" json:"history_retention_days,omitempty"`
+	LimitsOverridden     bool  `protobuf:"varint,11,opt,name=limits_overridden,json=limitsOverridden,proto3" json:"limits_overridden,omitempty"`
+	SiteCount            int32 `protobuf:"varint,12,opt,name=site_count,json=siteCount,proto3" json:"site_count,omitempty"`
+	SiteLimit            int32 `protobuf:"varint,13,opt,name=site_limit,json=siteLimit,proto3" json:"site_limit,omitempty"`
+	// Действующие приглашения среди user_count: приглашение занимает место
+	// до принятия, отзыва или истечения (R0.4.12).
+	PendingInvitationCount int32 `protobuf:"varint,14,opt,name=pending_invitation_count,json=pendingInvitationCount,proto3" json:"pending_invitation_count,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -1723,6 +1729,13 @@ func (x *UsageReport) GetSiteCount() int32 {
 func (x *UsageReport) GetSiteLimit() int32 {
 	if x != nil {
 		return x.SiteLimit
+	}
+	return 0
+}
+
+func (x *UsageReport) GetPendingInvitationCount() int32 {
+	if x != nil {
+		return x.PendingInvitationCount
 	}
 	return 0
 }
@@ -7709,7 +7722,7 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x10limit_overridden\x18\x04 \x01(\bR\x0flimitOverridden\x12 \n" +
 	"\vutilization\x18\x05 \x01(\x01R\vutilization\"4\n" +
 	"\x15GetUsageReportRequest\x12\x1b\n" +
-	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"\x97\x04\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"\xd1\x04\n" +
 	"\vUsageReport\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12+\n" +
 	"\x04plan\x18\x02 \x01(\x0e2\x17.alveola.common.v1.PlanR\x04plan\x12!\n" +
@@ -7728,7 +7741,8 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\n" +
 	"site_count\x18\f \x01(\x05R\tsiteCount\x12\x1d\n" +
 	"\n" +
-	"site_limit\x18\r \x01(\x05R\tsiteLimit\"\xcc\x01\n" +
+	"site_limit\x18\r \x01(\x05R\tsiteLimit\x128\n" +
+	"\x18pending_invitation_count\x18\x0e \x01(\x05R\x16pendingInvitationCount\"\xcc\x01\n" +
 	"\x11InviteUserRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12.\n" +

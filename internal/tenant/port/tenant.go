@@ -80,6 +80,13 @@ type Tenant interface {
 	// (Gateway, authz organization.manage_billing). Организации нет —
 	// apperr.NotFound.
 	GetSubscription(ctx context.Context, req GetSubscriptionRequest) (GetSubscriptionResponse, error)
+	// GetUsageReport — использование ресурсов относительно пределов
+	// тарифа (FR-11): устройства (занятое считает Device Identity,
+	// решение Р-11), пользователи (участники и действующие приглашения),
+	// площадки, предел правил на устройство и срок хранения. Порог
+	// предупреждения (FR-12) — Usage.NearLimit. Организации нет —
+	// apperr.NotFound.
+	GetUsageReport(ctx context.Context, req GetUsageReportRequest) (GetUsageReportResponse, error)
 }
 
 // Перечисления контракта. Объявлены в domain (00-conventions.md,
@@ -94,6 +101,11 @@ type (
 	InvitationStatus = domain.InvitationStatus
 	// SubscriptionStatus — состояние подписки (R0.4.10).
 	SubscriptionStatus = domain.SubscriptionStatus
+	// QuotaResource, Usage — ресурс с пределом тарифа и его
+	// использование (R0.4.11–R0.4.12): Usage.NearLimit — порог
+	// предупреждения 80 % (FR-12), Usage.Exhausted — предел достигнут.
+	QuotaResource = domain.QuotaResource
+	Usage         = domain.Usage
 )
 
 // Значения перечислений.
@@ -136,6 +148,10 @@ const (
 	SubscriptionActive         = domain.SubscriptionActive
 	SubscriptionPastDue        = domain.SubscriptionPastDue
 	SubscriptionCancelled      = domain.SubscriptionCancelled
+
+	QuotaDevices = domain.QuotaDevices
+	QuotaUsers   = domain.QuotaUsers
+	QuotaSites   = domain.QuotaSites
 )
 
 // TenantInfo — сообщение alveola.tenant.v1.Tenant. Индивидуальное
@@ -417,4 +433,36 @@ type SubscriptionInfo struct {
 // GetSubscriptionResponse — alveola.tenant.v1.GetSubscriptionResponse.
 type GetSubscriptionResponse struct {
 	Subscription SubscriptionInfo
+}
+
+// GetUsageReportRequest — alveola.tenant.v1.GetUsageReportRequest.
+type GetUsageReportRequest struct {
+	TenantID uuid.UUID
+}
+
+// UsageReport — сообщение alveola.tenant.v1.UsageReport: пары
+// «занято — предел» (device_count/device_limit, user_count/user_limit,
+// site_count/site_limit) — значениями Usage. Поля
+// max_rules_on_single_device и total_rule_count появятся с правилами
+// (R0.7): их считает Monitoring & Rules (решение Р-11).
+type UsageReport struct {
+	TenantID uuid.UUID
+	Plan     Plan
+	// Devices — привязанные устройства (Device Identity, CountDevices).
+	Devices Usage
+	// Users — участники и действующие приглашения (R0.4.11).
+	Users Usage
+	// PendingInvitations — действующие приглашения среди Users.Current.
+	PendingInvitations int32
+	// Sites — площадки; до R1.3 их нет, занятое — 0.
+	Sites                Usage
+	RulesPerDeviceLimit  int32
+	HistoryRetentionDays int32
+	// LimitsOverridden — действует индивидуальное расширение (FR-45).
+	LimitsOverridden bool
+}
+
+// GetUsageReportResponse — alveola.tenant.v1.GetUsageReportResponse.
+type GetUsageReportResponse struct {
+	Usage UsageReport
 }

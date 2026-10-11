@@ -1465,12 +1465,27 @@ export interface components {
             rulesPerDeviceLimit?: number;
             maxRulesOnSingleDevice?: number;
             totalRuleCount?: number;
+            /** @description Занятые места пользователей: участники и действующие приглашения — то же, что сверяется с пределом при приглашении (FR-11a). */
             userCount: number;
             userLimit: number;
+            /** @description Действующие приглашения среди userCount */
+            pendingInvitationCount?: number;
             siteCount: number;
             siteLimit: number;
             historyRetentionDays?: number;
             limitsOverridden?: boolean;
+            /** @description Ресурсы, использование которых достигло 80 % предела (FR-12; 14-pricing-model.md, раздел 4). Предупреждение не блокирует работу: при 100 % отклоняется только добавление нового (429 quota-exceeded). Пусто — предупреждений нет. */
+            warnings: components["schemas"]["UsageWarning"][];
+        };
+        UsageWarning: {
+            /** @enum {string} */
+            resource: "devices" | "users" | "sites";
+            current: number;
+            limit: number;
+            /** @description Доля использования (1 — предел достигнут) */
+            utilization: number;
+            /** @description Предел достигнут — добавление нового отклоняется */
+            exhausted: boolean;
         };
         InvitationRequest: {
             /** Format: email */

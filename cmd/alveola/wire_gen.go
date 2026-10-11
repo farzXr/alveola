@@ -148,7 +148,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	appService, err := newTenantModule(pool, bus, cipher, clock, logger)
+	appService, err := newTenantModule(pool, bus, cipher, deviceRegistry, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()

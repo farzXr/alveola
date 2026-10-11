@@ -74,7 +74,7 @@ import (
 var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
-	"cancelSubscription", "resumeSubscription"}
+	"cancelSubscription", "resumeSubscription", "getUsage"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -202,6 +202,19 @@ func TestSchemathesis(t *testing.T) {
 			return tenantport.GetSubscriptionResponse{Subscription: tenantport.SubscriptionInfo{
 				SubscriptionID: req.TenantID, TenantID: req.TenantID, Plan: tenantport.PlanTrial,
 				Status: tenantport.SubscriptionTrial, PeriodStart: trialStart, PeriodEnd: trialStart.Add(14 * 24 * time.Hour),
+			}}, nil
+		}).Maybe()
+	// Использование (R0.4.12): устройства на 80 % предела, пользователи
+	// исчерпаны — оба предупреждения в ответе.
+	tenants.EXPECT().GetUsageReport(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetUsageReportRequest) (tenantport.GetUsageReportResponse, error) {
+			return tenantport.GetUsageReportResponse{Usage: tenantport.UsageReport{
+				TenantID: req.TenantID, Plan: tenantport.PlanTrial,
+				Devices:             tenantport.Usage{Resource: tenantport.QuotaDevices, Current: 4, Limit: 5},
+				Users:               tenantport.Usage{Resource: tenantport.QuotaUsers, Current: 3, Limit: 3},
+				PendingInvitations:  1,
+				Sites:               tenantport.Usage{Resource: tenantport.QuotaSites, Limit: 1},
+				RulesPerDeviceLimit: 3, HistoryRetentionDays: 14,
 			}}, nil
 		}).Maybe()
 	// Пользователь токена — владелец организации теста.

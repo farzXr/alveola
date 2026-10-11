@@ -478,6 +478,63 @@ func (_c *Tenant_GetTenant_Call) RunAndReturn(run func(context.Context, port.Get
 	return _c
 }
 
+// GetUsageReport provides a mock function with given fields: ctx, req
+func (_m *Tenant) GetUsageReport(ctx context.Context, req port.GetUsageReportRequest) (port.GetUsageReportResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetUsageReport")
+	}
+
+	var r0 port.GetUsageReportResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetUsageReportRequest) (port.GetUsageReportResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetUsageReportRequest) port.GetUsageReportResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetUsageReportResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetUsageReportRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_GetUsageReport_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetUsageReport'
+type Tenant_GetUsageReport_Call struct {
+	*mock.Call
+}
+
+// GetUsageReport is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetUsageReportRequest
+func (_e *Tenant_Expecter) GetUsageReport(ctx interface{}, req interface{}) *Tenant_GetUsageReport_Call {
+	return &Tenant_GetUsageReport_Call{Call: _e.mock.On("GetUsageReport", ctx, req)}
+}
+
+func (_c *Tenant_GetUsageReport_Call) Run(run func(ctx context.Context, req port.GetUsageReportRequest)) *Tenant_GetUsageReport_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetUsageReportRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_GetUsageReport_Call) Return(_a0 port.GetUsageReportResponse, _a1 error) *Tenant_GetUsageReport_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_GetUsageReport_Call) RunAndReturn(run func(context.Context, port.GetUsageReportRequest) (port.GetUsageReportResponse, error)) *Tenant_GetUsageReport_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // InviteUser provides a mock function with given fields: ctx, req
 func (_m *Tenant) InviteUser(ctx context.Context, req port.InviteUserRequest) (port.InviteUserResponse, error) {
 	ret := _m.Called(ctx, req)

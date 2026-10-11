@@ -22,6 +22,63 @@ func (_m *DeviceRegistry) EXPECT() *DeviceRegistry_Expecter {
 	return &DeviceRegistry_Expecter{mock: &_m.Mock}
 }
 
+// CountDevices provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) CountDevices(ctx context.Context, req port.CountDevicesRequest) (port.CountDevicesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CountDevices")
+	}
+
+	var r0 port.CountDevicesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.CountDevicesRequest) (port.CountDevicesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.CountDevicesRequest) port.CountDevicesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.CountDevicesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.CountDevicesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_CountDevices_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountDevices'
+type DeviceRegistry_CountDevices_Call struct {
+	*mock.Call
+}
+
+// CountDevices is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.CountDevicesRequest
+func (_e *DeviceRegistry_Expecter) CountDevices(ctx interface{}, req interface{}) *DeviceRegistry_CountDevices_Call {
+	return &DeviceRegistry_CountDevices_Call{Call: _e.mock.On("CountDevices", ctx, req)}
+}
+
+func (_c *DeviceRegistry_CountDevices_Call) Run(run func(ctx context.Context, req port.CountDevicesRequest)) *DeviceRegistry_CountDevices_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.CountDevicesRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_CountDevices_Call) Return(_a0 port.CountDevicesResponse, _a1 error) *DeviceRegistry_CountDevices_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_CountDevices_Call) RunAndReturn(run func(context.Context, port.CountDevicesRequest) (port.CountDevicesResponse, error)) *DeviceRegistry_CountDevices_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ResolveDevice provides a mock function with given fields: ctx, req
 func (_m *DeviceRegistry) ResolveDevice(ctx context.Context, req port.ResolveDeviceRequest) (port.ResolveDeviceResponse, error) {
 	ret := _m.Called(ctx, req)

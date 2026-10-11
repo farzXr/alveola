@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.6"
+  version: "1.3.7"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -3325,7 +3325,7 @@ components:
 
     UsageReport:
       type: object
-      required: [deviceCount, deviceLimit, userCount, userLimit, siteCount, siteLimit]
+      required: [deviceCount, deviceLimit, userCount, userLimit, siteCount, siteLimit, warnings]
       description: Лимит правил задаётся на устройство, а не на организацию (FR-24)
       properties:
         plan: { type: string, enum: [trial, basic, pro, enterprise] }
@@ -3334,12 +3334,42 @@ components:
         rulesPerDeviceLimit: { type: integer }
         maxRulesOnSingleDevice: { type: integer }
         totalRuleCount: { type: integer }
-        userCount: { type: integer }
+        userCount:
+          type: integer
+          description: >
+            Занятые места пользователей: участники и действующие
+            приглашения — то же, что сверяется с пределом при приглашении
+            (FR-11a).
         userLimit: { type: integer }
+        pendingInvitationCount:
+          type: integer
+          description: Действующие приглашения среди userCount
         siteCount: { type: integer }
         siteLimit: { type: integer }
         historyRetentionDays: { type: integer }
         limitsOverridden: { type: boolean }
+        warnings:
+          type: array
+          description: >
+            Ресурсы, использование которых достигло 80 % предела (FR-12;
+            14-pricing-model.md, раздел 4). Предупреждение не блокирует
+            работу: при 100 % отклоняется только добавление нового (429
+            quota-exceeded). Пусто — предупреждений нет.
+          items: { $ref: '#/components/schemas/UsageWarning' }
+
+    UsageWarning:
+      type: object
+      required: [resource, current, limit, utilization, exhausted]
+      properties:
+        resource: { type: string, enum: [devices, users, sites] }
+        current: { type: integer }
+        limit: { type: integer }
+        utilization:
+          type: number
+          description: Доля использования (1 — предел достигнут)
+        exhausted:
+          type: boolean
+          description: Предел достигнут — добавление нового отклоняется
 
     InvitationRequest:
       type: object
@@ -4223,3 +4253,10 @@ components:
 #       US-214 требуют отказа «с указанием исчерпанного предела и его
 #       значения», а каталог Problem запрещает клиенту разбирать detail
 #       (R0.4.11).
+#
+# v1.3.7 UsageReport: warnings (UsageWarning — ресурс, занято, предел, доля,
+#       исчерпан) — предупреждение о 80 % предела (FR-12), которое Gateway
+#       вычисляет по доле использования (tenant.proto, QuotaCheckResponse:
+#       «по ней Gateway решает, показывать ли предупреждение»);
+#       pendingInvitationCount и описание userCount: приглашения занимают
+#       места пользователей (R0.4.12).
