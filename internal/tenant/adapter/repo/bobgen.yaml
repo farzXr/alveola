@@ -32,6 +32,11 @@ aliases:
     up_plural: Users
     down_singular: user
     down_plural: users
+  tenants.invitations:
+    up_singular: Invitation
+    up_plural: Invitations
+    down_singular: invitation
+    down_plural: invitations
 
 type_system: database/sql
 

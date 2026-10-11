@@ -49,6 +49,9 @@ type App struct {
 	// Notifications — подписка модуля Notifications на alerts.events
 	// (R0.3.6); как и у Monitoring, цикл — у шины.
 	Notifications *notificationbus.Consumer
+	// NotificationSystem — подписка модуля Notifications на
+	// notifications.requested: письма-приглашения (R0.4.7); цикл — у шины.
+	NotificationSystem *notificationbus.System
 	// IdentityMembers — подписка модуля identity на tenant.member.changed
 	// (R0.4.3); цикл — у шины.
 	IdentityMembers *identitybus.Members

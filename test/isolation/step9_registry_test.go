@@ -4,7 +4,10 @@ package isolation
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -50,7 +53,7 @@ var registry = []registryRow{
 	// шина — outbox и river (R0.3.4).
 	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
 	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}, Check: checkValidator},
-	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}},
+	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}, Check: checkInvitationReader},
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}, Check: checkTenantScanner},
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
 	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}},
@@ -479,4 +482,86 @@ func checkTenantScanner(t *testing.T, e *env) {
 		SELECT polcmd::text FROM pg_policy
 		WHERE polrelid = 'tenants.tenants'::regclass AND 'alveola_tenant_scanner'::regrole = ANY(polroles)`).Scan(&cmd))
 	assert.Equal(t, "r", cmd, "И-6: политика роли перебора — только чтение")
+}
+
+// checkInvitationReader — И-5 (R0.4.7): приём приглашения по токену без
+// контекста организации. Роль находит действующее приглашение любой
+// организации по хешу токена (в этом её назначение) и видит только
+// колонки поиска; TC-FR7-02: просроченное приглашение не видно даже по
+// верному токену — как и отозванное и принятое, поэтому роль не средство
+// перечисления.
+func checkInvitationReader(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	hash := func(token string) string {
+		sum := sha256.Sum256([]byte(token))
+		return hex.EncodeToString(sum[:])
+	}
+	find := func(token string) (uuid.UUID, error) {
+		var tenant uuid.UUID
+		// И-5 tenant-isolation.md: поиск приглашения по хешу токена.
+		err := e.pool.InSystemTx(ctx, pg.RoleInvitationReader, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT tenant_id FROM tenants.invitations WHERE token_hash = $1`,
+				hash(token)).Scan(&tenant)
+		})
+		return tenant, err
+	}
+
+	for _, tenant := range []testkit.Tenant{e.tenants.A, e.tenants.B} {
+		got, err := find(tenant.InvitationTokens[0])
+		require.NoError(t, err, "И-5: действующее приглашение %s находится по токену", tenant.Name)
+		assert.Equal(t, tenant.ID, got)
+	}
+
+	// TC-FR7-02: просроченное, отозванное и принятое приглашения с верным
+	// токеном роли не видны.
+	owner := e.tenants.A.UserIDs[0]
+	for status, row := range map[string]struct{ expires, accepted string }{
+		"PENDING":  {"now() - interval '1 second'", "NULL"},
+		"REVOKED":  {"now() + interval '7 days'", "NULL"},
+		"ACCEPTED": {"now() + interval '7 days'", "now()"},
+	} {
+		token := "tc-fr7-02-" + strings.ToLower(status) + "-0123456789abcdef0123456789"
+		_, err := e.admin.Exec(ctx, `
+			INSERT INTO tenants.invitations (invitation_id, tenant_id, email, role, token_hash, invited_by_user_id,
+			                                 status, expires_at, accepted_at)
+			VALUES (gen_random_uuid(), $1, $2, 'VIEWER', $3, $4, $5, `+row.expires+`, `+row.accepted+`)`,
+			e.tenants.A.ID, strings.ToLower(status)+"-tc-fr7-02@example.test", hash(token), owner, status)
+		require.NoError(t, err)
+		_, err = find(token)
+		assert.ErrorIs(t, err, pgx.ErrNoRows, "TC-FR7-02: приглашение %s (срок %s) видно роли по верному токену", status, row.expires)
+	}
+
+	for _, stmt := range []string{
+		`SELECT email FROM tenants.invitations`,
+		`SELECT role FROM tenants.invitations`,
+		`SELECT * FROM tenants.invitations`,
+		`UPDATE tenants.invitations SET status = 'ACCEPTED'`,
+		`INSERT INTO tenants.invitations (invitation_id, tenant_id, email, role, token_hash, invited_by_user_id, status, expires_at)
+		 VALUES (gen_random_uuid(), gen_random_uuid(), 'x@example.test', 'OWNER', repeat('0', 64), gen_random_uuid(), 'PENDING', now())`,
+		`SELECT count(*) FROM tenants.users`,
+		`SELECT count(*) FROM tenants.tenants`,
+	} {
+		// И-5 tenant-isolation.md: операция за пределами прав роли приёма.
+		err := e.pool.InSystemTx(ctx, pg.RoleInvitationReader, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-5: роли приёма приглашения доступно: %s", stmt)
+	}
+
+	rows, err := e.admin.Query(ctx, `
+		SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'alveola_invitation_reader' AND table_schema = 'tenants' AND table_name = 'invitations'
+		  AND privilege_type = 'SELECT'`)
+	require.NoError(t, err)
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"invitation_id", "tenant_id", "token_hash", "status", "expires_at"}, columns,
+		"И-5: колоночные права роли приёма")
+	var cmd string
+	require.NoError(t, e.admin.QueryRow(ctx, `
+		SELECT polcmd::text FROM pg_policy
+		WHERE polrelid = 'tenants.invitations'::regclass AND 'alveola_invitation_reader'::regrole = ANY(polroles)`).Scan(&cmd))
+	assert.Equal(t, "r", cmd, "И-5: политика роли приёма — только чтение")
 }

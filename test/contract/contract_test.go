@@ -17,6 +17,7 @@ package contract
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -25,6 +26,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,6 +47,7 @@ import (
 	"alveola/internal/gateway/app/tenantctx"
 	identityport "alveola/internal/identity/port"
 	identitymocks "alveola/internal/identity/port/mocks"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	authzmocks "alveola/internal/platform/authz/mocks"
@@ -69,7 +72,7 @@ import (
 // (internal/gateway/adapter/httpin, US-103): код 302, Location, PKCE, 400
 // на абсолютный returnTo.
 var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
-	"requestPasswordReset"}
+	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -129,6 +132,34 @@ func TestSchemathesis(t *testing.T) {
 			return tenantport.GetEffectiveScopeResponse{Scope: tenantport.EffectiveScope{
 				TenantID: req.TenantID, UserID: req.UserID, OrgRole: tenantport.RoleOwner, OrgWide: true,
 			}}, nil
+		}).Maybe()
+	// Приглашения (R0.4.7): приглашение создаётся с ролью запроса,
+	// перечень — одна страница, отзыв — успех; приём — пользователь токена
+	// уже состоит в организации, ответ 409 даёт Gateway до порта.
+	tenants.EXPECT().InviteUser(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.InviteUserRequest) (tenantport.InviteUserResponse, error) {
+			role := req.Role
+			if role == "" {
+				role = tenantport.RoleViewer
+			}
+			return tenantport.InviteUserResponse{Invitation: tenantport.InvitationInfo{
+				InvitationID: uuid.New(), TenantID: req.TenantID, Email: req.Email, Role: role,
+				Status: tenantport.InvitationPending, ExpiresAt: time.Now().UTC().Add(7 * 24 * time.Hour),
+			}}, nil
+		}).Maybe()
+	tenants.EXPECT().ListInvitations(mock.Anything, mock.Anything).Return(tenantport.ListInvitationsResponse{
+		Invitations: []tenantport.InvitationInfo{{InvitationID: uuid.New(), TenantID: tenant, Email: "guest@example.test",
+			Role: tenantport.RoleAdmin, Status: tenantport.InvitationPending, ExpiresAt: time.Now().UTC().Add(time.Hour)}},
+		Page: tenantport.PageResponse{NextCursor: "next"},
+	}, nil).Maybe()
+	// Отозванное приглашение повторно не отзывается (404), как в модуле.
+	var revoked sync.Map
+	tenants.EXPECT().RevokeInvitation(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.RevokeInvitationRequest) (tenantport.RevokeInvitationResponse, error) {
+			if _, gone := revoked.LoadOrStore(req.InvitationID, true); gone {
+				return tenantport.RevokeInvitationResponse{}, apperr.Wrap(apperr.NotFound, errors.New("приглашение отозвано"))
+			}
+			return tenantport.RevokeInvitationResponse{Revoked: true}, nil
 		}).Maybe()
 	// Пользователь токена — владелец организации теста.
 	roles := authzmocks.NewRoleSource(t)

@@ -78,7 +78,21 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumer, err := newNotifications(cfg, pool, bus, clock, logger)
+	adapter, err := newEmail(cfg, clock)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	consumer, err := newNotifications(cfg, pool, bus, adapter, clock, logger)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	system, err := newNotificationSystem(pool, bus, adapter, cipher, clock, logger)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -106,7 +120,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	service, err := newTenantModule(pool, bus, clock, logger)
+	service, err := newTenantModule(pool, bus, cipher, clock, logger)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -168,6 +182,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Ingestion:          rawConsumer,
 		Monitoring:         consumers,
 		Notifications:      consumer,
+		NotificationSystem: system,
 		IdentityMembers:    members,
 		DeviceTenantStatus: tenantStatus,
 		TenantJobs:         tenantJobs,

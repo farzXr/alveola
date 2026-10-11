@@ -79,3 +79,16 @@ func (MemberRepo) Get(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (domain.
 		JoinedAt:     row.JoinedAt.UTC(),
 	}, nil
 }
+
+// ActiveEmailExists сообщает, есть ли в организации контекста активный
+// участник с адресом email (адреса хранятся в нижнем регистре).
+func (MemberRepo) ActiveEmailExists(ctx context.Context, tx pgx.Tx, email string) (bool, error) {
+	ok, err := models.Users.Query(
+		models.SelectWhere.Users.Email.EQ(email),
+		models.SelectWhere.Users.Status.EQ(string(domain.MemberActive)),
+	).Exists(ctx, pg.Bob(tx))
+	if err != nil {
+		return false, fmt.Errorf("tenants.users: поиск по адресу: %w", err)
+	}
+	return ok, nil
+}

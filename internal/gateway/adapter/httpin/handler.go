@@ -126,20 +126,29 @@ func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 	m.mux.Handle(pattern, m.opts.Auth(next))
 }
 
-// dropEmptyQuery убирает из запроса параметры с пустым значением
+// arrayQuery — параметры запроса контракта, объявленные массивом в стиле
+// form (explode: false): siteIds, deviceIds и перечни состояний.
+var arrayQuery = map[string]bool{"deviceIds": true, "siteIds": true, "status": true, "state": true}
+
+// dropEmptyQuery убирает из запроса параметры-массивы с пустым значением
 // («?deviceIds=»): для массива в стиле form пустое значение — массив без
 // элементов, то есть «фильтра нет» (контракт прямо говорит это о
 // siteIds), а разборщик oapi-codegen пытался бы разобрать пустую строку
 // как UUID и отвечал бы 400 на допустимый по схеме запрос (найдено
-// Schemathesis, R0.3.7). Для скалярного параметра пустое значение
-// недопустимо (allowEmptyValue в контракте не задан) и равнозначно
-// отсутствию параметра — действует его умолчание.
+// Schemathesis, R0.3.7).
+//
+// Пустое значение скалярного параметра остаётся как есть (R0.4.7):
+// allowEmptyValue в контракте не задан, и для числа или логического
+// значения пустая строка — неверный тип, то есть 400 разборщика
+// (Schemathesis, негативный проход: «limit=» обязан отвергаться); для
+// строки пустое значение допустимо схемой и обработчик трактует его как
+// отсутствие (cursor, returnTo).
 func dropEmptyQuery(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		changed := false
 		for k, vs := range q {
-			if !slices.ContainsFunc(vs, func(v string) bool { return v != "" }) {
+			if arrayQuery[k] && !slices.ContainsFunc(vs, func(v string) bool { return v != "" }) {
 				q.Del(k)
 				changed = true
 			}

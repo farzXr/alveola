@@ -2,7 +2,9 @@ package testkit
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -45,6 +47,12 @@ type Tenant struct {
 	// UserIDs — участники организации в tenants.users (владелец, R0.4.3);
 	// у каждого — профиль profiles.profiles с тем же идентификатором.
 	UserIDs []uuid.UUID
+	// InvitationIDs — действующее приглашение владельца в
+	// tenants.invitations (R0.4.7) и InvitationTokens — его токен: в
+	// таблице хранится только хеш, а строка И-5 реестра проверяется
+	// поиском по нему.
+	InvitationIDs    []uuid.UUID
+	InvitationTokens []string
 }
 
 // Tenants — фикстура двух организаций.
@@ -58,7 +66,8 @@ type Tenants struct {
 // привязанное устройство devices.devices (R0.3.2), правило, тревога и
 // состояние оценки схемы rules (R0.3.5), запись журнала доставки
 // notifications.notification_deliveries (R0.3.6), владелец tenants.users
-// с профилем profiles.profiles (R0.4.3), строки
+// с профилем profiles.profiles (R0.4.3), действующее приглашение
+// tenants.invitations (R0.4.7), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -184,6 +193,22 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.UserIDs = append(tenant.UserIDs, ownerID)
+
+	// Действующее приглашение от владельца (R0.4.7) — те же значения, что
+	// даёт InviteUser: хеш токена SHA-256 в шестнадцатеричной записи, срок
+	// — неделя.
+	invitationID, token := uuid.New(), tenant.Name+"-invitation-token-0123456789abcdef"
+	sum := sha256.Sum256([]byte(token))
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO tenants.invitations (invitation_id, tenant_id, email, role, token_hash, invited_by_user_id,
+		                                 status, expires_at)
+		VALUES ($1, $2, $3, 'VIEWER', $4, $5, 'PENDING', now() + interval '7 days')`,
+		invitationID, tenant.ID, strings.ToLower(tenant.Name)+"-guest@example.test", hex.EncodeToString(sum[:]),
+		ownerID); err != nil {
+		return err
+	}
+	tenant.InvitationIDs = append(tenant.InvitationIDs, invitationID)
+	tenant.InvitationTokens = append(tenant.InvitationTokens, token)
 
 	exec := bobpgx.NewTx(tx, nil)
 	tid := sql.Null[uuid.UUID]{V: tenant.ID, Valid: true}

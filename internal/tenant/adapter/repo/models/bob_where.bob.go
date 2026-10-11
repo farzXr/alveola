@@ -17,14 +17,17 @@ var (
 )
 
 func Where[Q psql.Filterable]() struct {
-	Tenants tenantWhere[Q]
-	Users   userWhere[Q]
+	Invitations invitationWhere[Q]
+	Tenants     tenantWhere[Q]
+	Users       userWhere[Q]
 } {
 	return struct {
-		Tenants tenantWhere[Q]
-		Users   userWhere[Q]
+		Invitations invitationWhere[Q]
+		Tenants     tenantWhere[Q]
+		Users       userWhere[Q]
 	}{
-		Tenants: buildTenantWhere[Q](Tenants.Columns),
-		Users:   buildUserWhere[Q](Users.Columns),
+		Invitations: buildInvitationWhere[Q](Invitations.Columns),
+		Tenants:     buildTenantWhere[Q](Tenants.Columns),
+		Users:       buildUserWhere[Q](Users.Columns),
 	}
 }

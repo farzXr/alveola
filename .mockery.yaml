@@ -41,9 +41,11 @@ packages:
       TelemetryAggregation:
   # Порты потребителя alerts.events и транспорта email (R0.3.6):
   # разбор события и формирование письма проверяются без базы и релея.
+  # SystemDispatcher — потребитель notifications.requested (R0.4.7).
   alveola/internal/notification/adapter/bus:
     interfaces:
       DispatchPort:
+      SystemDispatcher:
   alveola/internal/notification/adapter/email:
     interfaces:
       Transport:

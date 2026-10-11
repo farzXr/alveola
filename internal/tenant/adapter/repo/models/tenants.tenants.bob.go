@@ -51,7 +51,8 @@ type TenantsQuery = *psql.ViewQuery[*Tenant, TenantSlice]
 
 // tenantR is where relationships are stored.
 type tenantR struct {
-	Users UserSlice // tenants.users.users_tenant_id_fkey
+	Invitations InvitationSlice // tenants.invitations.invitations_tenant_id_fkey
+	Users       UserSlice       // tenants.users.users_tenant_id_fkey
 	// Loaded reports whether each relationship has been loaded.
 	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
 	// and to-one Attach/Insert operations. To-many Attach/Insert operations leave it unchanged.
@@ -60,7 +61,8 @@ type tenantR struct {
 
 // tenantRLoaded tracks which relationships on Tenant have been loaded.
 type tenantRLoaded struct {
-	Users bool // tenants.users.users_tenant_id_fkey
+	Invitations bool // tenants.invitations.invitations_tenant_id_fkey
+	Users       bool // tenants.users.users_tenant_id_fkey
 }
 
 func buildTenantColumns(tableName string) tenantColumns {
@@ -710,6 +712,29 @@ func (o TenantSlice) ReloadAll(ctx context.Context, exec bob.Executor) error {
 	return nil
 }
 
+// Invitations starts a query for related objects on tenants.invitations
+func (o *Tenant) Invitations(mods ...bob.Mod[*dialect.SelectQuery]) InvitationsQuery {
+	return Invitations.Query(append(mods,
+		sm.Where(Invitations.Columns.TenantID.EQ(psql.Arg(o.TenantID))),
+	)...)
+}
+
+func (os TenantSlice) Invitations(mods ...bob.Mod[*dialect.SelectQuery]) InvitationsQuery {
+	pkTenantID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		pkTenantID = append(pkTenantID, o.TenantID)
+	}
+	PKArgExpr := psql.Any(psql.Cast(psql.Arg(pkTenantID), "uuid[]"))
+
+	return Invitations.Query(append(mods,
+		sm.Where(Invitations.Columns.TenantID.EQ(PKArgExpr)),
+	)...)
+}
+
 // Users starts a query for related objects on tenants.users
 func (o *Tenant) Users(mods ...bob.Mod[*dialect.SelectQuery]) UsersQuery {
 	return Users.Query(append(mods,
@@ -731,6 +756,76 @@ func (os TenantSlice) Users(mods ...bob.Mod[*dialect.SelectQuery]) UsersQuery {
 	return Users.Query(append(mods,
 		sm.Where(Users.Columns.TenantID.EQ(PKArgExpr)),
 	)...)
+}
+
+func insertTenantInvitations0(ctx context.Context, exec bob.Executor, invitations1 []*InvitationSetter, tenant0 *Tenant) (InvitationSlice, error) {
+	for i := range invitations1 {
+		invitations1[i].TenantID = func() *uuid.UUID { return &tenant0.TenantID }()
+	}
+
+	ret, err := Invitations.Insert(bob.ToMods(invitations1...)).All(ctx, exec)
+	if err != nil {
+		return ret, fmt.Errorf("insertTenantInvitations0: %w", err)
+	}
+
+	return ret, nil
+}
+
+func attachTenantInvitations0(ctx context.Context, exec bob.Executor, count int, invitations1 InvitationSlice, tenant0 *Tenant) (InvitationSlice, error) {
+	setter := &InvitationSetter{
+		TenantID: func() *uuid.UUID { return &tenant0.TenantID }(),
+	}
+
+	err := invitations1.UpdateAll(ctx, exec, *setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachTenantInvitations0: %w", err)
+	}
+
+	return invitations1, nil
+}
+
+func (tenant0 *Tenant) InsertInvitations(ctx context.Context, exec bob.Executor, related ...*InvitationSetter) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+
+	invitations1, err := insertTenantInvitations0(ctx, exec, related, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.Invitations = append(tenant0.R.Invitations, invitations1...)
+
+	for _, rel := range invitations1 {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+	return nil
+}
+
+func (tenant0 *Tenant) AttachInvitations(ctx context.Context, exec bob.Executor, related ...*Invitation) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+	invitations1 := InvitationSlice(related)
+
+	_, err = attachTenantInvitations0(ctx, exec, len(related), invitations1, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.Invitations = append(tenant0.R.Invitations, invitations1...)
+
+	for _, rel := range related {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+
+	return nil
 }
 
 func insertTenantUsers0(ctx context.Context, exec bob.Executor, users1 []*UserSetter, tenant0 *Tenant) (UserSlice, error) {
@@ -840,6 +935,20 @@ func buildTenantWhere[Q psql.Filterable](cols tenantColumns) tenantWhere[Q] {
 // R struct — so they cannot collide with column-based filter fields.
 type tenantWhereR[Q psql.Filterable] struct {
 	cols tenantColumns
+}
+
+// HasInvitations filters parents that have a matching Invitations using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to Invitations).
+func (w tenantWhereR[Q]) HasInvitations(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(Invitations.NameExpr()),
+		sm.Where(Invitations.Columns.TenantID.EQ(w.cols.TenantID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
 }
 
 // HasUsers filters parents that have a matching Users using a

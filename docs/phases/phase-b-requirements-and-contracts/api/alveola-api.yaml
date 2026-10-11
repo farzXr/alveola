@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.3"
+  version: "1.3.4"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -241,7 +241,10 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Превышен лимит пользователей по тарифу
+          description: >
+            На адрес уже действует приглашение в эту организацию либо адрес
+            принадлежит её участнику. Исчерпанный лимит пользователей
+            тарифа — не конфликт, а 429 quota-exceeded (FR-11a, US-214).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -267,6 +270,7 @@ paths:
         '204': { description: Приглашение отозвано }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -4141,3 +4145,14 @@ components:
 #       оплаты» модели тарифов (14-pricing-model.md, раздел 3.1), в которое
 #       организация переходит по истечении пробного периода (FR-42, R0.4.4).
 #       Значение отсутствовало и в контракте, и в tenant.proto.
+#
+# v1.3.4 createInvitation: ответ 409 описывает действующее приглашение на
+#       тот же адрес и адрес участника, а не превышение лимита
+#       пользователей: исчерпанный предел тарифа — 429 quota-exceeded
+#       (FR-11a; US-214: «код 429, а не сообщение о конфликте»). Прежнее
+#       описание противоречило истории и каталогу Problem (R0.4.7).
+#       revokeInvitation: ответ 409 — тот же Idempotency-Key с другим
+#       запросом либо повтор, пока первая попытка выполняется (политика
+#       идемпотентности, 05-api-contracts-overview.md, раздел 2.5): у
+#       изменяющей операции с обязательным ключом этот ответ возможен
+#       всегда (найдено Schemathesis, R0.4.7).

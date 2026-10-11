@@ -52,5 +52,13 @@ func TestTwoTenants(t *testing.T) {
 			WHERE u.tenant_id = $1 AND p.tenant_id = $1 AND u.org_role = 'OWNER' AND u.user_id = ANY($2)`,
 			tenant.ID, tenant.UserIDs).Scan(&n))
 		assert.Equal(t, 1, n, "%s: владелец с профилем", tenant.Name)
+		require.Len(t, tenant.InvitationIDs, 1)
+		require.Len(t, tenant.InvitationTokens, 1)
+		require.NoError(t, admin.QueryRow(t.Context(), `
+			SELECT count(*) FROM tenants.invitations
+			WHERE tenant_id = $1 AND invitation_id = ANY($2) AND status = 'PENDING'
+			  AND token_hash = encode(sha256(convert_to($3, 'UTF8')), 'hex')`,
+			tenant.ID, tenant.InvitationIDs, tenant.InvitationTokens[0]).Scan(&n))
+		assert.Equal(t, 1, n, "%s: действующее приглашение с хешем токена", tenant.Name)
 	}
 }

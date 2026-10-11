@@ -49,7 +49,8 @@ type UsersQuery = *psql.ViewQuery[*User, UserSlice]
 
 // userR is where relationships are stored.
 type userR struct {
-	Tenant *Tenant // tenants.users.users_tenant_id_fkey
+	Invitations InvitationSlice // tenants.invitations.invitations_invited_by_fkey
+	Tenant      *Tenant         // tenants.users.users_tenant_id_fkey
 	// Loaded reports whether each relationship has been loaded.
 	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
 	// and to-one Attach/Insert operations. To-many Attach/Insert operations leave it unchanged.
@@ -58,7 +59,8 @@ type userR struct {
 
 // userRLoaded tracks which relationships on User have been loaded.
 type userRLoaded struct {
-	Tenant bool // tenants.users.users_tenant_id_fkey
+	Invitations bool // tenants.invitations.invitations_invited_by_fkey
+	Tenant      bool // tenants.users.users_tenant_id_fkey
 }
 
 func buildUserColumns(tableName string) userColumns {
@@ -706,6 +708,35 @@ func (o UserSlice) ReloadAll(ctx context.Context, exec bob.Executor) error {
 	return nil
 }
 
+// Invitations starts a query for related objects on tenants.invitations
+func (o *User) Invitations(mods ...bob.Mod[*dialect.SelectQuery]) InvitationsQuery {
+	return Invitations.Query(append(mods,
+		sm.Where(Invitations.Columns.TenantID.EQ(psql.Arg(o.TenantID))), sm.Where(Invitations.Columns.InvitedByUserID.EQ(psql.Arg(o.UserID))),
+	)...)
+}
+
+func (os UserSlice) Invitations(mods ...bob.Mod[*dialect.SelectQuery]) InvitationsQuery {
+	pkTenantID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	pkUserID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		pkTenantID = append(pkTenantID, o.TenantID)
+		pkUserID = append(pkUserID, o.UserID)
+	}
+
+	return Invitations.Query(append(mods,
+		sm.InnerJoin(psql.Select(
+			sm.Distinct(),
+			sm.Columns(psql.Quote("bob_rel_keys_src", "TenantID"), psql.Quote("bob_rel_keys_src", "InvitedByUserID")),
+			sm.From(psql.F("unnest", psql.Cast(psql.Arg(pkTenantID), "uuid[]"), psql.Cast(psql.Arg(pkUserID), "uuid[]"))).As("bob_rel_keys_src", "TenantID", "InvitedByUserID"),
+		)).As("bob_rel_keys").On(Invitations.Columns.TenantID.EQ(psql.Quote("bob_rel_keys", "TenantID")), Invitations.Columns.InvitedByUserID.EQ(psql.Quote("bob_rel_keys", "InvitedByUserID"))),
+	)...)
+}
+
 // Tenant starts a query for related objects on tenants.tenants
 func (o *User) Tenant(mods ...bob.Mod[*dialect.SelectQuery]) TenantsQuery {
 	return Tenants.Query(append(mods,
@@ -734,6 +765,78 @@ func (os UserSlice) Tenant(mods ...bob.Mod[*dialect.SelectQuery]) TenantsQuery {
 	return Tenants.Query(append(mods,
 		sm.Where(Tenants.Columns.TenantID.EQ(PKArgExpr)),
 	)...)
+}
+
+func insertUserInvitations0(ctx context.Context, exec bob.Executor, invitations1 []*InvitationSetter, user0 *User) (InvitationSlice, error) {
+	for i := range invitations1 {
+		invitations1[i].TenantID = func() *uuid.UUID { return &user0.TenantID }()
+		invitations1[i].InvitedByUserID = func() *uuid.UUID { return &user0.UserID }()
+	}
+
+	ret, err := Invitations.Insert(bob.ToMods(invitations1...)).All(ctx, exec)
+	if err != nil {
+		return ret, fmt.Errorf("insertUserInvitations0: %w", err)
+	}
+
+	return ret, nil
+}
+
+func attachUserInvitations0(ctx context.Context, exec bob.Executor, count int, invitations1 InvitationSlice, user0 *User) (InvitationSlice, error) {
+	setter := &InvitationSetter{
+		TenantID:        func() *uuid.UUID { return &user0.TenantID }(),
+		InvitedByUserID: func() *uuid.UUID { return &user0.UserID }(),
+	}
+
+	err := invitations1.UpdateAll(ctx, exec, *setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachUserInvitations0: %w", err)
+	}
+
+	return invitations1, nil
+}
+
+func (user0 *User) InsertInvitations(ctx context.Context, exec bob.Executor, related ...*InvitationSetter) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+
+	invitations1, err := insertUserInvitations0(ctx, exec, related, user0)
+	if err != nil {
+		return err
+	}
+
+	user0.R.Invitations = append(user0.R.Invitations, invitations1...)
+
+	for _, rel := range invitations1 {
+		rel.R.User = user0
+		rel.R.Loaded.User = true
+	}
+	return nil
+}
+
+func (user0 *User) AttachInvitations(ctx context.Context, exec bob.Executor, related ...*Invitation) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+	invitations1 := InvitationSlice(related)
+
+	_, err = attachUserInvitations0(ctx, exec, len(related), invitations1, user0)
+	if err != nil {
+		return err
+	}
+
+	user0.R.Invitations = append(user0.R.Invitations, invitations1...)
+
+	for _, rel := range related {
+		rel.R.User = user0
+		rel.R.Loaded.User = true
+	}
+
+	return nil
 }
 
 func attachUserTenant0(ctx context.Context, exec bob.Executor, count int, user0 *User, tenant1 *Tenant) (*User, error) {
@@ -823,6 +926,21 @@ func buildUserWhere[Q psql.Filterable](cols userColumns) userWhere[Q] {
 // R struct — so they cannot collide with column-based filter fields.
 type userWhereR[Q psql.Filterable] struct {
 	cols userColumns
+}
+
+// HasInvitations filters parents that have a matching Invitations using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to Invitations).
+func (w userWhereR[Q]) HasInvitations(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(Invitations.NameExpr()),
+		sm.Where(Invitations.Columns.TenantID.EQ(w.cols.TenantID)),
+		sm.Where(Invitations.Columns.InvitedByUserID.EQ(w.cols.UserID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
 }
 
 // HasTenant filters parents that have a matching Tenant using a

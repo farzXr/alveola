@@ -39,6 +39,7 @@ import (
 	notificationemail "alveola/internal/notification/adapter/email"
 	notificationrepo "alveola/internal/notification/adapter/repo"
 	notificationdelivery "alveola/internal/notification/app/delivery"
+	notificationsystem "alveola/internal/notification/app/system"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	"alveola/internal/platform/ch"
@@ -161,13 +162,15 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 
 // newTenantModule — модуль tenant процесса serve (R0.4.3): публикатор
 // исходящей таблицы tenants.outbox регистрируется в шине — события
-// регистрации организации (tenant.member.changed) передаёт она.
-func newTenantModule(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
+// регистрации организации (tenant.member.changed) и запросы писем
+// приглашения (notifications.requested, R0.4.7) передаёт она. Токены
+// приглашений запечатываются ключом платформы.
+func newTenantModule(pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
 		return nil, err
 	}
-	return newTenantService(pool, events, clk, logger), nil
+	return newTenantService(pool, events, cipher, clk, logger), nil
 }
 
 // newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):
@@ -418,12 +421,11 @@ func newMonitoring(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, tel *otel.Te
 	return consumers, nil
 }
 
-// newNotifications собирает модуль Notifications (R0.3.6): подписка на
-// alerts.events, письмо по AlertTriggered на адрес smtp.alert_recipient,
-// журнал доставки notifications.notification_deliveries. Шаблоны писем
-// разбираются здесь: ошибка шаблона — отказ запуска, а не отказ первого
-// оповещения (10d/08). Подписка регистрируется до запуска шины.
-func newNotifications(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, logger *slog.Logger) (*notificationbus.Consumer, error) {
+// newEmail — канал электронной почты модуля Notifications (R0.3.6): один
+// адаптер на процесс для оповещений о тревогах и системных уведомлений
+// (R0.4.7). Шаблоны писем разбираются здесь: ошибка шаблона — отказ
+// запуска, а не отказ первого оповещения (10d/08).
+func newEmail(cfg config.Config, clk clock.Clock) (*notificationemail.Adapter, error) {
 	tmpl, err := notificationemail.ParseTemplates()
 	if err != nil {
 		return nil, err
@@ -432,11 +434,32 @@ func newNotifications(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk clo
 	if err != nil {
 		return nil, err
 	}
-	sender := notificationemail.New(relay, tmpl, notificationemail.Config{
+	return notificationemail.New(relay, tmpl, notificationemail.Config{
 		From: cfg.SMTP.From, BaseURL: cfg.HTTP.PublicBaseURL,
-	})
+	}), nil
+}
+
+// newNotifications собирает модуль Notifications (R0.3.6): подписка на
+// alerts.events, письмо по AlertTriggered на адрес smtp.alert_recipient,
+// журнал доставки notifications.notification_deliveries. Подписка
+// регистрируется до запуска шины.
+func newNotifications(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, sender *notificationemail.Adapter,
+	clk clock.Clock, logger *slog.Logger) (*notificationbus.Consumer, error) {
 	svc := notificationdelivery.New(pool, notificationrepo.New(), sender, cfg.SMTP.AlertRecipient, clk, logger)
 	consumer := notificationbus.New(svc)
+	if err := bus.Subscribe(consumer.Subscription()); err != nil {
+		return nil, err
+	}
+	return consumer, nil
+}
+
+// newNotificationSystem — второй вход модуля Notifications (R0.4.7):
+// подписка на notifications.requested — письмо-приглашение. Токен
+// приглашения приходит запечатанным ключом платформы и распечатывается
+// тем же ключом. Подписка регистрируется до запуска шины.
+func newNotificationSystem(pool *pg.Pool, bus *inproc.Bus, sender *notificationemail.Adapter, cipher *crypto.Cipher,
+	clk clock.Clock, logger *slog.Logger) (*notificationbus.System, error) {
+	consumer := notificationbus.NewSystem(notificationsystem.New(pool, notificationrepo.New(), sender, clk, logger), cipher)
 	if err := bus.Subscribe(consumer.Subscription()); err != nil {
 		return nil, err
 	}

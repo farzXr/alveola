@@ -22,6 +22,63 @@ func (_m *Tenant) EXPECT() *Tenant_Expecter {
 	return &Tenant_Expecter{mock: &_m.Mock}
 }
 
+// AcceptInvitation provides a mock function with given fields: ctx, req
+func (_m *Tenant) AcceptInvitation(ctx context.Context, req port.AcceptInvitationRequest) (port.AcceptInvitationResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AcceptInvitation")
+	}
+
+	var r0 port.AcceptInvitationResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.AcceptInvitationRequest) (port.AcceptInvitationResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.AcceptInvitationRequest) port.AcceptInvitationResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.AcceptInvitationResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.AcceptInvitationRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_AcceptInvitation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AcceptInvitation'
+type Tenant_AcceptInvitation_Call struct {
+	*mock.Call
+}
+
+// AcceptInvitation is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.AcceptInvitationRequest
+func (_e *Tenant_Expecter) AcceptInvitation(ctx interface{}, req interface{}) *Tenant_AcceptInvitation_Call {
+	return &Tenant_AcceptInvitation_Call{Call: _e.mock.On("AcceptInvitation", ctx, req)}
+}
+
+func (_c *Tenant_AcceptInvitation_Call) Run(run func(ctx context.Context, req port.AcceptInvitationRequest)) *Tenant_AcceptInvitation_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.AcceptInvitationRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_AcceptInvitation_Call) Return(_a0 port.AcceptInvitationResponse, _a1 error) *Tenant_AcceptInvitation_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_AcceptInvitation_Call) RunAndReturn(run func(context.Context, port.AcceptInvitationRequest) (port.AcceptInvitationResponse, error)) *Tenant_AcceptInvitation_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ConfirmOwnerEmail provides a mock function with given fields: ctx, req
 func (_m *Tenant) ConfirmOwnerEmail(ctx context.Context, req port.ConfirmOwnerEmailRequest) (port.ConfirmOwnerEmailResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -303,6 +360,177 @@ func (_c *Tenant_GetTenant_Call) Return(_a0 port.GetTenantResponse, _a1 error) *
 }
 
 func (_c *Tenant_GetTenant_Call) RunAndReturn(run func(context.Context, port.GetTenantRequest) (port.GetTenantResponse, error)) *Tenant_GetTenant_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// InviteUser provides a mock function with given fields: ctx, req
+func (_m *Tenant) InviteUser(ctx context.Context, req port.InviteUserRequest) (port.InviteUserResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for InviteUser")
+	}
+
+	var r0 port.InviteUserResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.InviteUserRequest) (port.InviteUserResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.InviteUserRequest) port.InviteUserResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.InviteUserResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.InviteUserRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_InviteUser_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'InviteUser'
+type Tenant_InviteUser_Call struct {
+	*mock.Call
+}
+
+// InviteUser is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.InviteUserRequest
+func (_e *Tenant_Expecter) InviteUser(ctx interface{}, req interface{}) *Tenant_InviteUser_Call {
+	return &Tenant_InviteUser_Call{Call: _e.mock.On("InviteUser", ctx, req)}
+}
+
+func (_c *Tenant_InviteUser_Call) Run(run func(ctx context.Context, req port.InviteUserRequest)) *Tenant_InviteUser_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.InviteUserRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_InviteUser_Call) Return(_a0 port.InviteUserResponse, _a1 error) *Tenant_InviteUser_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_InviteUser_Call) RunAndReturn(run func(context.Context, port.InviteUserRequest) (port.InviteUserResponse, error)) *Tenant_InviteUser_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListInvitations provides a mock function with given fields: ctx, req
+func (_m *Tenant) ListInvitations(ctx context.Context, req port.ListInvitationsRequest) (port.ListInvitationsResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListInvitations")
+	}
+
+	var r0 port.ListInvitationsResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListInvitationsRequest) (port.ListInvitationsResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListInvitationsRequest) port.ListInvitationsResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ListInvitationsResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ListInvitationsRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_ListInvitations_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListInvitations'
+type Tenant_ListInvitations_Call struct {
+	*mock.Call
+}
+
+// ListInvitations is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ListInvitationsRequest
+func (_e *Tenant_Expecter) ListInvitations(ctx interface{}, req interface{}) *Tenant_ListInvitations_Call {
+	return &Tenant_ListInvitations_Call{Call: _e.mock.On("ListInvitations", ctx, req)}
+}
+
+func (_c *Tenant_ListInvitations_Call) Run(run func(ctx context.Context, req port.ListInvitationsRequest)) *Tenant_ListInvitations_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ListInvitationsRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_ListInvitations_Call) Return(_a0 port.ListInvitationsResponse, _a1 error) *Tenant_ListInvitations_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_ListInvitations_Call) RunAndReturn(run func(context.Context, port.ListInvitationsRequest) (port.ListInvitationsResponse, error)) *Tenant_ListInvitations_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RevokeInvitation provides a mock function with given fields: ctx, req
+func (_m *Tenant) RevokeInvitation(ctx context.Context, req port.RevokeInvitationRequest) (port.RevokeInvitationResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RevokeInvitation")
+	}
+
+	var r0 port.RevokeInvitationResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RevokeInvitationRequest) (port.RevokeInvitationResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RevokeInvitationRequest) port.RevokeInvitationResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RevokeInvitationResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RevokeInvitationRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_RevokeInvitation_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RevokeInvitation'
+type Tenant_RevokeInvitation_Call struct {
+	*mock.Call
+}
+
+// RevokeInvitation is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RevokeInvitationRequest
+func (_e *Tenant_Expecter) RevokeInvitation(ctx interface{}, req interface{}) *Tenant_RevokeInvitation_Call {
+	return &Tenant_RevokeInvitation_Call{Call: _e.mock.On("RevokeInvitation", ctx, req)}
+}
+
+func (_c *Tenant_RevokeInvitation_Call) Run(run func(ctx context.Context, req port.RevokeInvitationRequest)) *Tenant_RevokeInvitation_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RevokeInvitationRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_RevokeInvitation_Call) Return(_a0 port.RevokeInvitationResponse, _a1 error) *Tenant_RevokeInvitation_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_RevokeInvitation_Call) RunAndReturn(run func(context.Context, port.RevokeInvitationRequest) (port.RevokeInvitationResponse, error)) *Tenant_RevokeInvitation_Call {
 	_c.Call.Return(run)
 	return _c
 }

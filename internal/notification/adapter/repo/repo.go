@@ -11,6 +11,7 @@ package repo
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	"alveola/internal/notification/adapter/repo/models"
 	"alveola/internal/notification/app/delivery"
+	"alveola/internal/notification/app/system"
 	"alveola/internal/notification/domain"
 	"alveola/internal/platform/pg"
 )
@@ -30,7 +32,10 @@ const tenantFromContext = `NULLIF(current_setting('app.tenant_id', true), '')::u
 // Deliveries — журнал доставки notifications.notification_deliveries.
 type Deliveries struct{}
 
-var _ delivery.Deliveries = Deliveries{}
+var (
+	_ delivery.Deliveries = Deliveries{}
+	_ system.Deliveries   = Deliveries{}
+)
 
 // New возвращает репозиторий.
 func New() Deliveries { return Deliveries{} }
@@ -47,24 +52,7 @@ func (Deliveries) ForDispatch(ctx context.Context, tx pgx.Tx, key domain.Dispatc
 	}
 	out := make([]domain.Delivery, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, domain.Delivery{
-			ID:                r.DeliveryID,
-			TenantID:          r.TenantID,
-			SiteID:            r.SiteID.V,
-			AlertID:           r.AlertID.V,
-			UserID:            r.UserID.V,
-			ChannelID:         r.ChannelID.V,
-			Channel:           domain.Channel(r.Channel),
-			Status:            domain.Status(r.Status),
-			SuppressionReason: r.SuppressionReason.V,
-			AddressMasked:     r.AddressMasked,
-			ProviderMessageID: r.ProviderMessageID.V,
-			FailureReason:     r.FailureReason.V,
-			Attempt:           r.Attempt,
-			RepeatIndex:       r.RepeatIndex,
-			SentAt:            r.SentAt.V.UTC(),
-			DeliveredAt:       r.DeliveredAt.V.UTC(),
-		})
+		out = append(out, fromModel(r))
 	}
 	return out, nil
 }
@@ -96,6 +84,45 @@ func (Deliveries) Record(ctx context.Context, tx pgx.Tx, d domain.Delivery) erro
 		return fmt.Errorf("notifications.notification_deliveries: запись: %w", err)
 	}
 	return nil
+}
+
+// Get — запись журнала delivery_id организации контекста;
+// domain.ErrDeliveryNotFound — её нет. Запись системного уведомления
+// ищется по ключу идемпотентности запроса: delivery_id = request_id
+// (R0.4.7).
+func (Deliveries) Get(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Delivery, error) {
+	r, err := models.NotificationDeliveries.Query(
+		models.SelectWhere.NotificationDeliveries.DeliveryID.EQ(id),
+	).One(ctx, pg.Bob(tx))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Delivery{}, domain.ErrDeliveryNotFound
+	}
+	if err != nil {
+		return domain.Delivery{}, fmt.Errorf("notifications.notification_deliveries: чтение: %w", err)
+	}
+	return fromModel(r), nil
+}
+
+// fromModel — запись журнала из строки модели.
+func fromModel(r *models.NotificationDelivery) domain.Delivery {
+	return domain.Delivery{
+		ID:                r.DeliveryID,
+		TenantID:          r.TenantID,
+		SiteID:            r.SiteID.V,
+		AlertID:           r.AlertID.V,
+		UserID:            r.UserID.V,
+		ChannelID:         r.ChannelID.V,
+		Channel:           domain.Channel(r.Channel),
+		Status:            domain.Status(r.Status),
+		SuppressionReason: r.SuppressionReason.V,
+		AddressMasked:     r.AddressMasked,
+		ProviderMessageID: r.ProviderMessageID.V,
+		FailureReason:     r.FailureReason.V,
+		Attempt:           r.Attempt,
+		RepeatIndex:       r.RepeatIndex,
+		SentAt:            r.SentAt.V.UTC(),
+		DeliveredAt:       r.DeliveredAt.V.UTC(),
+	}
 }
 
 func nullUUID(id uuid.UUID) sql.Null[uuid.UUID] {

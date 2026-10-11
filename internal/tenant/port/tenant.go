@@ -39,16 +39,36 @@ type Tenant interface {
 	// GetPlanLimits возвращает ЭФФЕКТИВНЫЕ пределы тарифа организации —
 	// с учётом неистёкшего индивидуального расширения (решение Р-11).
 	GetPlanLimits(ctx context.Context, req GetPlanLimitsRequest) (GetPlanLimitsResponse, error)
+	// InviteUser приглашает адрес в организацию с ролью (FR-7, FR-8):
+	// приглашение со сроком InvitationTTL и письмо со ссылкой через
+	// службу доставки (notifications.requested). Действующее приглашение
+	// на адрес и адрес участника — apperr.Conflict; роль OWNER от не
+	// владельца — apperr.Forbidden.
+	InviteUser(ctx context.Context, req InviteUserRequest) (InviteUserResponse, error)
+	// AcceptInvitation принимает приглашение по токену: пользователь
+	// становится активным участником с ролью приглашения. Неверный,
+	// истёкший, отозванный и принятый токен, а также адрес учётной записи,
+	// отличный от адреса приглашения, — apperr.NotFound (неразличимо);
+	// пользователь уже состоит в организации — apperr.Conflict.
+	AcceptInvitation(ctx context.Context, req AcceptInvitationRequest) (AcceptInvitationResponse, error)
+	// RevokeInvitation отзывает действующее приглашение; иного (чужого,
+	// принятого, отозванного) нет — apperr.NotFound.
+	RevokeInvitation(ctx context.Context, req RevokeInvitationRequest) (RevokeInvitationResponse, error)
+	// ListInvitations — приглашения организации постранично, новые
+	// последними.
+	ListInvitations(ctx context.Context, req ListInvitationsRequest) (ListInvitationsResponse, error)
 }
 
 // Перечисления контракта. Объявлены в domain (00-conventions.md,
 // раздел 6) и доступны через порт псевдонимами: другие модули
 // импортируют только port.
 type (
-	Plan    = domain.Plan
-	Status  = domain.Status
-	Channel = domain.Channel
-	OrgRole = domain.OrgRole
+	Plan             = domain.Plan
+	Status           = domain.Status
+	Channel          = domain.Channel
+	OrgRole          = domain.OrgRole
+	MemberStatus     = domain.MemberStatus
+	InvitationStatus = domain.InvitationStatus
 )
 
 // Значения перечислений.
@@ -74,6 +94,17 @@ const (
 	RoleAdmin    = domain.RoleAdmin
 	RoleOperator = domain.RoleOperator
 	RoleViewer   = domain.RoleViewer
+
+	// Состояния участника; имена с Status — MemberAdded и др. заняты
+	// видами события tenant.member.changed (events.go).
+	MemberStatusInvited = domain.MemberInvited
+	MemberStatusActive  = domain.MemberActive
+	MemberStatusRemoved = domain.MemberRemoved
+
+	InvitationPending  = domain.InvitationPending
+	InvitationAccepted = domain.InvitationAccepted
+	InvitationExpired  = domain.InvitationExpired
+	InvitationRevoked  = domain.InvitationRevoked
 )
 
 // TenantInfo — сообщение alveola.tenant.v1.Tenant. Индивидуальное
@@ -181,4 +212,104 @@ type GetPlanLimitsResponse struct {
 	LimitsOverridden bool
 	// OverrideExpiresAt — срок действующего расширения; нулевое — нет.
 	OverrideExpiresAt time.Time
+}
+
+// PageRequest — alveola.common.v1.PageRequest: курсор и размер страницы
+// (0 — по умолчанию 50, не более 200).
+type PageRequest struct {
+	Cursor string
+	Limit  int32
+}
+
+// PageResponse — alveola.common.v1.PageResponse; пустой NextCursor —
+// страница последняя.
+type PageResponse struct {
+	NextCursor string
+}
+
+// InvitationInfo — сообщение alveola.tenant.v1.Invitation. Status —
+// состояние на момент чтения: просроченное действующее приглашение —
+// InvitationExpired.
+type InvitationInfo struct {
+	InvitationID uuid.UUID
+	TenantID     uuid.UUID
+	Email        string
+	Role         OrgRole
+	Status       InvitationStatus
+	ExpiresAt    time.Time
+	// AcceptedAt — момент принятия; нулевое — не принято.
+	AcceptedAt time.Time
+}
+
+// MembershipInfo — сообщение alveola.tenant.v1.Membership.
+type MembershipInfo struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+	Email    string
+	Role     OrgRole
+	Status   MemberStatus
+	JoinedAt time.Time
+}
+
+// InviteUserRequest — alveola.tenant.v1.InviteUserRequest. Поле
+// idempotency_key не перенесено: повтор отсекает идемпотентность Gateway
+// (Idempotency-Key), повтор после неё — уникальность действующего
+// приглашения на адрес.
+type InviteUserRequest struct {
+	TenantID uuid.UUID
+	Email    string
+	// Role — пусто — VIEWER (принцип наименьших привилегий).
+	Role            OrgRole
+	InvitedByUserID uuid.UUID
+}
+
+// InviteUserResponse — alveola.tenant.v1.InviteUserResponse. Токена в
+// ответе нет: он существует только в письме приглашённому.
+type InviteUserResponse struct {
+	Invitation InvitationInfo
+}
+
+// AcceptInvitationRequest — alveola.tenant.v1.AcceptInvitationRequest.
+// Email и DisplayName — утверждения проверенного токена принимающего
+// (поля 3 и 4 добавлены в tenant.proto задачей R0.4.7): приглашение
+// адресовано адресу, и принять его может только учётная запись с этим
+// адресом, иначе пересланная или перехваченная ссылка вводила бы в
+// организацию постороннего.
+type AcceptInvitationRequest struct {
+	InvitationToken string
+	// IdpSubjectID — sub токена; он же идентификатор пользователя.
+	IdpSubjectID string
+	Email        string
+	DisplayName  string
+}
+
+// AcceptInvitationResponse — alveola.tenant.v1.AcceptInvitationResponse.
+type AcceptInvitationResponse struct {
+	Membership MembershipInfo
+}
+
+// RevokeInvitationRequest — alveola.tenant.v1.RevokeInvitationRequest.
+type RevokeInvitationRequest struct {
+	InvitationID    uuid.UUID
+	TenantID        uuid.UUID
+	RevokedByUserID uuid.UUID
+}
+
+// RevokeInvitationResponse — alveola.tenant.v1.RevokeInvitationResponse.
+type RevokeInvitationResponse struct {
+	Revoked bool
+}
+
+// ListInvitationsRequest — alveola.tenant.v1.ListInvitationsRequest.
+type ListInvitationsRequest struct {
+	TenantID uuid.UUID
+	// Statuses — фильтр по состоянию на момент чтения; пусто — все.
+	Statuses []InvitationStatus
+	Page     PageRequest
+}
+
+// ListInvitationsResponse — alveola.tenant.v1.ListInvitationsResponse.
+type ListInvitationsResponse struct {
+	Invitations []InvitationInfo
+	Page        PageResponse
 }

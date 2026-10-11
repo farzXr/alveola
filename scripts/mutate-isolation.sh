@@ -21,11 +21,13 @@
 #             расширен до всей таблицы devices.devices → шаг 9 видит
 #             доступную роли колонку room (R0.3.2). Это аналог четвёртой
 #             мутации для строки, ограниченной не предикатом, а перечнем
-#             колонок: политика И-4 по замыслу USING (true).
-# Четвёртая мутация tenant-isolation.md — расширение предиката служебной
-# роли до USING (true) — появляется вместе с первыми ограниченными
-# предикатом политиками служебных ролей (И-1 — R0.5.2, И-5, И-8) и
-# набором R0.10.1.
+#             колонок: политика И-4 по замыслу USING (true);
+#   invitation-reader-predicate — четвёртая мутация tenant-isolation.md
+#             для строки И-5 (R0.4.7): предикат политики роли
+#             alveola_invitation_reader расширен до USING (true) → шаг 9
+#             (TC-FR7-02) находит просроченное приглашение по токену.
+# Та же мутация для остальных ограниченных предикатом строк (И-1 — R0.5.2,
+# И-8) появляется вместе с их политиками и набором R0.10.1.
 #
 # Использование: scripts/mutate-isolation.sh (make mutate-isolation).
 # Нужен Docker.
@@ -67,6 +69,7 @@ MUTATIONS=(
     "force|print unless /FORCE ROW LEVEL SECURITY/|TestStep5_EveryTenantTableIsProtected|без FORCE ROW LEVEL SECURITY"
     "nullif|s/NULLIF\(current_setting\('app\.tenant_id', true\), ''\)/current_setting('app.tenant_id', true)/g; print|TestStep8_PoolDoesNotLeakTenantContext|SQLSTATE 22P02"
     "validator-columns|s/GRANT SELECT \(device_id, tenant_id, site_id, status, binding_generation, tenant_status, retention_days\)/GRANT SELECT/; print|TestStep9_ServiceAccessRegistry|И-4: роли разрешения доступно"
+    "invitation-reader-predicate|s/USING \(expires_at > now\(\) AND status = 'PENDING'\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR7-02"
 )
 
 survived=0

@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"alveola/internal/notification/app/delivery"
+	"alveola/internal/notification/app/system"
 	"alveola/internal/notification/domain"
 )
 
@@ -43,15 +44,16 @@ type Transport interface {
 type TemplateKind string
 
 // Виды писем. Остальные из 10d/08 (DeviceOffline, QuotaWarning,
-// InvitationSent, ChannelVerification) добавляют задачи, которые их
-// отправляют.
+// ChannelVerification) добавляют задачи, которые их отправляют.
 const (
 	KindAlertTriggered TemplateKind = "alert_triggered"
 	KindAlertRepeat    TemplateKind = "alert_repeat"
+	// KindInvitation — письмо-приглашение (10d/08, InvitationSent; R0.4.7).
+	KindInvitation TemplateKind = "invitation"
 )
 
 // kinds — виды, шаблоны которых обязаны присутствовать в наборе.
-var kinds = []TemplateKind{KindAlertTriggered, KindAlertRepeat}
+var kinds = []TemplateKind{KindAlertTriggered, KindAlertRepeat, KindInvitation}
 
 //go:embed templates/*.tmpl
 var templatesFS embed.FS
@@ -101,7 +103,7 @@ type Config struct {
 	// From — адрес отправителя; его домен — правая часть Message-ID.
 	From string
 	// BaseURL — внешний адрес платформы (http.public_base_url): ссылка из
-	// письма ведёт на экран тревог веб-клиента.
+	// письма ведёт на экран веб-клиента (тревог, приёма приглашения).
 	BaseURL string
 }
 
@@ -112,7 +114,10 @@ type Adapter struct {
 	cfg       Config
 }
 
-var _ delivery.Sender = (*Adapter)(nil)
+var (
+	_ delivery.Sender = (*Adapter)(nil)
+	_ system.Sender   = (*Adapter)(nil)
+)
 
 // New собирает адаптер.
 func New(transport Transport, tmpl *TemplateSet, cfg Config) *Adapter {
@@ -130,8 +135,35 @@ func (a *Adapter) Send(ctx context.Context, task delivery.Task) (delivery.Receip
 		return delivery.Receipt{}, &delivery.SendError{Reason: "шаблон письма", Permanent: true, Err: err}
 	}
 	msgID := MessageID(task.DeliveryID, a.cfg.From)
+	return a.send(ctx, task.To, subject, text, msgID)
+}
+
+// SendSystem формирует системное уведомление задания по его шаблону и
+// отправляет его (system.Sender).
+func (a *Adapter) SendSystem(ctx context.Context, task system.Task) (delivery.Receipt, error) {
+	n := task.Notification
+	var (
+		kind TemplateKind
+		data any
+	)
+	switch n.Template {
+	case domain.TemplateInvitation:
+		kind, data = KindInvitation, newInvitationData(n, a.cfg.BaseURL)
+	default:
+		return delivery.Receipt{}, &delivery.SendError{Reason: "шаблон письма", Permanent: true,
+			Err: fmt.Errorf("email: нет шаблона системного уведомления %q", n.Template)}
+	}
+	subject, text, err := a.tmpl.Render(kind, data)
+	if err != nil {
+		return delivery.Receipt{}, &delivery.SendError{Reason: "шаблон письма", Permanent: true, Err: err}
+	}
+	return a.send(ctx, n.Address, subject, text, MessageID(task.DeliveryID, a.cfg.From))
+}
+
+// send отправляет готовое письмо с идентификатором msgID.
+func (a *Adapter) send(ctx context.Context, to, subject, text, msgID string) (delivery.Receipt, error) {
 	id, err := a.transport.Send(ctx, Message{
-		To:       task.To,
+		To:       to,
 		Subject:  subject,
 		TextBody: text,
 		Headers:  map[string]string{"Message-ID": msgID},
@@ -195,6 +227,44 @@ func newAlertData(a domain.AlertRef, baseURL string) alertData {
 		d.Value, d.Threshold = number(a.Value), number(a.Threshold)
 	}
 	return d
+}
+
+// invitationData — данные шаблона приглашения.
+type invitationData struct {
+	Organization string
+	Role         string
+	ExpiresAt    string
+	Link         string
+}
+
+// InvitationPath — экран приёма приглашения веб-клиента: ссылка из письма
+// ведёт на него, а он, после входа, вызывает
+// POST /api/v1/invitations/{token}/accept (экран — R0.9.6).
+const InvitationPath = "/invitations/"
+
+func newInvitationData(n domain.SystemNotification, baseURL string) invitationData {
+	return invitationData{
+		Organization: n.OrganizationName,
+		Role:         roleLabel(n.Role),
+		ExpiresAt:    n.ExpiresAt.UTC().Format("02.01.2006 15:04") + " UTC",
+		Link:         strings.TrimSuffix(baseURL, "/") + InvitationPath + n.Secret,
+	}
+}
+
+// roleLabel — роль организации по-русски (SA/10-role-policy.md).
+func roleLabel(role string) string {
+	switch role {
+	case "OWNER":
+		return "Владелец"
+	case "ADMIN":
+		return "Администратор организации"
+	case "OPERATOR":
+		return "Дежурный"
+	case "VIEWER":
+		return "Наблюдатель"
+	default:
+		return role
+	}
 }
 
 // number — число по русской записи: один знак после запятой (точность

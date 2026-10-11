@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 	"log/slog"
 
 	"alveola/internal/platform/authz"
@@ -31,6 +32,29 @@ type MemberRepository interface {
 	members.Repository
 }
 
+// Deps — зависимости модуля: хранилища, тарифная таблица, публикатор
+// исходящей таблицы tenants.outbox и часы. Структура, а не перечень
+// аргументов: задачи добавляют зависимости (приглашения — R0.4.7), а
+// места сборки (cmd/, тесты) не меняются там, где новая зависимость не
+// нужна.
+type Deps struct {
+	Pool        *pg.Pool
+	Tenants     Repository
+	Members     MemberRepository
+	Invitations members.Invitations
+	Plans       domain.PlanCatalog
+	Events      msgbus.Publisher
+	// Sealer — запечатывание токенов приглашений ключом платформы
+	// (*crypto.Cipher); nil — приглашения недоступны (служебные
+	// подкоманды).
+	Sealer members.Sealer
+	Clock  clock.Clock
+	// Random — источник случайности токенов приглашений; nil —
+	// crypto/rand.
+	Random io.Reader
+	Logger *slog.Logger
+}
+
 // Service реализует входящий порт port.Tenant внутри процесса (R0–R1;
 // go-module-structure.md, раздел 2.1): методы порта распределены по
 // прикладным сервисам, как компоненты на диаграммах 10e, а Service
@@ -42,15 +66,16 @@ type Service struct {
 	trial   *trial.Service
 }
 
-// New собирает сервис модуля с тарифной таблицей plans. events —
-// публикатор исходящей таблицы tenants.outbox.
-func New(pool *pg.Pool, repo Repository, memberRepo MemberRepository, plans domain.PlanCatalog,
-	events msgbus.Publisher, clk clock.Clock, logger *slog.Logger) *Service {
+// New собирает сервис модуля.
+func New(d Deps) *Service {
 	return &Service{
-		tenants: tenants.New(pool, repo, memberRepo, events, clk),
-		quota:   quota.New(pool, repo, plans, clk),
-		members: members.New(pool, memberRepo),
-		trial:   trial.New(pool, repo, repo, events, clk, logger),
+		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Clock),
+		quota:   quota.New(d.Pool, d.Tenants, d.Plans, d.Clock),
+		members: members.New(members.Deps{
+			Pool: d.Pool, Members: d.Members, Invitations: d.Invitations, Tenants: d.Tenants,
+			Events: d.Events, Sealer: d.Sealer, Clock: d.Clock, Random: d.Random,
+		}),
+		trial: trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
 	}
 }
 
@@ -87,6 +112,26 @@ func (s *Service) GetTenant(ctx context.Context, req port.GetTenantRequest) (por
 // GetPlanLimits — port.Tenant.
 func (s *Service) GetPlanLimits(ctx context.Context, req port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error) {
 	return s.quota.GetPlanLimits(ctx, req)
+}
+
+// InviteUser — port.Tenant.
+func (s *Service) InviteUser(ctx context.Context, req port.InviteUserRequest) (port.InviteUserResponse, error) {
+	return s.members.InviteUser(ctx, req)
+}
+
+// AcceptInvitation — port.Tenant.
+func (s *Service) AcceptInvitation(ctx context.Context, req port.AcceptInvitationRequest) (port.AcceptInvitationResponse, error) {
+	return s.members.AcceptInvitation(ctx, req)
+}
+
+// RevokeInvitation — port.Tenant.
+func (s *Service) RevokeInvitation(ctx context.Context, req port.RevokeInvitationRequest) (port.RevokeInvitationResponse, error) {
+	return s.members.RevokeInvitation(ctx, req)
+}
+
+// ListInvitations — port.Tenant.
+func (s *Service) ListInvitations(ctx context.Context, req port.ListInvitationsRequest) (port.ListInvitationsResponse, error) {
+	return s.members.ListInvitations(ctx, req)
 }
 
 // Проверка на этапе компиляции.

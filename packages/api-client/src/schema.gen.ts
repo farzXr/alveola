@@ -2269,7 +2269,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Превышен лимит пользователей по тарифу */
+            /** @description На адрес уже действует приглашение в эту организацию либо адрес принадлежит её участнику. Исчерпанный лимит пользователей тарифа — не конфликт, а 429 quota-exceeded (FR-11a, US-214). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2309,6 +2309,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

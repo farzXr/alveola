@@ -16,6 +16,7 @@ import (
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
@@ -27,10 +28,11 @@ import (
 )
 
 type env struct {
-	db    testkit.PostgresDB
-	pool  *pg.Pool
-	clock *clock.Fake
-	svc   *app.Service
+	db     testkit.PostgresDB
+	pool   *pg.Pool
+	clock  *clock.Fake
+	cipher *crypto.Cipher
+	svc    *app.Service
 }
 
 func newEnv(t *testing.T) *env {
@@ -39,16 +41,27 @@ func newEnv(t *testing.T) *env {
 	pool, closePool, err := pg.New(t.Context(), config.PG{DSN: config.Secret(db.AppDSN), MaxConns: 4})
 	require.NoError(t, err)
 	t.Cleanup(closePool)
-	clk := clock.NewFake(time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC))
+	// Отсчёт — от текущего времени, а не от фиксированной даты: политика
+	// invitation_reader (И-5, R0.4.7) сравнивает expires_at с now() базы,
+	// и приглашение, выданное «в прошлом», для базы было бы просрочено.
+	clk := clock.NewFake(time.Now().UTC().Truncate(time.Second))
 	// События записываются в tenants.outbox; передавать их подписчикам
 	// здесь некому — проверяется сама запись.
 	events, err := inproc.OutboxPublisher(outbox.Table("tenants"), clk)
 	require.NoError(t, err)
+	// Ключ запечатывания токенов приглашений (R0.4.7).
+	cipher, err := crypto.New([]byte("0123456789abcdef0123456789abcdef"))
+	require.NoError(t, err)
 	return &env{
-		db:    db,
-		pool:  pool,
-		clock: clk,
-		svc:   app.New(pool, repo.NewTenantRepo(), repo.NewMemberRepo(), domain.DefaultPlanCatalog(), events, clk, slog.New(slog.DiscardHandler)),
+		db:     db,
+		pool:   pool,
+		clock:  clk,
+		cipher: cipher,
+		svc: app.New(app.Deps{
+			Pool: pool, Tenants: repo.NewTenantRepo(), Members: repo.NewMemberRepo(),
+			Invitations: repo.NewInvitationRepo(), Plans: domain.DefaultPlanCatalog(), Events: events,
+			Sealer: cipher, Clock: clk, Logger: slog.New(slog.DiscardHandler),
+		}),
 	}
 }
 

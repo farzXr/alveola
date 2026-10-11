@@ -1,20 +1,23 @@
 // Package members — участники организации и их роли (C4 L4
-// 10e/08-membership-manager.puml). На R0.4.3 — роль участника: источник
-// ролей движка авторизации (authz.RoleSource) и область действия для
-// отображения (GetEffectiveScope). Приглашение, смена роли, исключение и
-// защита последнего Owner — R0.4.7–R0.4.9.
+// 10e/08-membership-manager.puml): источник ролей движка авторизации
+// (authz.RoleSource) и область действия для отображения
+// (GetEffectiveScope, R0.4.3), приглашения (invitations.go, R0.4.7).
+// Смена роли, исключение и защита последнего Owner — R0.4.8–R0.4.9.
 package members
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
 	"alveola/internal/tenant/domain"
 	"alveola/internal/tenant/port"
@@ -23,17 +26,62 @@ import (
 // Repository — участники организации (исходящий порт; реализация —
 // internal/tenant/adapter/repo.MemberRepo).
 type Repository interface {
+	// Get — участник организации контекста; domain.ErrMemberNotFound.
 	Get(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (domain.Member, error)
+	// Insert добавляет участника; domain.ErrUserHasTenant — пользователь
+	// уже состоит в организации (своей или чужой).
+	Insert(ctx context.Context, tx pgx.Tx, m domain.Member) error
+	// ActiveEmailExists — есть ли активный участник с адресом.
+	ActiveEmailExists(ctx context.Context, tx pgx.Tx, email string) (bool, error)
 }
 
-// Service — роли участников.
+// TenantReader — организация контекста транзакции (название в письме
+// приглашения).
+type TenantReader interface {
+	Current(ctx context.Context, tx pgx.Tx) (domain.Tenant, error)
+}
+
+// Sealer — запечатывание секрета ключом платформы (*crypto.Cipher):
+// токен приглашения уходит в событие службы доставки запечатанным.
+type Sealer interface {
+	Seal(plaintext, aad []byte) ([]byte, error)
+}
+
+// Deps — зависимости сервиса.
+type Deps struct {
+	Pool        *pg.Pool
+	Members     Repository
+	Invitations Invitations
+	Tenants     TenantReader
+	// Events — публикатор исходящей таблицы tenants.outbox.
+	Events msgbus.Publisher
+	// Sealer — nil: приглашения недоступны (служебные подкоманды
+	// процесса без ключа платформы).
+	Sealer Sealer
+	Clock  clock.Clock
+	// Random — источник случайности токенов; nil — crypto/rand.
+	Random io.Reader
+}
+
+// Service — участники организации.
 type Service struct {
-	pool *pg.Pool
-	repo Repository
+	pool        *pg.Pool
+	repo        Repository
+	invitations Invitations
+	tenants     TenantReader
+	events      msgbus.Publisher
+	sealer      Sealer
+	clock       clock.Clock
+	random      io.Reader
 }
 
 // New возвращает сервис.
-func New(pool *pg.Pool, repo Repository) *Service { return &Service{pool: pool, repo: repo} }
+func New(d Deps) *Service {
+	return &Service{
+		pool: d.Pool, repo: d.Members, invitations: d.Invitations, tenants: d.Tenants,
+		events: d.Events, sealer: d.Sealer, clock: d.Clock, random: d.Random,
+	}
+}
 
 // Проверка на этапе компиляции: сервис — источник ролей движка
 // авторизации (13a-technology-stack.md, раздел 13: на R0 — те же

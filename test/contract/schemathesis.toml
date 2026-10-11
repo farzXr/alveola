@@ -46,3 +46,34 @@ checks.positive_data_acceptance.enabled = false
 # POST /auth/password-reset (R0.4.5): 202 для любого корректного адреса
 # (ответ не зависит от существования учётной записи); неразбираемое тело —
 # 400, неверный адрес — 422. Операция без аутентификации (security: []).
+
+# Приглашения (R0.4.7). createInvitation, listInvitations,
+# revokeInvitation — организация из токена теста (как у getLatestReadings);
+# порт модуля tenant — мок: приглашение создаётся, перечень — одна
+# страница, отзыв — успех. Чужую организацию и права ролей проверяют
+# модульные тесты Gateway, хранилище — интеграционные тесты модуля.
+[[operations]]
+include-operation-id = "createInvitation"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "listInvitations"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "revokeInvitation"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# acceptInvitation (R0.4.7): в негативном проходе Schemathesis изредка
+# выдаёт запрос без обязательного заголовка Idempotency-Key за корректный
+# по схеме (сервер верно отвечает 400 bad-request), и проверка «корректные
+# данные принимаются» падает недетерминированно. Для операции она
+# отключена: в позитивном проходе ответ и так всегда 409 (ниже).
+[[operations]]
+include-operation-id = "acceptInvitation"
+checks.positive_data_acceptance.enabled = false
+#
+# acceptInvitation: пользователь токена теста уже состоит в организации —
+# любой корректный запрос получает 409 (ответ контракта); приём до 200
+# проверяет интеграционный тест US-201 (cmd/alveola).
+

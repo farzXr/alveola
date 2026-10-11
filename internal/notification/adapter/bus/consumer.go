@@ -1,5 +1,7 @@
 // Package bus — входящие события модуля notification (C4 L4
-// 10d/01-alert-consumer.puml): топик alerts.events с ключом alert_id.
+// 10d/01-alert-consumer.puml): топик alerts.events с ключом alert_id и
+// запросы системных уведомлений notifications.requested (system.go,
+// R0.4.7).
 package bus
 
 import (

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"fmt"
 	"net/mail"
 	"strings"
 	"time"
@@ -22,6 +23,8 @@ var (
 	ErrNotOwner = errors.New("tenant: пользователь не владелец организации")
 	// ErrMemberNotFound — участника нет в организации контекста.
 	ErrMemberNotFound = errors.New("tenant: участник не найден")
+	// ErrInvalidRole — роль не из перечня alveola.common.v1.OrgRole.
+	ErrInvalidRole = errors.New("tenant: неизвестная роль организации")
 )
 
 // OrgRole — роль уровня организации; значения —
@@ -35,6 +38,29 @@ const (
 	RoleOperator OrgRole = "OPERATOR"
 	RoleViewer   OrgRole = "VIEWER"
 )
+
+// OrgRoles — все роли организации в порядке перечисления контракта.
+var OrgRoles = []OrgRole{RoleOwner, RoleAdmin, RoleOperator, RoleViewer}
+
+// Valid сообщает, что роль — из перечня OrgRoles.
+func (r OrgRole) Valid() bool {
+	for _, known := range OrgRoles {
+		if r == known {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseOrgRole разбирает роль без учёта регистра: «admin» (OpenAPI) и
+// «ADMIN» (хранилище, gRPC) — одно значение.
+func ParseOrgRole(s string) (OrgRole, error) {
+	r := OrgRole(strings.ToUpper(strings.TrimSpace(s)))
+	if !r.Valid() {
+		return "", fmt.Errorf("%w: %q", ErrInvalidRole, s)
+	}
+	return r, nil
+}
 
 // MemberStatus — состояние участника; значения —
 // alveola.tenant.v1.MembershipStatus без префикса.
@@ -89,4 +115,17 @@ func NewOwner(tenantID, userID uuid.UUID, email, displayName string, now time.Ti
 		Email: e, DisplayName: strings.TrimSpace(displayName),
 		Role: RoleOwner, Status: MemberActive, JoinedAt: now.UTC(),
 	}, nil
+}
+
+// NewInvitedMember — участник, принявший приглашение inv (FR-7): учётная
+// запись userID (sub токена), роль и адрес — из приглашения, активен с
+// момента now. Адрес берётся из приглашения, а не из токена: принять
+// приглашение может только учётная запись с этим адресом (проверяет
+// прикладной слой), и строки участника и приглашения совпадают.
+func NewInvitedMember(inv Invitation, userID uuid.UUID, displayName string, now time.Time) Member {
+	return Member{
+		TenantID: inv.TenantID, UserID: userID, IdPSubjectID: userID.String(),
+		Email: inv.Email, DisplayName: strings.TrimSpace(displayName),
+		Role: inv.Role, Status: MemberActive, JoinedAt: now.UTC(),
+	}
 }
