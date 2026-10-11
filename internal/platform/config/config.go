@@ -1,0 +1,197 @@
+package config
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/go-viper/mapstructure/v2"
+	"github.com/knadh/koanf/parsers/yaml"
+	"github.com/knadh/koanf/providers/confmap"
+	env "github.com/knadh/koanf/providers/env/v2"
+	"github.com/knadh/koanf/providers/file"
+	"github.com/knadh/koanf/v2"
+)
+
+// Имена переменных окружения (00-conventions.md, раздел 5).
+const (
+	// EnvPrefix — префикс переменных, которые читает приложение.
+	// Переменные контейнеров dev имеют префикс DEV_ и сюда не попадают.
+	EnvPrefix = "ALVEOLA_"
+	// FileEnv — путь к необязательному файлу конфигурации в формате YAML
+	// (в кластере — ConfigMap, смонтированный файлом).
+	FileEnv = "ALVEOLA_CONFIG_FILE"
+	// envLevelSep разделяет уровни ключа: ALVEOLA_HTTP__READ_HEADER_TIMEOUT
+	// → http.read_header_timeout. Одинарное подчёркивание остаётся частью
+	// имени ключа.
+	envLevelSep = "__"
+)
+
+// Config — конфигурация процесса. Разделы добавляются задачами, которым
+// они нужны (00-conventions.md, раздел 5, таблица разделов), — в эту
+// структуру, в defaults(), в .env.example и в таблицу соглашений.
+type Config struct {
+	App  App  `koanf:"app"`
+	HTTP HTTP `koanf:"http"`
+	Log  Log  `koanf:"log"`
+}
+
+// App — сведения о процессе.
+type App struct {
+	// Env — окружение: от него зависят умолчания журналов и проверки
+	// безопасности в следующих задачах.
+	Env string `koanf:"env" validate:"required,oneof=dev staging prod"`
+	// InstanceID — идентификатор экземпляра (в кластере — имя пода).
+	// По умолчанию — имя хоста.
+	InstanceID string `koanf:"instance_id" validate:"required"`
+}
+
+// HTTP — слушатели HTTP и их таймауты (13a-technology-stack.md, раздел 3.1).
+type HTTP struct {
+	// Addr — клиентский API и BFF (/api/v1).
+	Addr string `koanf:"addr" validate:"required,listen_addr"`
+	// SupportAddr — консоль поддержки (/support/**): отдельный слушатель
+	// с первого релиза, отдельный периметр (T-71, 00-conventions.md,
+	// раздел 14).
+	SupportAddr string `koanf:"support_addr" validate:"required,listen_addr,nefield=Addr"`
+	// OpsAddr — служебный слушатель: /healthz, /readyz, /metrics. Наружу
+	// не публикуется.
+	OpsAddr string `koanf:"ops_addr" validate:"required,listen_addr,nefield=Addr,nefield=SupportAddr"`
+	// ReadHeaderTimeout обязателен: без него сервер уязвим к Slowloris, и
+	// gosec (G112) блокирует слияние.
+	ReadHeaderTimeout time.Duration `koanf:"read_header_timeout" validate:"gt=0"`
+	// WriteTimeout — с учётом самого долгого легального запроса.
+	WriteTimeout time.Duration `koanf:"write_timeout" validate:"gt=0"`
+	// ShutdownTimeout — сколько ждать завершения запросов в полёте при
+	// остановке. Меньше terminationGracePeriodSeconds пода (30 с).
+	ShutdownTimeout time.Duration `koanf:"shutdown_timeout" validate:"gt=0"`
+	// PublicBaseURL — внешний адрес клиентского API (ссылки в письмах,
+	// адрес возврата OIDC).
+	PublicBaseURL string `koanf:"public_base_url" validate:"required,url"`
+}
+
+// Log — журнал процесса (00-conventions.md, раздел 13).
+type Log struct {
+	Level string `koanf:"level" validate:"required,oneof=debug info warn error"`
+	// Format — json в staging и prod (разбирается Loki), text в dev.
+	Format string `koanf:"format" validate:"required,oneof=json text"`
+}
+
+// SlogLevel возвращает уровень журнала для log/slog. Значение уже
+// проверено валидатором.
+func (l Log) SlogLevel() slog.Level {
+	switch l.Level {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}
+
+// defaults — значения по умолчанию, первый из трёх источников. Годятся
+// для dev; в кластере перекрываются ConfigMap и Secret.
+func defaults() map[string]any {
+	// Имя хоста в поде Kubernetes совпадает с именем пода. Ошибка не
+	// фатальна здесь: пустое значение отвергнет валидатор, и сообщение
+	// укажет на app.instance_id.
+	host, _ := os.Hostname() //nolint:errcheck // пустое имя отвергнет валидатор
+	return map[string]any{
+		"app.env":                  "dev",
+		"app.instance_id":          host,
+		"http.addr":                ":8000",
+		"http.support_addr":        ":8001",
+		"http.ops_addr":            ":9090",
+		"http.read_header_timeout": "5s",
+		"http.write_timeout":       "30s",
+		"http.shutdown_timeout":    "20s",
+		"http.public_base_url":     "http://localhost:8000",
+		"log.level":                "info",
+		"log.format":               "json",
+	}
+}
+
+// Load читает конфигурацию из трёх источников по порядку (каждый
+// следующий перекрывает предыдущий): значения по умолчанию → файл
+// ALVEOLA_CONFIG_FILE → переменные ALVEOLA_*. Невалидная конфигурация —
+// ошибка: процесс не должен подниматься и падать позже, на первом
+// обращении к неверно заданному адресу.
+func Load() (Config, error) {
+	return load(os.Environ)
+}
+
+// load — Load с подменяемым источником переменных окружения: тесты
+// передают свой список и выполняются параллельно, не трогая окружение
+// процесса.
+func load(environ func() []string) (Config, error) {
+	k := koanf.New(".")
+
+	if err := k.Load(confmap.Provider(defaults(), "."), nil); err != nil {
+		return Config{}, fmt.Errorf("значения по умолчанию: %w", err)
+	}
+
+	if path := lookupEnv(environ, FileEnv); path != "" {
+		if err := k.Load(file.Provider(path), yaml.Parser()); err != nil {
+			return Config{}, fmt.Errorf("файл конфигурации %s: %w", path, err)
+		}
+	}
+
+	if err := k.Load(env.Provider(".", env.Opt{
+		Prefix:        EnvPrefix,
+		TransformFunc: envKey,
+		EnvironFunc:   environ,
+	}), nil); err != nil {
+		return Config{}, fmt.Errorf("переменные окружения: %w", err)
+	}
+
+	var cfg Config
+	if err := k.UnmarshalWithConf("", &cfg, koanf.UnmarshalConf{
+		DecoderConfig: &mapstructure.DecoderConfig{
+			DecodeHook: mapstructure.ComposeDecodeHookFunc(
+				mapstructure.StringToTimeDurationHookFunc(),
+				mapstructure.StringToSliceHookFunc(","),
+			),
+			// Строки из окружения приводятся к числам и логическим
+			// значениям.
+			WeaklyTypedInput: true,
+			// Неизвестный ключ — ошибка, а не молчаливый пропуск: опечатка
+			// в ALVEOLA_HTTP__ADR иначе оставила бы значение по умолчанию.
+			ErrorUnused: true,
+		},
+	}); err != nil {
+		return Config{}, fmt.Errorf("разбор конфигурации: %w", err)
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// envKey превращает имя переменной в ключ конфигурации:
+// ALVEOLA_HTTP__READ_HEADER_TIMEOUT → http.read_header_timeout.
+// Пустой ключ koanf пропускает.
+func envKey(name, value string) (string, any) {
+	if name == FileEnv {
+		// Путь к файлу — параметр загрузки, а не ключ конфигурации.
+		return "", nil
+	}
+	key := strings.TrimPrefix(name, EnvPrefix)
+	key = strings.ToLower(strings.ReplaceAll(key, envLevelSep, "."))
+	return key, value
+}
+
+func lookupEnv(environ func() []string, name string) string {
+	prefix := name + "="
+	for _, kv := range environ() {
+		if v, ok := strings.CutPrefix(kv, prefix); ok {
+			return v
+		}
+	}
+	return ""
+}

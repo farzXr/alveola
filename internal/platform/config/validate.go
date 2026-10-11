@@ -1,0 +1,112 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"reflect"
+	"strconv"
+	"strings"
+
+	"github.com/go-playground/validator/v10"
+)
+
+// validate — общий экземпляр: validator кэширует разбор структур и
+// безопасен для конкурентного использования.
+var validate = newValidator()
+
+func newValidator() *validator.Validate {
+	v := validator.New(validator.WithRequiredStructEnabled())
+	// В сообщениях — ключи конфигурации (http.addr), а не имена полей Go
+	// (HTTP.Addr): именно ключ человек ищет в ConfigMap и в .env.
+	v.RegisterTagNameFunc(func(f reflect.StructField) string {
+		name, _, _ := strings.Cut(f.Tag.Get("koanf"), ",")
+		if name == "-" {
+			return ""
+		}
+		return name
+	})
+	// Встроенное правило hostname_port отвергает порт 0, а он нужен
+	// тестам: слушатель на 127.0.0.1:0 получает свободный порт от ОС.
+	if err := v.RegisterValidation("listen_addr", isListenAddr); err != nil {
+		panic(err) // имя правила и функция заданы в коде: ошибка — дефект сборки
+	}
+	return v
+}
+
+// isListenAddr принимает адрес слушателя вида host:port либо :port.
+func isListenAddr(fl validator.FieldLevel) bool {
+	_, port, err := net.SplitHostPort(fl.Field().String())
+	if err != nil {
+		return false
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n <= 65535
+}
+
+// ErrInvalid — признак ошибки валидации: errors.Is(err, config.ErrInvalid).
+var ErrInvalid = errors.New("конфигурация невалидна")
+
+// ValidationError перечисляет все нарушения сразу: исправлять
+// конфигурацию по одной ошибке за перезапуск — долго.
+type ValidationError struct {
+	// Problems — «ключ: правило», по одному на нарушение. Значения не
+	// выводятся: среди них могут быть секреты.
+	Problems []string
+}
+
+func (e *ValidationError) Error() string {
+	return ErrInvalid.Error() + ": " + strings.Join(e.Problems, "; ")
+}
+
+// Is делает ошибку распознаваемой через errors.Is(err, ErrInvalid).
+func (e *ValidationError) Is(target error) bool { return target == ErrInvalid }
+
+// Validate проверяет конфигурацию по правилам тегов validate.
+func (c Config) Validate() error {
+	err := validate.Struct(c)
+	if err == nil {
+		return nil
+	}
+	var fieldErrs validator.ValidationErrors
+	if !errors.As(err, &fieldErrs) {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	problems := make([]string, 0, len(fieldErrs))
+	for _, fe := range fieldErrs {
+		problems = append(problems, configKey(fe.Namespace())+": "+describe(fe))
+	}
+	return &ValidationError{Problems: problems}
+}
+
+// configKey убирает имя корневого типа: Config.http.addr → http.addr.
+func configKey(namespace string) string {
+	_, key, found := strings.Cut(namespace, ".")
+	if !found {
+		return namespace
+	}
+	return key
+}
+
+// describe — правило, которое нарушено, без значения поля.
+func describe(fe validator.FieldError) string {
+	switch fe.Tag() {
+	case "required":
+		return "обязательное значение"
+	case "oneof":
+		return "допустимые значения: " + fe.Param()
+	case "listen_addr":
+		return "ожидается адрес вида host:port или :port"
+	case "url":
+		return "ожидается абсолютный URL"
+	case "nefield":
+		return "не должно совпадать с " + fe.Param()
+	case "gt":
+		return "должно быть больше " + fe.Param()
+	default:
+		if fe.Param() != "" {
+			return "нарушено правило " + fe.Tag() + "=" + fe.Param()
+		}
+		return "нарушено правило " + fe.Tag()
+	}
+}

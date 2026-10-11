@@ -1,0 +1,119 @@
+package config
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// environ подменяет окружение процесса: тесты выполняются параллельно и
+// не зависят от переменных машины, на которой запущены.
+func environ(kv ...string) func() []string {
+	return func() []string { return kv }
+}
+
+func TestLoad_Defaults(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(environ("PATH=/usr/bin", "DEV_PG_PORT=5432"))
+	require.NoError(t, err, "значений по умолчанию достаточно для запуска в dev")
+
+	assert.Equal(t, "dev", cfg.App.Env)
+	assert.NotEmpty(t, cfg.App.InstanceID, "по умолчанию — имя хоста")
+	assert.Equal(t, ":8000", cfg.HTTP.Addr)
+	assert.Equal(t, ":8001", cfg.HTTP.SupportAddr)
+	assert.Equal(t, ":9090", cfg.HTTP.OpsAddr)
+	assert.Equal(t, 5*time.Second, cfg.HTTP.ReadHeaderTimeout)
+	assert.Equal(t, 30*time.Second, cfg.HTTP.WriteTimeout)
+	assert.Equal(t, 20*time.Second, cfg.HTTP.ShutdownTimeout)
+	assert.Equal(t, "info", cfg.Log.Level)
+	assert.Equal(t, "json", cfg.Log.Format)
+}
+
+// Порядок источников: значения по умолчанию → файл → окружение; каждый
+// следующий перекрывает предыдущий только в тех ключах, которые задаёт.
+func TestLoad_SourcePriority(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "alveola.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+http:
+  addr: ":18000"
+  write_timeout: 45s
+log:
+  level: debug
+`), 0o600))
+
+	cfg, err := load(environ(
+		FileEnv+"="+path,
+		"ALVEOLA_LOG__LEVEL=warn",
+		"ALVEOLA_HTTP__READ_HEADER_TIMEOUT=2s",
+	))
+	require.NoError(t, err)
+
+	assert.Equal(t, ":18000", cfg.HTTP.Addr, "файл перекрывает умолчание")
+	assert.Equal(t, 45*time.Second, cfg.HTTP.WriteTimeout, "файл перекрывает умолчание")
+	assert.Equal(t, "warn", cfg.Log.Level, "окружение перекрывает файл")
+	assert.Equal(t, 2*time.Second, cfg.HTTP.ReadHeaderTimeout,
+		"одинарное подчёркивание — часть имени ключа")
+	assert.Equal(t, ":8001", cfg.HTTP.SupportAddr, "не заданное ни файлом, ни окружением — умолчание")
+}
+
+// Fail-fast: любая невалидная конфигурация — ошибка Load, а не процесс,
+// который поднимется и упадёт позже.
+func TestLoad_FailFast(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		env     []string
+		invalid bool   // ошибка валидации (errors.Is(err, ErrInvalid))
+		want    string // фрагмент сообщения
+	}{
+		{"неизвестное окружение", []string{"ALVEOLA_APP__ENV=qa"}, true, "app.env: допустимые значения: dev staging prod"},
+		{"адрес без порта", []string{"ALVEOLA_HTTP__ADDR=localhost"}, true, "http.addr: ожидается адрес"},
+		{"порт вне диапазона", []string{"ALVEOLA_HTTP__OPS_ADDR=:70000"}, true, "http.ops_addr: ожидается адрес"},
+		{"совпадающие слушатели", []string{"ALVEOLA_HTTP__SUPPORT_ADDR=:8000"}, true, "http.support_addr: не должно совпадать"},
+		{"нулевой таймаут", []string{"ALVEOLA_HTTP__READ_HEADER_TIMEOUT=0s"}, true, "http.read_header_timeout: должно быть больше 0"},
+		{"пустой обязательный ключ", []string{"ALVEOLA_HTTP__PUBLIC_BASE_URL="}, true, "http.public_base_url: обязательное значение"},
+		{"не URL", []string{"ALVEOLA_HTTP__PUBLIC_BASE_URL=api.alveola"}, true, "http.public_base_url: ожидается абсолютный URL"},
+		{"формат журнала", []string{"ALVEOLA_LOG__FORMAT=xml"}, true, "log.format: допустимые значения: json text"},
+		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
+		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
+		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, err := load(environ(tc.env...))
+			require.Error(t, err)
+			assert.Equal(t, tc.invalid, errors.Is(err, ErrInvalid), "вид ошибки: %v", err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// Все нарушения перечисляются одной ошибкой.
+func TestLoad_ReportsAllProblems(t *testing.T) {
+	t.Parallel()
+	_, err := load(environ("ALVEOLA_APP__ENV=qa", "ALVEOLA_LOG__LEVEL=trace"))
+	var verr *ValidationError
+	require.ErrorAs(t, err, &verr)
+	assert.Len(t, verr.Problems, 2)
+}
+
+func TestEnvKey(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"ALVEOLA_PG__DSN":                   "pg.dsn",
+		"ALVEOLA_HTTP__READ_HEADER_TIMEOUT": "http.read_header_timeout",
+		"ALVEOLA_OIDC__PLATFORM_CLIENT_ID":  "oidc.platform_client_id",
+		FileEnv:                             "",
+	}
+	for name, want := range cases {
+		got, _ := envKey(name, "x")
+		assert.Equal(t, want, got, name)
+	}
+}
