@@ -220,7 +220,6 @@ type claims struct {
 	EmailVerified bool     `json:"email_verified"`
 	Name          string   `json:"name"`
 	TenantID      string   `json:"tenant_id"`
-	Role          string   `json:"role"`
 	ACR           string   `json:"acr"`
 	AMR           []string `json:"amr"`
 	AuthTime      int64    `json:"auth_time"`
@@ -263,8 +262,11 @@ func principalOf(kind Realm, token *oidc.IDToken) (Principal, error) {
 			}
 			p.TenantID = tenantID
 		}
-		p.OrgRole = c.Role
-		// Роль сотрудника платформы из области клиентов не принимается.
+		// Роли организации в токене нет и из него не читается
+		// (authorization-model.md, раздел 3): решения — по источнику
+		// истины, отображение — orgRole ответа GET /me (R1.3.3, сверка
+		// R0.10.6, G1-74). Роль сотрудника платформы из области клиентов
+		// не принимается.
 	case RealmPlatform:
 		// Сотрудник платформы организации не принадлежит: tenant_id из
 		// его токена не читается.

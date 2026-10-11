@@ -1,6 +1,8 @@
 // Package bus — входящие события Gateway: tenant.member.changed —
 // завершение сессий BFF участника при смене роли и исключении (C4 L4
-// 10a/03-bff-session-manager.puml, invalidationRule; R0.4.8).
+// 10a/03-bff-session-manager.puml, invalidationRule; R0.4.8) и сброс
+// кэша решений о доступе по субъекту (R1.3.3); device.binding.changed —
+// сброс кэша решений по устройству (bindings.go).
 package bus
 
 import (
@@ -10,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"alveola/internal/platform/authz"
 	"alveola/internal/platform/msgbus"
 	tenantport "alveola/internal/tenant/port"
 )
@@ -22,16 +25,24 @@ type Sessions interface {
 	EndUser(ctx context.Context, userID uuid.UUID) (int, error)
 }
 
+// Decisions — сброс кэша положительных решений о доступе
+// (scope.DecisionCache, R1.3.3).
+type Decisions interface {
+	InvalidateSubject(ctx context.Context, tenantID, userID uuid.UUID) error
+	InvalidateResource(ctx context.Context, tenantID uuid.UUID, r authz.Resource) error
+}
+
 // Members — подписчик tenant.member.changed.
 type Members struct {
-	sessions Sessions
-	logger   *slog.Logger
+	sessions  Sessions
+	decisions Decisions
+	logger    *slog.Logger
 }
 
 // NewMembers возвращает подписчика; sessions nil — вход через BFF
-// выключен, завершать нечего.
-func NewMembers(sessions Sessions, logger *slog.Logger) *Members {
-	return &Members{sessions: sessions, logger: logger}
+// выключен, завершать нечего; decisions nil — кэша решений нет.
+func NewMembers(sessions Sessions, decisions Decisions, logger *slog.Logger) *Members {
+	return &Members{sessions: sessions, decisions: decisions, logger: logger}
 }
 
 // Subscription — подписка для регистрации в шине до её запуска.
@@ -53,10 +64,14 @@ var errTenantMismatch = errors.New("организация в теле собы�
 // не зависят: роль читается из tenants.users на каждый запрос, и
 // исключённый получает отказ ещё до обработки события.
 //
-// Повтор события безопасен: сессий уже нет, удалять нечего. Кэша решений
-// о доступе на R0 нет (10a/07 — с движком авторизации, R1), сбрасывать
-// его не нужно; кэш состояния организации (tenantctx) участников не
-// касается.
+// С движком авторизации (R1.3.3) положительные решения кэшируются на 25 с:
+// по тем же событиям сбрасываются решения участника (10a/03,
+// invalidationRule; TC-NFR-SEC7-03) — до сессий, чтобы и запрос по
+// токену в заголовке не получил прежнее «разрешено». Сброс — ускорение:
+// окно отзыва ограничено сроком жизни решения и без него.
+//
+// Повтор события безопасен: решений и сессий уже нет, удалять нечего;
+// кэш состояния организации (tenantctx) участников не касается.
 func (c *Members) Handle(ctx context.Context, e msgbus.Event) error {
 	ev, err := msgbus.Decode[tenantport.TenantMemberChanged](e)
 	if err != nil {
@@ -67,6 +82,11 @@ func (c *Members) Handle(ctx context.Context, e msgbus.Event) error {
 	}
 	switch ev.ChangeKind {
 	case tenantport.MemberRoleChanged, tenantport.MemberRemoved:
+		if c.decisions != nil {
+			if err := c.decisions.InvalidateSubject(ctx, ev.TenantID, ev.UserID); err != nil {
+				return err
+			}
+		}
 		if c.sessions == nil {
 			return nil
 		}

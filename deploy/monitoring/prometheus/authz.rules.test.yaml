@@ -1,0 +1,46 @@
+# Модульные тесты правил (promtool test rules, make lint-alerts):
+# AL-AUTHZ-AVAIL срабатывает, когда больше 5 % обращений к движку
+# авторизации отказывают не меньше 2 минут, и только тогда.
+rule_files:
+  - authz.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Норма: 100 проверок в минуту, одна отказ раз в несколько минут —
+  # оповещения нет.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_authz_request_duration_seconds_count{op="check",result="allowed"}'
+        values: '0+100x30'
+      - series: 'alveola_authz_request_duration_seconds_count{op="check",result="unavailable"}'
+        values: '0+0.2x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AL-AUTHZ-AVAIL
+        exp_alerts: []
+
+  # Движок недоступен с 10-й минуты: все обращения — unavailable. Через
+  # 2 минуты после превышения порога — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_authz_request_duration_seconds_count{op="check",result="allowed"}'
+        values: '0+100x10 1000x20'
+      - series: 'alveola_authz_request_duration_seconds_count{op="check",result="unavailable"}'
+        values: '0x10 0+100x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AL-AUTHZ-AVAIL
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: AL-AUTHZ-AVAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Движок авторизации недоступен — запросы получают 503
+              description: >-
+                Доля отказов движка авторизации за 5 минут —
+                100%. В режиме fail-closed каждый
+                отказ — ответ 503 с Retry-After.
+              runbook: 13-runbook.md, 4.11 «Движок авторизации недоступен или деградирует»

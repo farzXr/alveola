@@ -77,7 +77,6 @@ package "internal/platform/authn" #E8F5E9 {
         +EmailVerified : bool
         +Name : string
         +TenantID : uuid.UUID
-        +OrgRole : string
         +PlatformRole : string
         +ACR : string
         +AMR : []string
@@ -86,8 +85,7 @@ package "internal/platform/authn" #E8F5E9 {
         --
         +HasPlatformRole(role string) bool
         --
-        OrgRole — только для отображения:
-        решения о доступе его не читают,
+        Роли организации в субъекте нет:
         см. noRoleClaimRule
     }
 
@@ -130,15 +128,14 @@ package "internal/platform/authn" #E8F5E9 {
         подтверждение личности и уровень
         аутентификации.
 
-        Утверждение о роли в токене
-        остаётся (его выпускает поставщик
-        идентичности) и разбирается в поле
-        Principal.OrgRole — только для
-        отображения. Для решений о доступе
-        оно не читается: authz.Subject
-        содержит лишь организацию и
-        пользователя, и передать роль из
-        токена в проверку прав некуда.
+        Утверждения о роли в токене нет,
+        и прочитать его неоткуда: роль для
+        отображения — orgRole ответа
+        GET /me из tenants.users, а
+        authz.Subject содержит лишь
+        организацию и пользователя
+        (поле Principal.OrgRole удалено,
+        R1.3.3).
     }
 
     class Claims <<struct>> {

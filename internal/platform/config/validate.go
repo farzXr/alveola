@@ -155,6 +155,11 @@ func (c Config) crossRules() []string {
 	if w.Subject != "" && !strings.HasPrefix(w.Subject, "mailto:") && !strings.HasPrefix(w.Subject, "https://") {
 		problems = append(problems, "webpush.subject: ожидается mailto: или https:")
 	}
+	// Движок авторизации без ключа вне dev — Permify без аутентификации:
+	// любой под пространства имён мог бы и проверять, и писать отношения.
+	if c.Authz.Engine == "permify" && c.App.Env != "dev" && c.Permify.Token.Reveal() == "" {
+		problems = append(problems, "permify.token: обязательно вне dev при authz.engine=permify")
+	}
 	// Протокол PROXY без доверенных сетей отвергал бы каждое соединение
 	// (заголовок обязателен только от них), а слушатель с адресом
 	// служебного либо клиентского — конфликт портов при запуске.

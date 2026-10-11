@@ -55,10 +55,6 @@ type Principal struct {
 	// authenticated-without-organization) и всегда — у сотрудников
 	// платформы: из токена области alveola-platform tenant_id не читается.
 	TenantID uuid.UUID
-	// OrgRole — утверждение role. ТОЛЬКО для отображения в интерфейсе:
-	// решения о доступе принимает platform/authz по роли из источника
-	// истины на каждый запрос (05-api-contracts-overview.md, раздел 2.5).
-	OrgRole string
 	// PlatformRole — PlatformSupport, если роль выдана в области
 	// alveola-platform; в токене области клиентов всегда пусто.
 	PlatformRole string

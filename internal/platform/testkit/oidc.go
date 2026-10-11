@@ -126,7 +126,6 @@ func (p *OIDCProvider) Token(t testing.TB, user, tenant uuid.UUID) string {
 		"email":          user.String() + "@example.test",
 		"email_verified": true,
 		"name":           "Тестовый Пользователь",
-		"role":           "OWNER",
 		"acr":            "1",
 		"amr":            []string{"pwd"},
 	})

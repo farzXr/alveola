@@ -69,6 +69,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "http://localhost:3476", cfg.Permify.URL, "HTTP API Permify из deploy/compose")
 	assert.Equal(t, "t1", cfg.Permify.Tenant, "арендатор, который Permify создаёт сам")
 	assert.Equal(t, 2*time.Second, cfg.Permify.Timeout)
+	assert.Equal(t, "embedded", cfg.Authz.Engine, "Permify включается после переноса отношений (R1.3.4)")
 }
 
 // Секрет из конфигурации не попадает в сообщение об ошибке валидации.
@@ -208,6 +209,8 @@ func TestLoad_FailFast(t *testing.T) {
 		{"адрес Permify не URL", []string{"ALVEOLA_PERMIFY__URL=permify:3476"}, true, "permify.url: ожидается адрес http:// или https://"},
 		{"пустой арендатор Permify", []string{"ALVEOLA_PERMIFY__TENANT="}, true, "permify.tenant: обязательное значение"},
 		{"срок обращения к Permify больше 30 с", []string{"ALVEOLA_PERMIFY__TIMEOUT=1m"}, true, "permify.timeout: должно быть не больше 30s"},
+		{"неизвестная реализация авторизации", []string{"ALVEOLA_AUTHZ__ENGINE=spicedb"}, true, "authz.engine: допустимые значения: embedded permify"},
+		{"Permify без ключа вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_AUTHZ__ENGINE=permify"}, true, "permify.token: обязательно вне dev"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},

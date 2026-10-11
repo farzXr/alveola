@@ -96,6 +96,9 @@ type App struct {
 	// завершение сессий при смене роли и исключении (R0.4.8); цикл — у
 	// шины.
 	GatewayMembers *gatewaybus.Members
+	// GatewayBindings — подписка Gateway на device.binding.changed: сброс
+	// решений о доступе по устройству (R1.3.3); цикл — у шины.
+	GatewayBindings *gatewaybus.Bindings
 	// DeviceTenantStatus — подписка модуля device/identity на
 	// tenant.status.changed (R0.4.4); цикл — у шины.
 	DeviceTenantStatus *devicebus.TenantStatus

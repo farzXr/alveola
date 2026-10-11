@@ -83,6 +83,8 @@ packages:
   alveola/internal/gateway/adapter/bus:
     interfaces:
       Sessions:
+      # Сброс кэша решений о доступе (R1.3.3): проверяется без Redis.
+      Decisions:
   # Исходящий порт провайдера идентификации (R0.4.3): действия при
   # добавлении участника проверяются без Keycloak.
   alveola/internal/identity/app/onboarding:

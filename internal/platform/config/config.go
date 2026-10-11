@@ -60,6 +60,8 @@ type Config struct {
 	Firmware Firmware `koanf:"firmware"`
 	// Permify — движок авторизации отдельным процессом (R1.3.1).
 	Permify Permify `koanf:"permify"`
+	// Authz — реализация порта авторизации (R1.3.3).
+	Authz Authz `koanf:"authz"`
 }
 
 // App — сведения о процессе.
@@ -405,6 +407,17 @@ type Permify struct {
 	Timeout time.Duration `koanf:"timeout" validate:"gt=0,lte=30s"`
 }
 
+// Authz — реализация порта platform/authz (R1.3.3; риск R-13: порт с
+// двумя реализациями). Переключатель — реализация, а не «режим проверки»:
+// настройки, ослабляющей проверку (разрешать при отказе), нет и не будет
+// (10a/06-scope-resolver.puml, noFailOpenRule).
+type Authz struct {
+	// Engine — embedded: схема отношений вычисляется в процессе по
+	// таблицам модулей (R0); permify: проверки — в движке Permify
+	// (раздел permify), положительные решения кэшируются в Redis на 25 с.
+	Engine string `koanf:"engine" validate:"required,oneof=embedded permify"`
+}
+
 // CH — ClickHouse, хранилище телеметрии (13a-technology-stack.md, раздел
 // 2.2; 06-data-contracts.md, раздел 4.4). На R0–R1 — один узел (13a,
 // раздел 13).
@@ -512,6 +525,9 @@ func defaults() map[string]any {
 		"permify.url":     "http://localhost:3476",
 		"permify.tenant":  "t1",
 		"permify.timeout": "2s",
+		// Реализация порта авторизации (R1.3.3): встроенная, пока
+		// отношения не перенесены в движок сверкой (R1.3.4).
+		"authz.engine": "embedded",
 	}
 }
 

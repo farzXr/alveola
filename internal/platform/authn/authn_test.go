@@ -42,7 +42,6 @@ func TestVerify_ClientRealmToken(t *testing.T) {
 	assert.Equal(t, user, p.UserID)
 	assert.Equal(t, user.String(), p.Subject)
 	assert.Equal(t, tenant, p.TenantID)
-	assert.Equal(t, "ADMIN", p.OrgRole, "роль — только для отображения")
 	assert.Empty(t, p.PlatformRole)
 	assert.Equal(t, "1", p.ACR)
 	assert.Equal(t, []string{"pwd"}, p.AMR)

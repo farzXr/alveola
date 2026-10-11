@@ -157,6 +157,11 @@ config:
   permify:
     url: http://permify:3476
     tenant: t1
+  # Реализация проверок прав (R1.3.3): permify — после переноса отношений
+  # в движок первой сверкой (R1.3.4, 13-runbook.md, плейбук 4.16); до неё
+  # движок пуст, и проверки через него отказывали бы всем.
+  authz:
+    engine: embedded
 
 networkPolicy:
   enabled: true

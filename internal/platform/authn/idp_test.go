@@ -135,7 +135,6 @@ func (idp *fakeIdP) clientClaims(now time.Time, user, tenant uuid.UUID) map[stri
 		"iat":       now.Unix(),
 		"auth_time": now.Add(-time.Minute).Unix(),
 		"tenant_id": tenant.String(),
-		"role":      "ADMIN",
 		"acr":       "1",
 		"amr":       []string{"pwd"},
 	}

@@ -33,6 +33,7 @@ import (
 	runtimestatus "alveola/internal/device/runtime/app/status"
 	runtimeport "alveola/internal/device/runtime/port"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
+	gatewaycache "alveola/internal/gateway/adapter/cache"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/adapter/idem"
@@ -40,6 +41,7 @@ import (
 	"alveola/internal/gateway/adapter/sessionstore"
 	"alveola/internal/gateway/adapter/webui"
 	gatewayonboarding "alveola/internal/gateway/app/onboarding"
+	"alveola/internal/gateway/app/scope"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/staff"
 	"alveola/internal/gateway/app/tenantctx"
@@ -78,6 +80,7 @@ import (
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
+	"alveola/internal/platform/authz/permify"
 	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
@@ -300,12 +303,35 @@ func newSchedulerRetention(tenants tenantport.Tenant, telemetry aggregationport.
 // организации (tenantctx), название и роль в GET /me.
 func newTenants(svc *tenantapp.Service) tenantport.Tenant { return svc }
 
-// newAuthorizer — решения о доступе (platform/authz): на R0 — библиотека
-// в процессе, роли — из tenants.users (13a-technology-stack.md, раздел
-// 13; R0.4.3), принадлежность устройств — из devices.devices (R0.5.2).
-// Источник площадок подключит задача, где появятся площадки (R1.3).
-func newAuthorizer(svc *tenantapp.Service, devices *deviceapp.Service) authz.Authorizer {
-	return authz.NewEmbedded(svc.RoleSource(), authz.Locators{Device: devices.Locator()})
+// newAuthorizer — решения о доступе (platform/authz), реализация — по
+// authz.engine (R1.3.3; риск R-13): embedded — библиотека в процессе, роли
+// из tenants.users (R0.4.3), принадлежность устройств — из devices.devices
+// (R0.5.2); permify — движок Permify (отношения переносят публикаторы
+// outbox, R1.3.2) с кэшем положительных решений Gateway в Redis (25 с,
+// 10a/07). Вызывающий код (httpin, authz.Require) один для обеих.
+// Источник площадок встроенной реализации подключит задача площадок
+// (R1.3.5).
+func newAuthorizer(cfg config.Config, svc *tenantapp.Service, devices *deviceapp.Service, cache *gatewaycache.RedisCache,
+	tel *otel.Telemetry) (authz.Authorizer, error) {
+	if cfg.Authz.Engine != "permify" {
+		return authz.NewEmbedded(svc.RoleSource(), authz.Locators{Device: devices.Locator()}), nil
+	}
+	client, err := permify.New(cfg.Permify, nil)
+	if err != nil {
+		return nil, err
+	}
+	engine, err := permify.NewAuthorizer(client, tel.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
+	return scope.NewCached(engine, cache, tel.Logger, tel.MeterProvider)
+}
+
+// newDecisionCache — кэш положительных решений о доступе в Redis
+// приложения (10a/07, R1.3.3): общий для реплик, сбрасывается подписками
+// Gateway на смену ролей и привязок.
+func newDecisionCache(rdb redis.UniversalClient) *gatewaycache.RedisCache {
+	return gatewaycache.New(rdb)
 }
 
 // newKeycloakAdmin — административный API управляемой области (R0.4.3):
@@ -361,18 +387,31 @@ func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin,
 
 // newGatewayMembers — подписчик tenant.member.changed Gateway (R0.4.8):
 // при смене роли и исключении участника все его сессии BFF завершаются
-// (10a/03, invalidationRule). Без входа через BFF (sessions == nil)
-// подписка остаётся, а завершать нечего.
-func newGatewayMembers(sessions *session.Manager, bus *inproc.Bus, logger *slog.Logger) (*gatewaybus.Members, error) {
+// (10a/03, invalidationRule), а положительные решения о доступе
+// сбрасываются (R1.3.3). Без входа через BFF (sessions == nil) подписка
+// остаётся, а завершать нечего.
+func newGatewayMembers(sessions *session.Manager, cache *gatewaycache.RedisCache, bus *inproc.Bus,
+	logger *slog.Logger) (*gatewaybus.Members, error) {
 	var s gatewaybus.Sessions
 	if sessions != nil {
 		s = sessions
 	}
-	members := gatewaybus.NewMembers(s, logger)
+	members := gatewaybus.NewMembers(s, cache, logger)
 	if err := bus.Subscribe(members.Subscription()); err != nil {
 		return nil, err
 	}
 	return members, nil
+}
+
+// newGatewayBindings — подписчик device.binding.changed Gateway (R1.3.3):
+// сброс положительных решений по устройству при смене привязки и площадки
+// (10a/07, invalidateResourceRule).
+func newGatewayBindings(cache *gatewaycache.RedisCache, bus *inproc.Bus) (*gatewaybus.Bindings, error) {
+	b := gatewaybus.NewBindings(cache)
+	if err := bus.Subscribe(b.Subscription()); err != nil {
+		return nil, err
+	}
+	return b, nil
 }
 
 // newSessions — менеджер сессий BFF (R0.4.2). Без oidc.redirect_url вход
