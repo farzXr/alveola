@@ -69,3 +69,9 @@ networkPolicy:
               kubernetes.io/metadata.name: traefik
       ports:
         - port: 8443
+
+# Точка входа устройств device.staging.alveola.ru (R1.1.2): DNS имени — на внешний адрес
+# Traefik, как у api.
+provisioning:
+  enabled: true
+  host: device.staging.alveola.ru

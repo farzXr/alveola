@@ -28,11 +28,15 @@ ingressClass:
   enabled: true
   isDefaultClass: false
   name: traefik
-# Только стандартный Ingress: CRD Traefik (IngressRoute и др.) не
-# используются — меньше прав у контроллера.
+# Стандартный Ingress — клиентский API и Keycloak; CRD Traefik — только
+# точка входа устройств (R1.1.2): TCP с пропуском TLS по имени SNI
+# (IngressRouteTCP) и протокол PROXY к приложению (ServersTransportTCP) —
+# стандартный Ingress пропуска TLS не выражает. Ссылки на ресурсы чужих
+# пространств имён запрещены.
 providers:
   kubernetesCRD:
-    enabled: false
+    enabled: true
+    allowCrossNamespace: false
   kubernetesIngress:
     enabled: true
 global:

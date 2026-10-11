@@ -5,7 +5,8 @@
 
 Входящие: клиентский API — только от Ingress-контроллера, служебный
 порт — от Prometheus (метрики) и от брокера MQTT (авторизационный hook
-POST /broker/authz, R0.6.1); селекторы — values: networkPolicy.*. Порт
+POST /broker/authz, R0.6.1), точка входа устройств (8443, R1.1.2) — от
+Traefik; селекторы — values: networkPolicy.*. Порт
 консоли поддержки (8001) не открыт никому до R1.4.
 Исходящие: DNS; поды своего пространства имён (PostgreSQL, ClickHouse,
 EMQX, Redis, SMTP-релей и Keycloak staging); внешние адреса — перечнем
@@ -42,6 +43,14 @@ spec:
         {{- toYaml . | nindent 8 }}
       ports:
         - port: ops
+    {{- end }}
+    {{- if .Values.provisioning.enabled }}
+    {{- with .Values.networkPolicy.deviceFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - port: device
+    {{- end }}
     {{- end }}
   egress:
     - to:

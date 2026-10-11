@@ -1,0 +1,34 @@
+# Сертификат сервера точки входа устройств device.<домен> (R1.1.2). Выпускает
+# cert-manager от центра серверов PKI устройств (R1.1.1: под корнем
+# серверов, которому доверяет прошивка), а не Let's Encrypt: устройство
+# хранит один якорь доверия — корень серверов — для точки входа и брокера,
+# и не зависит от смены публичных корней за 10 лет своей работы. Ключ
+# центра — Secret server-ca (install.sh из каталога процедуры PKI_DIR).
+# Продление — за 30 суток до истечения; приложение перечитывает файлы
+# сертификата без перезапуска.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: server-ca
+spec:
+  ca:
+    secretName: server-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: device-endpoint-tls
+spec:
+  secretName: device-endpoint-tls
+  issuerRef:
+    name: server-ca
+    kind: Issuer
+  commonName: device.staging.alveola.ru
+  dnsNames: [device.staging.alveola.ru]
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [digital signature, server auth]

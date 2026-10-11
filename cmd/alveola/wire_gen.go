@@ -288,6 +288,14 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	deviceServer, err := newDeviceServer(cfg, telemetry, problemWriter, limiter)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	handler, err := newBrokerAuthz(validator, telemetry)
 	if err != nil {
 		cleanup4()
@@ -318,6 +326,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Runtime:             deviceRuntime,
 		Public:              publicServer,
 		Support:             supportServer,
+		Device:              deviceServer,
 		Ops:                 opsServer,
 	}
 	return app, func() {

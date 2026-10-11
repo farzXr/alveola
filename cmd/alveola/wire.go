@@ -72,6 +72,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newTelemetryAggregation,
 		newPublicServer,
 		newSupportServer,
+		newDeviceServer,
 		newOpsServer,
 		wire.Struct(new(App), "*"),
 	)

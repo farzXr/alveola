@@ -423,8 +423,10 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
 		Public:      public,
 		Custom:      bff.Custom(),
-		// Консоль поддержки — только на своём слушателе (T-71).
-		Include: func(pattern string) bool { return !httpin.IsSupport(pattern) },
+		// Консоль поддержки — только на своём слушателе (T-71); выпуск и
+		// ротация сертификата устройства — на точке входа устройств
+		// (R1.1.2, Р-9).
+		Include: func(pattern string) bool { return !httpin.IsSupport(pattern) && !httpin.IsDevice(pattern) },
 	})
 	if cfg.HTTP.WebDir != "" {
 		// Веб-клиент — с того же источника, что API и BFF (R0.10.5): всё,

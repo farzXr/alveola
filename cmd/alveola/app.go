@@ -109,7 +109,10 @@ type App struct {
 	Runtime *DeviceRuntime
 	Public  PublicServer
 	Support SupportServer
-	Ops     OpsServer
+	// Device — точка входа устройств (R1.1.2); выключена без
+	// provisioning.addr.
+	Device DeviceServer
+	Ops    OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа
@@ -118,8 +121,8 @@ type App struct {
 // Порядок остановки:
 //  1. снимается готовность (/readyz → 503), чтобы балансировщик
 //     перестал направлять новые запросы;
-//  2. клиентский слушатель и слушатель поддержки перестают принимать
-//     соединения и дожидаются запросов в полёте;
+//  2. клиентский слушатель, слушатель поддержки и точка входа устройств
+//     перестают принимать соединения и дожидаются запросов в полёте;
 //  3. служебный слушатель останавливается последним: пока идут запросы,
 //     метрики и зонды должны оставаться доступными.
 func (a *App) Run(ctx context.Context) error {
@@ -170,6 +173,7 @@ func (a *App) Run(ctx context.Context) error {
 	business, bctx := errgroup.WithContext(gctx)
 	business.Go(func() error { return a.Public.Serve(bctx) })
 	business.Go(func() error { return a.Support.Serve(bctx) })
+	business.Go(func() error { return a.Device.Serve(bctx) })
 	g.Go(func() error {
 		err := business.Wait()
 		stopOps()

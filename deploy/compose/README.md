@@ -50,6 +50,7 @@ make down              # остановить и удалить данные (т
 | `deploy/postgres/initdb.sh` | Вызов `bootstrap.sql` с паролями из окружения при первом старте | R0.1.4 |
 | `deploy/keycloak/*.json` | Области Keycloak, импортируемые при старте | R0.4.1 |
 | `deploy/emqx/` | Аутентификация устройств, ACL, ограничение частоты | R0.3.3 |
+| `.env.example`, `ALVEOLA_PROVISIONING__*` | Точка входа устройств приложения на `https://localhost:8443` (mTLS): сертификат сервера и наборы доверия — из `deploy/compose/pki` | R1.1.2 |
 | `deploy/step-ca/`, `deploy/compose/pki/` | Конфигурация step-ca; PKI dev (`make dev-pki` → `deploy/pki/pki.sh dev`, вне git, `make down` её не удаляет) | R1.1.1 |
 
 Групповые роли PostgreSQL (`alveola_app` и служебные) и схемы создаются

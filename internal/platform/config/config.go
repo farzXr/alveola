@@ -52,6 +52,8 @@ type Config struct {
 	// Bus — внутрипроцессная шина событий (R0.2.9; размер пула
 	// обработчиков — R0.10.3).
 	Bus Bus `koanf:"bus"`
+	// Provisioning — точка входа устройств device.<домен> (R1.1.2).
+	Provisioning Provisioning `koanf:"provisioning"`
 }
 
 // App — сведения о процессе.
@@ -287,6 +289,30 @@ type MQTT struct {
 	// DeviceTokenTTL — срок действия токена устройства: 90 суток, как у
 	// сертификата устройства (FR-17c).
 	DeviceTokenTTL time.Duration `koanf:"device_token_ttl" validate:"gt=0"`
+}
+
+// Provisioning — точка входа устройств device.<домен> (решение Р-9;
+// R1.1.2): отдельный слушатель HTTPS с взаимной аутентификацией по
+// сертификату. Пустой addr — точка входа выключена (dev без PKI, служебные
+// подкоманды). Пути к файлам при загрузке не проверяются: задача миграций
+// в кластере получает тот же config, но файлов PKI не монтирует, — их
+// читает serve при запуске (отказ запуска, если файла нет).
+type Provisioning struct {
+	// Addr — слушатель mTLS (:8443).
+	Addr string `koanf:"addr" validate:"omitempty,listen_addr"`
+	// CertFile, KeyFile — сертификат сервера device.<домен> с цепочкой до
+	// центра серверов и его ключ (cert-manager; dev — make dev-pki).
+	CertFile string `koanf:"cert_file" validate:"required_with=Addr"`
+	KeyFile  string `koanf:"key_file" validate:"required_with=Addr"`
+	// FactoryCAFile — заводская иерархия (factory-ca.pem): основание
+	// первичного выпуска. DeviceCAFile — иерархия устройств (device-ca.pem,
+	// тот же набор, что у брокера): основание ротации (R1.1.6).
+	FactoryCAFile string `koanf:"factory_ca_file" validate:"required_with=Addr"`
+	DeviceCAFile  string `koanf:"device_ca_file" validate:"required_with=Addr"`
+	// ProxyProtocol — соединения приходят с заголовком PROXY от
+	// балансировщика из сетей http.trusted_proxies (Traefik с пропуском
+	// TLS): без него адрес клиента — адрес пода балансировщика.
+	ProxyProtocol bool `koanf:"proxy_protocol"`
 }
 
 // CH — ClickHouse, хранилище телеметрии (13a-technology-stack.md, раздел

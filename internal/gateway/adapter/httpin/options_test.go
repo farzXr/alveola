@@ -28,7 +28,7 @@ func TestRegister_IncludeSeparatesSupport(t *testing.T) {
 	pass := func(next http.Handler) http.Handler { return next }
 	client, support := http.NewServeMux(), http.NewServeMux()
 	httpin.Register(client, httpin.NewServer(httpin.Deps{}), pw, slog.New(slog.DiscardHandler), httpin.Options{
-		Auth: pass, Include: func(p string) bool { return !httpin.IsSupport(p) },
+		Auth: pass, Include: func(p string) bool { return !httpin.IsSupport(p) && !httpin.IsDevice(p) },
 	})
 	httpin.Register(support, httpin.NewServer(httpin.Deps{}), pw, slog.New(slog.DiscardHandler), httpin.Options{
 		Auth: pass, Include: httpin.IsSupport,
@@ -43,6 +43,11 @@ func TestRegister_IncludeSeparatesSupport(t *testing.T) {
 	assert.Empty(t, route(support, http.MethodGet, "/api/v1/me"), "клиентского API нет на слушателе консоли")
 	assert.True(t, httpin.IsSupport("POST /api/v1/support/organizations/{orgId}/block"))
 	assert.False(t, httpin.IsSupport("GET /api/v1/organizations/{orgId}/devices"))
+	// Операции сервера device — на точке входа устройств (R1.1.2).
+	assert.Empty(t, route(client, http.MethodPost, "/api/v1/devices/bootstrap"), "bootstrap — не на клиентском слушателе")
+	assert.Empty(t, route(client, http.MethodPost, "/api/v1/devices/certificate/rotate"))
+	assert.True(t, httpin.IsDevice("POST /api/v1/devices/bootstrap"))
+	assert.False(t, httpin.IsDevice("GET /api/v1/organizations/{orgId}/devices"))
 }
 
 // FR-2a на клиентском API: операция с необратимыми последствиями

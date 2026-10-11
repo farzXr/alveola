@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,14 +29,34 @@ type Server struct {
 	shutdownTimeout time.Duration
 	logger          *slog.Logger
 
+	// tls — конфигурация TLS слушателя (WithTLS); nil — HTTP без TLS.
+	tls *tls.Config
+	// wrap — обёртка принятого слушателя до TLS (WithListener).
+	wrap func(net.Listener) net.Listener
+
 	mu        sync.Mutex
 	addr      string
 	listening chan struct{}
 }
 
+// ServerOption — необязательная настройка слушателя.
+type ServerOption func(*Server)
+
+// WithTLS — слушатель TLS с конфигурацией cfg: сертификат сервера и
+// проверку сертификата клиента задаёт cfg (точка входа устройств с
+// взаимной аутентификацией, R1.1.2). Остальные слушатели TLS не
+// терминируют: его снимает Ingress-контроллер.
+func WithTLS(cfg *tls.Config) ServerOption { return func(s *Server) { s.tls = cfg } }
+
+// WithListener — обёртка принятого TCP-слушателя до TLS: протокол PROXY
+// балансировщика, пропускающего TLS без терминации (R1.1.2).
+func WithListener(wrap func(net.Listener) net.Listener) ServerOption {
+	return func(s *Server) { s.wrap = wrap }
+}
+
 // NewServer создаёт слушатель name на addr с таймаутами из cfg.
-func NewServer(name, addr string, h http.Handler, cfg config.HTTP, logger *slog.Logger) *Server {
-	return &Server{
+func NewServer(name, addr string, h http.Handler, cfg config.HTTP, logger *slog.Logger, opts ...ServerOption) *Server {
+	s := &Server{
 		name: name,
 		srv: &http.Server{
 			Addr:    addr,
@@ -52,6 +73,10 @@ func NewServer(name, addr string, h http.Handler, cfg config.HTTP, logger *slog.
 		logger:          logger.With("listener", name),
 		listening:       make(chan struct{}),
 	}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 // Serve принимает соединения до отмены ctx, затем корректно
@@ -63,6 +88,15 @@ func (s *Server) Serve(ctx context.Context) error {
 	ln, err := lc.Listen(ctx, "tcp", s.srv.Addr)
 	if err != nil {
 		return fmt.Errorf("слушатель %s (%s): %w", s.name, s.srv.Addr, err)
+	}
+	// Порядок обёрток: TCP → протокол PROXY (заголовок идёт первым в
+	// соединении) → TLS. Рукопожатие TLS выполняется при первом чтении
+	// запроса и ограничено тем же ReadHeaderTimeout.
+	if s.wrap != nil {
+		ln = s.wrap(ln)
+	}
+	if s.tls != nil {
+		ln = tls.NewListener(ln, s.tls)
 	}
 
 	// Контекст запросов не наследует отмену ctx. Иначе по SIGTERM каждый

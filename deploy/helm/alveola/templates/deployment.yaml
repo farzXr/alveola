@@ -125,6 +125,12 @@ spec:
               containerPort: 8001
             - name: ops
               containerPort: 9090
+            {{- if $root.Values.provisioning.enabled }}
+            # Точка входа устройств (R1.1.2): mTLS, TLS приходит без
+            # терминации (ingressroutetcp.yaml).
+            - name: device
+              containerPort: 8443
+            {{- end }}
           env:
             # Идентификатор экземпляра — имя пода: у каждой реплики свой
             # идентификатор клиента MQTT (R0.3.4) и своя метка журналов.
@@ -133,6 +139,18 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             {{- include "alveola.configEnv" $root | trim | nindent 12 }}
+            {{- if $root.Values.provisioning.enabled }}
+            # Точка входа устройств (R1.1.2) — только процессу serve: задаче
+            # миграций файлы PKI не нужны. Сертификат сервера — Secret
+            # cert-manager (продление без перезапуска: файлы перечитываются),
+            # наборы доверия — ConfigMap PKI устройств (R1.1.1).
+            - {name: ALVEOLA_PROVISIONING__ADDR, value: ":8443"}
+            - {name: ALVEOLA_PROVISIONING__CERT_FILE, value: /etc/alveola/device-tls/tls.crt}
+            - {name: ALVEOLA_PROVISIONING__KEY_FILE, value: /etc/alveola/device-tls/tls.key}
+            - {name: ALVEOLA_PROVISIONING__FACTORY_CA_FILE, value: /etc/alveola/pki/factory-ca.pem}
+            - {name: ALVEOLA_PROVISIONING__DEVICE_CA_FILE, value: /etc/alveola/pki/device-ca.pem}
+            - {name: ALVEOLA_PROVISIONING__PROXY_PROTOCOL, value: "true"}
+            {{- end }}
           envFrom:
             # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD, ALVEOLA_MQTT__PASSWORD,
             # ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_SMTP__PASSWORD: Secret
@@ -170,4 +188,18 @@ spec:
             {{- toYaml $root.Values.resources | nindent 12 }}
           securityContext:
             {{- include "alveola.containerSecurityContext" $root | nindent 12 }}
+          {{- if $root.Values.provisioning.enabled }}
+          volumeMounts:
+            - {name: device-tls, mountPath: /etc/alveola/device-tls, readOnly: true}
+            - {name: device-pki, mountPath: /etc/alveola/pki, readOnly: true}
+      volumes:
+        - name: device-tls
+          secret: {secretName: {{ $root.Values.provisioning.tlsSecret }}}
+        - name: device-pki
+          configMap:
+            name: {{ $root.Values.provisioning.pkiConfigMap }}
+            items:
+              - {key: factory-ca.pem, path: factory-ca.pem}
+              - {key: device-ca.pem, path: device-ca.pem}
+          {{- end }}
 {{- end }}

@@ -52,6 +52,14 @@ type Options struct {
 // контракта обслуживает только их.
 func IsSupport(pattern string) bool { return strings.Contains(pattern, " "+BaseURL+"/support/") }
 
+// IsDevice — операция сервера device контракта (bootstrapDevice,
+// rotateDeviceCertificate): её обслуживает точка входа устройств с
+// взаимной аутентификацией (R1.1.2), а клиентский слушатель — нет
+// (servers alveola-api.yaml; решение Р-9).
+func IsDevice(pattern string) bool {
+	return pattern == "POST "+BaseURL+"/devices/bootstrap" || pattern == "POST "+BaseURL+"/devices/certificate/rotate"
+}
+
 // Register регистрирует маршруты всех операций контракта на mux.
 //
 // Маршруты ложатся прямо в mux слушателя, а не во вложенный: httpx.Trace

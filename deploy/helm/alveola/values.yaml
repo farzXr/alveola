@@ -154,6 +154,12 @@ networkPolicy:
     - podSelector:
         matchLabels:
           app.kubernetes.io/name: emqx
+  # Источник соединений точки входа устройств (8443, R1.1.2) — поды
+  # Traefik: TLS приходит без терминации (ingressroutetcp.yaml).
+  deviceFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: traefik
   # Исходящие вне пространства имён (правила NetworkPolicyEgressRule).
   extraEgress: []
 
@@ -163,3 +169,16 @@ ingress:
   host: ""
   tlsSecret: ""
   annotations: {}
+
+# Точка входа устройств device.<домен> (решение Р-9; R1.1.2): слушатель
+# mTLS процесса serve на 8443 (раздел provisioning конфигурации задаёт
+# шаблон Deployment), Traefik — TCP с пропуском TLS по имени SNI
+# (ingressroutetcp.yaml). Сертификат сервера — Secret tlsSecret
+# (Certificate cert-manager от Issuer server-ca, deploy/staging/
+# device-endpoint.yaml), наборы доверия factory-ca.pem и device-ca.pem —
+# ConfigMap pkiConfigMap (deploy/staging/install.sh, R1.1.1).
+provisioning:
+  enabled: false
+  host: ""
+  tlsSecret: device-endpoint-tls
+  pkiConfigMap: device-pki

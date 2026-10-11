@@ -52,3 +52,9 @@ networkPolicy:
     # Почтовый релей (smtp.alveola.ru:587) — вне кластера.
     - ports:
         - port: 587
+
+# Точка входа устройств device.alveola.ru (R1.1.2): DNS имени — на внешний адрес
+# Traefik, как у api.
+provisioning:
+  enabled: true
+  host: device.alveola.ru

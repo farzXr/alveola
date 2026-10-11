@@ -155,6 +155,19 @@ func (c Config) crossRules() []string {
 	if w.Subject != "" && !strings.HasPrefix(w.Subject, "mailto:") && !strings.HasPrefix(w.Subject, "https://") {
 		problems = append(problems, "webpush.subject: ожидается mailto: или https:")
 	}
+	// Протокол PROXY без доверенных сетей отвергал бы каждое соединение
+	// (заголовок обязателен только от них), а слушатель с адресом
+	// служебного либо клиентского — конфликт портов при запуске.
+	if p := c.Provisioning; p.Addr != "" {
+		if p.ProxyProtocol && len(c.HTTP.TrustedProxies) == 0 {
+			problems = append(problems, "provisioning.proxy_protocol: нужен http.trusted_proxies — сети балансировщика")
+		}
+		for _, other := range []string{c.HTTP.Addr, c.HTTP.SupportAddr, c.HTTP.OpsAddr} {
+			if p.Addr == other {
+				problems = append(problems, "provisioning.addr: совпадает с адресом другого слушателя http")
+			}
+		}
+	}
 	return problems
 }
 

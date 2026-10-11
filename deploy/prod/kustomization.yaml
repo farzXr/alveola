@@ -103,3 +103,15 @@ patches:
       - op: replace
         path: /spec/rules/0/host
         value: auth.alveola.ru
+  # Сертификат точки входа устройств (R1.1.2) — имя prod.
+  - target:
+      group: cert-manager.io
+      kind: Certificate
+      name: device-endpoint-tls
+    patch: |-
+      - op: replace
+        path: /spec/commonName
+        value: device.alveola.ru
+      - op: replace
+        path: /spec/dnsNames/0
+        value: device.alveola.ru

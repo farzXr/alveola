@@ -30,6 +30,13 @@ spec:
     - name: ops
       port: 9090
       targetPort: ops
+    {{- if .Values.provisioning.enabled }}
+    # Точка входа устройств (R1.1.2): наружу — Traefik без терминации TLS
+    # (ingressroutetcp.yaml). Активный слот, как у клиентского API.
+    - name: device
+      port: 8443
+      targetPort: device
+    {{- end }}
   # Порт консоли поддержки (8001) Service не публикует: отдельный
   # периметр с внутренним Ingress и VPN — R1.4 (T-71).
 {{- if eq .Values.rollout.strategy "blueGreen" }}

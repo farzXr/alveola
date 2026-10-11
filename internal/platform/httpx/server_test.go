@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"log/slog"
@@ -186,4 +187,63 @@ func TestHealth(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	assert.JSONEq(t, `{"status":"shutting_down"}`, rec.Body.String())
 	assert.Equal(t, http.StatusOK, get(h.Liveness()).Code, "живость при остановке сохраняется")
+}
+
+// countingListener считает принятые соединения: проверка, что обёртка
+// WithListener стоит на пути соединений.
+type countingListener struct {
+	net.Listener
+	accepted chan struct{}
+}
+
+func (l countingListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.accepted <- struct{}{}
+	}
+	return c, err
+}
+
+// WithTLS терминирует TLS на слушателе (r.TLS заполнен), WithListener
+// оборачивает принятый слушатель до TLS (R1.1.2).
+func TestServer_TLSAndListenerWrapper(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewUnstartedServer(nil) // источник самоподписанного сертификата httptest
+	ts.StartTLS()
+	cert := ts.TLS.Certificates[0]
+	pool := ts.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs //nolint:errcheck,forcetypeassert // транспорт httptest
+	ts.Close()
+
+	accepted := make(chan struct{}, 4)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil {
+			http.Error(w, "нет TLS", http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, "tls") //nolint:errcheck // тестовый обработчик
+	})
+	s := NewServer("tls", "127.0.0.1:0", h, httpConfig(time.Second), discard,
+		WithTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}),
+		WithListener(func(l net.Listener) net.Listener { return countingListener{Listener: l, accepted: accepted} }))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx) }()
+	<-s.Listening()
+
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+s.Addr()+"/", nil)
+	require.NoError(t, err)
+	resp, err := client.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, "tls", string(body))
+	select {
+	case <-accepted:
+	default:
+		t.Fatal("обёртка слушателя не вызвана")
+	}
+	cancel()
+	require.NoError(t, <-done)
 }

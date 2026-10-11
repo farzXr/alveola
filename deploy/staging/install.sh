@@ -53,7 +53,9 @@
 #                         R1.1.1) с материалом для кластера: device-root.crt,
 #                         device-issuing.crt, device-issuing.key (зашифрован),
 #                         device-issuing.password (пароль ключа),
-#                         device-ca.pem, factory-ca.pem, provisioner.pub.json;
+#                         device-ca.pem, factory-ca.pem, provisioner.pub.json,
+#                         server-ca.crt и server-ca.key (центр серверов,
+#                         R1.1.2);
 #                         обязателен при первом запуске, затем — только для
 #                         смены материала (сертификаты обновляются, секрет
 #                         ключа step-ca не перезаписывается — 13-runbook.md,
@@ -386,6 +388,15 @@ if ! secret_exists step-ca; then
     kubectl -n "$NS" create secret generic step-ca \
         --from-file=device-issuing.key="$PKI_DIR/device-issuing.key" \
         --from-file=password="$PKI_DIR/device-issuing.password"
+fi
+# Центр серверов (R1.1.2): Issuer cert-manager server-ca выпускает от него
+# сертификат точки входа устройств (device-endpoint.yaml). Ключ — без
+# пароля (pki.sh server-ca): cert-manager читает его открытым.
+if ! secret_exists server-ca; then
+    : "${PKI_DIR:?PKI_DIR обязателен при первом запуске: центр серверов (server-ca.crt, server-ca.key)}"
+    log "секрет server-ca"
+    kubectl -n "$NS" create secret tls server-ca \
+        --cert="$PKI_DIR/server-ca.crt" --key="$PKI_DIR/server-ca.key"
 fi
 log "ConfigMap step-ca-templates"
 kubectl -n "$NS" create configmap step-ca-templates \
