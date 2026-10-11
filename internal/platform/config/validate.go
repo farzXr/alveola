@@ -200,6 +200,8 @@ func describe(fe validator.FieldError) string {
 		return "ожидается адрес вида host:port или :port"
 	case "url":
 		return "ожидается абсолютный URL"
+	case "http_url":
+		return "ожидается адрес http:// или https://"
 	case "nefield":
 		return "не должно совпадать с " + fe.Param()
 	case "gt":

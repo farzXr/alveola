@@ -1,7 +1,8 @@
 {{- /*
 Миграции схем до выката (11-cicd-and-environments.md, раздел 3.1;
 00-conventions.md, раздел 10.2): alveola migrate up (PostgreSQL, от
-владельца схем) и alveola migrate clickhouse up — тем же бинарём и
+владельца схем), alveola migrate permify (схема отношений движка
+авторизации, R1.3.1) и alveola migrate clickhouse up — тем же бинарём и
 кодом, что в dev и CI.
 
 Хук Helm pre-install/pre-upgrade: helm upgrade (конвейер, R0.3.9) не
@@ -62,8 +63,9 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      # Контейнеры инициализации выполняются по порядку: ClickHouse
-      # мигрирует только после успешной миграции PostgreSQL.
+      # Контейнеры инициализации выполняются по порядку: схема отношений
+      # Permify и ClickHouse мигрируют только после успешной миграции
+      # PostgreSQL.
       initContainers:
         - name: migrate-postgres
           image: {{ include "alveola.image" . }}
@@ -76,6 +78,22 @@ spec:
             # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD; ALVEOLA_CRYPTO__MASTER_KEY
             # и ALVEOLA_CRYPTO__HMAC_KEY — перенос адресов учётных записей
             # в шифротекст, миграция 0100803 (R0.10.8).
+            - secretRef:
+                name: {{ .Values.secrets.migrate }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          securityContext:
+            {{- include "alveola.containerSecurityContext" . | nindent 12 }}
+        # Схема отношений (R1.3.1): каждая запись — новая версия схемы в
+        # Permify, проверки выполняются по последней; ключ —
+        # ALVEOLA_PERMIFY__TOKEN секрета задачи миграций.
+        - name: migrate-permify
+          image: {{ include "alveola.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate", "permify"]
+          env:
+            {{- include "alveola.configEnv" . | trim | nindent 12 }}
+          envFrom:
             - secretRef:
                 name: {{ .Values.secrets.migrate }}
           resources:

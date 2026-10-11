@@ -169,10 +169,11 @@ run: ## Запустить alveola serve с переменными из .env (Ct
 		$(GO) run -ldflags '-X main.version=$(VERSION)' ./cmd/alveola serve
 
 .PHONY: migrate
-migrate: ## Применить миграции PostgreSQL и ClickHouse к локальному окружению (alveola migrate up; migrate clickhouse up)
+migrate: ## Применить миграции PostgreSQL и ClickHouse и схему отношений Permify к локальному окружению (alveola migrate up; migrate clickhouse up; migrate permify)
 	set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
 		$(GO) run ./cmd/alveola migrate up && \
-		$(GO) run ./cmd/alveola migrate clickhouse up
+		$(GO) run ./cmd/alveola migrate clickhouse up && \
+		$(GO) run ./cmd/alveola migrate permify
 
 .PHONY: up
 up: dev-pki ## Поднять локальное окружение и дождаться готовности всех сервисов

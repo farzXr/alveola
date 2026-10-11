@@ -34,6 +34,7 @@ make down              # остановить и удалить данные (т
 | Redis 8 | `redis:8-alpine` | `localhost:6379` | без пароля |
 | EMQX 5.8.6 | `emqx/emqx:5.8.6` | MQTT устройств `mqtts://localhost:8883` (только mTLS, R1.1.4), MQTT сервисов `localhost:1884`, панель <http://localhost:18083> | панель: `admin` / `DEV_EMQX_DASHBOARD_PASSWORD`; устройства — операционный сертификат (`go run ./test/devicesim`, `deploy/emqx/README.md`); сервисы — `deploy/emqx/auth-bootstrap.csv` |
 | step-ca 0.30.2 | `smallstep/step-ca:0.30.2` | API <https://localhost:9443> (R1.1.1) | провизионер `alveola-provisioning`, ключ — `deploy/compose/pki/provisioner.key.json` |
+| Permify 1.7.4 | `ghcr.io/permify/permify:v1.7.4` | HTTP API <http://localhost:3476> (R1.3.1), хранилище — база `permify` того же PostgreSQL | ключ `DEV_PERMIFY_TOKEN`; владелец базы `permify` / `DEV_PERMIFY_DB_PASSWORD` |
 | Keycloak 26.3 | `quay.io/keycloak/keycloak:26.3` | <http://localhost:8180> | `DEV_KC_ADMIN_USER` / `DEV_KC_ADMIN_PASSWORD` |
 | Mailpit | `axllent/mailpit:latest` | SMTP `localhost:1025`, веб-интерфейс <http://localhost:8025> | — |
 
@@ -48,6 +49,7 @@ make down              # остановить и удалить данные (т
 |---|---|---|
 | `deploy/postgres/bootstrap.sql` | Пользователи входа `alveola_owner`, `alveola` и база `alveola`; общий с testcontainers и Helm | R0.1.4 |
 | `deploy/postgres/initdb.sh` | Вызов `bootstrap.sql` с паролями из окружения при первом старте | R0.1.4 |
+| `deploy/postgres/permify.sh` | Владелец `permify` и база `permify` движка авторизации при первом старте | R1.3.1 |
 | `deploy/keycloak/*.json` | Области Keycloak, импортируемые при старте | R0.4.1 |
 | `deploy/emqx/` | Слушатели, ACL, ограничение частоты; mTLS устройств — сертификаты из `deploy/compose/pki` | R0.3.3, R1.1.4 |
 | `.env.example`, `ALVEOLA_PROVISIONING__*` | Точка входа устройств приложения на `https://localhost:8443` (mTLS): сертификат сервера и наборы доверия — из `deploy/compose/pki` | R1.1.2 |
@@ -55,4 +57,6 @@ make down              # остановить и удалить данные (т
 
 Групповые роли PostgreSQL (`alveola_app` и служебные) и схемы создаются
 миграциями (`make migrate`, R0.2.4), а не при старте контейнера; таблицы
-ClickHouse — тоже (`alveola migrate clickhouse up`, R0.3.4).
+ClickHouse — тоже (`alveola migrate clickhouse up`, R0.3.4); схему
+отношений в Permify записывает `alveola migrate permify` (R1.3.1), свои
+таблицы в базе `permify` Permify создаёт сам при старте.

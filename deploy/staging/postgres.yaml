@@ -117,6 +117,19 @@ spec:
         inherit: true
         passwordSecret:
           name: step-ca-db
+      # Владелец базы permify движка авторизации (R1.3.1, permify.yaml);
+      # пароль — Secret permify-db.
+      - name: permify
+        ensure: present
+        login: true
+        createrole: false
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: true
+        passwordSecret:
+          name: permify-db
 ---
 # База Keycloak (R0.4.1). Оператор создаёт её после роли keycloak.
 apiVersion: postgresql.cnpg.io/v1
@@ -143,6 +156,23 @@ spec:
     name: alveola-pg
   name: stepca
   owner: step_ca
+  encoding: UTF8
+  ensure: present
+---
+# База движка авторизации (R1.3.1): схема Permify (его собственные таблицы
+# создаёт он сам при старте), отношения и версии схемы отношений. В том же
+# кластере — значит, в той же суточной копии; но источник истины прав —
+# база alveola, и при утрате граф пересобирается из неё (13-runbook.md,
+# плейбук 4.16).
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: permify
+spec:
+  cluster:
+    name: alveola-pg
+  name: permify
+  owner: permify
   encoding: UTF8
   ensure: present
 ---

@@ -1,0 +1,108 @@
+# Движок авторизации Permify (R1.3.1; 13a-technology-stack.md, раздел 6.2;
+# authorization-model.md). Отдельный экземпляр со своим хранилищем:
+# PostgreSQL кластера alveola-pg, база permify, владелец permify
+# (postgres.yaml) — в той же суточной копии Barman (R0.10.4). При полной
+# утрате хранилища граф прав пересобирается из PostgreSQL приложения, а не
+# восстанавливается из копии (transactional-outbox.puml; 13-runbook.md,
+# плейбук 4.16, шаг 5).
+#
+# Версия закреплена: v1.7.4 (ветка 1.x). С 1.3.9 Permify — AGPL-3.0
+# (до неё — Apache 2.0), владелец с ноября 2025 — FusionAuth (риск R-13):
+# сервер используется немодифицированным отдельным процессом, клиент
+# приложения — собственный, по HTTP API (internal/platform/authz/permify).
+#
+# Порты: 3476 — HTTP API (им пользуются приложение и публикаторы
+# отношений, R1.3.2), 3478 — gRPC (не используется, наружу пода не
+# открыт политикой). Ключи — Secret permify (install.sh): app — процессу
+# serve и задаче миграций, publisher — публикаторам отношений. Permify не
+# различает права ключей — любой ключ разрешает и проверку, и запись;
+# раздельные ключи дают отзыв по отдельности и след в журнале, а запрет
+# записи процессу serve — политика уровня L7 в mesh (R2; раздел 6.2 13a,
+# п. 4).
+#
+# Реплики: одна в staging; в prod — две на разных узлах (deploy/prod),
+# три в разных зонах — на R2 (риск R-7). Состояние — в PostgreSQL,
+# реплики равноправны.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: permify
+  labels:
+    app.kubernetes.io/name: permify
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: permify
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: permify
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: permify
+          image: ghcr.io/permify/permify:v1.7.4
+          args: ["serve"]
+          env:
+            - {name: PERMIFY_DATABASE_ENGINE, value: postgres}
+            - name: PERMIFY_DATABASE_URI
+              valueFrom: {secretKeyRef: {name: permify, key: database-uri}}
+            # Схему своих таблиц Permify создаёт и обновляет при старте.
+            - {name: PERMIFY_DATABASE_AUTO_MIGRATE, value: "true"}
+            # Удалённые кортежи хранятся строками с отметкой транзакции
+            # (снимки для согласованного чтения); без уборки таблица растёт
+            # с каждой сменой роли и площадки.
+            - {name: PERMIFY_DATABASE_GARBAGE_COLLECTION_ENABLED, value: "true"}
+            - {name: PERMIFY_DATABASE_GARBAGE_COLLECTION_INTERVAL, value: 1h}
+            - {name: PERMIFY_DATABASE_GARBAGE_COLLECTION_TIMEOUT, value: 5m}
+            - {name: PERMIFY_DATABASE_GARBAGE_COLLECTION_WINDOW, value: 24h}
+            - {name: PERMIFY_DATABASE_MAX_OPEN_CONNECTIONS, value: "10"}
+            - {name: PERMIFY_AUTHN_ENABLED, value: "true"}
+            - {name: PERMIFY_AUTHN_METHOD, value: preshared}
+            # Перечень ключей через запятую: app и publisher.
+            - name: PERMIFY_AUTHN_PRESHARED_KEYS
+              valueFrom: {secretKeyRef: {name: permify, key: preshared-keys}}
+            # Телеметрия Permify по умолчанию выключена; явно — чтобы
+            # смена умолчания в новой версии не отправила её наружу.
+            - {name: PERMIFY_METER_ENABLED, value: "false"}
+            - {name: PERMIFY_LOG_OUTPUT, value: json}
+          ports:
+            - {name: http, containerPort: 3476}
+            - {name: grpc, containerPort: 3478}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+---
+# Только внутри кластера: приложение, задача миграций и публикаторы
+# отношений (NetworkPolicy allow-alveola-to-permify).
+apiVersion: v1
+kind: Service
+metadata:
+  name: permify
+  labels:
+    app.kubernetes.io/name: permify
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: permify
+  ports:
+    - {name: http, port: 3476, targetPort: http}

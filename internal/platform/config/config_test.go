@@ -66,6 +66,9 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.True(t, cfg.ObjectStore.TLS, "к хранилищу — по HTTPS")
 	assert.Empty(t, cfg.Firmware.Bucket, "сервер OTA по умолчанию выключен")
 	assert.Equal(t, 3, cfg.Firmware.MaxAttempts)
+	assert.Equal(t, "http://localhost:3476", cfg.Permify.URL, "HTTP API Permify из deploy/compose")
+	assert.Equal(t, "t1", cfg.Permify.Tenant, "арендатор, который Permify создаёт сам")
+	assert.Equal(t, 2*time.Second, cfg.Permify.Timeout)
 }
 
 // Секрет из конфигурации не попадает в сообщение об ошибке валидации.
@@ -202,6 +205,9 @@ func TestLoad_FailFast(t *testing.T) {
 			"firmware.bucket: нужен objectstore.endpoint"},
 		{"попыток загрузки образа больше 10", []string{"ALVEOLA_FIRMWARE__MAX_ATTEMPTS=11"}, true,
 			"firmware.max_attempts: должно быть не больше 10"},
+		{"адрес Permify не URL", []string{"ALVEOLA_PERMIFY__URL=permify:3476"}, true, "permify.url: ожидается адрес http:// или https://"},
+		{"пустой арендатор Permify", []string{"ALVEOLA_PERMIFY__TENANT="}, true, "permify.tenant: обязательное значение"},
+		{"срок обращения к Permify больше 30 с", []string{"ALVEOLA_PERMIFY__TIMEOUT=1m"}, true, "permify.timeout: должно быть не больше 30s"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},

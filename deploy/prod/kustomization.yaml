@@ -64,6 +64,25 @@ patches:
           enablePodAntiAffinity: true
           topologyKey: kubernetes.io/hostname
           podAntiAffinityType: required
+  # Permify (R1.3.1): две реплики на разных узлах — движок на пути каждого
+  # запроса, и при fail-closed его отказ — отказ API (риск R-7; три реплики
+  # в разных зонах — R2).
+  - target:
+      kind: Deployment
+      name: permify
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+      - op: add
+        path: /spec/template/spec/affinity
+        value:
+          podAntiAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              - topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: permify
   # Keycloak: внешнее имя prod, почтовый релей с входом и STARTTLS (вход —
   # секрет smtp, install.sh), источник веб-клиента — api.alveola.ru.
   - target:

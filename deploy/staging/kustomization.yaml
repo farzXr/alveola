@@ -1,6 +1,6 @@
 # Хранилища, брокер, SMTP-заглушка, Keycloak staging (R0.3.9, R0.4.1) и
 # удостоверяющий центр устройств step-ca (R1.1.1); сертификат точки входа
-# устройств (R1.1.2).
+# устройств (R1.1.2); движок авторизации Permify (R1.3.1).
 # Ставит администратор кластера скриптом install.sh (он же создаёт
 # секреты, ConfigMap брокера и областей Keycloak), а не конвейер: у
 # учётной записи конвейера нет прав на CRD операторов (R0.0.4, шаг 7).
@@ -16,6 +16,7 @@ resources:
   - mailpit.yaml
   - keycloak.yaml
   - step-ca.yaml
+  - permify.yaml
   - device-endpoint.yaml
   - networkpolicy.yaml
   - backup.yaml

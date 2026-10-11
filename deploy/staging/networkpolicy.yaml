@@ -40,6 +40,10 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: step-ca
+        # Permify — своя база permify (R1.3.1).
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
       ports:
         - port: 5432
     # Оператор CloudNativePG опрашивает менеджер экземпляра.
@@ -233,3 +237,24 @@ spec:
               app.kubernetes.io/name: alveola
       ports:
         - port: 9000
+---
+# Движок авторизации (R1.3.1): HTTP API — поды приложения (serve —
+# проверки, задача миграций — схема отношений, публикаторы отношений —
+# запись, R1.3.2; у всех метка app.kubernetes.io/name: alveola). Порт gRPC
+# 3478 не открыт: клиент приложения ходит по HTTP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-to-permify
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: permify
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 3476

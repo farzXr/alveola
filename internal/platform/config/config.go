@@ -58,6 +58,8 @@ type Config struct {
 	ObjectStore ObjectStore `koanf:"objectstore"`
 	// Firmware — обновление прошивки устройств по воздуху (R1.2.1).
 	Firmware Firmware `koanf:"firmware"`
+	// Permify — движок авторизации отдельным процессом (R1.3.1).
+	Permify Permify `koanf:"permify"`
 }
 
 // App — сведения о процессе.
@@ -381,6 +383,28 @@ type Firmware struct {
 	MaxAttempts int `koanf:"max_attempts" validate:"gte=1,lte=10"`
 }
 
+// Permify — движок авторизации (13a-technology-stack.md, раздел 6.2;
+// authorization-model.md; R1.3.1): отдельный процесс со своим хранилищем,
+// к которому приложение обращается по HTTP API. Схему отношений в него
+// записывает alveola migrate permify, отношения — публикаторы outbox
+// (R1.3.2), решения запрашивает адаптер порта platform/authz (R1.3.3).
+type Permify struct {
+	// URL — HTTP API Permify: http://permify:3476 в кластере.
+	URL string `koanf:"url" validate:"required,http_url"`
+	// Token — заранее выданный ключ (authn.preshared.keys Permify),
+	// заголовок Authorization: Bearer. Пусто — без аутентификации
+	// (Permify без authn; только тесты).
+	Token Secret `koanf:"token"`
+	// Tenant — арендатор Permify, в котором живут схема и отношения: t1 —
+	// арендатор, который Permify создаёт сам. Организации Alveola
+	// арендаторами Permify не являются: изоляция организаций выражена
+	// отношением organization у площадок и устройств (schema.perm).
+	Tenant string `koanf:"tenant" validate:"required,max=64"`
+	// Timeout — предельное время одного обращения. Превышение — отказ
+	// движка (503, R1.3.3), а не «нет доступа».
+	Timeout time.Duration `koanf:"timeout" validate:"gt=0,lte=30s"`
+}
+
 // CH — ClickHouse, хранилище телеметрии (13a-technology-stack.md, раздел
 // 2.2; 06-data-contracts.md, раздел 4.4). На R0–R1 — один узел (13a,
 // раздел 13).
@@ -483,6 +507,11 @@ func defaults() map[string]any {
 		// Объектное хранилище и обновление по воздуху (R1.2.1).
 		"objectstore.tls":       true,
 		"firmware.max_attempts": 3,
+		// Движок авторизации (R1.3.1): HTTP API Permify из deploy/compose,
+		// арендатор по умолчанию.
+		"permify.url":     "http://localhost:3476",
+		"permify.tenant":  "t1",
+		"permify.timeout": "2s",
 	}
 }
 

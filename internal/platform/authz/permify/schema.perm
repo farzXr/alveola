@@ -1,0 +1,71 @@
+// Alveola — модель прав. Синтаксис Permify.
+// Роль = отношение, право = вычисляемое из отношений разрешение.
+
+entity user {}
+
+// ---------------------------------------------------------------
+// Организация — единица изоляции данных (BR-4).
+// Роли уровня организации действуют на ВСЕ её ресурсы, включая
+// нераспределённые устройства.
+// ---------------------------------------------------------------
+entity organization {
+    relation owner    @user
+    relation admin    @user
+    relation operator @user
+    relation viewer   @user
+
+    // Owner назначается только здесь: ответственность за биллинг и
+    // данные организации неделима по объектам (FR-60).
+    permission manage_billing = owner
+
+    permission administer = owner or admin
+    permission operate    = owner or admin or operator
+    permission view       = owner or admin or operator or viewer
+
+    // Решение Р-5: выдача ролей (в том числе ролей на площадках),
+    // приглашение и исключение участников, управление площадками —
+    // ОДНО право administer. Отдельных manage_members и manage_sites
+    // нет: два разных правила для «назначить роль в организации» и
+    // «назначить роль на площадке» приводили к тому, что Admin
+    // площадки мог повысить себя до Admin организации.
+    permission manage_members = administer
+    permission manage_sites   = administer
+}
+
+// ---------------------------------------------------------------
+// Площадка — единица разграничения ВНУТРИ организации (BR-28).
+// Права площадки объединяются с правами организации (FR-56):
+// более широкое из двух выигрывает.
+// ---------------------------------------------------------------
+entity site {
+    relation organization @organization
+
+    relation admin    @user
+    relation operator @user
+    relation viewer   @user
+
+    permission administer = admin or organization.administer
+    permission operate    = operator or admin or organization.operate
+    permission view       = viewer or operator or admin or organization.view
+}
+
+// ---------------------------------------------------------------
+// Устройство. Отношение site НЕОБЯЗАТЕЛЬНО: его отсутствие и есть
+// «нераспределённое устройство» (FR-54).
+// ---------------------------------------------------------------
+entity device {
+    relation organization @organization
+    relation site         @site
+
+    // Привязка, отвязка, отзыв сертификата, закрепление за площадкой
+    permission manage = site.administer or organization.administer
+
+    // Подтверждение тревог
+    permission acknowledge = site.operate or organization.operate
+
+    permission view = site.view or organization.view
+}
+
+// ---------------------------------------------------------------
+// Сущностей rule и alert в схеме НЕТ — намеренно. См. раздел 1.1.
+// ---------------------------------------------------------------

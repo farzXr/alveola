@@ -6,7 +6,8 @@
 # (R0.10.4): cert-manager и Barman Cloud Plugin, ключи и параметры бакета
 # копий, ObjectStore; вход (R0.10.5): Ingress-контроллер Traefik и
 # ClusterIssuer letsencrypt — как в prod; удостоверяющий центр устройств
-# step-ca (R1.1.1): материал PKI из каталога офлайн-процедуры. Выполняет администратор
+# step-ca (R1.1.1): материал PKI из каталога офлайн-процедуры; движок
+# авторизации Permify (R1.3.1): база и ключи. Выполняет администратор
 # кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
 # нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
@@ -223,6 +224,13 @@ if ! secret_exists step-ca-db; then
         --from-literal=username=step_ca --from-literal=password="$(rand)"
 fi
 
+# Владелец базы permify движка авторизации (R1.3.1).
+if ! secret_exists permify-db; then
+    log "секрет permify-db"
+    kubectl -n "$NS" create secret generic permify-db --type=kubernetes.io/basic-auth \
+        --from-literal=username=permify --from-literal=password="$(rand)"
+fi
+
 # Секреты приложения собираются из секретов хранилищ: пароль задаётся в
 # одном месте. TLS к PostgreSQL CloudNativePG включает сам (sslmode=require).
 owner_pw="$(secret_value alveola-pg-owner password)"
@@ -230,6 +238,20 @@ app_pw="$(secret_value alveola-pg-app password)"
 ch_pw="$(secret_value alveola-ch password)"
 mqtt_pw="$(secret_value emqx auth-bootstrap\\.csv | awk -F, '$1 == "alveola-ingestion" {print $2}')"
 pg_host="alveola-pg-rw.${NS}.svc"
+
+# Permify (R1.3.1): адрес его базы и заранее выданные ключи — app (serve и
+# задача миграций: проверки и схема) и publisher (публикаторы отношений,
+# R1.3.2). Permify принимает любой ключ перечня preshared-keys.
+if ! secret_exists permify; then
+    log "секрет permify"
+    permify_app="$(rand)"
+    permify_publisher="$(rand)"
+    kubectl -n "$NS" create secret generic permify \
+        --from-literal=database-uri="postgres://permify:$(secret_value permify-db password)@${pg_host}:5432/permify?sslmode=require" \
+        --from-literal=app-key="$permify_app" \
+        --from-literal=publisher-key="$permify_publisher" \
+        --from-literal=preshared-keys="${permify_app},${permify_publisher}"
+fi
 
 if ! secret_exists alveola-app; then
     log "секрет alveola-app"
@@ -282,6 +304,8 @@ if [[ -n "${FIRMWARE_SIGNING_KEYS:-}" ]]; then
 fi
 kubectl -n "$NS" get configmap firmware-signing-keys >/dev/null 2>&1 || \
     { echo "FIRMWARE_SIGNING_KEYS обязателен при первом запуске: открытые ключи подписи выпусков (R1.2.1)" >&2; exit 2; }
+# Ключ app движка авторизации (R1.3.1): проверки прав процесса serve.
+ensure_key alveola-app ALVEOLA_PERMIFY__TOKEN "$(secret_value permify app-key)"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"
@@ -300,6 +324,9 @@ ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-
 # ключами, что у приложения (копии значений alveola-app).
 ensure_key alveola-migrate ALVEOLA_CRYPTO__MASTER_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)"
 ensure_key alveola-migrate ALVEOLA_CRYPTO__HMAC_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)"
+# Схему отношений в Permify записывает задача миграций (alveola migrate
+# permify, R1.3.1) ключом app.
+ensure_key alveola-migrate ALVEOLA_PERMIFY__TOKEN "$(secret_value permify app-key)"
 
 # С R1.1.4 подготовка выпускает операционные сертификаты устройств
 # модулем выпуска (провизионер step-ca, port-forward к step-ca) вместо
