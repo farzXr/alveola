@@ -71,6 +71,13 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	consumers, err := newMonitoring(pool, bus, clock)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	problemWriter := newProblemWriter(logger)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter)
 	if err != nil {
@@ -88,14 +95,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	opsServer := newOpsServer(cfg, telemetry, health, problemWriter)
 	app := &App{
-		Logger:    logger,
-		Health:    health,
-		DB:        pool,
-		Bus:       bus,
-		Ingestion: rawConsumer,
-		Public:    publicServer,
-		Support:   supportServer,
-		Ops:       opsServer,
+		Logger:     logger,
+		Health:     health,
+		DB:         pool,
+		Bus:        bus,
+		Ingestion:  rawConsumer,
+		Monitoring: consumers,
+		Public:     publicServer,
+		Support:    supportServer,
+		Ops:        opsServer,
 	}
 	return app, func() {
 		cleanup3()

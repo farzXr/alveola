@@ -33,6 +33,11 @@ type Tenant struct {
 	// DeviceIDs — привязанные устройства организации в devices.devices
 	// (R0.3.2): на них проверяется строка И-4 реестра.
 	DeviceIDs []uuid.UUID
+	// RuleIDs, AlertIDs — правило устройства и открытая тревога по нему в
+	// схеме rules (R0.3.5); у тревоги есть и состояние оценки
+	// rules.rule_eval_state.
+	RuleIDs  []uuid.UUID
+	AlertIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -43,7 +48,8 @@ type Tenants struct {
 // TwoTenants создаёт в базе db две организации, tenant-A и tenant-B, с
 // ресурсами каждая (10-test-strategy.md, раздел 5, шаг 1; 00-conventions.md,
 // раздел 12): строка реестра организаций tenants.tenants (R0.3.1),
-// привязанное устройство devices.devices (R0.3.2), строки
+// привязанное устройство devices.devices (R0.3.2), правило, тревога и
+// состояние оценки схемы rules (R0.3.5), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -113,6 +119,33 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.DeviceIDs = append(tenant.DeviceIDs, deviceID)
+
+	// Правило устройства, сработавшая по нему тревога и состояние оценки
+	// (R0.3.5) — те же значения, что у жёстко заданного правила.
+	ruleID, alertID := uuid.New(), uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO rules.rules (rule_id, tenant_id, device_id, scope, metric, operator, value,
+		                         for_duration_sec, severity)
+		VALUES ($1, $2, $3, 'DEVICE', 'CO2_PPM', 'GT', 1000, 0, 'WARNING')`,
+		ruleID, tenant.ID, deviceID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO rules.alerts (alert_id, tenant_id, device_id, rule_id, kind, state, dedup_key, severity,
+		                          metric, value, threshold, seq, triggered_at)
+		VALUES ($1, $2, $3, $4, 'THRESHOLD_BREACH', 'FIRING', $5, 'WARNING', 'CO2_PPM', 1200, 1000,
+		        nextval('rules.alert_event_seq'), now())`,
+		alertID, tenant.ID, deviceID, ruleID,
+		tenant.ID.String()+":"+deviceID.String()+":"+ruleID.String()+":THRESHOLD_BREACH"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO rules.rule_eval_state (tenant_id, rule_id, device_id, phase, since_at, updated_at)
+		VALUES ($1, $2, $3, 'FIRING', now(), now())`, tenant.ID, ruleID, deviceID); err != nil {
+		return err
+	}
+	tenant.RuleIDs = append(tenant.RuleIDs, ruleID)
+	tenant.AlertIDs = append(tenant.AlertIDs, alertID)
 
 	exec := bobpgx.NewTx(tx, nil)
 	tid := sql.Null[uuid.UUID]{V: tenant.ID, Valid: true}

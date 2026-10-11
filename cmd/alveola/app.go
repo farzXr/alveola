@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/pg"
@@ -31,9 +32,13 @@ type App struct {
 	Bus    *inproc.Bus
 	// Ingestion — подписчик MQTT конвейера приёма (R0.3.4).
 	Ingestion *ingestionbus.RawConsumer
-	Public    PublicServer
-	Support   SupportServer
-	Ops       OpsServer
+	// Monitoring — подписки модуля Monitoring & Rules (R0.3.5). Своего
+	// цикла у них нет: события доставляет шина; поле нужно, чтобы граф
+	// Wire собрал модуль и зарегистрировал подписки до запуска шины.
+	Monitoring *monitoringbus.Consumers
+	Public     PublicServer
+	Support    SupportServer
+	Ops        OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа

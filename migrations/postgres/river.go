@@ -52,6 +52,11 @@ var goMigrations = []goMigration{
 	// R0.2.9: очередь внутрипроцессной шины (platform/msgbus/inproc) в
 	// схеме platform.
 	riverMigration(20902, "0020902_platform_river.go", "platform", 0, riverSchemaVersion),
+	// R0.3.5: очередь Monitoring & Rules в схеме rules — напоминания по
+	// неподтверждённым тревогам ставятся в одной транзакции с изменением
+	// тревоги (решение Р-3; 06-data-contracts.md, раздел 4.1.2). Клиент
+	// (jobs.New(pool, jobs.Config{Schema: "rules"})) подключает R0.7.4.
+	riverMigration(30502, "0030502_rules_river.go", "rules", 0, riverSchemaVersion),
 }
 
 // riverMigration — Go-миграция, переводящая таблицы river в схеме schema

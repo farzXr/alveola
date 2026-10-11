@@ -1,0 +1,56 @@
+# Модели Bob схемы rules (модуль monitoring) — make gen-db (R0.3.5).
+# Строка подключения передаётся переменной PSQL_DSN из scripts/gen-db.sh.
+# Пояснения к параметрам — internal/platform/testkit/bobgen.yaml.
+
+psql:
+  driver: github.com/jackc/pgx/v5/stdlib
+  schemas:
+    - rules
+  shared_schema: public
+  uuid_pkg: google
+  # Моделей не получают исходящая таблица (в неё пишет platform/outbox,
+  # R0.2.8) и таблицы очереди river (ими управляет клиент river, R0.7.4).
+  except:
+    rules.outbox:
+    rules.river_client:
+    rules.river_client_queue:
+    rules.river_job:
+    rules.river_leader:
+    rules.river_migration:
+    rules.river_notification:
+    rules.river_queue:
+
+aliases:
+  rules.rules:
+    up_singular: Rule
+    up_plural: Rules
+    down_singular: rule
+    down_plural: rules
+  rules.alerts:
+    up_singular: Alert
+    up_plural: Alerts
+    down_singular: alert
+    down_plural: alerts
+  rules.rule_eval_state:
+    up_singular: RuleEvalState
+    up_plural: RuleEvalStates
+    down_singular: ruleEvalState
+    down_plural: ruleEvalStates
+
+type_system: database/sql
+
+plugins_preset: none
+plugins:
+  # Перечислений PostgreSQL в таблицах модуля нет (значения — text с
+  # CHECK); единственный тип-перечисление схемы — river_job_state очереди
+  # river, моделей которой модуль не порождает.
+  enums:
+    disabled: true
+  models:
+    disabled: false
+  where:
+    disabled: false
+  dberrors:
+    disabled: false
+
+no_tests: true

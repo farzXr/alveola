@@ -12,6 +12,10 @@ import (
 	deviceapp "alveola/internal/device/identity/app"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	monitoringbus "alveola/internal/monitoring/adapter/bus"
+	monitoringrepo "alveola/internal/monitoring/adapter/repo"
+	monitoringalerts "alveola/internal/monitoring/app/alerts"
+	monitoringrules "alveola/internal/monitoring/app/rules"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -182,4 +186,29 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driv
 		return nil, err
 	}
 	return ingestionbus.NewRawConsumer(src, p, ingestionbus.DefaultRetry, tel.Logger), nil
+}
+
+// rulesOutbox — исходящая таблица модуля monitoring (0030501_rules_schema.sql).
+const rulesOutbox = outbox.Table("rules")
+
+// newMonitoring собирает модуль Monitoring & Rules (R0.3.5): оценка
+// telemetry.validated с порождением тревоги и AlertTriggered через
+// rules.outbox, засев жёстко заданного правила по device.binding.changed.
+// Подписки регистрируются здесь, до запуска шины (App.Run).
+func newMonitoring(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock) (*monitoringbus.Consumers, error) {
+	events, err := bus.Publisher(rulesOutbox)
+	if err != nil {
+		return nil, err
+	}
+	repo := monitoringrepo.New()
+	consumers := monitoringbus.New(
+		monitoringalerts.New(pool, repo, repo, repo, events, clk),
+		monitoringrules.New(pool, repo),
+	)
+	for _, s := range consumers.Subscriptions() {
+		if err := bus.Subscribe(s); err != nil {
+			return nil, err
+		}
+	}
+	return consumers, nil
 }

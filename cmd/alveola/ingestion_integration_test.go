@@ -20,11 +20,13 @@ import (
 	"alveola/internal/platform/testkit"
 )
 
-// Сквозной путь R0.3.1–R0.3.4 в собранном приложении (InitializeApp):
+// Сквозной путь R0.3.1–R0.3.5 в собранном приложении (InitializeApp):
 // организация и устройство — служебными подкомандами, токен — alveola
-// device token, показание — публикацией устройства в брокер; результат —
-// строка в ClickHouse (результат задачи R0.3.4).
-func TestServe_TelemetryReachesClickHouse(t *testing.T) {
+// device token, показание — публикацией устройства в брокер. Результаты:
+// строка в ClickHouse (R0.3.4); правило устройства, заведённое по
+// событию привязки, и тревога с событием AlertTriggered по показанию выше
+// порога (R0.3.5).
+func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	a := setEnv(t)
 	ctx := context.Background()
 	var out strings.Builder
@@ -62,11 +64,14 @@ func TestServe_TelemetryReachesClickHouse(t *testing.T) {
 		UsernameFlag: true, Username: deviceID, PasswordFlag: true, Password: []byte(password)})
 	require.NoError(t, err)
 	require.Equal(t, byte(0), ack.ReasonCode)
-	resp, err := client.Publish(t.Context(), &paho.Publish{Topic: "devices/" + deviceID + "/telemetry", QoS: 1,
-		Payload: []byte(`{"co2_ppm":900,"temperature_c":22,"humidity_pct":50}`)})
-	require.NoError(t, err)
-	require.Equal(t, byte(0), resp.ReasonCode, "подписчик приложения получил публикацию")
-	assert.NoError(t, client.Disconnect(&paho.Disconnect{}))
+	defer func() { assert.NoError(t, client.Disconnect(&paho.Disconnect{})) }()
+	publish := func(body string) {
+		resp, err := client.Publish(t.Context(), &paho.Publish{Topic: "devices/" + deviceID + "/telemetry", QoS: 1,
+			Payload: []byte(body)})
+		require.NoError(t, err)
+		require.Equal(t, byte(0), resp.ReasonCode, "подписчик приложения получил публикацию")
+	}
+	publish(`{"co2_ppm":900,"temperature_c":22,"humidity_pct":50}`)
 
 	chConn, err := clickhouse.Open(&clickhouse.Options{
 		Addr: []string{os.Getenv("ALVEOLA_CH__ADDR")},
@@ -86,13 +91,29 @@ func TestServe_TelemetryReachesClickHouse(t *testing.T) {
 	assert.Equal(t, uint16(75), aqi, "900 ppm — середина [800, 1000) → 75")
 
 	// Событие привязки, записанное подкомандой device register, передано
-	// шиной процесса serve (публикатор devices.outbox зарегистрирован).
+	// шиной процесса serve (публикатор devices.outbox зарегистрирован), и
+	// Monitoring & Rules завёл устройству жёстко заданное правило.
 	pgConn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, pgConn.Close(context.Background())) }()
+	count := func(query string) int {
+		var n int
+		require.NoError(t, pgConn.QueryRow(t.Context(), query, deviceID).Scan(&n))
+		return n
+	}
 	require.Eventually(t, func() bool {
-		var pending int
-		return pgConn.QueryRow(t.Context(),
-			`SELECT count(*) FROM devices.outbox WHERE published_at IS NULL`).Scan(&pending) == nil && pending == 0
-	}, 10*time.Second, 200*time.Millisecond, "devices.outbox опубликован")
+		return count(`SELECT count(*) FROM rules.rules WHERE device_id = $1 AND metric = 'CO2_PPM' AND value = 1000`) == 1
+	}, 10*time.Second, 200*time.Millisecond, "правило устройства заведено по событию привязки")
+	assert.Zero(t, count(`SELECT count(*) FROM rules.alerts WHERE device_id = $1`), "900 ppm — ниже порога")
+
+	publish(`{"co2_ppm":1200,"temperature_c":22,"humidity_pct":50}`)
+	require.Eventually(t, func() bool {
+		return count(`SELECT count(*) FROM rules.alerts WHERE device_id = $1 AND state = 'FIRING'`) == 1
+	}, 15*time.Second, 200*time.Millisecond, "тревога по показанию выше порога")
+	require.Eventually(t, func() bool {
+		return count(`
+			SELECT count(*) FROM rules.outbox o JOIN rules.alerts a ON o.relation_key = a.alert_id::text
+			WHERE a.device_id = $1 AND o.event_type = 'alveola.alert.v1.AlertTriggered'
+			  AND o.published_at IS NOT NULL`) == 1
+	}, 10*time.Second, 200*time.Millisecond, "AlertTriggered опубликован в alerts.events")
 }
