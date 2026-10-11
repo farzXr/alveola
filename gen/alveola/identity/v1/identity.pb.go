@@ -144,10 +144,21 @@ type ResolveSubjectRequest struct {
 	// утверждения игнорируются. Иначе преобразователь федерированного
 	// провайдера может выставить идентификатор организации или область
 	// платформенных прав (08-threat-model…, T-30, T-31).
-	Email         string `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
-	GivenName     string `protobuf:"bytes,3,opt,name=given_name,json=givenName,proto3" json:"given_name,omitempty"`
-	FamilyName    string `protobuf:"bytes,4,opt,name=family_name,json=familyName,proto3" json:"family_name,omitempty"`
-	IdpAlias      string `protobuf:"bytes,5,opt,name=idp_alias,json=idpAlias,proto3" json:"idp_alias,omitempty"`
+	Email      string `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	GivenName  string `protobuf:"bytes,3,opt,name=given_name,json=givenName,proto3" json:"given_name,omitempty"`
+	FamilyName string `protobuf:"bytes,4,opt,name=family_name,json=familyName,proto3" json:"family_name,omitempty"`
+	IdpAlias   string `protobuf:"bytes,5,opt,name=idp_alias,json=idpAlias,proto3" json:"idp_alias,omitempty"`
+	// Организация из утверждения tenant_id проверенного токена. Его
+	// выставляет преобразователь платформы (атрибут учётной записи либо
+	// фиксированное значение по псевдониму провайдера), а не сам провайдер,
+	// поэтому перечню выше оно не противоречит. Пусто — пользователь ещё не
+	// состоит в организации: профиль не создаётся (профилю нужна
+	// организация, 10g/07), ответ строится из утверждений.
+	TenantId string `protobuf:"bytes,6,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Признак подтверждения адреса (email_verified): профиль с
+	// неподтверждённой почтой в число получателей оповещений не попадает
+	// (10g/02, verifiedRule).
+	EmailVerified bool `protobuf:"varint,7,opt,name=email_verified,json=emailVerified,proto3" json:"email_verified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -215,6 +226,20 @@ func (x *ResolveSubjectRequest) GetIdpAlias() string {
 		return x.IdpAlias
 	}
 	return ""
+}
+
+func (x *ResolveSubjectRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ResolveSubjectRequest) GetEmailVerified() bool {
+	if x != nil {
+		return x.EmailVerified
+	}
+	return false
 }
 
 type ResolveSubjectResponse struct {
@@ -1168,7 +1193,7 @@ const file_alveola_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12>\n" +
 	"\rlast_login_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\vlastLoginAt\x12\x1b\n" +
-	"\tidp_alias\x18\t \x01(\tR\bidpAlias\"\xb0\x01\n" +
+	"\tidp_alias\x18\t \x01(\tR\bidpAlias\"\xf4\x01\n" +
 	"\x15ResolveSubjectRequest\x12$\n" +
 	"\x0eidp_subject_id\x18\x01 \x01(\tR\fidpSubjectId\x12\x14\n" +
 	"\x05email\x18\x02 \x01(\tR\x05email\x12\x1d\n" +
@@ -1176,7 +1201,9 @@ const file_alveola_identity_v1_identity_proto_rawDesc = "" +
 	"given_name\x18\x03 \x01(\tR\tgivenName\x12\x1f\n" +
 	"\vfamily_name\x18\x04 \x01(\tR\n" +
 	"familyName\x12\x1b\n" +
-	"\tidp_alias\x18\x05 \x01(\tR\bidpAlias\"\xbe\x01\n" +
+	"\tidp_alias\x18\x05 \x01(\tR\bidpAlias\x12\x1b\n" +
+	"\ttenant_id\x18\x06 \x01(\tR\btenantId\x12%\n" +
+	"\x0eemail_verified\x18\a \x01(\bR\remailVerified\"\xbe\x01\n" +
 	"\x16ResolveSubjectResponse\x126\n" +
 	"\aprofile\x18\x01 \x01(\v2\x1c.alveola.identity.v1.ProfileR\aprofile\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x125\n" +

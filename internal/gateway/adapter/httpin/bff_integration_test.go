@@ -77,9 +77,9 @@ func newBFFEnv(t *testing.T) *bffEnv {
 			return tenantport.GetTenantResponse{Tenant: tenantport.TenantInfo{TenantID: req.TenantID, Name: "Школа", Status: tenantport.StatusTrial}}, nil
 		}).Maybe()
 	bff := httpin.NewBFF(m, cookies, pw)
-	httpin.Register(mux, httpin.NewServer(aggmocks.NewTelemetryAggregation(t), tenants), pw, logger, httpin.Options{
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{Telemetry: aggmocks.NewTelemetryAggregation(t), Tenants: tenants, Sessions: m}), pw, logger, httpin.Options{
 		Auth:   session.Middleware(m, cookies, []string{srv.URL}, authn.Middleware(a, pw, authn.RealmClient), pw),
-		Tenant: tenantctx.NewBinder(tenants, clock.System{}, time.Minute).Middleware(pw),
+		Tenant: tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger).Middleware(pw),
 		Public: bff.Public(),
 		Custom: bff.Custom(),
 	})

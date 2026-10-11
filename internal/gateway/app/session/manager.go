@@ -35,12 +35,29 @@ type Manager struct {
 	clock    clock.Clock
 	ttl      time.Duration
 	logger   *slog.Logger
+	hook     PrincipalHook
 }
+
+// PrincipalHook вызывается после входа и после обновления токенов, если
+// изменились организация или подтверждение адреса субъекта: сверка
+// профиля пользователя (just-in-time, R0.4.3). Ошибки хук обрабатывает
+// сам — вход от него не зависит.
+type PrincipalHook func(ctx context.Context, p authn.Principal)
+
+// Option — параметр Manager.
+type Option func(*Manager)
+
+// WithPrincipalHook — хук входа и смены утверждений.
+func WithPrincipalHook(h PrincipalHook) Option { return func(m *Manager) { m.hook = h } }
 
 // NewManager возвращает менеджер сессий со сроком сессии ttl
 // (session.ttl).
-func NewManager(store Store, oidc OIDC, verifier Verifier, clk clock.Clock, ttl time.Duration, logger *slog.Logger) *Manager {
-	return &Manager{store: store, oidc: oidc, verifier: verifier, clock: clk, ttl: ttl, logger: logger}
+func NewManager(store Store, oidc OIDC, verifier Verifier, clk clock.Clock, ttl time.Duration, logger *slog.Logger, opts ...Option) *Manager {
+	m := &Manager{store: store, oidc: oidc, verifier: verifier, clock: clk, ttl: ttl, logger: logger}
+	for _, o := range opts {
+		o(m)
+	}
+	return m
 }
 
 // returnToPattern — относительный путь (контракт: '^/[^/].*$'). Путь
@@ -123,11 +140,14 @@ func (m *Manager) CompleteLogin(ctx context.Context, code, state string) (Sessio
 		return Session{}, authn.Principal{}, "", err
 	}
 	s := Session{
-		ID: id, UserID: p.UserID, TenantID: p.TenantID, Tokens: tokens,
-		CSRFToken: csrf, CreatedAt: m.clock.Now(),
+		ID: id, UserID: p.UserID, TenantID: p.TenantID, EmailVerified: p.EmailVerified,
+		Tokens: tokens, CSRFToken: csrf, CreatedAt: m.clock.Now(),
 	}
 	if err := m.store.Save(ctx, s, m.ttl); err != nil {
 		return Session{}, authn.Principal{}, "", apperr.Wrap(apperr.Unavailable, fmt.Errorf("session: сохранение: %w", err))
+	}
+	if m.hook != nil {
+		m.hook(ctx, p)
 	}
 	return s, p, req.ReturnTo, nil
 }
@@ -184,13 +204,17 @@ func (m *Manager) Refresh(ctx context.Context, s Session) (Session, authn.Princi
 	if p.UserID != s.UserID {
 		return Session{}, authn.Principal{}, apperr.Wrap(apperr.Unauthenticated, errors.New("session: обновлённый токен другого пользователя"))
 	}
+	changed := s.TenantID != p.TenantID || s.EmailVerified != p.EmailVerified
 	s.Tokens = tokens
-	s.TenantID = p.TenantID
+	s.TenantID, s.EmailVerified = p.TenantID, p.EmailVerified
 	if err := m.store.Update(ctx, s); errors.Is(err, ErrNotFound) {
 		// Сессию удалили, пока шло обновление (выход в другой вкладке).
 		return Session{}, authn.Principal{}, apperr.Wrap(apperr.Unauthenticated, errNoSession)
 	} else if err != nil {
 		return Session{}, authn.Principal{}, apperr.Wrap(apperr.Unavailable, fmt.Errorf("session: сохранение: %w", err))
+	}
+	if changed && m.hook != nil {
+		m.hook(ctx, p)
 	}
 	return s, p, nil
 }

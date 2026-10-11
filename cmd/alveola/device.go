@@ -85,9 +85,13 @@ func newDeviceCLI(pool *pg.Pool, mqtt config.MQTT, clk clock.Clock) (deviceCLI, 
 	if err != nil {
 		return deviceCLI{}, err
 	}
+	tenants, err := newTenantOutboxService(pool, clk)
+	if err != nil {
+		return deviceCLI{}, err
+	}
 	repo := devicerepo.NewDeviceRepo()
 	cli := deviceCLI{
-		registry: registry.New(pool, repo, newTenantService(pool, clk), events, clk),
+		registry: registry.New(pool, repo, tenants, events, clk),
 		devices:  deviceapp.New(pool, repo),
 	}
 	if secret := mqtt.DeviceTokenSecret.Reveal(); secret != "" {

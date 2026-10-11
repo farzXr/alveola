@@ -23,6 +23,10 @@ type Options struct {
 	// Tenant — контекст организации (tenantctx.Binder.Middleware) после
 	// аутентификации; действует на маршруты с {orgId}. nil — без него.
 	Tenant httpx.Middleware
+	// Idempotency — ключ Idempotency-Key изменяющих операций
+	// (idem.Guard.Middleware, R0.4.3) — последняя из проверок перед
+	// обработчиком (10a, порядок обработки). nil — без неё.
+	Idempotency httpx.Middleware
 	// Public — обработчики операций без аутентификации (security: []):
 	// шаблон маршрута («GET /api/v1/auth/login») → обработчик. Регистрируются
 	// вместо порождённых и без Auth.
@@ -92,6 +96,9 @@ func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 		next = custom
 	}
 	next = dropEmptyQuery(next)
+	if m.opts.Idempotency != nil {
+		next = m.opts.Idempotency(next)
+	}
 	if m.opts.Tenant != nil {
 		next = m.opts.Tenant(next)
 	}

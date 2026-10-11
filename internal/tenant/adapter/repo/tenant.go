@@ -83,6 +83,22 @@ func (TenantRepo) Current(ctx context.Context, tx pgx.Tx) (domain.Tenant, error)
 	}, nil
 }
 
+// UpdateStatus сохраняет статус и окончание пробного периода
+// организации контекста (переходы статуса: подтверждение адреса
+// владельца, R0.4.3; истечение пробного периода, R0.4.4).
+func (TenantRepo) UpdateStatus(ctx context.Context, tx pgx.Tx, t domain.Tenant) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE tenants.tenants SET status = $2, trial_ends_at = $3
+		WHERE tenant_id = $1`, t.ID, string(t.Status), nullTime(t.TrialEndsAt))
+	if err != nil {
+		return fmt.Errorf("tenants.tenants: смена статуса: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrTenantNotFound
+	}
+	return nil
+}
+
 // overrideJSON — колонка custom_limit_override: поля сообщения
 // alveola.tenant.v1.CustomLimitOverride в snake_case. Отсутствующий
 // предел — «не переопределён» (указатель nil), а не ноль.

@@ -21,6 +21,7 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	TenantService_CreateTenant_FullMethodName            = "/alveola.tenant.v1.TenantService/CreateTenant"
 	TenantService_GetTenant_FullMethodName               = "/alveola.tenant.v1.TenantService/GetTenant"
+	TenantService_ConfirmOwnerEmail_FullMethodName       = "/alveola.tenant.v1.TenantService/ConfirmOwnerEmail"
 	TenantService_ListTenants_FullMethodName             = "/alveola.tenant.v1.TenantService/ListTenants"
 	TenantService_CheckDeviceQuota_FullMethodName        = "/alveola.tenant.v1.TenantService/CheckDeviceQuota"
 	TenantService_CheckRuleQuota_FullMethodName          = "/alveola.tenant.v1.TenantService/CheckRuleQuota"
@@ -73,6 +74,13 @@ type TenantServiceClient interface {
 	// ---- Организация ----
 	CreateTenant(ctx context.Context, in *CreateTenantRequest, opts ...grpc.CallOption) (*CreateTenantResponse, error)
 	GetTenant(ctx context.Context, in *GetTenantRequest, opts ...grpc.CallOption) (*GetTenantResponse, error)
+	// Подтверждение адреса владельца (FR-5): организация переходит из
+	// PENDING_VERIFICATION в TRIAL, пробный период отсчитывается от этого
+	// момента (14-pricing-model.md, раздел 3.1). Подтверждение выполняет
+	// провайдер идентификации; Gateway вызывает метод, увидев
+	// email_verified = true в токене владельца. Идемпотентен: для
+	// организации вне PENDING_VERIFICATION ничего не меняет.
+	ConfirmOwnerEmail(ctx context.Context, in *ConfirmOwnerEmailRequest, opts ...grpc.CallOption) (*ConfirmOwnerEmailResponse, error)
 	ListTenants(ctx context.Context, in *ListTenantsRequest, opts ...grpc.CallOption) (*ListTenantsResponse, error)
 	// ---- Квоты ----
 	CheckDeviceQuota(ctx context.Context, in *CheckDeviceQuotaRequest, opts ...grpc.CallOption) (*CheckDeviceQuotaResponse, error)
@@ -185,6 +193,16 @@ func (c *tenantServiceClient) GetTenant(ctx context.Context, in *GetTenantReques
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetTenantResponse)
 	err := c.cc.Invoke(ctx, TenantService_GetTenant_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantServiceClient) ConfirmOwnerEmail(ctx context.Context, in *ConfirmOwnerEmailRequest, opts ...grpc.CallOption) (*ConfirmOwnerEmailResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConfirmOwnerEmailResponse)
+	err := c.cc.Invoke(ctx, TenantService_ConfirmOwnerEmail_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -628,6 +646,13 @@ type TenantServiceServer interface {
 	// ---- Организация ----
 	CreateTenant(context.Context, *CreateTenantRequest) (*CreateTenantResponse, error)
 	GetTenant(context.Context, *GetTenantRequest) (*GetTenantResponse, error)
+	// Подтверждение адреса владельца (FR-5): организация переходит из
+	// PENDING_VERIFICATION в TRIAL, пробный период отсчитывается от этого
+	// момента (14-pricing-model.md, раздел 3.1). Подтверждение выполняет
+	// провайдер идентификации; Gateway вызывает метод, увидев
+	// email_verified = true в токене владельца. Идемпотентен: для
+	// организации вне PENDING_VERIFICATION ничего не меняет.
+	ConfirmOwnerEmail(context.Context, *ConfirmOwnerEmailRequest) (*ConfirmOwnerEmailResponse, error)
 	ListTenants(context.Context, *ListTenantsRequest) (*ListTenantsResponse, error)
 	// ---- Квоты ----
 	CheckDeviceQuota(context.Context, *CheckDeviceQuotaRequest) (*CheckDeviceQuotaResponse, error)
@@ -731,6 +756,9 @@ func (UnimplementedTenantServiceServer) CreateTenant(context.Context, *CreateTen
 }
 func (UnimplementedTenantServiceServer) GetTenant(context.Context, *GetTenantRequest) (*GetTenantResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetTenant not implemented")
+}
+func (UnimplementedTenantServiceServer) ConfirmOwnerEmail(context.Context, *ConfirmOwnerEmailRequest) (*ConfirmOwnerEmailResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConfirmOwnerEmail not implemented")
 }
 func (UnimplementedTenantServiceServer) ListTenants(context.Context, *ListTenantsRequest) (*ListTenantsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListTenants not implemented")
@@ -914,6 +942,24 @@ func _TenantService_GetTenant_Handler(srv interface{}, ctx context.Context, dec 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(TenantServiceServer).GetTenant(ctx, req.(*GetTenantRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantService_ConfirmOwnerEmail_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfirmOwnerEmailRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantServiceServer).ConfirmOwnerEmail(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantService_ConfirmOwnerEmail_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantServiceServer).ConfirmOwnerEmail(ctx, req.(*ConfirmOwnerEmailRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1706,6 +1752,10 @@ var TenantService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetTenant",
 			Handler:    _TenantService_GetTenant_Handler,
+		},
+		{
+			MethodName: "ConfirmOwnerEmail",
+			Handler:    _TenantService_ConfirmOwnerEmail_Handler,
 		},
 		{
 			MethodName: "ListTenants",

@@ -30,6 +30,13 @@ service TenantService {
   // ---- Организация ----
   rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse);
   rpc GetTenant(GetTenantRequest) returns (GetTenantResponse);
+  // Подтверждение адреса владельца (FR-5): организация переходит из
+  // PENDING_VERIFICATION в TRIAL, пробный период отсчитывается от этого
+  // момента (14-pricing-model.md, раздел 3.1). Подтверждение выполняет
+  // провайдер идентификации; Gateway вызывает метод, увидев
+  // email_verified = true в токене владельца. Идемпотентен: для
+  // организации вне PENDING_VERIFICATION ничего не меняет.
+  rpc ConfirmOwnerEmail(ConfirmOwnerEmailRequest) returns (ConfirmOwnerEmailResponse);
   rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse); // только Platform Admin (FR-32)
 
   // ---- Квоты ----
@@ -194,6 +201,20 @@ message CreateTenantRequest {
   string owner_email = 2;
   alveola.common.v1.Plan plan = 3; // по умолчанию PLAN_TRIAL
   string idempotency_key = 4;
+  // Владелец — субъект токена, вызвавший регистрацию (claim sub,
+  // createOrganization): идентификатор пользователя платформы совпадает с
+  // идентификатором учётной записи провайдера. Без него владельца нечем
+  // назначить: owner_email с учётной записью не связан. Пусто — служебное
+  // создание без владельца (подкоманда alveola tenant create).
+  string owner_user_id = 5;
+  // Отображаемое имя владельца (claim name).
+  string owner_display_name = 6;
+}
+
+message ConfirmOwnerEmailRequest {
+  string tenant_id = 1;
+  // Пользователь, чей адрес подтверждён; должен быть владельцем.
+  string user_id = 2;
 }
 
 message GetTenantRequest {
@@ -677,6 +698,12 @@ message CreateTenantResponse {
 
 message GetTenantResponse {
   Tenant tenant = 1;
+}
+
+message ConfirmOwnerEmailResponse {
+  Tenant tenant = 1;
+  // true — переход в TRIAL выполнен этим вызовом.
+  bool confirmed = 2;
 }
 
 // Псевдоним: содержимое совпадает с TenantPage.

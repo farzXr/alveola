@@ -1,0 +1,62 @@
+package port
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Identity — входящий порт модуля: alveola.identity.v1.IdentityService
+// (00-conventions.md, раздел 2.2). Объявлены только реализованные
+// методы; остальные RPC (профиль, приглашение, отключение, удаление)
+// добавляют задачи, которые их реализуют.
+//
+// Пароли через порт не проходят ни в одном методе (NFR-SEC-4): учётные
+// данные проверяет и хранит только провайдер идентификации.
+type Identity interface {
+	// ResolveSubject — профиль пользователя при входе (just-in-time,
+	// 10g/03): создаётся при первом входе пользователя организации и
+	// обновляется из утверждений при каждом. Пользователь без организации
+	// профиля не получает — ответ строится из утверждений (Created =
+	// false, профиль не сохранён).
+	ResolveSubject(ctx context.Context, req ResolveSubjectRequest) (ResolveSubjectResponse, error)
+}
+
+// ResolveSubjectRequest — alveola.identity.v1.ResolveSubjectRequest.
+type ResolveSubjectRequest struct {
+	IdpSubjectID string
+	Email        string
+	GivenName    string
+	FamilyName   string
+	// IdpAlias — псевдоним федерированного провайдера; пусто — управляемая
+	// область.
+	IdpAlias string
+	// TenantID — организация из утверждения tenant_id; uuid.Nil — нет.
+	TenantID uuid.UUID
+	// EmailVerified — утверждение email_verified.
+	EmailVerified bool
+}
+
+// ProfileInfo — сообщение alveola.identity.v1.Profile. Поля mfa_enabled
+// и last_login_at — с задачами, которые их ведут.
+type ProfileInfo struct {
+	UserID        uuid.UUID
+	IdpSubjectID  string
+	Email         string
+	DisplayName   string
+	EmailVerified bool
+	CreatedAt     time.Time
+	IdpAlias      string
+}
+
+// ResolveSubjectResponse — alveola.identity.v1.ResolveSubjectResponse.
+// Роль организации (org_role) не возвращается: ею владеет Tenant
+// Management (GetEffectiveScope).
+type ResolveSubjectResponse struct {
+	Profile ProfileInfo
+	// TenantID — организация пользователя; uuid.Nil — не состоит.
+	TenantID uuid.UUID
+	// Created — профиль создан этим вызовом.
+	Created bool
+}

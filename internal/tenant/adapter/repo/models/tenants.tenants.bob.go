@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"time"
 
@@ -18,7 +19,9 @@ import (
 	"github.com/stephenafamo/bob/dialect/psql/sm"
 	"github.com/stephenafamo/bob/dialect/psql/um"
 	"github.com/stephenafamo/bob/expr"
+	"github.com/stephenafamo/bob/mods"
 	"github.com/stephenafamo/bob/types"
+	"github.com/stephenafamo/bob/types/pgtypes"
 	"github.com/stephenafamo/scan"
 )
 
@@ -32,6 +35,8 @@ type Tenant struct {
 	TrialEndsAt         sql.Null[time.Time]                   `db:"trial_ends_at" `
 	CreatedAt           time.Time                             `db:"created_at" `
 	DeletionScheduledAt sql.Null[time.Time]                   `db:"deletion_scheduled_at" `
+
+	R tenantR `db:"-" `
 }
 
 // TenantSlice is an alias for a slice of pointers to Tenant.
@@ -43,6 +48,20 @@ var Tenants = psql.NewTablex[*Tenant, TenantSlice, *TenantSetter]("tenants", "te
 
 // TenantsQuery is a query on the tenants table
 type TenantsQuery = *psql.ViewQuery[*Tenant, TenantSlice]
+
+// tenantR is where relationships are stored.
+type tenantR struct {
+	Users UserSlice // tenants.users.users_tenant_id_fkey
+	// Loaded reports whether each relationship has been loaded.
+	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
+	// and to-one Attach/Insert operations. To-many Attach/Insert operations leave it unchanged.
+	Loaded tenantRLoaded `db:"-" `
+}
+
+// tenantRLoaded tracks which relationships on Tenant have been loaded.
+type tenantRLoaded struct {
+	Users bool // tenants.users.users_tenant_id_fkey
+}
 
 func buildTenantColumns(tableName string) tenantColumns {
 	columnsExpr := expr.NewColumnsExpr(
@@ -490,6 +509,7 @@ func (o *Tenant) Update(ctx context.Context, exec bob.Executor, s *TenantSetter)
 		return err
 	}
 
+	o.R = v.R
 	*o = *v
 
 	return nil
@@ -509,7 +529,7 @@ func (o *Tenant) Reload(ctx context.Context, exec bob.Executor) error {
 	if err != nil {
 		return err
 	}
-
+	o2.R = o.R
 	*o = *o2
 
 	return nil
@@ -566,7 +586,7 @@ func (o TenantSlice) copyMatchingRows(from ...*Tenant) {
 		if !ok {
 			continue
 		}
-
+		new.R = old.R
 		o[i] = new
 	}
 }
@@ -690,6 +710,99 @@ func (o TenantSlice) ReloadAll(ctx context.Context, exec bob.Executor) error {
 	return nil
 }
 
+// Users starts a query for related objects on tenants.users
+func (o *Tenant) Users(mods ...bob.Mod[*dialect.SelectQuery]) UsersQuery {
+	return Users.Query(append(mods,
+		sm.Where(Users.Columns.TenantID.EQ(psql.Arg(o.TenantID))),
+	)...)
+}
+
+func (os TenantSlice) Users(mods ...bob.Mod[*dialect.SelectQuery]) UsersQuery {
+	pkTenantID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		pkTenantID = append(pkTenantID, o.TenantID)
+	}
+	PKArgExpr := psql.Any(psql.Cast(psql.Arg(pkTenantID), "uuid[]"))
+
+	return Users.Query(append(mods,
+		sm.Where(Users.Columns.TenantID.EQ(PKArgExpr)),
+	)...)
+}
+
+func insertTenantUsers0(ctx context.Context, exec bob.Executor, users1 []*UserSetter, tenant0 *Tenant) (UserSlice, error) {
+	for i := range users1 {
+		users1[i].TenantID = func() *uuid.UUID { return &tenant0.TenantID }()
+	}
+
+	ret, err := Users.Insert(bob.ToMods(users1...)).All(ctx, exec)
+	if err != nil {
+		return ret, fmt.Errorf("insertTenantUsers0: %w", err)
+	}
+
+	return ret, nil
+}
+
+func attachTenantUsers0(ctx context.Context, exec bob.Executor, count int, users1 UserSlice, tenant0 *Tenant) (UserSlice, error) {
+	setter := &UserSetter{
+		TenantID: func() *uuid.UUID { return &tenant0.TenantID }(),
+	}
+
+	err := users1.UpdateAll(ctx, exec, *setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachTenantUsers0: %w", err)
+	}
+
+	return users1, nil
+}
+
+func (tenant0 *Tenant) InsertUsers(ctx context.Context, exec bob.Executor, related ...*UserSetter) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+
+	users1, err := insertTenantUsers0(ctx, exec, related, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.Users = append(tenant0.R.Users, users1...)
+
+	for _, rel := range users1 {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+	return nil
+}
+
+func (tenant0 *Tenant) AttachUsers(ctx context.Context, exec bob.Executor, related ...*User) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+	users1 := UserSlice(related)
+
+	_, err = attachTenantUsers0(ctx, exec, len(related), users1, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.Users = append(tenant0.R.Users, users1...)
+
+	for _, rel := range related {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+
+	return nil
+}
+
 type tenantWhere[Q psql.Filterable] struct {
 	cols                tenantColumns
 	TenantID            psql.WhereMod[Q, uuid.UUID]
@@ -700,6 +813,7 @@ type tenantWhere[Q psql.Filterable] struct {
 	TrialEndsAt         psql.WhereNullMod[Q, time.Time]
 	CreatedAt           psql.WhereMod[Q, time.Time]
 	DeletionScheduledAt psql.WhereNullMod[Q, time.Time]
+	R                   tenantWhereR[Q]
 }
 
 func (tenantWhere[Q]) AliasedAs(alias string) tenantWhere[Q] {
@@ -717,5 +831,27 @@ func buildTenantWhere[Q psql.Filterable](cols tenantColumns) tenantWhere[Q] {
 		TrialEndsAt:         psql.WhereNull[Q, time.Time](cols.TrialEndsAt.Expression),
 		CreatedAt:           psql.Where[Q, time.Time](cols.CreatedAt.Expression),
 		DeletionScheduledAt: psql.WhereNull[Q, time.Time](cols.DeletionScheduledAt.Expression),
+		R:                   tenantWhereR[Q]{cols: cols},
 	}
+}
+
+// tenantWhereR holds the relationship-based filters of
+// tenantWhere under the R namespace — mirroring the model's
+// R struct — so they cannot collide with column-based filter fields.
+type tenantWhereR[Q psql.Filterable] struct {
+	cols tenantColumns
+}
+
+// HasUsers filters parents that have a matching Users using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to Users).
+func (w tenantWhereR[Q]) HasUsers(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(Users.NameExpr()),
+		sm.Where(Users.Columns.TenantID.EQ(w.cols.TenantID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
 }

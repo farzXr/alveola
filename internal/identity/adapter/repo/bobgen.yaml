@@ -1,0 +1,32 @@
+# Модели Bob схемы profiles (модуль identity) — make gen-db (R0.4.3).
+# Строка подключения передаётся переменной PSQL_DSN из scripts/gen-db.sh.
+# Пояснения к параметрам — internal/platform/testkit/bobgen.yaml.
+
+psql:
+  driver: github.com/jackc/pgx/v5/stdlib
+  schemas:
+    - profiles
+  shared_schema: public
+  uuid_pkg: google
+
+aliases:
+  profiles.profiles:
+    up_singular: Profile
+    up_plural: Profiles
+    down_singular: profile
+    down_plural: profiles
+
+type_system: database/sql
+
+plugins_preset: none
+plugins:
+  enums:
+    disabled: false
+  models:
+    disabled: false
+  where:
+    disabled: false
+  dberrors:
+    disabled: false
+
+no_tests: true

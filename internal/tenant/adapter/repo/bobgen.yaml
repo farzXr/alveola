@@ -19,6 +19,11 @@ aliases:
     up_plural: Tenants
     down_singular: tenant
     down_plural: tenants
+  tenants.users:
+    up_singular: User
+    up_plural: Users
+    down_singular: user
+    down_plural: users
 
 type_system: database/sql
 

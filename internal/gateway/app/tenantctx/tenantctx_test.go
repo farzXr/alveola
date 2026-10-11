@@ -35,7 +35,7 @@ type env struct {
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	e := &env{tenants: mocks.NewTenant(t), clock: clock.NewFake(time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC))}
-	e.binder = tenantctx.NewBinder(e.tenants, e.clock, time.Minute)
+	e.binder = tenantctx.NewBinder(e.tenants, e.clock, time.Minute, slog.New(slog.DiscardHandler))
 	pw := problem.New(slog.New(slog.DiscardHandler))
 	handler := e.binder.Middleware(pw)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, ok := tenantctx.FromContext(r.Context())
@@ -161,6 +161,29 @@ func TestCheckStatus(t *testing.T) {
 		}
 		assert.True(t, apperr.Is(err, tc.want), "%s %s: %v", tc.status, tc.method, err)
 	}
+}
+
+// Адрес владельца подтверждён (email_verified в токене), организация ждёт
+// подтверждения — переход в TRIAL до проверки состояния (FR-5, R0.4.3).
+// Без подтверждения адреса и для чужого субъекта перехода нет.
+func TestMiddleware_ConfirmsOwnerEmail(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, owner := uuid.New(), uuid.New()
+	path := "/api/v1/organizations/" + tenant.String() + "/devices"
+	e.tenant(tenant, tenantport.StatusPendingVerification)
+	unverified := &authn.Principal{Realm: authn.RealmClient, TenantID: tenant, UserID: owner}
+	assert.Equal(t, http.StatusNoContent, e.do(t, http.MethodGet, path, unverified))
+	assert.Equal(t, tenantport.StatusPendingVerification, e.got.Status, "адрес не подтверждён — ждём")
+
+	e.tenants.EXPECT().ConfirmOwnerEmail(mock.Anything, tenantport.ConfirmOwnerEmailRequest{TenantID: tenant, UserID: owner}).
+		Return(tenantport.ConfirmOwnerEmailResponse{Confirmed: true, Tenant: tenantport.TenantInfo{
+			TenantID: tenant, Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial,
+		}}, nil).Once()
+	verified := &authn.Principal{Realm: authn.RealmClient, TenantID: tenant, UserID: owner, EmailVerified: true}
+	assert.Equal(t, http.StatusNoContent, e.do(t, http.MethodGet, path, verified))
+	assert.Equal(t, tenantport.StatusTrial, e.got.Status)
+	assert.Equal(t, http.StatusNoContent, e.do(t, http.MethodGet, path, verified), "состояние TRIAL — из кэша, повторного подтверждения нет")
 }
 
 func TestRequire(t *testing.T) {

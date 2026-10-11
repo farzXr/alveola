@@ -1,0 +1,79 @@
+// Package repo — исходящий адаптер модуля identity к PostgreSQL (схема
+// profiles; C4 L4 10g/07-profile-repository.puml). Модели Bob в models/
+// и dberrors/ порождает make gen-db.
+package repo
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"alveola/internal/identity/app/profiles"
+	"alveola/internal/identity/domain"
+)
+
+// ProfileRepo — профили в profiles.profiles. Работает в транзакции
+// вызывающего (InTenantTx организации профиля).
+type ProfileRepo struct{}
+
+var _ profiles.Repository = ProfileRepo{}
+
+// NewProfileRepo возвращает репозиторий.
+func NewProfileRepo() ProfileRepo { return ProfileRepo{} }
+
+// Upsert — profiles.Repository. Один запрос INSERT … ON CONFLICT: два
+// одновременных входа пользователя не создают двух профилей (10g/03,
+// idempotencyRule). Профиль пользователя в другой организации под
+// политикой не виден, и обновление его строки политика отвергает —
+// domain.ErrProfileTenantMismatch.
+//
+// Обновляются только поля проекции (почта, её подтверждение, имя,
+// отметка сверки): организация и статус профиля при входе не меняются, а
+// обезличенный профиль (ANONYMIZED) из утверждений не восстанавливается.
+func (ProfileRepo) Upsert(ctx context.Context, tx pgx.Tx, p domain.Profile) (domain.Profile, bool, error) {
+	var (
+		out      = p
+		inserted bool
+		email    sql.Null[string]
+		name     sql.Null[string]
+		status   string
+	)
+	err := tx.QueryRow(ctx, `
+		INSERT INTO profiles.profiles (user_id, tenant_id, idp_subject_id, email, email_verified,
+		                               display_name, status, created_at, synced_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)
+		ON CONFLICT (user_id) DO UPDATE
+		    SET email = EXCLUDED.email, email_verified = EXCLUDED.email_verified,
+		        display_name = EXCLUDED.display_name, synced_at = EXCLUDED.synced_at
+		    WHERE profiles.status <> 'ANONYMIZED'
+		RETURNING email, display_name, email_verified, status, created_at, synced_at, (xmax = 0)`,
+		p.UserID, p.TenantID, p.IdPSubjectID, nullString(p.Email), p.EmailVerified,
+		nullString(p.DisplayName), string(p.Status), p.CreatedAt,
+	).Scan(&email, &name, &out.EmailVerified, &status, &out.CreatedAt, &out.SyncedAt, &inserted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Обезличенный профиль: обновление пропущено условием WHERE.
+		return domain.Profile{}, false, fmt.Errorf("profiles.profiles: профиль обезличен")
+	}
+	if err != nil {
+		if isRLSViolation(err) {
+			return domain.Profile{}, false, domain.ErrProfileTenantMismatch
+		}
+		return domain.Profile{}, false, fmt.Errorf("profiles.profiles: сохранение: %w", err)
+	}
+	out.Email, out.DisplayName, out.Status = email.V, name.V, domain.Status(status)
+	out.CreatedAt, out.SyncedAt = out.CreatedAt.UTC(), out.SyncedAt.UTC()
+	return out, inserted, nil
+}
+
+func nullString(s string) sql.Null[string] { return sql.Null[string]{V: s, Valid: s != ""} }
+
+// isRLSViolation — отказ политики RLS (insufficient_privilege): строка с
+// тем же ключом принадлежит другой организации.
+func isRLSViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42501"
+}

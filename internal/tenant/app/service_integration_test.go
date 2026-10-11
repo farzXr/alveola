@@ -15,6 +15,8 @@ import (
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
 	"alveola/internal/tenant/adapter/repo"
@@ -37,11 +39,15 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	t.Cleanup(closePool)
 	clk := clock.NewFake(time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC))
+	// События записываются в tenants.outbox; передавать их подписчикам
+	// здесь некому — проверяется сама запись.
+	events, err := inproc.OutboxPublisher(outbox.Table("tenants"), clk)
+	require.NoError(t, err)
 	return &env{
 		db:    db,
 		pool:  pool,
 		clock: clk,
-		svc:   app.New(pool, repo.NewTenantRepo(), domain.DefaultPlanCatalog(), clk),
+		svc:   app.New(pool, repo.NewTenantRepo(), repo.NewMemberRepo(), domain.DefaultPlanCatalog(), events, clk),
 	}
 }
 

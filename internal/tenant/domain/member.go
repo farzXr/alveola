@@ -1,0 +1,92 @@
+package domain
+
+import (
+	"errors"
+	"net/mail"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// Ошибки участников (00-conventions.md, раздел 8).
+var (
+	// ErrInvalidEmail — адрес владельца не разбирается как адрес почты.
+	ErrInvalidEmail = errors.New("tenant: неверный адрес электронной почты")
+	// ErrUserHasTenant — пользователь уже состоит в организации: токен
+	// несёт одну организацию, и участник одной организации не может
+	// зарегистрировать или вступить во вторую (USERS.user_id — первичный
+	// ключ, 06-data-contracts.md, раздел 4.1).
+	ErrUserHasTenant = errors.New("tenant: пользователь уже состоит в организации")
+	// ErrNotOwner — действие доступно только владельцу организации.
+	ErrNotOwner = errors.New("tenant: пользователь не владелец организации")
+	// ErrMemberNotFound — участника нет в организации контекста.
+	ErrMemberNotFound = errors.New("tenant: участник не найден")
+)
+
+// OrgRole — роль уровня организации; значения —
+// alveola.common.v1.OrgRole без префикса.
+type OrgRole string
+
+// Роли организации (BR-28; SA/10-role-policy.md).
+const (
+	RoleOwner    OrgRole = "OWNER"
+	RoleAdmin    OrgRole = "ADMIN"
+	RoleOperator OrgRole = "OPERATOR"
+	RoleViewer   OrgRole = "VIEWER"
+)
+
+// MemberStatus — состояние участника; значения —
+// alveola.tenant.v1.MembershipStatus без префикса.
+type MemberStatus string
+
+// Состояния участника.
+const (
+	MemberInvited MemberStatus = "INVITED"
+	MemberActive  MemberStatus = "ACTIVE"
+	// MemberRemoved — исключён; персональные данные затёрты (10e/08,
+	// anonymizationRule).
+	MemberRemoved MemberStatus = "REMOVED"
+)
+
+// Member — участник организации: строка tenants.users
+// (06-data-contracts.md, раздел 4.1) и сообщение Membership.
+type Member struct {
+	TenantID uuid.UUID
+	// UserID — пользователь платформы, он же учётная запись Keycloak (sub).
+	UserID       uuid.UUID
+	IdPSubjectID string
+	// Email — в нижнем регистре.
+	Email       string
+	DisplayName string
+	Role        OrgRole
+	Status      MemberStatus
+	JoinedAt    time.Time
+}
+
+// NormalizeEmail проверяет адрес и приводит его к нижнему регистру: адрес
+// сравнивается при приглашении и регистрации (R0.4.7), а регистр в нём
+// значения не имеет. Отображаемое имя («Иван <a@b>») адресом не
+// считается.
+func NormalizeEmail(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	a, err := mail.ParseAddress(s)
+	if err != nil || a.Address != s {
+		return "", ErrInvalidEmail
+	}
+	return strings.ToLower(s), nil
+}
+
+// NewOwner — владелец организации tenantID, зарегистрировавший её
+// (FR-1): активный участник с ролью OWNER.
+func NewOwner(tenantID, userID uuid.UUID, email, displayName string, now time.Time) (Member, error) {
+	e, err := NormalizeEmail(email)
+	if err != nil {
+		return Member{}, err
+	}
+	return Member{
+		TenantID: tenantID, UserID: userID, IdPSubjectID: userID.String(),
+		Email: e, DisplayName: strings.TrimSpace(displayName),
+		Role: RoleOwner, Status: MemberActive, JoinedAt: now.UTC(),
+	}, nil
+}

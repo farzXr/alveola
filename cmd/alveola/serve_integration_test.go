@@ -99,6 +99,9 @@ func setEnv(t *testing.T) addrs {
 	rdb := testkit.Redis(t)
 	t.Setenv("ALVEOLA_REDIS__ADDR", rdb.Addr)
 	t.Setenv("ALVEOLA_REDIS__DB", strconv.Itoa(rdb.DB))
+	// Административный API Keycloak (R0.4.3) обязателен процессу serve;
+	// тесты этого файла организаций не регистрируют и к нему не обращаются.
+	t.Setenv("ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET", "serve-test-secret")
 	return a
 }
 

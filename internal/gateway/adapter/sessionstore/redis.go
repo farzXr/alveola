@@ -46,11 +46,12 @@ func New(c redis.UniversalClient, cipher *crypto.Cipher) *RedisStore {
 
 // sessionRecord — значение ключа сессии.
 type sessionRecord struct {
-	UserID   uuid.UUID `json:"uid"`
-	TenantID uuid.UUID `json:"tid"`
-	Access   []byte    `json:"at"`
-	Refresh  []byte    `json:"rt"`
-	IDToken  []byte    `json:"it"`
+	UserID        uuid.UUID `json:"uid"`
+	TenantID      uuid.UUID `json:"tid"`
+	EmailVerified bool      `json:"ev"`
+	Access        []byte    `json:"at"`
+	Refresh       []byte    `json:"rt"`
+	IDToken       []byte    `json:"it"`
 	// Expiry — истечение токена доступа, миллисекунды UTC.
 	Expiry    int64  `json:"exp"`
 	CSRFToken string `json:"csrf"`
@@ -160,7 +161,7 @@ func (s *RedisStore) Get(ctx context.Context, id string) (session.Session, error
 		return session.Session{}, err
 	}
 	return session.Session{
-		ID: id, UserID: rec.UserID, TenantID: rec.TenantID,
+		ID: id, UserID: rec.UserID, TenantID: rec.TenantID, EmailVerified: rec.EmailVerified,
 		Tokens: session.Tokens{
 			Access: access, Refresh: refresh, ID: idToken,
 			Expiry: time.UnixMilli(rec.Expiry).UTC(),
@@ -214,7 +215,7 @@ func (s *RedisStore) encode(sess session.Session) ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(sessionRecord{
-		UserID: sess.UserID, TenantID: sess.TenantID,
+		UserID: sess.UserID, TenantID: sess.TenantID, EmailVerified: sess.EmailVerified,
 		Access: access, Refresh: refresh, IDToken: idToken,
 		Expiry: sess.Tokens.Expiry.UnixMilli(), CSRFToken: sess.CSRFToken,
 		CreatedAt: sess.CreatedAt.UnixMilli(),

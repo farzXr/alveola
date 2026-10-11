@@ -49,7 +49,7 @@ var TenantErrors = &tenantErrors{
 	ErrCheckTenantsTrialEndsCheck: &CheckConstraintError{
 		schema:  "tenants",
 		table:   "tenants",
-		columns: []string{"plan", "trial_ends_at"},
+		columns: []string{"plan", "status", "trial_ends_at"},
 		s:       "tenants_trial_ends_check",
 	},
 }

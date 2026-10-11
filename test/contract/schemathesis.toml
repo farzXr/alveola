@@ -37,3 +37,8 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "completeLogin"
 checks.positive_data_acceptance.enabled = false
+
+# POST /organizations (R0.4.3): пользователь токена теста уже состоит в
+# организации — любой корректный запрос получает 409 (ответ контракта);
+# регистрацию до 201 проверяет интеграционный тест US-101
+# (cmd/alveola). Ключ Idempotency-Key Schemathesis порождает сам (UUID).

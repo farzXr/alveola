@@ -19,6 +19,8 @@ import (
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/app/tenantctx"
 	"alveola/internal/platform/authn"
+	"alveola/internal/platform/authz"
+	authzmocks "alveola/internal/platform/authz/mocks"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/testkit"
 	"alveola/internal/telemetry/aggregation/port"
@@ -32,11 +34,14 @@ type env struct {
 	idp     *testkit.OIDCProvider
 	port    *mocks.TelemetryAggregation
 	tenants *tenantmocks.Tenant
+	roles   *authzmocks.RoleSource
 }
 
 // newEnv — маршруты Gateway на собственном mux с настоящей проверкой
-// токенов (authn) и контекстом организации (tenantctx); порты текущих
-// показаний и организаций — моки. Любая организация — на пробном периоде.
+// токенов (authn), контекстом организации (tenantctx) и решениями о
+// доступе (authz.Embedded); порты текущих показаний, организаций и
+// источник ролей — моки. Любая организация — на пробном периоде, любой
+// пользователь — её владелец, если тест не задал иначе.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	idp := testkit.OIDC(t)
@@ -52,14 +57,29 @@ func newEnv(t *testing.T) *env {
 				TenantID: req.TenantID, Name: "Школа № 42", Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial,
 			}}, nil
 		}).Maybe()
+	tenants.EXPECT().GetEffectiveScope(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetEffectiveScopeRequest) (tenantport.GetEffectiveScopeResponse, error) {
+			return tenantport.GetEffectiveScopeResponse{Scope: tenantport.EffectiveScope{
+				TenantID: req.TenantID, UserID: req.UserID, OrgRole: tenantport.RoleOwner, OrgWide: true,
+			}}, nil
+		}).Maybe()
+	roles := authzmocks.NewRoleSource(t)
+	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
-	httpin.Register(mux, httpin.NewServer(agg, tenants), pw, logger, httpin.Options{
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{
+		Telemetry: agg, Tenants: tenants, Authz: authz.NewEmbedded(roles, authz.Locators{}), Confirmer: binder,
+	}), pw, logger, httpin.Options{
 		Auth:   authn.Middleware(a, pw, authn.RealmClient),
-		Tenant: tenantctx.NewBinder(tenants, clock.System{}, time.Minute).Middleware(pw),
+		Tenant: binder.Middleware(pw),
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, idp: idp, port: agg, tenants: tenants}
+	return &env{srv: srv, idp: idp, port: agg, tenants: tenants, roles: roles}
+}
+
+// owner — пользователь — владелец любой организации.
+func (e *env) owner() {
+	e.roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).Return(authz.Roles{Org: authz.OrgOwner}, nil).Maybe()
 }
 
 func (e *env) get(t *testing.T, path, token string) (int, http.Header, []byte) {
@@ -83,6 +103,7 @@ func (e *env) get(t *testing.T, path, token string) (int, http.Header, []byte) {
 func TestGetLatestReadings_OK(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
+	e.owner()
 	tenant, user, d1, d2 := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	at := time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC)
 	site := uuid.New()
@@ -169,6 +190,7 @@ func TestGetLatestReadings_Unauthenticated(t *testing.T) {
 func TestGetLatestReadings_Params(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
+	e.owner()
 	tenant := uuid.New()
 	token := e.idp.Token(t, uuid.New(), tenant)
 	base := "/api/v1/organizations/" + tenant.String() + "/telemetry/latest"
@@ -181,6 +203,19 @@ func TestGetLatestReadings_Params(t *testing.T) {
 	status, _, body = e.get(t, base+"?deviceIds=&siteIds=", token)
 	assert.Equal(t, http.StatusOK, status, string(body))
 	assert.JSONEq(t, `{"items":[]}`, string(body))
+}
+
+// Право organization.view проверяется по роли участника на каждый
+// запрос (authz.Require, R0.4.3): пользователь с токеном своей
+// организации, но не её участник (исключён — R0.4.8), получает 404, а не
+// данные; порт показаний не вызывается.
+func TestGetLatestReadings_NotMemberIsNotFound(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, user := uuid.New(), uuid.New()
+	e.roles.EXPECT().Roles(mock.Anything, tenant, user).Return(authz.Roles{}, nil).Once()
+	status, _, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/telemetry/latest", e.idp.Token(t, user, tenant))
+	assert.Equal(t, http.StatusNotFound, status, string(body))
 }
 
 // Нереализованная операция — 404 not-found в формате RFC 9457

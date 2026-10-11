@@ -19,10 +19,20 @@ import (
 // их реализуют: метод, отвечающий «не реализовано», был бы ловушкой для
 // вызывающего, а не частью контракта.
 type Tenant interface {
-	// CreateTenant создаёт организацию. На R0.3 вызывается только
-	// служебной командой alveola tenant create (регистрации ещё нет,
-	// R0.4.3).
+	// CreateTenant создаёт организацию. С владельцем (OwnerUserID) —
+	// регистрация пользователем (createOrganization, FR-1, R0.4.3):
+	// пробный тариф, PENDING_VERIFICATION до подтверждения адреса
+	// владельца; без владельца — служебная команда alveola tenant create.
+	// Пользователь, уже состоящий в организации, — apperr.Conflict.
 	CreateTenant(ctx context.Context, req CreateTenantRequest) (CreateTenantResponse, error)
+	// ConfirmOwnerEmail переводит организацию из PENDING_VERIFICATION в
+	// TRIAL, когда адрес владельца подтверждён (FR-5). Не владелец —
+	// apperr.Forbidden; организация в другом статусе не меняется.
+	ConfirmOwnerEmail(ctx context.Context, req ConfirmOwnerEmailRequest) (ConfirmOwnerEmailResponse, error)
+	// GetEffectiveScope — роль пользователя в организации и площадки с
+	// ролями. ТОЛЬКО ДЛЯ ОТОБРАЖЕНИЯ (GET /me): решение о доступе
+	// принимает platform/authz (tenant.proto).
+	GetEffectiveScope(ctx context.Context, req GetEffectiveScopeRequest) (GetEffectiveScopeResponse, error)
 	// GetTenant возвращает организацию. Чужая и несуществующая
 	// организация неразличимы: apperr.NotFound (FR-51).
 	GetTenant(ctx context.Context, req GetTenantRequest) (GetTenantResponse, error)
@@ -38,6 +48,7 @@ type (
 	Plan    = domain.Plan
 	Status  = domain.Status
 	Channel = domain.Channel
+	OrgRole = domain.OrgRole
 )
 
 // Значения перечислений.
@@ -57,6 +68,11 @@ const (
 	ChannelEmail = domain.ChannelEmail
 	ChannelPush  = domain.ChannelPush
 	ChannelSMS   = domain.ChannelSMS
+
+	RoleOwner    = domain.RoleOwner
+	RoleAdmin    = domain.RoleAdmin
+	RoleOperator = domain.RoleOperator
+	RoleViewer   = domain.RoleViewer
 )
 
 // TenantInfo — сообщение alveola.tenant.v1.Tenant. Индивидуальное
@@ -76,13 +92,22 @@ type TenantInfo struct {
 	DeletionScheduledAt time.Time
 }
 
-// CreateTenantRequest — alveola.tenant.v1.CreateTenantRequest. Поля
-// owner_email и idempotency_key добавит регистрация (R0.4.3): служебная
-// команда владельца не создаёт и повторов не получает.
+// CreateTenantRequest — alveola.tenant.v1.CreateTenantRequest. Поле
+// idempotency_key не перенесено: повтор регистрации отсекает
+// идемпотентность Gateway (ключ Idempotency-Key), а повтор после неё —
+// ключ users.user_id (пользователь уже в организации).
 type CreateTenantRequest struct {
 	Name string
-	// Plan — тариф; пустой — PLAN_TRIAL (умолчание контракта).
+	// Plan — тариф; пустой — PLAN_TRIAL (умолчание контракта). При
+	// регистрации (OwnerUserID задан) допустим только PLAN_TRIAL.
 	Plan Plan
+	// OwnerEmail — адрес владельца (регистрация).
+	OwnerEmail string
+	// OwnerUserID — владелец: субъект токена регистрации; uuid.Nil —
+	// служебное создание без владельца.
+	OwnerUserID uuid.UUID
+	// OwnerDisplayName — отображаемое имя владельца.
+	OwnerDisplayName string
 }
 
 // CreateTenantResponse — alveola.tenant.v1.CreateTenantResponse.
@@ -98,6 +123,42 @@ type GetTenantRequest struct {
 // GetTenantResponse — alveola.tenant.v1.GetTenantResponse.
 type GetTenantResponse struct {
 	Tenant TenantInfo
+}
+
+// ConfirmOwnerEmailRequest — alveola.tenant.v1.ConfirmOwnerEmailRequest.
+type ConfirmOwnerEmailRequest struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+}
+
+// ConfirmOwnerEmailResponse — alveola.tenant.v1.ConfirmOwnerEmailResponse.
+type ConfirmOwnerEmailResponse struct {
+	Tenant TenantInfo
+	// Confirmed — переход в TRIAL выполнен этим вызовом.
+	Confirmed bool
+}
+
+// GetEffectiveScopeRequest — alveola.tenant.v1.GetEffectiveScopeRequest.
+type GetEffectiveScopeRequest struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+}
+
+// EffectiveScope — alveola.tenant.v1.EffectiveScope. Роли площадок
+// (site_grants) появятся вместе с площадками (R1.3).
+type EffectiveScope struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+	// OrgRole — роль уровня организации; пустая — не участник.
+	OrgRole OrgRole
+	// OrgWide — область действия — организация целиком (роль уровня
+	// организации).
+	OrgWide bool
+}
+
+// GetEffectiveScopeResponse — alveola.tenant.v1.GetEffectiveScopeResponse.
+type GetEffectiveScopeResponse struct {
+	Scope EffectiveScope
 }
 
 // GetPlanLimitsRequest — alveola.tenant.v1.GetPlanLimitsRequest.

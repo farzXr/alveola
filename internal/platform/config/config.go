@@ -45,6 +45,8 @@ type Config struct {
 	SMTP    SMTP    `koanf:"smtp"`
 	Redis   Redis   `koanf:"redis"`
 	Session Session `koanf:"session"`
+	// KeycloakAdmin — административный API управляемой области (R0.4.3).
+	KeycloakAdmin KeycloakAdmin `koanf:"keycloak_admin"`
 }
 
 // App — сведения о процессе.
@@ -160,6 +162,23 @@ type OIDC struct {
 	// клиенте области. Пусто — вход через BFF выключен: остаётся только
 	// токен в заголовке (bearerAuth).
 	RedirectURL string `koanf:"redirect_url" validate:"required_with=ClientSecret,omitempty,url"`
+}
+
+// KeycloakAdmin — административный API управляемой области Keycloak
+// (C4 L4 10g/04-idp-admin-client.puml): привязка учётной записи к
+// организации и письмо подтверждения адреса при регистрации (R0.4.3),
+// восстановление доступа (R0.4.5). Сервисная учётная запись — клиент
+// alveola-admin с ролями manage-users и view-users (deploy/keycloak).
+type KeycloakAdmin struct {
+	// BaseURL — адрес Keycloak без /realms (http://localhost:8180; в
+	// кластере — внутренний http://keycloak:8080).
+	BaseURL string `koanf:"base_url" validate:"required,url"`
+	// Realm — управляемая область пользователей организаций.
+	Realm    string `koanf:"realm" validate:"required"`
+	ClientID string `koanf:"client_id" validate:"required"`
+	// ClientSecret — секрет клиента; совпадает с KC_ADMIN_CLIENT_SECRET
+	// области. Обязателен процессу serve (проверяется при сборке).
+	ClientSecret Secret `koanf:"client_secret"`
 }
 
 // Redis — хранилище серверных сессий BFF и ключей идемпотентности
@@ -308,6 +327,9 @@ func defaults() map[string]any {
 		"session.cookie_name":      "__Host-sid",
 		"session.ttl":              "8h",
 		"session.secure":           true,
+		"keycloak_admin.base_url":  "http://localhost:8180",
+		"keycloak_admin.realm":     "alveola",
+		"keycloak_admin.client_id": "alveola-admin",
 	}
 }
 

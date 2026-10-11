@@ -58,6 +58,9 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, 8*time.Hour, cfg.Session.TTL)
 	assert.True(t, cfg.Session.Secure)
 	assert.Empty(t, cfg.OIDC.RedirectURL, "вход через BFF выключен, пока адрес возврата не задан")
+	assert.Equal(t, "http://localhost:8180", cfg.KeycloakAdmin.BaseURL)
+	assert.Equal(t, "alveola", cfg.KeycloakAdmin.Realm)
+	assert.Equal(t, "alveola-admin", cfg.KeycloakAdmin.ClientID)
 }
 
 // Секрет из конфигурации не попадает в сообщение об ошибке валидации.
@@ -156,6 +159,7 @@ func TestLoad_FailFast(t *testing.T) {
 		{"кука __Host- без Secure", []string{"ALVEOLA_SESSION__SECURE=false"}, true, "session.cookie_name: имя с префиксом __Host- требует session.secure=true"},
 		{"адрес возврата без секрета", []string{"ALVEOLA_OIDC__REDIRECT_URL=http://localhost:5173/api/v1/auth/callback"}, true, "oidc.client_secret: обязательное значение, если задано RedirectURL"},
 		{"секрет без адреса возврата", []string{"ALVEOLA_OIDC__CLIENT_SECRET=s"}, true, "oidc.redirect_url: обязательное значение, если задано ClientSecret"},
+		{"адрес Keycloak не URL", []string{"ALVEOLA_KEYCLOAK_ADMIN__BASE_URL=keycloak"}, true, "keycloak_admin.base_url: ожидается абсолютный URL"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -226,4 +230,5 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.NotEmpty(t, cfg.OIDC.ClientSecret.Reveal())
 	assert.Equal(t, "http://localhost:5173/api/v1/auth/callback", cfg.OIDC.RedirectURL, "вход через прокси Vite")
 	assert.Equal(t, "localhost:6379", cfg.Redis.Addr)
+	assert.NotEmpty(t, cfg.KeycloakAdmin.ClientSecret.Reveal())
 }

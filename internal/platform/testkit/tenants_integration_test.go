@@ -46,5 +46,11 @@ func TestTwoTenants(t *testing.T) {
 			WHERE tenant_id = $1 AND delivery_id = ANY($2) AND alert_id = ANY($3)`,
 			tenant.ID, tenant.DeliveryIDs, tenant.AlertIDs).Scan(&n))
 		assert.Equal(t, 1, n, "%s: запись журнала доставки по тревоге фикстуры", tenant.Name)
+		require.Len(t, tenant.UserIDs, 1)
+		require.NoError(t, admin.QueryRow(t.Context(), `
+			SELECT count(*) FROM tenants.users u JOIN profiles.profiles p USING (user_id)
+			WHERE u.tenant_id = $1 AND p.tenant_id = $1 AND u.org_role = 'OWNER' AND u.user_id = ANY($2)`,
+			tenant.ID, tenant.UserIDs).Scan(&n))
+		assert.Equal(t, 1, n, "%s: владелец с профилем", tenant.Name)
 	}
 }

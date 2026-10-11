@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -41,6 +42,9 @@ type Tenant struct {
 	// DeliveryIDs — запись журнала доставки оповещения о тревоге в
 	// notifications.notification_deliveries (R0.3.6).
 	DeliveryIDs []uuid.UUID
+	// UserIDs — участники организации в tenants.users (владелец, R0.4.3);
+	// у каждого — профиль profiles.profiles с тем же идентификатором.
+	UserIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -53,7 +57,8 @@ type Tenants struct {
 // раздел 12): строка реестра организаций tenants.tenants (R0.3.1),
 // привязанное устройство devices.devices (R0.3.2), правило, тревога и
 // состояние оценки схемы rules (R0.3.5), запись журнала доставки
-// notifications.notification_deliveries (R0.3.6), строки
+// notifications.notification_deliveries (R0.3.6), владелец tenants.users
+// с профилем profiles.profiles (R0.4.3), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -162,6 +167,23 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.DeliveryIDs = append(tenant.DeliveryIDs, deliveryID)
+
+	// Владелец организации и его профиль (R0.4.3) — те же значения, что
+	// дают регистрация организации и первый вход владельца.
+	ownerID := uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, display_name, org_role, status)
+		VALUES ($1, $2, $3, $4, 'Владелец', 'OWNER', 'ACTIVE')`,
+		ownerID, tenant.ID, ownerID.String(), strings.ToLower(tenant.Name)+"-owner@example.test"); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO profiles.profiles (user_id, tenant_id, idp_subject_id, email, email_verified, display_name, status)
+		VALUES ($1, $2, $3, $4, true, 'Владелец', 'ACTIVE')`,
+		ownerID, tenant.ID, ownerID.String(), strings.ToLower(tenant.Name)+"-owner@example.test"); err != nil {
+		return err
+	}
+	tenant.UserIDs = append(tenant.UserIDs, ownerID)
 
 	exec := bobpgx.NewTx(tx, nil)
 	tid := sql.Null[uuid.UUID]{V: tenant.ID, Valid: true}

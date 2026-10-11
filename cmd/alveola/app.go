@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	identitybus "alveola/internal/identity/adapter/bus"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	notificationbus "alveola/internal/notification/adapter/bus"
 	"alveola/internal/platform/httpx"
@@ -40,9 +41,12 @@ type App struct {
 	// Notifications — подписка модуля Notifications на alerts.events
 	// (R0.3.6); как и у Monitoring, цикл — у шины.
 	Notifications *notificationbus.Consumer
-	Public        PublicServer
-	Support       SupportServer
-	Ops           OpsServer
+	// IdentityMembers — подписка модуля identity на tenant.member.changed
+	// (R0.4.3); цикл — у шины.
+	IdentityMembers *identitybus.Members
+	Public          PublicServer
+	Support         SupportServer
+	Ops             OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа

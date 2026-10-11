@@ -22,6 +22,63 @@ func (_m *Tenant) EXPECT() *Tenant_Expecter {
 	return &Tenant_Expecter{mock: &_m.Mock}
 }
 
+// ConfirmOwnerEmail provides a mock function with given fields: ctx, req
+func (_m *Tenant) ConfirmOwnerEmail(ctx context.Context, req port.ConfirmOwnerEmailRequest) (port.ConfirmOwnerEmailResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ConfirmOwnerEmail")
+	}
+
+	var r0 port.ConfirmOwnerEmailResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ConfirmOwnerEmailRequest) (port.ConfirmOwnerEmailResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ConfirmOwnerEmailRequest) port.ConfirmOwnerEmailResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ConfirmOwnerEmailResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ConfirmOwnerEmailRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_ConfirmOwnerEmail_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ConfirmOwnerEmail'
+type Tenant_ConfirmOwnerEmail_Call struct {
+	*mock.Call
+}
+
+// ConfirmOwnerEmail is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ConfirmOwnerEmailRequest
+func (_e *Tenant_Expecter) ConfirmOwnerEmail(ctx interface{}, req interface{}) *Tenant_ConfirmOwnerEmail_Call {
+	return &Tenant_ConfirmOwnerEmail_Call{Call: _e.mock.On("ConfirmOwnerEmail", ctx, req)}
+}
+
+func (_c *Tenant_ConfirmOwnerEmail_Call) Run(run func(ctx context.Context, req port.ConfirmOwnerEmailRequest)) *Tenant_ConfirmOwnerEmail_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ConfirmOwnerEmailRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_ConfirmOwnerEmail_Call) Return(_a0 port.ConfirmOwnerEmailResponse, _a1 error) *Tenant_ConfirmOwnerEmail_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_ConfirmOwnerEmail_Call) RunAndReturn(run func(context.Context, port.ConfirmOwnerEmailRequest) (port.ConfirmOwnerEmailResponse, error)) *Tenant_ConfirmOwnerEmail_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CreateTenant provides a mock function with given fields: ctx, req
 func (_m *Tenant) CreateTenant(ctx context.Context, req port.CreateTenantRequest) (port.CreateTenantResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -75,6 +132,63 @@ func (_c *Tenant_CreateTenant_Call) Return(_a0 port.CreateTenantResponse, _a1 er
 }
 
 func (_c *Tenant_CreateTenant_Call) RunAndReturn(run func(context.Context, port.CreateTenantRequest) (port.CreateTenantResponse, error)) *Tenant_CreateTenant_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetEffectiveScope provides a mock function with given fields: ctx, req
+func (_m *Tenant) GetEffectiveScope(ctx context.Context, req port.GetEffectiveScopeRequest) (port.GetEffectiveScopeResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetEffectiveScope")
+	}
+
+	var r0 port.GetEffectiveScopeResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetEffectiveScopeRequest) (port.GetEffectiveScopeResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetEffectiveScopeRequest) port.GetEffectiveScopeResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetEffectiveScopeResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetEffectiveScopeRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_GetEffectiveScope_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetEffectiveScope'
+type Tenant_GetEffectiveScope_Call struct {
+	*mock.Call
+}
+
+// GetEffectiveScope is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetEffectiveScopeRequest
+func (_e *Tenant_Expecter) GetEffectiveScope(ctx interface{}, req interface{}) *Tenant_GetEffectiveScope_Call {
+	return &Tenant_GetEffectiveScope_Call{Call: _e.mock.On("GetEffectiveScope", ctx, req)}
+}
+
+func (_c *Tenant_GetEffectiveScope_Call) Run(run func(ctx context.Context, req port.GetEffectiveScopeRequest)) *Tenant_GetEffectiveScope_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetEffectiveScopeRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_GetEffectiveScope_Call) Return(_a0 port.GetEffectiveScopeResponse, _a1 error) *Tenant_GetEffectiveScope_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_GetEffectiveScope_Call) RunAndReturn(run func(context.Context, port.GetEffectiveScopeRequest) (port.GetEffectiveScopeResponse, error)) *Tenant_GetEffectiveScope_Call {
 	_c.Call.Return(run)
 	return _c
 }

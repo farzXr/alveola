@@ -38,11 +38,14 @@ import (
 
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/gateway/adapter/idem"
 	"alveola/internal/gateway/adapter/oidcclient"
 	"alveola/internal/gateway/adapter/sessionstore"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/tenantctx"
 	"alveola/internal/platform/authn"
+	"alveola/internal/platform/authz"
+	authzmocks "alveola/internal/platform/authz/mocks"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -63,7 +66,7 @@ import (
 // сети). Ответ startLogin проверяют интеграционные тесты BFF
 // (internal/gateway/adapter/httpin, US-103): код 302, Location, PKCE, 400
 // на абсолютный returnTo.
-var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout"}
+var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -118,6 +121,16 @@ func TestSchemathesis(t *testing.T) {
 			}}, nil
 		}).Maybe()
 
+	tenants.EXPECT().GetEffectiveScope(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetEffectiveScopeRequest) (tenantport.GetEffectiveScopeResponse, error) {
+			return tenantport.GetEffectiveScopeResponse{Scope: tenantport.EffectiveScope{
+				TenantID: req.TenantID, UserID: req.UserID, OrgRole: tenantport.RoleOwner, OrgWide: true,
+			}}, nil
+		}).Maybe()
+	// Пользователь токена — владелец организации теста.
+	roles := authzmocks.NewRoleSource(t)
+	roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).Return(authz.Roles{Org: authz.OrgOwner}, nil).Maybe()
+
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	addr, ok := ln.Addr().(*net.TCPAddr)
@@ -140,12 +153,17 @@ func TestSchemathesis(t *testing.T) {
 	cookies := session.NewCookies(config.Session{CookieName: "__Host-sid", TTL: time.Hour, Secure: true})
 	bff := httpin.NewBFF(sessions, cookies, pw)
 
+	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
-	httpin.Register(mux, httpin.NewServer(agg, tenants), pw, logger, httpin.Options{
-		Auth:   session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
-		Tenant: tenantctx.NewBinder(tenants, clock.System{}, time.Minute).Middleware(pw),
-		Public: bff.Public(),
-		Custom: bff.Custom(),
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{
+		Telemetry: agg, Tenants: tenants, Authz: authz.NewEmbedded(roles, authz.Locators{}),
+		Sessions: sessions, Confirmer: binder,
+	}), pw, logger, httpin.Options{
+		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
+		Tenant:      binder.Middleware(pw),
+		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
+		Public:      bff.Public(),
+		Custom:      bff.Custom(),
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // остановка — Close ниже

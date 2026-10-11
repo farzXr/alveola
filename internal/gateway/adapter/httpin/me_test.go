@@ -26,6 +26,7 @@ func TestGetCurrentUser(t *testing.T) {
 	assert.Equal(t, "Тестовый Пользователь", got["displayName"])
 	assert.Equal(t, tenant.String(), got["organizationId"])
 	assert.Equal(t, "Школа № 42", got["organizationName"])
+	assert.Equal(t, "owner", got["orgRole"], "роль — из tenants.users (GetEffectiveScope), для отображения")
 }
 
 // Пользователь без организации (после регистрации учётной записи):

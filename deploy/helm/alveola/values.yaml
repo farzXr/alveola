@@ -48,7 +48,8 @@ secrets:
   # Процесс serve: ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD,
   # ALVEOLA_MQTT__PASSWORD, ALVEOLA_CRYPTO__MASTER_KEY,
   # ALVEOLA_SMTP__PASSWORD (если релей требует входа),
-  # ALVEOLA_OIDC__CLIENT_SECRET, ALVEOLA_REDIS__PASSWORD (R0.4.2).
+  # ALVEOLA_OIDC__CLIENT_SECRET, ALVEOLA_REDIS__PASSWORD (R0.4.2),
+  # ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET (R0.4.3).
   app: alveola-app
   # Задача миграций: ALVEOLA_PG__MIGRATE_DSN, ALVEOLA_PG__DSN,
   # ALVEOLA_CH__PASSWORD. Отдельный Secret: DSN владельца схем процессу
@@ -93,6 +94,12 @@ config:
   # Хранилище сессий BFF (R0.4.2); пароль — Secret приложения.
   redis:
     addr: redis:6379
+  # Административный API Keycloak (R0.4.3) — внутренний адрес сервиса:
+  # токен сервисной учётной записи и её запросы не идут через Ingress.
+  keycloak_admin:
+    base_url: http://keycloak:8080
+    realm: alveola
+    client_id: alveola-admin
   otel:
     endpoint: ""
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -62,9 +63,11 @@ func Require(ctx context.Context) (Context, error) {
 	return c, nil
 }
 
-// Tenants — чтение организации (порт модуля tenant).
+// Tenants — организации (порт модуля tenant): чтение и подтверждение
+// адреса владельца.
 type Tenants interface {
 	GetTenant(ctx context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error)
+	ConfirmOwnerEmail(ctx context.Context, req tenantport.ConfirmOwnerEmailRequest) (tenantport.ConfirmOwnerEmailResponse, error)
 }
 
 // DefaultTTL — срок кэша состояния и тарифа организации (10a/05: оба
@@ -77,6 +80,7 @@ type Binder struct {
 	tenants Tenants
 	clock   clock.Clock
 	ttl     time.Duration
+	logger  *slog.Logger
 
 	mu    sync.Mutex
 	cache map[uuid.UUID]entry
@@ -88,8 +92,8 @@ type entry struct {
 }
 
 // NewBinder возвращает Binder с кэшем состояния на ttl.
-func NewBinder(tenants Tenants, clk clock.Clock, ttl time.Duration) *Binder {
-	return &Binder{tenants: tenants, clock: clk, ttl: ttl, cache: map[uuid.UUID]entry{}}
+func NewBinder(tenants Tenants, clk clock.Clock, ttl time.Duration, logger *slog.Logger) *Binder {
+	return &Binder{tenants: tenants, clock: clk, ttl: ttl, logger: logger, cache: map[uuid.UUID]entry{}}
 }
 
 var errOutOfScope = errors.New("tenantctx: организация пути не совпадает с организацией субъекта")
@@ -133,6 +137,7 @@ func (b *Binder) bind(r *http.Request, org string) (Context, error) {
 	if err != nil {
 		return Context{}, err
 	}
+	info = b.confirm(r.Context(), p, info)
 	if err := CheckStatus(info.Status, r.Method, r.Pattern); err != nil {
 		return Context{}, err
 	}
@@ -160,6 +165,47 @@ func (b *Binder) tenant(ctx context.Context, id uuid.UUID) (tenantport.TenantInf
 	b.cache[id] = entry{info: resp.Tenant, at: now}
 	b.mu.Unlock()
 	return resp.Tenant, nil
+}
+
+// ConfirmIfVerified — подтверждение адреса владельца вне маршрута
+// организации (GET /me, R0.4.3): если организация субъекта ждёт
+// подтверждения, а его адрес подтверждён, — переход в TRIAL. Ошибки — в
+// журнал: ответ от подтверждения не зависит.
+func (b *Binder) ConfirmIfVerified(ctx context.Context, p authn.Principal) {
+	if p.TenantID == uuid.Nil || !p.EmailVerified {
+		return
+	}
+	info, err := b.tenant(ctx, p.TenantID)
+	if err != nil {
+		b.logger.WarnContext(ctx, "состояние организации не прочитано", "err", err)
+		return
+	}
+	b.confirm(ctx, p, info)
+}
+
+// confirm переводит организацию из PENDING_VERIFICATION в TRIAL, когда в
+// токене владельца появилось email_verified = true (FR-5, R0.4.3):
+// подтверждение выполняет провайдер, платформа отражает его результат
+// (identity.proto, Profile.email_verified). Субъект не владелец — отказ
+// модуля tenant пишется в журнал, состояние остаётся прежним.
+func (b *Binder) confirm(ctx context.Context, p authn.Principal, info tenantport.TenantInfo) tenantport.TenantInfo {
+	if info.Status != tenantport.StatusPendingVerification || !p.EmailVerified {
+		return info
+	}
+	resp, err := b.tenants.ConfirmOwnerEmail(ctx, tenantport.ConfirmOwnerEmailRequest{TenantID: info.TenantID, UserID: p.UserID})
+	if err != nil {
+		if !apperr.Is(err, apperr.Forbidden) && !apperr.Is(err, apperr.NotFound) {
+			b.logger.WarnContext(ctx, "подтверждение адреса владельца не выполнено", "err", err)
+		}
+		return info
+	}
+	b.mu.Lock()
+	b.cache[info.TenantID] = entry{info: resp.Tenant, at: b.clock.Now()}
+	b.mu.Unlock()
+	if resp.Confirmed {
+		b.logger.InfoContext(ctx, "адрес владельца подтверждён: начат пробный период", "tenant_id", info.TenantID)
+	}
+	return resp.Tenant
 }
 
 // Invalidate сбрасывает кэш организации: состояние изменилось на этой

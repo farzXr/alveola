@@ -5,7 +5,12 @@
 package httpin
 
 import (
+	"context"
+
 	"alveola/api"
+	"alveola/internal/gateway/app/session"
+	"alveola/internal/platform/authn"
+	"alveola/internal/platform/authz"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
 	tenantport "alveola/internal/tenant/port"
 )
@@ -19,11 +24,32 @@ type Server struct {
 	Unimplemented
 	telemetry aggregationport.TelemetryAggregation
 	tenants   tenantport.Tenant
+	authz     authz.Authorizer
+	sessions  *session.Manager
+	confirmer Confirmer
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
 
+// Confirmer — подтверждение адреса владельца по утверждению
+// email_verified (tenantctx.Binder.ConfirmIfVerified, R0.4.3).
+type Confirmer interface {
+	ConfirmIfVerified(ctx context.Context, p authn.Principal)
+}
+
+// Deps — порты модулей и компоненты Gateway, которые нужны обработчикам.
+type Deps struct {
+	Telemetry aggregationport.TelemetryAggregation
+	Tenants   tenantport.Tenant
+	// Authz — решения о доступе (platform/authz): право операции из
+	// x-required-permission контракта проверяется на каждый запрос.
+	Authz authz.Authorizer
+	// Sessions — сессии BFF; nil — вход через BFF выключен.
+	Sessions  *session.Manager
+	Confirmer Confirmer
+}
+
 // NewServer собирает обработчики над портами модулей.
-func NewServer(telemetry aggregationport.TelemetryAggregation, tenants tenantport.Tenant) *Server {
-	return &Server{telemetry: telemetry, tenants: tenants}
+func NewServer(d Deps) *Server {
+	return &Server{telemetry: d.Telemetry, tenants: d.Tenants, authz: d.Authz, sessions: d.Sessions, confirmer: d.Confirmer}
 }

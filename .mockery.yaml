@@ -22,6 +22,9 @@ packages:
   alveola/internal/tenant/port:
     interfaces:
       Tenant:
+  alveola/internal/identity/port:
+    interfaces:
+      Identity:
   alveola/internal/device/identity/port:
     interfaces:
       DeviceRegistry:
@@ -51,3 +54,8 @@ packages:
       Store:
       OIDC:
       Verifier:
+  # Исходящий порт провайдера идентификации (R0.4.3): действия при
+  # добавлении участника проверяются без Keycloak.
+  alveola/internal/identity/app/onboarding:
+    interfaces:
+      Provisioner:

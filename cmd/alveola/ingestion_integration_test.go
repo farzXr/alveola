@@ -150,7 +150,15 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 
 	// Текущие показания через клиентский API: последнее — 1200 ppm.
 	// Токен — пользователя этой организации; чужая организация — 404.
-	token := a.idp.Token(t, uuid.New(), uuid.MustParse(tenantID))
+	// Право organization.view проверяется по роли участника (R0.4.3):
+	// пользователь токена — участник организации (служебное создание
+	// организации владельца не заводит, поэтому строка — прямой записью).
+	user := uuid.New()
+	_, err = pgConn.Exec(t.Context(), `
+		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, org_role, status)
+		VALUES ($1, $2, $3, 'viewer@example.test', 'VIEWER', 'ACTIVE')`, user, tenantID, user.String())
+	require.NoError(t, err)
+	token := a.idp.Token(t, user, uuid.MustParse(tenantID))
 	latest := func(org string) (int, string) {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
 			"http://"+a.public+"/api/v1/organizations/"+org+"/telemetry/latest", nil)

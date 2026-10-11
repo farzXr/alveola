@@ -971,8 +971,16 @@ type CreateTenantRequest struct {
 	OwnerEmail     string                 `protobuf:"bytes,2,opt,name=owner_email,json=ownerEmail,proto3" json:"owner_email,omitempty"`
 	Plan           v1.Plan                `protobuf:"varint,3,opt,name=plan,proto3,enum=alveola.common.v1.Plan" json:"plan,omitempty"` // по умолчанию PLAN_TRIAL
 	IdempotencyKey string                 `protobuf:"bytes,4,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Владелец — субъект токена, вызвавший регистрацию (claim sub,
+	// createOrganization): идентификатор пользователя платформы совпадает с
+	// идентификатором учётной записи провайдера. Без него владельца нечем
+	// назначить: owner_email с учётной записью не связан. Пусто — служебное
+	// создание без владельца (подкоманда alveola tenant create).
+	OwnerUserId string `protobuf:"bytes,5,opt,name=owner_user_id,json=ownerUserId,proto3" json:"owner_user_id,omitempty"`
+	// Отображаемое имя владельца (claim name).
+	OwnerDisplayName string `protobuf:"bytes,6,opt,name=owner_display_name,json=ownerDisplayName,proto3" json:"owner_display_name,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *CreateTenantRequest) Reset() {
@@ -1033,6 +1041,73 @@ func (x *CreateTenantRequest) GetIdempotencyKey() string {
 	return ""
 }
 
+func (x *CreateTenantRequest) GetOwnerUserId() string {
+	if x != nil {
+		return x.OwnerUserId
+	}
+	return ""
+}
+
+func (x *CreateTenantRequest) GetOwnerDisplayName() string {
+	if x != nil {
+		return x.OwnerDisplayName
+	}
+	return ""
+}
+
+type ConfirmOwnerEmailRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Пользователь, чей адрес подтверждён; должен быть владельцем.
+	UserId        string `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfirmOwnerEmailRequest) Reset() {
+	*x = ConfirmOwnerEmailRequest{}
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfirmOwnerEmailRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfirmOwnerEmailRequest) ProtoMessage() {}
+
+func (x *ConfirmOwnerEmailRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfirmOwnerEmailRequest.ProtoReflect.Descriptor instead.
+func (*ConfirmOwnerEmailRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ConfirmOwnerEmailRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ConfirmOwnerEmailRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
 type GetTenantRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -1042,7 +1117,7 @@ type GetTenantRequest struct {
 
 func (x *GetTenantRequest) Reset() {
 	*x = GetTenantRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[3]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1054,7 +1129,7 @@ func (x *GetTenantRequest) String() string {
 func (*GetTenantRequest) ProtoMessage() {}
 
 func (x *GetTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[3]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1067,7 +1142,7 @@ func (x *GetTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTenantRequest.ProtoReflect.Descriptor instead.
 func (*GetTenantRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{3}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *GetTenantRequest) GetTenantId() string {
@@ -1090,7 +1165,7 @@ type ListTenantsRequest struct {
 
 func (x *ListTenantsRequest) Reset() {
 	*x = ListTenantsRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[4]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1102,7 +1177,7 @@ func (x *ListTenantsRequest) String() string {
 func (*ListTenantsRequest) ProtoMessage() {}
 
 func (x *ListTenantsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[4]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1115,7 +1190,7 @@ func (x *ListTenantsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantsRequest.ProtoReflect.Descriptor instead.
 func (*ListTenantsRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{4}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ListTenantsRequest) GetSupportOperatorId() string {
@@ -1163,7 +1238,7 @@ type TenantPage struct {
 
 func (x *TenantPage) Reset() {
 	*x = TenantPage{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[5]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1175,7 +1250,7 @@ func (x *TenantPage) String() string {
 func (*TenantPage) ProtoMessage() {}
 
 func (x *TenantPage) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[5]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1188,7 +1263,7 @@ func (x *TenantPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantPage.ProtoReflect.Descriptor instead.
 func (*TenantPage) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{5}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *TenantPage) GetTenants() []*Tenant {
@@ -1215,7 +1290,7 @@ type CheckDeviceQuotaRequest struct {
 
 func (x *CheckDeviceQuotaRequest) Reset() {
 	*x = CheckDeviceQuotaRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[6]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1227,7 +1302,7 @@ func (x *CheckDeviceQuotaRequest) String() string {
 func (*CheckDeviceQuotaRequest) ProtoMessage() {}
 
 func (x *CheckDeviceQuotaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[6]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1240,7 +1315,7 @@ func (x *CheckDeviceQuotaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDeviceQuotaRequest.ProtoReflect.Descriptor instead.
 func (*CheckDeviceQuotaRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{6}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CheckDeviceQuotaRequest) GetTenantId() string {
@@ -1269,7 +1344,7 @@ type CheckRuleQuotaRequest struct {
 
 func (x *CheckRuleQuotaRequest) Reset() {
 	*x = CheckRuleQuotaRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[7]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1281,7 +1356,7 @@ func (x *CheckRuleQuotaRequest) String() string {
 func (*CheckRuleQuotaRequest) ProtoMessage() {}
 
 func (x *CheckRuleQuotaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[7]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1294,7 +1369,7 @@ func (x *CheckRuleQuotaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRuleQuotaRequest.ProtoReflect.Descriptor instead.
 func (*CheckRuleQuotaRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{7}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *CheckRuleQuotaRequest) GetTenantId() string {
@@ -1328,7 +1403,7 @@ type CheckUserQuotaRequest struct {
 
 func (x *CheckUserQuotaRequest) Reset() {
 	*x = CheckUserQuotaRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[8]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1340,7 +1415,7 @@ func (x *CheckUserQuotaRequest) String() string {
 func (*CheckUserQuotaRequest) ProtoMessage() {}
 
 func (x *CheckUserQuotaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[8]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1353,7 +1428,7 @@ func (x *CheckUserQuotaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckUserQuotaRequest.ProtoReflect.Descriptor instead.
 func (*CheckUserQuotaRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{8}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *CheckUserQuotaRequest) GetTenantId() string {
@@ -1386,7 +1461,7 @@ type QuotaCheckResponse struct {
 
 func (x *QuotaCheckResponse) Reset() {
 	*x = QuotaCheckResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[9]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1398,7 +1473,7 @@ func (x *QuotaCheckResponse) String() string {
 func (*QuotaCheckResponse) ProtoMessage() {}
 
 func (x *QuotaCheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[9]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1411,7 +1486,7 @@ func (x *QuotaCheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuotaCheckResponse.ProtoReflect.Descriptor instead.
 func (*QuotaCheckResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{9}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *QuotaCheckResponse) GetAllowed() bool {
@@ -1458,7 +1533,7 @@ type GetUsageReportRequest struct {
 
 func (x *GetUsageReportRequest) Reset() {
 	*x = GetUsageReportRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[10]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1470,7 +1545,7 @@ func (x *GetUsageReportRequest) String() string {
 func (*GetUsageReportRequest) ProtoMessage() {}
 
 func (x *GetUsageReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[10]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1483,7 +1558,7 @@ func (x *GetUsageReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUsageReportRequest.ProtoReflect.Descriptor instead.
 func (*GetUsageReportRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{10}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetUsageReportRequest) GetTenantId() string {
@@ -1516,7 +1591,7 @@ type UsageReport struct {
 
 func (x *UsageReport) Reset() {
 	*x = UsageReport{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[11]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1528,7 +1603,7 @@ func (x *UsageReport) String() string {
 func (*UsageReport) ProtoMessage() {}
 
 func (x *UsageReport) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[11]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1541,7 +1616,7 @@ func (x *UsageReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageReport.ProtoReflect.Descriptor instead.
 func (*UsageReport) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{11}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *UsageReport) GetTenantId() string {
@@ -1648,7 +1723,7 @@ type InviteUserRequest struct {
 
 func (x *InviteUserRequest) Reset() {
 	*x = InviteUserRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[12]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1660,7 +1735,7 @@ func (x *InviteUserRequest) String() string {
 func (*InviteUserRequest) ProtoMessage() {}
 
 func (x *InviteUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[12]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1673,7 +1748,7 @@ func (x *InviteUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InviteUserRequest.ProtoReflect.Descriptor instead.
 func (*InviteUserRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{12}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *InviteUserRequest) GetTenantId() string {
@@ -1726,7 +1801,7 @@ type Invitation struct {
 
 func (x *Invitation) Reset() {
 	*x = Invitation{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[13]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1738,7 +1813,7 @@ func (x *Invitation) String() string {
 func (*Invitation) ProtoMessage() {}
 
 func (x *Invitation) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[13]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1751,7 +1826,7 @@ func (x *Invitation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Invitation.ProtoReflect.Descriptor instead.
 func (*Invitation) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{13}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Invitation) GetInvitationId() string {
@@ -1813,7 +1888,7 @@ type AcceptInvitationRequest struct {
 
 func (x *AcceptInvitationRequest) Reset() {
 	*x = AcceptInvitationRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[14]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1825,7 +1900,7 @@ func (x *AcceptInvitationRequest) String() string {
 func (*AcceptInvitationRequest) ProtoMessage() {}
 
 func (x *AcceptInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[14]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1838,7 +1913,7 @@ func (x *AcceptInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptInvitationRequest.ProtoReflect.Descriptor instead.
 func (*AcceptInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{14}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AcceptInvitationRequest) GetInvitationToken() string {
@@ -1866,7 +1941,7 @@ type RevokeInvitationRequest struct {
 
 func (x *RevokeInvitationRequest) Reset() {
 	*x = RevokeInvitationRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[15]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1878,7 +1953,7 @@ func (x *RevokeInvitationRequest) String() string {
 func (*RevokeInvitationRequest) ProtoMessage() {}
 
 func (x *RevokeInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[15]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1891,7 +1966,7 @@ func (x *RevokeInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeInvitationRequest.ProtoReflect.Descriptor instead.
 func (*RevokeInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{15}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RevokeInvitationRequest) GetInvitationId() string {
@@ -1924,7 +1999,7 @@ type RevokeInvitationResponse struct {
 
 func (x *RevokeInvitationResponse) Reset() {
 	*x = RevokeInvitationResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[16]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1936,7 +2011,7 @@ func (x *RevokeInvitationResponse) String() string {
 func (*RevokeInvitationResponse) ProtoMessage() {}
 
 func (x *RevokeInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[16]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1949,7 +2024,7 @@ func (x *RevokeInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeInvitationResponse.ProtoReflect.Descriptor instead.
 func (*RevokeInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{16}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RevokeInvitationResponse) GetRevoked() bool {
@@ -1973,7 +2048,7 @@ type Membership struct {
 
 func (x *Membership) Reset() {
 	*x = Membership{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[17]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1985,7 +2060,7 @@ func (x *Membership) String() string {
 func (*Membership) ProtoMessage() {}
 
 func (x *Membership) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[17]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1998,7 +2073,7 @@ func (x *Membership) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Membership.ProtoReflect.Descriptor instead.
 func (*Membership) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{17}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Membership) GetTenantId() string {
@@ -2054,7 +2129,7 @@ type ListMembersRequest struct {
 
 func (x *ListMembersRequest) Reset() {
 	*x = ListMembersRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[18]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2066,7 +2141,7 @@ func (x *ListMembersRequest) String() string {
 func (*ListMembersRequest) ProtoMessage() {}
 
 func (x *ListMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[18]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2079,7 +2154,7 @@ func (x *ListMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMembersRequest.ProtoReflect.Descriptor instead.
 func (*ListMembersRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{18}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListMembersRequest) GetTenantId() string {
@@ -2113,7 +2188,7 @@ type MembershipList struct {
 
 func (x *MembershipList) Reset() {
 	*x = MembershipList{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[19]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2125,7 +2200,7 @@ func (x *MembershipList) String() string {
 func (*MembershipList) ProtoMessage() {}
 
 func (x *MembershipList) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[19]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2138,7 +2213,7 @@ func (x *MembershipList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MembershipList.ProtoReflect.Descriptor instead.
 func (*MembershipList) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{19}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MembershipList) GetMembers() []*Membership {
@@ -2167,7 +2242,7 @@ type AssignRoleRequest struct {
 
 func (x *AssignRoleRequest) Reset() {
 	*x = AssignRoleRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[20]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2179,7 +2254,7 @@ func (x *AssignRoleRequest) String() string {
 func (*AssignRoleRequest) ProtoMessage() {}
 
 func (x *AssignRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[20]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2192,7 +2267,7 @@ func (x *AssignRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignRoleRequest.ProtoReflect.Descriptor instead.
 func (*AssignRoleRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{20}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AssignRoleRequest) GetTenantId() string {
@@ -2237,7 +2312,7 @@ type Site struct {
 
 func (x *Site) Reset() {
 	*x = Site{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[21]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2249,7 +2324,7 @@ func (x *Site) String() string {
 func (*Site) ProtoMessage() {}
 
 func (x *Site) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[21]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2262,7 +2337,7 @@ func (x *Site) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Site.ProtoReflect.Descriptor instead.
 func (*Site) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{21}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Site) GetSiteId() string {
@@ -2319,7 +2394,7 @@ type CreateSiteRequest struct {
 
 func (x *CreateSiteRequest) Reset() {
 	*x = CreateSiteRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[22]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2331,7 +2406,7 @@ func (x *CreateSiteRequest) String() string {
 func (*CreateSiteRequest) ProtoMessage() {}
 
 func (x *CreateSiteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[22]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2344,7 +2419,7 @@ func (x *CreateSiteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSiteRequest.ProtoReflect.Descriptor instead.
 func (*CreateSiteRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{22}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *CreateSiteRequest) GetTenantId() string {
@@ -2387,7 +2462,7 @@ type RenameSiteRequest struct {
 
 func (x *RenameSiteRequest) Reset() {
 	*x = RenameSiteRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[23]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2399,7 +2474,7 @@ func (x *RenameSiteRequest) String() string {
 func (*RenameSiteRequest) ProtoMessage() {}
 
 func (x *RenameSiteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[23]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2412,7 +2487,7 @@ func (x *RenameSiteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameSiteRequest.ProtoReflect.Descriptor instead.
 func (*RenameSiteRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{23}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *RenameSiteRequest) GetTenantId() string {
@@ -2453,7 +2528,7 @@ type GetSiteRequest struct {
 
 func (x *GetSiteRequest) Reset() {
 	*x = GetSiteRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[24]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2465,7 +2540,7 @@ func (x *GetSiteRequest) String() string {
 func (*GetSiteRequest) ProtoMessage() {}
 
 func (x *GetSiteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[24]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2478,7 +2553,7 @@ func (x *GetSiteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSiteRequest.ProtoReflect.Descriptor instead.
 func (*GetSiteRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{24}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetSiteRequest) GetTenantId() string {
@@ -2510,7 +2585,7 @@ type ListSitesRequest struct {
 
 func (x *ListSitesRequest) Reset() {
 	*x = ListSitesRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[25]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2522,7 +2597,7 @@ func (x *ListSitesRequest) String() string {
 func (*ListSitesRequest) ProtoMessage() {}
 
 func (x *ListSitesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[25]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2535,7 +2610,7 @@ func (x *ListSitesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSitesRequest.ProtoReflect.Descriptor instead.
 func (*ListSitesRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{25}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListSitesRequest) GetTenantId() string {
@@ -2576,7 +2651,7 @@ type SitePage struct {
 
 func (x *SitePage) Reset() {
 	*x = SitePage{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[26]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2588,7 +2663,7 @@ func (x *SitePage) String() string {
 func (*SitePage) ProtoMessage() {}
 
 func (x *SitePage) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[26]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2601,7 +2676,7 @@ func (x *SitePage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SitePage.ProtoReflect.Descriptor instead.
 func (*SitePage) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{26}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *SitePage) GetSites() []*Site {
@@ -2629,7 +2704,7 @@ type DeleteSiteRequest struct {
 
 func (x *DeleteSiteRequest) Reset() {
 	*x = DeleteSiteRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[27]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2641,7 +2716,7 @@ func (x *DeleteSiteRequest) String() string {
 func (*DeleteSiteRequest) ProtoMessage() {}
 
 func (x *DeleteSiteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[27]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2654,7 +2729,7 @@ func (x *DeleteSiteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSiteRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSiteRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{27}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *DeleteSiteRequest) GetTenantId() string {
@@ -2691,7 +2766,7 @@ type DeleteSiteResponse struct {
 
 func (x *DeleteSiteResponse) Reset() {
 	*x = DeleteSiteResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[28]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2703,7 +2778,7 @@ func (x *DeleteSiteResponse) String() string {
 func (*DeleteSiteResponse) ProtoMessage() {}
 
 func (x *DeleteSiteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[28]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2716,7 +2791,7 @@ func (x *DeleteSiteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSiteResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSiteResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{28}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *DeleteSiteResponse) GetDeleted() bool {
@@ -2744,7 +2819,7 @@ type BlockingReference struct {
 
 func (x *BlockingReference) Reset() {
 	*x = BlockingReference{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[29]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2756,7 +2831,7 @@ func (x *BlockingReference) String() string {
 func (*BlockingReference) ProtoMessage() {}
 
 func (x *BlockingReference) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[29]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2769,7 +2844,7 @@ func (x *BlockingReference) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlockingReference.ProtoReflect.Descriptor instead.
 func (*BlockingReference) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{29}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *BlockingReference) GetResourceType() string {
@@ -2811,7 +2886,7 @@ type SiteRoleGrant struct {
 
 func (x *SiteRoleGrant) Reset() {
 	*x = SiteRoleGrant{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[30]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2823,7 +2898,7 @@ func (x *SiteRoleGrant) String() string {
 func (*SiteRoleGrant) ProtoMessage() {}
 
 func (x *SiteRoleGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[30]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2836,7 +2911,7 @@ func (x *SiteRoleGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteRoleGrant.ProtoReflect.Descriptor instead.
 func (*SiteRoleGrant) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{30}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SiteRoleGrant) GetGrantId() string {
@@ -2901,7 +2976,7 @@ type GrantSiteRoleRequest struct {
 
 func (x *GrantSiteRoleRequest) Reset() {
 	*x = GrantSiteRoleRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[31]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2913,7 +2988,7 @@ func (x *GrantSiteRoleRequest) String() string {
 func (*GrantSiteRoleRequest) ProtoMessage() {}
 
 func (x *GrantSiteRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[31]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2926,7 +3001,7 @@ func (x *GrantSiteRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantSiteRoleRequest.ProtoReflect.Descriptor instead.
 func (*GrantSiteRoleRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{31}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GrantSiteRoleRequest) GetTenantId() string {
@@ -2976,7 +3051,7 @@ type RevokeSiteRoleRequest struct {
 
 func (x *RevokeSiteRoleRequest) Reset() {
 	*x = RevokeSiteRoleRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[32]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2988,7 +3063,7 @@ func (x *RevokeSiteRoleRequest) String() string {
 func (*RevokeSiteRoleRequest) ProtoMessage() {}
 
 func (x *RevokeSiteRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[32]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3001,7 +3076,7 @@ func (x *RevokeSiteRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeSiteRoleRequest.ProtoReflect.Descriptor instead.
 func (*RevokeSiteRoleRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{32}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *RevokeSiteRoleRequest) GetTenantId() string {
@@ -3041,7 +3116,7 @@ type RevokeSiteRoleResponse struct {
 
 func (x *RevokeSiteRoleResponse) Reset() {
 	*x = RevokeSiteRoleResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[33]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3053,7 +3128,7 @@ func (x *RevokeSiteRoleResponse) String() string {
 func (*RevokeSiteRoleResponse) ProtoMessage() {}
 
 func (x *RevokeSiteRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[33]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3066,7 +3141,7 @@ func (x *RevokeSiteRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeSiteRoleResponse.ProtoReflect.Descriptor instead.
 func (*RevokeSiteRoleResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{33}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *RevokeSiteRoleResponse) GetRevoked() bool {
@@ -3089,7 +3164,7 @@ type ListSiteRolesRequest struct {
 
 func (x *ListSiteRolesRequest) Reset() {
 	*x = ListSiteRolesRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[34]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3101,7 +3176,7 @@ func (x *ListSiteRolesRequest) String() string {
 func (*ListSiteRolesRequest) ProtoMessage() {}
 
 func (x *ListSiteRolesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[34]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3114,7 +3189,7 @@ func (x *ListSiteRolesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSiteRolesRequest.ProtoReflect.Descriptor instead.
 func (*ListSiteRolesRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{34}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ListSiteRolesRequest) GetTenantId() string {
@@ -3147,7 +3222,7 @@ type SiteRoleGrantList struct {
 
 func (x *SiteRoleGrantList) Reset() {
 	*x = SiteRoleGrantList{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[35]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3159,7 +3234,7 @@ func (x *SiteRoleGrantList) String() string {
 func (*SiteRoleGrantList) ProtoMessage() {}
 
 func (x *SiteRoleGrantList) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[35]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3172,7 +3247,7 @@ func (x *SiteRoleGrantList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SiteRoleGrantList.ProtoReflect.Descriptor instead.
 func (*SiteRoleGrantList) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{35}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *SiteRoleGrantList) GetGrants() []*SiteRoleGrant {
@@ -3191,7 +3266,7 @@ type CheckSiteQuotaRequest struct {
 
 func (x *CheckSiteQuotaRequest) Reset() {
 	*x = CheckSiteQuotaRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[36]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3203,7 +3278,7 @@ func (x *CheckSiteQuotaRequest) String() string {
 func (*CheckSiteQuotaRequest) ProtoMessage() {}
 
 func (x *CheckSiteQuotaRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[36]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3216,7 +3291,7 @@ func (x *CheckSiteQuotaRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckSiteQuotaRequest.ProtoReflect.Descriptor instead.
 func (*CheckSiteQuotaRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{36}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *CheckSiteQuotaRequest) GetTenantId() string {
@@ -3236,7 +3311,7 @@ type GetEffectiveScopeRequest struct {
 
 func (x *GetEffectiveScopeRequest) Reset() {
 	*x = GetEffectiveScopeRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[37]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3248,7 +3323,7 @@ func (x *GetEffectiveScopeRequest) String() string {
 func (*GetEffectiveScopeRequest) ProtoMessage() {}
 
 func (x *GetEffectiveScopeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[37]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3261,7 +3336,7 @@ func (x *GetEffectiveScopeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEffectiveScopeRequest.ProtoReflect.Descriptor instead.
 func (*GetEffectiveScopeRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{37}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *GetEffectiveScopeRequest) GetTenantId() string {
@@ -3296,7 +3371,7 @@ type EffectiveScope struct {
 
 func (x *EffectiveScope) Reset() {
 	*x = EffectiveScope{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[38]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3308,7 +3383,7 @@ func (x *EffectiveScope) String() string {
 func (*EffectiveScope) ProtoMessage() {}
 
 func (x *EffectiveScope) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[38]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3321,7 +3396,7 @@ func (x *EffectiveScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectiveScope.ProtoReflect.Descriptor instead.
 func (*EffectiveScope) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{38}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *EffectiveScope) GetTenantId() string {
@@ -3370,7 +3445,7 @@ type RemoveMemberRequest struct {
 
 func (x *RemoveMemberRequest) Reset() {
 	*x = RemoveMemberRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[39]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3382,7 +3457,7 @@ func (x *RemoveMemberRequest) String() string {
 func (*RemoveMemberRequest) ProtoMessage() {}
 
 func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[39]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3395,7 +3470,7 @@ func (x *RemoveMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMemberRequest.ProtoReflect.Descriptor instead.
 func (*RemoveMemberRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{39}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *RemoveMemberRequest) GetTenantId() string {
@@ -3428,7 +3503,7 @@ type RemoveMemberResponse struct {
 
 func (x *RemoveMemberResponse) Reset() {
 	*x = RemoveMemberResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[40]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3440,7 +3515,7 @@ func (x *RemoveMemberResponse) String() string {
 func (*RemoveMemberResponse) ProtoMessage() {}
 
 func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[40]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3453,7 +3528,7 @@ func (x *RemoveMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveMemberResponse.ProtoReflect.Descriptor instead.
 func (*RemoveMemberResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{40}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RemoveMemberResponse) GetRemoved() bool {
@@ -3481,7 +3556,7 @@ type Subscription struct {
 
 func (x *Subscription) Reset() {
 	*x = Subscription{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[41]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3493,7 +3568,7 @@ func (x *Subscription) String() string {
 func (*Subscription) ProtoMessage() {}
 
 func (x *Subscription) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[41]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3506,7 +3581,7 @@ func (x *Subscription) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Subscription.ProtoReflect.Descriptor instead.
 func (*Subscription) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{41}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *Subscription) GetSubscriptionId() string {
@@ -3588,7 +3663,7 @@ type GetSubscriptionRequest struct {
 
 func (x *GetSubscriptionRequest) Reset() {
 	*x = GetSubscriptionRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[42]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3600,7 +3675,7 @@ func (x *GetSubscriptionRequest) String() string {
 func (*GetSubscriptionRequest) ProtoMessage() {}
 
 func (x *GetSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[42]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3613,7 +3688,7 @@ func (x *GetSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*GetSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{42}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetSubscriptionRequest) GetTenantId() string {
@@ -3634,7 +3709,7 @@ type ChangePlanRequest struct {
 
 func (x *ChangePlanRequest) Reset() {
 	*x = ChangePlanRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[43]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3646,7 +3721,7 @@ func (x *ChangePlanRequest) String() string {
 func (*ChangePlanRequest) ProtoMessage() {}
 
 func (x *ChangePlanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[43]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3659,7 +3734,7 @@ func (x *ChangePlanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangePlanRequest.ProtoReflect.Descriptor instead.
 func (*ChangePlanRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{43}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ChangePlanRequest) GetTenantId() string {
@@ -3705,7 +3780,7 @@ type ChangePlanResponse struct {
 
 func (x *ChangePlanResponse) Reset() {
 	*x = ChangePlanResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[44]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3717,7 +3792,7 @@ func (x *ChangePlanResponse) String() string {
 func (*ChangePlanResponse) ProtoMessage() {}
 
 func (x *ChangePlanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[44]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3730,7 +3805,7 @@ func (x *ChangePlanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangePlanResponse.ProtoReflect.Descriptor instead.
 func (*ChangePlanResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{44}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ChangePlanResponse) GetSubscription() *Subscription {
@@ -3768,7 +3843,7 @@ type ExcessResource struct {
 
 func (x *ExcessResource) Reset() {
 	*x = ExcessResource{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[45]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3780,7 +3855,7 @@ func (x *ExcessResource) String() string {
 func (*ExcessResource) ProtoMessage() {}
 
 func (x *ExcessResource) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[45]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3793,7 +3868,7 @@ func (x *ExcessResource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExcessResource.ProtoReflect.Descriptor instead.
 func (*ExcessResource) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{45}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ExcessResource) GetKind() ExcessResourceKind {
@@ -3836,7 +3911,7 @@ type RetentionReduction struct {
 
 func (x *RetentionReduction) Reset() {
 	*x = RetentionReduction{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[46]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3848,7 +3923,7 @@ func (x *RetentionReduction) String() string {
 func (*RetentionReduction) ProtoMessage() {}
 
 func (x *RetentionReduction) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[46]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3861,7 +3936,7 @@ func (x *RetentionReduction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetentionReduction.ProtoReflect.Descriptor instead.
 func (*RetentionReduction) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{46}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *RetentionReduction) GetCurrentDays() int32 {
@@ -3895,7 +3970,7 @@ type ListInvoicesRequest struct {
 
 func (x *ListInvoicesRequest) Reset() {
 	*x = ListInvoicesRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[47]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3907,7 +3982,7 @@ func (x *ListInvoicesRequest) String() string {
 func (*ListInvoicesRequest) ProtoMessage() {}
 
 func (x *ListInvoicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[47]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3920,7 +3995,7 @@ func (x *ListInvoicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvoicesRequest.ProtoReflect.Descriptor instead.
 func (*ListInvoicesRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{47}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ListInvoicesRequest) GetTenantId() string {
@@ -3954,7 +4029,7 @@ type Invoice struct {
 
 func (x *Invoice) Reset() {
 	*x = Invoice{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[48]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3966,7 +4041,7 @@ func (x *Invoice) String() string {
 func (*Invoice) ProtoMessage() {}
 
 func (x *Invoice) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[48]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3979,7 +4054,7 @@ func (x *Invoice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Invoice.ProtoReflect.Descriptor instead.
 func (*Invoice) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{48}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *Invoice) GetInvoiceId() string {
@@ -4055,7 +4130,7 @@ type InvoicePage struct {
 
 func (x *InvoicePage) Reset() {
 	*x = InvoicePage{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[49]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4067,7 +4142,7 @@ func (x *InvoicePage) String() string {
 func (*InvoicePage) ProtoMessage() {}
 
 func (x *InvoicePage) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[49]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4080,7 +4155,7 @@ func (x *InvoicePage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InvoicePage.ProtoReflect.Descriptor instead.
 func (*InvoicePage) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{49}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *InvoicePage) GetInvoices() []*Invoice {
@@ -4108,7 +4183,7 @@ type SuspendForNonPaymentRequest struct {
 
 func (x *SuspendForNonPaymentRequest) Reset() {
 	*x = SuspendForNonPaymentRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[50]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4120,7 +4195,7 @@ func (x *SuspendForNonPaymentRequest) String() string {
 func (*SuspendForNonPaymentRequest) ProtoMessage() {}
 
 func (x *SuspendForNonPaymentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[50]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4133,7 +4208,7 @@ func (x *SuspendForNonPaymentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuspendForNonPaymentRequest.ProtoReflect.Descriptor instead.
 func (*SuspendForNonPaymentRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{50}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SuspendForNonPaymentRequest) GetTenantId() string {
@@ -4167,7 +4242,7 @@ type ReinstateTenantRequest struct {
 
 func (x *ReinstateTenantRequest) Reset() {
 	*x = ReinstateTenantRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[51]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4179,7 +4254,7 @@ func (x *ReinstateTenantRequest) String() string {
 func (*ReinstateTenantRequest) ProtoMessage() {}
 
 func (x *ReinstateTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[51]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4192,7 +4267,7 @@ func (x *ReinstateTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReinstateTenantRequest.ProtoReflect.Descriptor instead.
 func (*ReinstateTenantRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{51}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ReinstateTenantRequest) GetTenantId() string {
@@ -4220,7 +4295,7 @@ type BlockTenantRequest struct {
 
 func (x *BlockTenantRequest) Reset() {
 	*x = BlockTenantRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[52]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4232,7 +4307,7 @@ func (x *BlockTenantRequest) String() string {
 func (*BlockTenantRequest) ProtoMessage() {}
 
 func (x *BlockTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[52]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4245,7 +4320,7 @@ func (x *BlockTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlockTenantRequest.ProtoReflect.Descriptor instead.
 func (*BlockTenantRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{52}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *BlockTenantRequest) GetTenantId() string {
@@ -4280,7 +4355,7 @@ type UnblockTenantRequest struct {
 
 func (x *UnblockTenantRequest) Reset() {
 	*x = UnblockTenantRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[53]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4292,7 +4367,7 @@ func (x *UnblockTenantRequest) String() string {
 func (*UnblockTenantRequest) ProtoMessage() {}
 
 func (x *UnblockTenantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[53]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4305,7 +4380,7 @@ func (x *UnblockTenantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnblockTenantRequest.ProtoReflect.Descriptor instead.
 func (*UnblockTenantRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{53}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *UnblockTenantRequest) GetTenantId() string {
@@ -4340,7 +4415,7 @@ type SetCustomLimitOverrideRequest struct {
 
 func (x *SetCustomLimitOverrideRequest) Reset() {
 	*x = SetCustomLimitOverrideRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[54]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4352,7 +4427,7 @@ func (x *SetCustomLimitOverrideRequest) String() string {
 func (*SetCustomLimitOverrideRequest) ProtoMessage() {}
 
 func (x *SetCustomLimitOverrideRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[54]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4365,7 +4440,7 @@ func (x *SetCustomLimitOverrideRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCustomLimitOverrideRequest.ProtoReflect.Descriptor instead.
 func (*SetCustomLimitOverrideRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{54}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *SetCustomLimitOverrideRequest) GetTenantId() string {
@@ -4417,7 +4492,7 @@ type DataRequest struct {
 
 func (x *DataRequest) Reset() {
 	*x = DataRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[55]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4429,7 +4504,7 @@ func (x *DataRequest) String() string {
 func (*DataRequest) ProtoMessage() {}
 
 func (x *DataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[55]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4442,7 +4517,7 @@ func (x *DataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataRequest.ProtoReflect.Descriptor instead.
 func (*DataRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{55}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *DataRequest) GetRequestId() string {
@@ -4534,7 +4609,7 @@ type DeletionStep struct {
 
 func (x *DeletionStep) Reset() {
 	*x = DeletionStep{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[56]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4546,7 +4621,7 @@ func (x *DeletionStep) String() string {
 func (*DeletionStep) ProtoMessage() {}
 
 func (x *DeletionStep) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[56]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4559,7 +4634,7 @@ func (x *DeletionStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletionStep.ProtoReflect.Descriptor instead.
 func (*DeletionStep) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{56}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *DeletionStep) GetOwner() string {
@@ -4600,7 +4675,7 @@ type RequestDataExportRequest struct {
 
 func (x *RequestDataExportRequest) Reset() {
 	*x = RequestDataExportRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[57]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4612,7 +4687,7 @@ func (x *RequestDataExportRequest) String() string {
 func (*RequestDataExportRequest) ProtoMessage() {}
 
 func (x *RequestDataExportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[57]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4625,7 +4700,7 @@ func (x *RequestDataExportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestDataExportRequest.ProtoReflect.Descriptor instead.
 func (*RequestDataExportRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{57}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *RequestDataExportRequest) GetTenantId() string {
@@ -4653,7 +4728,7 @@ type RequestDataDeletionRequest struct {
 
 func (x *RequestDataDeletionRequest) Reset() {
 	*x = RequestDataDeletionRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[58]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4665,7 +4740,7 @@ func (x *RequestDataDeletionRequest) String() string {
 func (*RequestDataDeletionRequest) ProtoMessage() {}
 
 func (x *RequestDataDeletionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[58]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4678,7 +4753,7 @@ func (x *RequestDataDeletionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestDataDeletionRequest.ProtoReflect.Descriptor instead.
 func (*RequestDataDeletionRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{58}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *RequestDataDeletionRequest) GetTenantId() string {
@@ -4712,7 +4787,7 @@ type GetDataRequestRequest struct {
 
 func (x *GetDataRequestRequest) Reset() {
 	*x = GetDataRequestRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[59]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4724,7 +4799,7 @@ func (x *GetDataRequestRequest) String() string {
 func (*GetDataRequestRequest) ProtoMessage() {}
 
 func (x *GetDataRequestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[59]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4737,7 +4812,7 @@ func (x *GetDataRequestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDataRequestRequest.ProtoReflect.Descriptor instead.
 func (*GetDataRequestRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{59}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *GetDataRequestRequest) GetRequestId() string {
@@ -4763,7 +4838,7 @@ type CreateTenantResponse struct {
 
 func (x *CreateTenantResponse) Reset() {
 	*x = CreateTenantResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[60]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4775,7 +4850,7 @@ func (x *CreateTenantResponse) String() string {
 func (*CreateTenantResponse) ProtoMessage() {}
 
 func (x *CreateTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[60]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4788,7 +4863,7 @@ func (x *CreateTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTenantResponse.ProtoReflect.Descriptor instead.
 func (*CreateTenantResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{60}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *CreateTenantResponse) GetTenant() *Tenant {
@@ -4807,7 +4882,7 @@ type GetTenantResponse struct {
 
 func (x *GetTenantResponse) Reset() {
 	*x = GetTenantResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[61]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4819,7 +4894,7 @@ func (x *GetTenantResponse) String() string {
 func (*GetTenantResponse) ProtoMessage() {}
 
 func (x *GetTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[61]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4832,7 +4907,7 @@ func (x *GetTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTenantResponse.ProtoReflect.Descriptor instead.
 func (*GetTenantResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{61}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *GetTenantResponse) GetTenant() *Tenant {
@@ -4840,6 +4915,59 @@ func (x *GetTenantResponse) GetTenant() *Tenant {
 		return x.Tenant
 	}
 	return nil
+}
+
+type ConfirmOwnerEmailResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Tenant *Tenant                `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// true — переход в TRIAL выполнен этим вызовом.
+	Confirmed     bool `protobuf:"varint,2,opt,name=confirmed,proto3" json:"confirmed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ConfirmOwnerEmailResponse) Reset() {
+	*x = ConfirmOwnerEmailResponse{}
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ConfirmOwnerEmailResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ConfirmOwnerEmailResponse) ProtoMessage() {}
+
+func (x *ConfirmOwnerEmailResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ConfirmOwnerEmailResponse.ProtoReflect.Descriptor instead.
+func (*ConfirmOwnerEmailResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *ConfirmOwnerEmailResponse) GetTenant() *Tenant {
+	if x != nil {
+		return x.Tenant
+	}
+	return nil
+}
+
+func (x *ConfirmOwnerEmailResponse) GetConfirmed() bool {
+	if x != nil {
+		return x.Confirmed
+	}
+	return false
 }
 
 // Псевдоним: содержимое совпадает с TenantPage.
@@ -4856,7 +4984,7 @@ type ListTenantsResponse struct {
 
 func (x *ListTenantsResponse) Reset() {
 	*x = ListTenantsResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[62]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4868,7 +4996,7 @@ func (x *ListTenantsResponse) String() string {
 func (*ListTenantsResponse) ProtoMessage() {}
 
 func (x *ListTenantsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[62]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4881,7 +5009,7 @@ func (x *ListTenantsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTenantsResponse.ProtoReflect.Descriptor instead.
 func (*ListTenantsResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{62}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ListTenantsResponse) GetResult() *TenantPage {
@@ -4905,7 +5033,7 @@ type CheckDeviceQuotaResponse struct {
 
 func (x *CheckDeviceQuotaResponse) Reset() {
 	*x = CheckDeviceQuotaResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[63]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4917,7 +5045,7 @@ func (x *CheckDeviceQuotaResponse) String() string {
 func (*CheckDeviceQuotaResponse) ProtoMessage() {}
 
 func (x *CheckDeviceQuotaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[63]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4930,7 +5058,7 @@ func (x *CheckDeviceQuotaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckDeviceQuotaResponse.ProtoReflect.Descriptor instead.
 func (*CheckDeviceQuotaResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{63}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *CheckDeviceQuotaResponse) GetResult() *QuotaCheckResponse {
@@ -4954,7 +5082,7 @@ type CheckRuleQuotaResponse struct {
 
 func (x *CheckRuleQuotaResponse) Reset() {
 	*x = CheckRuleQuotaResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[64]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4966,7 +5094,7 @@ func (x *CheckRuleQuotaResponse) String() string {
 func (*CheckRuleQuotaResponse) ProtoMessage() {}
 
 func (x *CheckRuleQuotaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[64]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4979,7 +5107,7 @@ func (x *CheckRuleQuotaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRuleQuotaResponse.ProtoReflect.Descriptor instead.
 func (*CheckRuleQuotaResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{64}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *CheckRuleQuotaResponse) GetResult() *QuotaCheckResponse {
@@ -5003,7 +5131,7 @@ type CheckUserQuotaResponse struct {
 
 func (x *CheckUserQuotaResponse) Reset() {
 	*x = CheckUserQuotaResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[65]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5015,7 +5143,7 @@ func (x *CheckUserQuotaResponse) String() string {
 func (*CheckUserQuotaResponse) ProtoMessage() {}
 
 func (x *CheckUserQuotaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[65]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5028,7 +5156,7 @@ func (x *CheckUserQuotaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckUserQuotaResponse.ProtoReflect.Descriptor instead.
 func (*CheckUserQuotaResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{65}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *CheckUserQuotaResponse) GetResult() *QuotaCheckResponse {
@@ -5052,7 +5180,7 @@ type CheckSiteQuotaResponse struct {
 
 func (x *CheckSiteQuotaResponse) Reset() {
 	*x = CheckSiteQuotaResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[66]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5064,7 +5192,7 @@ func (x *CheckSiteQuotaResponse) String() string {
 func (*CheckSiteQuotaResponse) ProtoMessage() {}
 
 func (x *CheckSiteQuotaResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[66]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5077,7 +5205,7 @@ func (x *CheckSiteQuotaResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckSiteQuotaResponse.ProtoReflect.Descriptor instead.
 func (*CheckSiteQuotaResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{66}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *CheckSiteQuotaResponse) GetResult() *QuotaCheckResponse {
@@ -5096,7 +5224,7 @@ type GetUsageReportResponse struct {
 
 func (x *GetUsageReportResponse) Reset() {
 	*x = GetUsageReportResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[67]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5108,7 +5236,7 @@ func (x *GetUsageReportResponse) String() string {
 func (*GetUsageReportResponse) ProtoMessage() {}
 
 func (x *GetUsageReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[67]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5121,7 +5249,7 @@ func (x *GetUsageReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetUsageReportResponse.ProtoReflect.Descriptor instead.
 func (*GetUsageReportResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{67}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *GetUsageReportResponse) GetUsage() *UsageReport {
@@ -5140,7 +5268,7 @@ type InviteUserResponse struct {
 
 func (x *InviteUserResponse) Reset() {
 	*x = InviteUserResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[68]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5152,7 +5280,7 @@ func (x *InviteUserResponse) String() string {
 func (*InviteUserResponse) ProtoMessage() {}
 
 func (x *InviteUserResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[68]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5165,7 +5293,7 @@ func (x *InviteUserResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InviteUserResponse.ProtoReflect.Descriptor instead.
 func (*InviteUserResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{68}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *InviteUserResponse) GetInvitation() *Invitation {
@@ -5184,7 +5312,7 @@ type AcceptInvitationResponse struct {
 
 func (x *AcceptInvitationResponse) Reset() {
 	*x = AcceptInvitationResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[69]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5196,7 +5324,7 @@ func (x *AcceptInvitationResponse) String() string {
 func (*AcceptInvitationResponse) ProtoMessage() {}
 
 func (x *AcceptInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[69]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5209,7 +5337,7 @@ func (x *AcceptInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptInvitationResponse.ProtoReflect.Descriptor instead.
 func (*AcceptInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{69}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *AcceptInvitationResponse) GetMembership() *Membership {
@@ -5233,7 +5361,7 @@ type ListMembersResponse struct {
 
 func (x *ListMembersResponse) Reset() {
 	*x = ListMembersResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[70]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5245,7 +5373,7 @@ func (x *ListMembersResponse) String() string {
 func (*ListMembersResponse) ProtoMessage() {}
 
 func (x *ListMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[70]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5258,7 +5386,7 @@ func (x *ListMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMembersResponse.ProtoReflect.Descriptor instead.
 func (*ListMembersResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{70}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *ListMembersResponse) GetResult() *MembershipList {
@@ -5277,7 +5405,7 @@ type AssignRoleResponse struct {
 
 func (x *AssignRoleResponse) Reset() {
 	*x = AssignRoleResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[71]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5289,7 +5417,7 @@ func (x *AssignRoleResponse) String() string {
 func (*AssignRoleResponse) ProtoMessage() {}
 
 func (x *AssignRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[71]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5302,7 +5430,7 @@ func (x *AssignRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AssignRoleResponse.ProtoReflect.Descriptor instead.
 func (*AssignRoleResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{71}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *AssignRoleResponse) GetMembership() *Membership {
@@ -5321,7 +5449,7 @@ type CreateSiteResponse struct {
 
 func (x *CreateSiteResponse) Reset() {
 	*x = CreateSiteResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[72]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5333,7 +5461,7 @@ func (x *CreateSiteResponse) String() string {
 func (*CreateSiteResponse) ProtoMessage() {}
 
 func (x *CreateSiteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[72]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5346,7 +5474,7 @@ func (x *CreateSiteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSiteResponse.ProtoReflect.Descriptor instead.
 func (*CreateSiteResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{72}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *CreateSiteResponse) GetSite() *Site {
@@ -5365,7 +5493,7 @@ type RenameSiteResponse struct {
 
 func (x *RenameSiteResponse) Reset() {
 	*x = RenameSiteResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[73]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5377,7 +5505,7 @@ func (x *RenameSiteResponse) String() string {
 func (*RenameSiteResponse) ProtoMessage() {}
 
 func (x *RenameSiteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[73]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5390,7 +5518,7 @@ func (x *RenameSiteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenameSiteResponse.ProtoReflect.Descriptor instead.
 func (*RenameSiteResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{73}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *RenameSiteResponse) GetSite() *Site {
@@ -5414,7 +5542,7 @@ type ListSitesResponse struct {
 
 func (x *ListSitesResponse) Reset() {
 	*x = ListSitesResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[74]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5426,7 +5554,7 @@ func (x *ListSitesResponse) String() string {
 func (*ListSitesResponse) ProtoMessage() {}
 
 func (x *ListSitesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[74]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5439,7 +5567,7 @@ func (x *ListSitesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSitesResponse.ProtoReflect.Descriptor instead.
 func (*ListSitesResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{74}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *ListSitesResponse) GetResult() *SitePage {
@@ -5458,7 +5586,7 @@ type GetSiteResponse struct {
 
 func (x *GetSiteResponse) Reset() {
 	*x = GetSiteResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[75]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5470,7 +5598,7 @@ func (x *GetSiteResponse) String() string {
 func (*GetSiteResponse) ProtoMessage() {}
 
 func (x *GetSiteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[75]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5483,7 +5611,7 @@ func (x *GetSiteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSiteResponse.ProtoReflect.Descriptor instead.
 func (*GetSiteResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{75}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *GetSiteResponse) GetSite() *Site {
@@ -5502,7 +5630,7 @@ type GrantSiteRoleResponse struct {
 
 func (x *GrantSiteRoleResponse) Reset() {
 	*x = GrantSiteRoleResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[76]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5514,7 +5642,7 @@ func (x *GrantSiteRoleResponse) String() string {
 func (*GrantSiteRoleResponse) ProtoMessage() {}
 
 func (x *GrantSiteRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[76]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5527,7 +5655,7 @@ func (x *GrantSiteRoleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GrantSiteRoleResponse.ProtoReflect.Descriptor instead.
 func (*GrantSiteRoleResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{76}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *GrantSiteRoleResponse) GetGrant() *SiteRoleGrant {
@@ -5551,7 +5679,7 @@ type ListSiteRolesResponse struct {
 
 func (x *ListSiteRolesResponse) Reset() {
 	*x = ListSiteRolesResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[77]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5563,7 +5691,7 @@ func (x *ListSiteRolesResponse) String() string {
 func (*ListSiteRolesResponse) ProtoMessage() {}
 
 func (x *ListSiteRolesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[77]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5576,7 +5704,7 @@ func (x *ListSiteRolesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSiteRolesResponse.ProtoReflect.Descriptor instead.
 func (*ListSiteRolesResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{77}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ListSiteRolesResponse) GetResult() *SiteRoleGrantList {
@@ -5595,7 +5723,7 @@ type GetEffectiveScopeResponse struct {
 
 func (x *GetEffectiveScopeResponse) Reset() {
 	*x = GetEffectiveScopeResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[78]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5607,7 +5735,7 @@ func (x *GetEffectiveScopeResponse) String() string {
 func (*GetEffectiveScopeResponse) ProtoMessage() {}
 
 func (x *GetEffectiveScopeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[78]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5620,7 +5748,7 @@ func (x *GetEffectiveScopeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetEffectiveScopeResponse.ProtoReflect.Descriptor instead.
 func (*GetEffectiveScopeResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{78}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *GetEffectiveScopeResponse) GetScope() *EffectiveScope {
@@ -5639,7 +5767,7 @@ type GetSubscriptionResponse struct {
 
 func (x *GetSubscriptionResponse) Reset() {
 	*x = GetSubscriptionResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[79]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5651,7 +5779,7 @@ func (x *GetSubscriptionResponse) String() string {
 func (*GetSubscriptionResponse) ProtoMessage() {}
 
 func (x *GetSubscriptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[79]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5664,7 +5792,7 @@ func (x *GetSubscriptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSubscriptionResponse.ProtoReflect.Descriptor instead.
 func (*GetSubscriptionResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{79}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *GetSubscriptionResponse) GetSubscription() *Subscription {
@@ -5688,7 +5816,7 @@ type ListInvoicesResponse struct {
 
 func (x *ListInvoicesResponse) Reset() {
 	*x = ListInvoicesResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[80]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5700,7 +5828,7 @@ func (x *ListInvoicesResponse) String() string {
 func (*ListInvoicesResponse) ProtoMessage() {}
 
 func (x *ListInvoicesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[80]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5713,7 +5841,7 @@ func (x *ListInvoicesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvoicesResponse.ProtoReflect.Descriptor instead.
 func (*ListInvoicesResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{80}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *ListInvoicesResponse) GetResult() *InvoicePage {
@@ -5732,7 +5860,7 @@ type SuspendForNonPaymentResponse struct {
 
 func (x *SuspendForNonPaymentResponse) Reset() {
 	*x = SuspendForNonPaymentResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[81]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5744,7 +5872,7 @@ func (x *SuspendForNonPaymentResponse) String() string {
 func (*SuspendForNonPaymentResponse) ProtoMessage() {}
 
 func (x *SuspendForNonPaymentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[81]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5757,7 +5885,7 @@ func (x *SuspendForNonPaymentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SuspendForNonPaymentResponse.ProtoReflect.Descriptor instead.
 func (*SuspendForNonPaymentResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{81}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *SuspendForNonPaymentResponse) GetTenant() *Tenant {
@@ -5776,7 +5904,7 @@ type ReinstateTenantResponse struct {
 
 func (x *ReinstateTenantResponse) Reset() {
 	*x = ReinstateTenantResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[82]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5788,7 +5916,7 @@ func (x *ReinstateTenantResponse) String() string {
 func (*ReinstateTenantResponse) ProtoMessage() {}
 
 func (x *ReinstateTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[82]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5801,7 +5929,7 @@ func (x *ReinstateTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReinstateTenantResponse.ProtoReflect.Descriptor instead.
 func (*ReinstateTenantResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{82}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *ReinstateTenantResponse) GetTenant() *Tenant {
@@ -5820,7 +5948,7 @@ type BlockTenantResponse struct {
 
 func (x *BlockTenantResponse) Reset() {
 	*x = BlockTenantResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[83]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5832,7 +5960,7 @@ func (x *BlockTenantResponse) String() string {
 func (*BlockTenantResponse) ProtoMessage() {}
 
 func (x *BlockTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[83]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5845,7 +5973,7 @@ func (x *BlockTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlockTenantResponse.ProtoReflect.Descriptor instead.
 func (*BlockTenantResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{83}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *BlockTenantResponse) GetTenant() *Tenant {
@@ -5864,7 +5992,7 @@ type UnblockTenantResponse struct {
 
 func (x *UnblockTenantResponse) Reset() {
 	*x = UnblockTenantResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[84]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5876,7 +6004,7 @@ func (x *UnblockTenantResponse) String() string {
 func (*UnblockTenantResponse) ProtoMessage() {}
 
 func (x *UnblockTenantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[84]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5889,7 +6017,7 @@ func (x *UnblockTenantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnblockTenantResponse.ProtoReflect.Descriptor instead.
 func (*UnblockTenantResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{84}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *UnblockTenantResponse) GetTenant() *Tenant {
@@ -5908,7 +6036,7 @@ type SetCustomLimitOverrideResponse struct {
 
 func (x *SetCustomLimitOverrideResponse) Reset() {
 	*x = SetCustomLimitOverrideResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[85]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5920,7 +6048,7 @@ func (x *SetCustomLimitOverrideResponse) String() string {
 func (*SetCustomLimitOverrideResponse) ProtoMessage() {}
 
 func (x *SetCustomLimitOverrideResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[85]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5933,7 +6061,7 @@ func (x *SetCustomLimitOverrideResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCustomLimitOverrideResponse.ProtoReflect.Descriptor instead.
 func (*SetCustomLimitOverrideResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{85}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *SetCustomLimitOverrideResponse) GetTenant() *Tenant {
@@ -5952,7 +6080,7 @@ type RequestDataExportResponse struct {
 
 func (x *RequestDataExportResponse) Reset() {
 	*x = RequestDataExportResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[86]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5964,7 +6092,7 @@ func (x *RequestDataExportResponse) String() string {
 func (*RequestDataExportResponse) ProtoMessage() {}
 
 func (x *RequestDataExportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[86]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5977,7 +6105,7 @@ func (x *RequestDataExportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestDataExportResponse.ProtoReflect.Descriptor instead.
 func (*RequestDataExportResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{86}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *RequestDataExportResponse) GetRequest() *DataRequest {
@@ -5996,7 +6124,7 @@ type RequestDataDeletionResponse struct {
 
 func (x *RequestDataDeletionResponse) Reset() {
 	*x = RequestDataDeletionResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[87]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6008,7 +6136,7 @@ func (x *RequestDataDeletionResponse) String() string {
 func (*RequestDataDeletionResponse) ProtoMessage() {}
 
 func (x *RequestDataDeletionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[87]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6021,7 +6149,7 @@ func (x *RequestDataDeletionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestDataDeletionResponse.ProtoReflect.Descriptor instead.
 func (*RequestDataDeletionResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{87}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *RequestDataDeletionResponse) GetRequest() *DataRequest {
@@ -6040,7 +6168,7 @@ type GetDataRequestResponse struct {
 
 func (x *GetDataRequestResponse) Reset() {
 	*x = GetDataRequestResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[88]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6052,7 +6180,7 @@ func (x *GetDataRequestResponse) String() string {
 func (*GetDataRequestResponse) ProtoMessage() {}
 
 func (x *GetDataRequestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[88]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6065,7 +6193,7 @@ func (x *GetDataRequestResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetDataRequestResponse.ProtoReflect.Descriptor instead.
 func (*GetDataRequestResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{88}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *GetDataRequestResponse) GetRequest() *DataRequest {
@@ -6084,7 +6212,7 @@ type GetPlanLimitsRequest struct {
 
 func (x *GetPlanLimitsRequest) Reset() {
 	*x = GetPlanLimitsRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[89]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6096,7 +6224,7 @@ func (x *GetPlanLimitsRequest) String() string {
 func (*GetPlanLimitsRequest) ProtoMessage() {}
 
 func (x *GetPlanLimitsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[89]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6109,7 +6237,7 @@ func (x *GetPlanLimitsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPlanLimitsRequest.ProtoReflect.Descriptor instead.
 func (*GetPlanLimitsRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{89}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *GetPlanLimitsRequest) GetTenantId() string {
@@ -6141,7 +6269,7 @@ type GetPlanLimitsResponse struct {
 
 func (x *GetPlanLimitsResponse) Reset() {
 	*x = GetPlanLimitsResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[90]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6153,7 +6281,7 @@ func (x *GetPlanLimitsResponse) String() string {
 func (*GetPlanLimitsResponse) ProtoMessage() {}
 
 func (x *GetPlanLimitsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[90]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6166,7 +6294,7 @@ func (x *GetPlanLimitsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPlanLimitsResponse.ProtoReflect.Descriptor instead.
 func (*GetPlanLimitsResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{90}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *GetPlanLimitsResponse) GetPlan() v1.Plan {
@@ -6252,7 +6380,7 @@ type CreateSubscriptionRequest struct {
 
 func (x *CreateSubscriptionRequest) Reset() {
 	*x = CreateSubscriptionRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[91]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6264,7 +6392,7 @@ func (x *CreateSubscriptionRequest) String() string {
 func (*CreateSubscriptionRequest) ProtoMessage() {}
 
 func (x *CreateSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[91]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6277,7 +6405,7 @@ func (x *CreateSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*CreateSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{91}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *CreateSubscriptionRequest) GetTenantId() string {
@@ -6327,7 +6455,7 @@ type CreateSubscriptionResponse struct {
 
 func (x *CreateSubscriptionResponse) Reset() {
 	*x = CreateSubscriptionResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[92]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6339,7 +6467,7 @@ func (x *CreateSubscriptionResponse) String() string {
 func (*CreateSubscriptionResponse) ProtoMessage() {}
 
 func (x *CreateSubscriptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[92]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6352,7 +6480,7 @@ func (x *CreateSubscriptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSubscriptionResponse.ProtoReflect.Descriptor instead.
 func (*CreateSubscriptionResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{92}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *CreateSubscriptionResponse) GetSubscription() *Subscription {
@@ -6380,7 +6508,7 @@ type CancelSubscriptionRequest struct {
 
 func (x *CancelSubscriptionRequest) Reset() {
 	*x = CancelSubscriptionRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[93]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6392,7 +6520,7 @@ func (x *CancelSubscriptionRequest) String() string {
 func (*CancelSubscriptionRequest) ProtoMessage() {}
 
 func (x *CancelSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[93]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6405,7 +6533,7 @@ func (x *CancelSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*CancelSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{93}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *CancelSubscriptionRequest) GetTenantId() string {
@@ -6438,7 +6566,7 @@ type CancelSubscriptionResponse struct {
 
 func (x *CancelSubscriptionResponse) Reset() {
 	*x = CancelSubscriptionResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[94]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6450,7 +6578,7 @@ func (x *CancelSubscriptionResponse) String() string {
 func (*CancelSubscriptionResponse) ProtoMessage() {}
 
 func (x *CancelSubscriptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[94]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6463,7 +6591,7 @@ func (x *CancelSubscriptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelSubscriptionResponse.ProtoReflect.Descriptor instead.
 func (*CancelSubscriptionResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{94}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *CancelSubscriptionResponse) GetSubscription() *Subscription {
@@ -6483,7 +6611,7 @@ type ResumeSubscriptionRequest struct {
 
 func (x *ResumeSubscriptionRequest) Reset() {
 	*x = ResumeSubscriptionRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[95]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6495,7 +6623,7 @@ func (x *ResumeSubscriptionRequest) String() string {
 func (*ResumeSubscriptionRequest) ProtoMessage() {}
 
 func (x *ResumeSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[95]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6508,7 +6636,7 @@ func (x *ResumeSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*ResumeSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{95}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *ResumeSubscriptionRequest) GetTenantId() string {
@@ -6534,7 +6662,7 @@ type ResumeSubscriptionResponse struct {
 
 func (x *ResumeSubscriptionResponse) Reset() {
 	*x = ResumeSubscriptionResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[96]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6546,7 +6674,7 @@ func (x *ResumeSubscriptionResponse) String() string {
 func (*ResumeSubscriptionResponse) ProtoMessage() {}
 
 func (x *ResumeSubscriptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[96]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6559,7 +6687,7 @@ func (x *ResumeSubscriptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeSubscriptionResponse.ProtoReflect.Descriptor instead.
 func (*ResumeSubscriptionResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{96}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *ResumeSubscriptionResponse) GetSubscription() *Subscription {
@@ -6586,7 +6714,7 @@ type HandlePaymentEventRequest struct {
 
 func (x *HandlePaymentEventRequest) Reset() {
 	*x = HandlePaymentEventRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[97]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6598,7 +6726,7 @@ func (x *HandlePaymentEventRequest) String() string {
 func (*HandlePaymentEventRequest) ProtoMessage() {}
 
 func (x *HandlePaymentEventRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[97]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6611,7 +6739,7 @@ func (x *HandlePaymentEventRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandlePaymentEventRequest.ProtoReflect.Descriptor instead.
 func (*HandlePaymentEventRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{97}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *HandlePaymentEventRequest) GetProvider() string {
@@ -6667,7 +6795,7 @@ type HandlePaymentEventResponse struct {
 
 func (x *HandlePaymentEventResponse) Reset() {
 	*x = HandlePaymentEventResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[98]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6679,7 +6807,7 @@ func (x *HandlePaymentEventResponse) String() string {
 func (*HandlePaymentEventResponse) ProtoMessage() {}
 
 func (x *HandlePaymentEventResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[98]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6692,7 +6820,7 @@ func (x *HandlePaymentEventResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandlePaymentEventResponse.ProtoReflect.Descriptor instead.
 func (*HandlePaymentEventResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{98}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *HandlePaymentEventResponse) GetDuplicate() bool {
@@ -6713,7 +6841,7 @@ type ListInvitationsRequest struct {
 
 func (x *ListInvitationsRequest) Reset() {
 	*x = ListInvitationsRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[99]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6725,7 +6853,7 @@ func (x *ListInvitationsRequest) String() string {
 func (*ListInvitationsRequest) ProtoMessage() {}
 
 func (x *ListInvitationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[99]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6738,7 +6866,7 @@ func (x *ListInvitationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvitationsRequest.ProtoReflect.Descriptor instead.
 func (*ListInvitationsRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{99}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *ListInvitationsRequest) GetTenantId() string {
@@ -6772,7 +6900,7 @@ type ListInvitationsResponse struct {
 
 func (x *ListInvitationsResponse) Reset() {
 	*x = ListInvitationsResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[100]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6784,7 +6912,7 @@ func (x *ListInvitationsResponse) String() string {
 func (*ListInvitationsResponse) ProtoMessage() {}
 
 func (x *ListInvitationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[100]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6797,7 +6925,7 @@ func (x *ListInvitationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvitationsResponse.ProtoReflect.Descriptor instead.
 func (*ListInvitationsResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{100}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *ListInvitationsResponse) GetInvitations() []*Invitation {
@@ -6825,7 +6953,7 @@ type ListDataRequestsRequest struct {
 
 func (x *ListDataRequestsRequest) Reset() {
 	*x = ListDataRequestsRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[101]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6837,7 +6965,7 @@ func (x *ListDataRequestsRequest) String() string {
 func (*ListDataRequestsRequest) ProtoMessage() {}
 
 func (x *ListDataRequestsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[101]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6850,7 +6978,7 @@ func (x *ListDataRequestsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDataRequestsRequest.ProtoReflect.Descriptor instead.
 func (*ListDataRequestsRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{101}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *ListDataRequestsRequest) GetTenantId() string {
@@ -6884,7 +7012,7 @@ type ListDataRequestsResponse struct {
 
 func (x *ListDataRequestsResponse) Reset() {
 	*x = ListDataRequestsResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[102]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6896,7 +7024,7 @@ func (x *ListDataRequestsResponse) String() string {
 func (*ListDataRequestsResponse) ProtoMessage() {}
 
 func (x *ListDataRequestsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[102]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6909,7 +7037,7 @@ func (x *ListDataRequestsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDataRequestsResponse.ProtoReflect.Descriptor instead.
 func (*ListDataRequestsResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{102}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *ListDataRequestsResponse) GetRequests() []*DataRequest {
@@ -6941,7 +7069,7 @@ type UpdateDataRequestStatusRequest struct {
 
 func (x *UpdateDataRequestStatusRequest) Reset() {
 	*x = UpdateDataRequestStatusRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[103]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6953,7 +7081,7 @@ func (x *UpdateDataRequestStatusRequest) String() string {
 func (*UpdateDataRequestStatusRequest) ProtoMessage() {}
 
 func (x *UpdateDataRequestStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[103]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6966,7 +7094,7 @@ func (x *UpdateDataRequestStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateDataRequestStatusRequest.ProtoReflect.Descriptor instead.
 func (*UpdateDataRequestStatusRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{103}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *UpdateDataRequestStatusRequest) GetTenantId() string {
@@ -7020,7 +7148,7 @@ type UpdateDataRequestStatusResponse struct {
 
 func (x *UpdateDataRequestStatusResponse) Reset() {
 	*x = UpdateDataRequestStatusResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[104]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7032,7 +7160,7 @@ func (x *UpdateDataRequestStatusResponse) String() string {
 func (*UpdateDataRequestStatusResponse) ProtoMessage() {}
 
 func (x *UpdateDataRequestStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[104]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7045,7 +7173,7 @@ func (x *UpdateDataRequestStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateDataRequestStatusResponse.ProtoReflect.Descriptor instead.
 func (*UpdateDataRequestStatusResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{104}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *UpdateDataRequestStatusResponse) GetRequest() *DataRequest {
@@ -7064,7 +7192,7 @@ type GetRetentionPolicyRequest struct {
 
 func (x *GetRetentionPolicyRequest) Reset() {
 	*x = GetRetentionPolicyRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[105]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7076,7 +7204,7 @@ func (x *GetRetentionPolicyRequest) String() string {
 func (*GetRetentionPolicyRequest) ProtoMessage() {}
 
 func (x *GetRetentionPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[105]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7089,7 +7217,7 @@ func (x *GetRetentionPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRetentionPolicyRequest.ProtoReflect.Descriptor instead.
 func (*GetRetentionPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{105}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *GetRetentionPolicyRequest) GetTenantId() string {
@@ -7110,7 +7238,7 @@ type GetRetentionPolicyResponse struct {
 
 func (x *GetRetentionPolicyResponse) Reset() {
 	*x = GetRetentionPolicyResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[106]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7122,7 +7250,7 @@ func (x *GetRetentionPolicyResponse) String() string {
 func (*GetRetentionPolicyResponse) ProtoMessage() {}
 
 func (x *GetRetentionPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[106]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7135,7 +7263,7 @@ func (x *GetRetentionPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRetentionPolicyResponse.ProtoReflect.Descriptor instead.
 func (*GetRetentionPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{106}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *GetRetentionPolicyResponse) GetHistoryRetentionDays() int32 {
@@ -7161,7 +7289,7 @@ type GetSsoConfigRequest struct {
 
 func (x *GetSsoConfigRequest) Reset() {
 	*x = GetSsoConfigRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[107]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7173,7 +7301,7 @@ func (x *GetSsoConfigRequest) String() string {
 func (*GetSsoConfigRequest) ProtoMessage() {}
 
 func (x *GetSsoConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[107]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7186,7 +7314,7 @@ func (x *GetSsoConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSsoConfigRequest.ProtoReflect.Descriptor instead.
 func (*GetSsoConfigRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{107}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *GetSsoConfigRequest) GetTenantId() string {
@@ -7218,7 +7346,7 @@ type SsoConfig struct {
 
 func (x *SsoConfig) Reset() {
 	*x = SsoConfig{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[108]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7230,7 +7358,7 @@ func (x *SsoConfig) String() string {
 func (*SsoConfig) ProtoMessage() {}
 
 func (x *SsoConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[108]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7243,7 +7371,7 @@ func (x *SsoConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SsoConfig.ProtoReflect.Descriptor instead.
 func (*SsoConfig) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{108}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *SsoConfig) GetEnabled() bool {
@@ -7311,7 +7439,7 @@ type GetSsoConfigResponse struct {
 
 func (x *GetSsoConfigResponse) Reset() {
 	*x = GetSsoConfigResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[109]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7323,7 +7451,7 @@ func (x *GetSsoConfigResponse) String() string {
 func (*GetSsoConfigResponse) ProtoMessage() {}
 
 func (x *GetSsoConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[109]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7336,7 +7464,7 @@ func (x *GetSsoConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSsoConfigResponse.ProtoReflect.Descriptor instead.
 func (*GetSsoConfigResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{109}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *GetSsoConfigResponse) GetConfig() *SsoConfig {
@@ -7358,7 +7486,7 @@ type UpdateSsoConfigRequest struct {
 
 func (x *UpdateSsoConfigRequest) Reset() {
 	*x = UpdateSsoConfigRequest{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[110]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7370,7 +7498,7 @@ func (x *UpdateSsoConfigRequest) String() string {
 func (*UpdateSsoConfigRequest) ProtoMessage() {}
 
 func (x *UpdateSsoConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[110]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7383,7 +7511,7 @@ func (x *UpdateSsoConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSsoConfigRequest.ProtoReflect.Descriptor instead.
 func (*UpdateSsoConfigRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{110}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *UpdateSsoConfigRequest) GetTenantId() string {
@@ -7423,7 +7551,7 @@ type UpdateSsoConfigResponse struct {
 
 func (x *UpdateSsoConfigResponse) Reset() {
 	*x = UpdateSsoConfigResponse{}
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[111]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7435,7 +7563,7 @@ func (x *UpdateSsoConfigResponse) String() string {
 func (*UpdateSsoConfigResponse) ProtoMessage() {}
 
 func (x *UpdateSsoConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[111]
+	mi := &file_alveola_tenant_v1_tenant_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7448,7 +7576,7 @@ func (x *UpdateSsoConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSsoConfigResponse.ProtoReflect.Descriptor instead.
 func (*UpdateSsoConfigResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{111}
+	return file_alveola_tenant_v1_tenant_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *UpdateSsoConfigResponse) GetConfig() *SsoConfig {
@@ -7488,13 +7616,18 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\rtrial_ends_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\vtrialEndsAt\x12Z\n" +
 	"\x15custom_limit_override\x18\a \x01(\v2&.alveola.tenant.v1.CustomLimitOverrideR\x13customLimitOverride\x12N\n" +
 	"\x15deletion_scheduled_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x13deletionScheduledAt\x12#\n" +
-	"\rstatus_reason\x18\t \x01(\tR\fstatusReason\"\xa0\x01\n" +
+	"\rstatus_reason\x18\t \x01(\tR\fstatusReason\"\xf2\x01\n" +
 	"\x13CreateTenantRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
 	"\vowner_email\x18\x02 \x01(\tR\n" +
 	"ownerEmail\x12+\n" +
 	"\x04plan\x18\x03 \x01(\x0e2\x17.alveola.common.v1.PlanR\x04plan\x12'\n" +
-	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\"/\n" +
+	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\x12\"\n" +
+	"\rowner_user_id\x18\x05 \x01(\tR\vownerUserId\x12,\n" +
+	"\x12owner_display_name\x18\x06 \x01(\tR\x10ownerDisplayName\"P\n" +
+	"\x18ConfirmOwnerEmailRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\"/\n" +
 	"\x10GetTenantRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"\xc5\x01\n" +
 	"\x12ListTenantsRequest\x12.\n" +
@@ -7785,7 +7918,10 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x14CreateTenantResponse\x121\n" +
 	"\x06tenant\x18\x01 \x01(\v2\x19.alveola.tenant.v1.TenantR\x06tenant\"F\n" +
 	"\x11GetTenantResponse\x121\n" +
-	"\x06tenant\x18\x01 \x01(\v2\x19.alveola.tenant.v1.TenantR\x06tenant\"L\n" +
+	"\x06tenant\x18\x01 \x01(\v2\x19.alveola.tenant.v1.TenantR\x06tenant\"l\n" +
+	"\x19ConfirmOwnerEmailResponse\x121\n" +
+	"\x06tenant\x18\x01 \x01(\v2\x19.alveola.tenant.v1.TenantR\x06tenant\x12\x1c\n" +
+	"\tconfirmed\x18\x02 \x01(\bR\tconfirmed\"L\n" +
 	"\x13ListTenantsResponse\x125\n" +
 	"\x06result\x18\x01 \x01(\v2\x1d.alveola.tenant.v1.TenantPageR\x06result\"Y\n" +
 	"\x18CheckDeviceQuotaResponse\x12=\n" +
@@ -8021,10 +8157,11 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x19SSO_STATUS_NOT_CONFIGURED\x10\x01\x12#\n" +
 	"\x1fSSO_STATUS_PENDING_VERIFICATION\x10\x02\x12\x15\n" +
 	"\x11SSO_STATUS_ACTIVE\x10\x03\x12\x14\n" +
-	"\x10SSO_STATUS_ERROR\x10\x042\xb7$\n" +
+	"\x10SSO_STATUS_ERROR\x10\x042\xa7%\n" +
 	"\rTenantService\x12_\n" +
 	"\fCreateTenant\x12&.alveola.tenant.v1.CreateTenantRequest\x1a'.alveola.tenant.v1.CreateTenantResponse\x12V\n" +
-	"\tGetTenant\x12#.alveola.tenant.v1.GetTenantRequest\x1a$.alveola.tenant.v1.GetTenantResponse\x12\\\n" +
+	"\tGetTenant\x12#.alveola.tenant.v1.GetTenantRequest\x1a$.alveola.tenant.v1.GetTenantResponse\x12n\n" +
+	"\x11ConfirmOwnerEmail\x12+.alveola.tenant.v1.ConfirmOwnerEmailRequest\x1a,.alveola.tenant.v1.ConfirmOwnerEmailResponse\x12\\\n" +
 	"\vListTenants\x12%.alveola.tenant.v1.ListTenantsRequest\x1a&.alveola.tenant.v1.ListTenantsResponse\x12k\n" +
 	"\x10CheckDeviceQuota\x12*.alveola.tenant.v1.CheckDeviceQuotaRequest\x1a+.alveola.tenant.v1.CheckDeviceQuotaResponse\x12e\n" +
 	"\x0eCheckRuleQuota\x12(.alveola.tenant.v1.CheckRuleQuotaRequest\x1a).alveola.tenant.v1.CheckRuleQuotaResponse\x12e\n" +
@@ -8089,7 +8226,7 @@ func file_alveola_tenant_v1_tenant_proto_rawDescGZIP() []byte {
 }
 
 var file_alveola_tenant_v1_tenant_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_alveola_tenant_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 112)
+var file_alveola_tenant_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 114)
 var file_alveola_tenant_v1_tenant_proto_goTypes = []any{
 	(TenantStatus)(0),                       // 0: alveola.tenant.v1.TenantStatus
 	(PaymentProvider)(0),                    // 1: alveola.tenant.v1.PaymentProvider
@@ -8107,333 +8244,338 @@ var file_alveola_tenant_v1_tenant_proto_goTypes = []any{
 	(*CustomLimitOverride)(nil),             // 13: alveola.tenant.v1.CustomLimitOverride
 	(*Tenant)(nil),                          // 14: alveola.tenant.v1.Tenant
 	(*CreateTenantRequest)(nil),             // 15: alveola.tenant.v1.CreateTenantRequest
-	(*GetTenantRequest)(nil),                // 16: alveola.tenant.v1.GetTenantRequest
-	(*ListTenantsRequest)(nil),              // 17: alveola.tenant.v1.ListTenantsRequest
-	(*TenantPage)(nil),                      // 18: alveola.tenant.v1.TenantPage
-	(*CheckDeviceQuotaRequest)(nil),         // 19: alveola.tenant.v1.CheckDeviceQuotaRequest
-	(*CheckRuleQuotaRequest)(nil),           // 20: alveola.tenant.v1.CheckRuleQuotaRequest
-	(*CheckUserQuotaRequest)(nil),           // 21: alveola.tenant.v1.CheckUserQuotaRequest
-	(*QuotaCheckResponse)(nil),              // 22: alveola.tenant.v1.QuotaCheckResponse
-	(*GetUsageReportRequest)(nil),           // 23: alveola.tenant.v1.GetUsageReportRequest
-	(*UsageReport)(nil),                     // 24: alveola.tenant.v1.UsageReport
-	(*InviteUserRequest)(nil),               // 25: alveola.tenant.v1.InviteUserRequest
-	(*Invitation)(nil),                      // 26: alveola.tenant.v1.Invitation
-	(*AcceptInvitationRequest)(nil),         // 27: alveola.tenant.v1.AcceptInvitationRequest
-	(*RevokeInvitationRequest)(nil),         // 28: alveola.tenant.v1.RevokeInvitationRequest
-	(*RevokeInvitationResponse)(nil),        // 29: alveola.tenant.v1.RevokeInvitationResponse
-	(*Membership)(nil),                      // 30: alveola.tenant.v1.Membership
-	(*ListMembersRequest)(nil),              // 31: alveola.tenant.v1.ListMembersRequest
-	(*MembershipList)(nil),                  // 32: alveola.tenant.v1.MembershipList
-	(*AssignRoleRequest)(nil),               // 33: alveola.tenant.v1.AssignRoleRequest
-	(*Site)(nil),                            // 34: alveola.tenant.v1.Site
-	(*CreateSiteRequest)(nil),               // 35: alveola.tenant.v1.CreateSiteRequest
-	(*RenameSiteRequest)(nil),               // 36: alveola.tenant.v1.RenameSiteRequest
-	(*GetSiteRequest)(nil),                  // 37: alveola.tenant.v1.GetSiteRequest
-	(*ListSitesRequest)(nil),                // 38: alveola.tenant.v1.ListSitesRequest
-	(*SitePage)(nil),                        // 39: alveola.tenant.v1.SitePage
-	(*DeleteSiteRequest)(nil),               // 40: alveola.tenant.v1.DeleteSiteRequest
-	(*DeleteSiteResponse)(nil),              // 41: alveola.tenant.v1.DeleteSiteResponse
-	(*BlockingReference)(nil),               // 42: alveola.tenant.v1.BlockingReference
-	(*SiteRoleGrant)(nil),                   // 43: alveola.tenant.v1.SiteRoleGrant
-	(*GrantSiteRoleRequest)(nil),            // 44: alveola.tenant.v1.GrantSiteRoleRequest
-	(*RevokeSiteRoleRequest)(nil),           // 45: alveola.tenant.v1.RevokeSiteRoleRequest
-	(*RevokeSiteRoleResponse)(nil),          // 46: alveola.tenant.v1.RevokeSiteRoleResponse
-	(*ListSiteRolesRequest)(nil),            // 47: alveola.tenant.v1.ListSiteRolesRequest
-	(*SiteRoleGrantList)(nil),               // 48: alveola.tenant.v1.SiteRoleGrantList
-	(*CheckSiteQuotaRequest)(nil),           // 49: alveola.tenant.v1.CheckSiteQuotaRequest
-	(*GetEffectiveScopeRequest)(nil),        // 50: alveola.tenant.v1.GetEffectiveScopeRequest
-	(*EffectiveScope)(nil),                  // 51: alveola.tenant.v1.EffectiveScope
-	(*RemoveMemberRequest)(nil),             // 52: alveola.tenant.v1.RemoveMemberRequest
-	(*RemoveMemberResponse)(nil),            // 53: alveola.tenant.v1.RemoveMemberResponse
-	(*Subscription)(nil),                    // 54: alveola.tenant.v1.Subscription
-	(*GetSubscriptionRequest)(nil),          // 55: alveola.tenant.v1.GetSubscriptionRequest
-	(*ChangePlanRequest)(nil),               // 56: alveola.tenant.v1.ChangePlanRequest
-	(*ChangePlanResponse)(nil),              // 57: alveola.tenant.v1.ChangePlanResponse
-	(*ExcessResource)(nil),                  // 58: alveola.tenant.v1.ExcessResource
-	(*RetentionReduction)(nil),              // 59: alveola.tenant.v1.RetentionReduction
-	(*ListInvoicesRequest)(nil),             // 60: alveola.tenant.v1.ListInvoicesRequest
-	(*Invoice)(nil),                         // 61: alveola.tenant.v1.Invoice
-	(*InvoicePage)(nil),                     // 62: alveola.tenant.v1.InvoicePage
-	(*SuspendForNonPaymentRequest)(nil),     // 63: alveola.tenant.v1.SuspendForNonPaymentRequest
-	(*ReinstateTenantRequest)(nil),          // 64: alveola.tenant.v1.ReinstateTenantRequest
-	(*BlockTenantRequest)(nil),              // 65: alveola.tenant.v1.BlockTenantRequest
-	(*UnblockTenantRequest)(nil),            // 66: alveola.tenant.v1.UnblockTenantRequest
-	(*SetCustomLimitOverrideRequest)(nil),   // 67: alveola.tenant.v1.SetCustomLimitOverrideRequest
-	(*DataRequest)(nil),                     // 68: alveola.tenant.v1.DataRequest
-	(*DeletionStep)(nil),                    // 69: alveola.tenant.v1.DeletionStep
-	(*RequestDataExportRequest)(nil),        // 70: alveola.tenant.v1.RequestDataExportRequest
-	(*RequestDataDeletionRequest)(nil),      // 71: alveola.tenant.v1.RequestDataDeletionRequest
-	(*GetDataRequestRequest)(nil),           // 72: alveola.tenant.v1.GetDataRequestRequest
-	(*CreateTenantResponse)(nil),            // 73: alveola.tenant.v1.CreateTenantResponse
-	(*GetTenantResponse)(nil),               // 74: alveola.tenant.v1.GetTenantResponse
-	(*ListTenantsResponse)(nil),             // 75: alveola.tenant.v1.ListTenantsResponse
-	(*CheckDeviceQuotaResponse)(nil),        // 76: alveola.tenant.v1.CheckDeviceQuotaResponse
-	(*CheckRuleQuotaResponse)(nil),          // 77: alveola.tenant.v1.CheckRuleQuotaResponse
-	(*CheckUserQuotaResponse)(nil),          // 78: alveola.tenant.v1.CheckUserQuotaResponse
-	(*CheckSiteQuotaResponse)(nil),          // 79: alveola.tenant.v1.CheckSiteQuotaResponse
-	(*GetUsageReportResponse)(nil),          // 80: alveola.tenant.v1.GetUsageReportResponse
-	(*InviteUserResponse)(nil),              // 81: alveola.tenant.v1.InviteUserResponse
-	(*AcceptInvitationResponse)(nil),        // 82: alveola.tenant.v1.AcceptInvitationResponse
-	(*ListMembersResponse)(nil),             // 83: alveola.tenant.v1.ListMembersResponse
-	(*AssignRoleResponse)(nil),              // 84: alveola.tenant.v1.AssignRoleResponse
-	(*CreateSiteResponse)(nil),              // 85: alveola.tenant.v1.CreateSiteResponse
-	(*RenameSiteResponse)(nil),              // 86: alveola.tenant.v1.RenameSiteResponse
-	(*ListSitesResponse)(nil),               // 87: alveola.tenant.v1.ListSitesResponse
-	(*GetSiteResponse)(nil),                 // 88: alveola.tenant.v1.GetSiteResponse
-	(*GrantSiteRoleResponse)(nil),           // 89: alveola.tenant.v1.GrantSiteRoleResponse
-	(*ListSiteRolesResponse)(nil),           // 90: alveola.tenant.v1.ListSiteRolesResponse
-	(*GetEffectiveScopeResponse)(nil),       // 91: alveola.tenant.v1.GetEffectiveScopeResponse
-	(*GetSubscriptionResponse)(nil),         // 92: alveola.tenant.v1.GetSubscriptionResponse
-	(*ListInvoicesResponse)(nil),            // 93: alveola.tenant.v1.ListInvoicesResponse
-	(*SuspendForNonPaymentResponse)(nil),    // 94: alveola.tenant.v1.SuspendForNonPaymentResponse
-	(*ReinstateTenantResponse)(nil),         // 95: alveola.tenant.v1.ReinstateTenantResponse
-	(*BlockTenantResponse)(nil),             // 96: alveola.tenant.v1.BlockTenantResponse
-	(*UnblockTenantResponse)(nil),           // 97: alveola.tenant.v1.UnblockTenantResponse
-	(*SetCustomLimitOverrideResponse)(nil),  // 98: alveola.tenant.v1.SetCustomLimitOverrideResponse
-	(*RequestDataExportResponse)(nil),       // 99: alveola.tenant.v1.RequestDataExportResponse
-	(*RequestDataDeletionResponse)(nil),     // 100: alveola.tenant.v1.RequestDataDeletionResponse
-	(*GetDataRequestResponse)(nil),          // 101: alveola.tenant.v1.GetDataRequestResponse
-	(*GetPlanLimitsRequest)(nil),            // 102: alveola.tenant.v1.GetPlanLimitsRequest
-	(*GetPlanLimitsResponse)(nil),           // 103: alveola.tenant.v1.GetPlanLimitsResponse
-	(*CreateSubscriptionRequest)(nil),       // 104: alveola.tenant.v1.CreateSubscriptionRequest
-	(*CreateSubscriptionResponse)(nil),      // 105: alveola.tenant.v1.CreateSubscriptionResponse
-	(*CancelSubscriptionRequest)(nil),       // 106: alveola.tenant.v1.CancelSubscriptionRequest
-	(*CancelSubscriptionResponse)(nil),      // 107: alveola.tenant.v1.CancelSubscriptionResponse
-	(*ResumeSubscriptionRequest)(nil),       // 108: alveola.tenant.v1.ResumeSubscriptionRequest
-	(*ResumeSubscriptionResponse)(nil),      // 109: alveola.tenant.v1.ResumeSubscriptionResponse
-	(*HandlePaymentEventRequest)(nil),       // 110: alveola.tenant.v1.HandlePaymentEventRequest
-	(*HandlePaymentEventResponse)(nil),      // 111: alveola.tenant.v1.HandlePaymentEventResponse
-	(*ListInvitationsRequest)(nil),          // 112: alveola.tenant.v1.ListInvitationsRequest
-	(*ListInvitationsResponse)(nil),         // 113: alveola.tenant.v1.ListInvitationsResponse
-	(*ListDataRequestsRequest)(nil),         // 114: alveola.tenant.v1.ListDataRequestsRequest
-	(*ListDataRequestsResponse)(nil),        // 115: alveola.tenant.v1.ListDataRequestsResponse
-	(*UpdateDataRequestStatusRequest)(nil),  // 116: alveola.tenant.v1.UpdateDataRequestStatusRequest
-	(*UpdateDataRequestStatusResponse)(nil), // 117: alveola.tenant.v1.UpdateDataRequestStatusResponse
-	(*GetRetentionPolicyRequest)(nil),       // 118: alveola.tenant.v1.GetRetentionPolicyRequest
-	(*GetRetentionPolicyResponse)(nil),      // 119: alveola.tenant.v1.GetRetentionPolicyResponse
-	(*GetSsoConfigRequest)(nil),             // 120: alveola.tenant.v1.GetSsoConfigRequest
-	(*SsoConfig)(nil),                       // 121: alveola.tenant.v1.SsoConfig
-	(*GetSsoConfigResponse)(nil),            // 122: alveola.tenant.v1.GetSsoConfigResponse
-	(*UpdateSsoConfigRequest)(nil),          // 123: alveola.tenant.v1.UpdateSsoConfigRequest
-	(*UpdateSsoConfigResponse)(nil),         // 124: alveola.tenant.v1.UpdateSsoConfigResponse
-	(*v1.Actor)(nil),                        // 125: alveola.common.v1.Actor
-	(*timestamppb.Timestamp)(nil),           // 126: google.protobuf.Timestamp
-	(v1.Plan)(0),                            // 127: alveola.common.v1.Plan
-	(v1.OrgRole)(0),                         // 128: alveola.common.v1.OrgRole
-	(v1.SiteRole)(0),                        // 129: alveola.common.v1.SiteRole
-	(*v1.PageRequest)(nil),                  // 130: alveola.common.v1.PageRequest
-	(v1.Channel)(0),                         // 131: alveola.common.v1.Channel
-	(*v1.PageResponse)(nil),                 // 132: alveola.common.v1.PageResponse
-	(*fieldmaskpb.FieldMask)(nil),           // 133: google.protobuf.FieldMask
+	(*ConfirmOwnerEmailRequest)(nil),        // 16: alveola.tenant.v1.ConfirmOwnerEmailRequest
+	(*GetTenantRequest)(nil),                // 17: alveola.tenant.v1.GetTenantRequest
+	(*ListTenantsRequest)(nil),              // 18: alveola.tenant.v1.ListTenantsRequest
+	(*TenantPage)(nil),                      // 19: alveola.tenant.v1.TenantPage
+	(*CheckDeviceQuotaRequest)(nil),         // 20: alveola.tenant.v1.CheckDeviceQuotaRequest
+	(*CheckRuleQuotaRequest)(nil),           // 21: alveola.tenant.v1.CheckRuleQuotaRequest
+	(*CheckUserQuotaRequest)(nil),           // 22: alveola.tenant.v1.CheckUserQuotaRequest
+	(*QuotaCheckResponse)(nil),              // 23: alveola.tenant.v1.QuotaCheckResponse
+	(*GetUsageReportRequest)(nil),           // 24: alveola.tenant.v1.GetUsageReportRequest
+	(*UsageReport)(nil),                     // 25: alveola.tenant.v1.UsageReport
+	(*InviteUserRequest)(nil),               // 26: alveola.tenant.v1.InviteUserRequest
+	(*Invitation)(nil),                      // 27: alveola.tenant.v1.Invitation
+	(*AcceptInvitationRequest)(nil),         // 28: alveola.tenant.v1.AcceptInvitationRequest
+	(*RevokeInvitationRequest)(nil),         // 29: alveola.tenant.v1.RevokeInvitationRequest
+	(*RevokeInvitationResponse)(nil),        // 30: alveola.tenant.v1.RevokeInvitationResponse
+	(*Membership)(nil),                      // 31: alveola.tenant.v1.Membership
+	(*ListMembersRequest)(nil),              // 32: alveola.tenant.v1.ListMembersRequest
+	(*MembershipList)(nil),                  // 33: alveola.tenant.v1.MembershipList
+	(*AssignRoleRequest)(nil),               // 34: alveola.tenant.v1.AssignRoleRequest
+	(*Site)(nil),                            // 35: alveola.tenant.v1.Site
+	(*CreateSiteRequest)(nil),               // 36: alveola.tenant.v1.CreateSiteRequest
+	(*RenameSiteRequest)(nil),               // 37: alveola.tenant.v1.RenameSiteRequest
+	(*GetSiteRequest)(nil),                  // 38: alveola.tenant.v1.GetSiteRequest
+	(*ListSitesRequest)(nil),                // 39: alveola.tenant.v1.ListSitesRequest
+	(*SitePage)(nil),                        // 40: alveola.tenant.v1.SitePage
+	(*DeleteSiteRequest)(nil),               // 41: alveola.tenant.v1.DeleteSiteRequest
+	(*DeleteSiteResponse)(nil),              // 42: alveola.tenant.v1.DeleteSiteResponse
+	(*BlockingReference)(nil),               // 43: alveola.tenant.v1.BlockingReference
+	(*SiteRoleGrant)(nil),                   // 44: alveola.tenant.v1.SiteRoleGrant
+	(*GrantSiteRoleRequest)(nil),            // 45: alveola.tenant.v1.GrantSiteRoleRequest
+	(*RevokeSiteRoleRequest)(nil),           // 46: alveola.tenant.v1.RevokeSiteRoleRequest
+	(*RevokeSiteRoleResponse)(nil),          // 47: alveola.tenant.v1.RevokeSiteRoleResponse
+	(*ListSiteRolesRequest)(nil),            // 48: alveola.tenant.v1.ListSiteRolesRequest
+	(*SiteRoleGrantList)(nil),               // 49: alveola.tenant.v1.SiteRoleGrantList
+	(*CheckSiteQuotaRequest)(nil),           // 50: alveola.tenant.v1.CheckSiteQuotaRequest
+	(*GetEffectiveScopeRequest)(nil),        // 51: alveola.tenant.v1.GetEffectiveScopeRequest
+	(*EffectiveScope)(nil),                  // 52: alveola.tenant.v1.EffectiveScope
+	(*RemoveMemberRequest)(nil),             // 53: alveola.tenant.v1.RemoveMemberRequest
+	(*RemoveMemberResponse)(nil),            // 54: alveola.tenant.v1.RemoveMemberResponse
+	(*Subscription)(nil),                    // 55: alveola.tenant.v1.Subscription
+	(*GetSubscriptionRequest)(nil),          // 56: alveola.tenant.v1.GetSubscriptionRequest
+	(*ChangePlanRequest)(nil),               // 57: alveola.tenant.v1.ChangePlanRequest
+	(*ChangePlanResponse)(nil),              // 58: alveola.tenant.v1.ChangePlanResponse
+	(*ExcessResource)(nil),                  // 59: alveola.tenant.v1.ExcessResource
+	(*RetentionReduction)(nil),              // 60: alveola.tenant.v1.RetentionReduction
+	(*ListInvoicesRequest)(nil),             // 61: alveola.tenant.v1.ListInvoicesRequest
+	(*Invoice)(nil),                         // 62: alveola.tenant.v1.Invoice
+	(*InvoicePage)(nil),                     // 63: alveola.tenant.v1.InvoicePage
+	(*SuspendForNonPaymentRequest)(nil),     // 64: alveola.tenant.v1.SuspendForNonPaymentRequest
+	(*ReinstateTenantRequest)(nil),          // 65: alveola.tenant.v1.ReinstateTenantRequest
+	(*BlockTenantRequest)(nil),              // 66: alveola.tenant.v1.BlockTenantRequest
+	(*UnblockTenantRequest)(nil),            // 67: alveola.tenant.v1.UnblockTenantRequest
+	(*SetCustomLimitOverrideRequest)(nil),   // 68: alveola.tenant.v1.SetCustomLimitOverrideRequest
+	(*DataRequest)(nil),                     // 69: alveola.tenant.v1.DataRequest
+	(*DeletionStep)(nil),                    // 70: alveola.tenant.v1.DeletionStep
+	(*RequestDataExportRequest)(nil),        // 71: alveola.tenant.v1.RequestDataExportRequest
+	(*RequestDataDeletionRequest)(nil),      // 72: alveola.tenant.v1.RequestDataDeletionRequest
+	(*GetDataRequestRequest)(nil),           // 73: alveola.tenant.v1.GetDataRequestRequest
+	(*CreateTenantResponse)(nil),            // 74: alveola.tenant.v1.CreateTenantResponse
+	(*GetTenantResponse)(nil),               // 75: alveola.tenant.v1.GetTenantResponse
+	(*ConfirmOwnerEmailResponse)(nil),       // 76: alveola.tenant.v1.ConfirmOwnerEmailResponse
+	(*ListTenantsResponse)(nil),             // 77: alveola.tenant.v1.ListTenantsResponse
+	(*CheckDeviceQuotaResponse)(nil),        // 78: alveola.tenant.v1.CheckDeviceQuotaResponse
+	(*CheckRuleQuotaResponse)(nil),          // 79: alveola.tenant.v1.CheckRuleQuotaResponse
+	(*CheckUserQuotaResponse)(nil),          // 80: alveola.tenant.v1.CheckUserQuotaResponse
+	(*CheckSiteQuotaResponse)(nil),          // 81: alveola.tenant.v1.CheckSiteQuotaResponse
+	(*GetUsageReportResponse)(nil),          // 82: alveola.tenant.v1.GetUsageReportResponse
+	(*InviteUserResponse)(nil),              // 83: alveola.tenant.v1.InviteUserResponse
+	(*AcceptInvitationResponse)(nil),        // 84: alveola.tenant.v1.AcceptInvitationResponse
+	(*ListMembersResponse)(nil),             // 85: alveola.tenant.v1.ListMembersResponse
+	(*AssignRoleResponse)(nil),              // 86: alveola.tenant.v1.AssignRoleResponse
+	(*CreateSiteResponse)(nil),              // 87: alveola.tenant.v1.CreateSiteResponse
+	(*RenameSiteResponse)(nil),              // 88: alveola.tenant.v1.RenameSiteResponse
+	(*ListSitesResponse)(nil),               // 89: alveola.tenant.v1.ListSitesResponse
+	(*GetSiteResponse)(nil),                 // 90: alveola.tenant.v1.GetSiteResponse
+	(*GrantSiteRoleResponse)(nil),           // 91: alveola.tenant.v1.GrantSiteRoleResponse
+	(*ListSiteRolesResponse)(nil),           // 92: alveola.tenant.v1.ListSiteRolesResponse
+	(*GetEffectiveScopeResponse)(nil),       // 93: alveola.tenant.v1.GetEffectiveScopeResponse
+	(*GetSubscriptionResponse)(nil),         // 94: alveola.tenant.v1.GetSubscriptionResponse
+	(*ListInvoicesResponse)(nil),            // 95: alveola.tenant.v1.ListInvoicesResponse
+	(*SuspendForNonPaymentResponse)(nil),    // 96: alveola.tenant.v1.SuspendForNonPaymentResponse
+	(*ReinstateTenantResponse)(nil),         // 97: alveola.tenant.v1.ReinstateTenantResponse
+	(*BlockTenantResponse)(nil),             // 98: alveola.tenant.v1.BlockTenantResponse
+	(*UnblockTenantResponse)(nil),           // 99: alveola.tenant.v1.UnblockTenantResponse
+	(*SetCustomLimitOverrideResponse)(nil),  // 100: alveola.tenant.v1.SetCustomLimitOverrideResponse
+	(*RequestDataExportResponse)(nil),       // 101: alveola.tenant.v1.RequestDataExportResponse
+	(*RequestDataDeletionResponse)(nil),     // 102: alveola.tenant.v1.RequestDataDeletionResponse
+	(*GetDataRequestResponse)(nil),          // 103: alveola.tenant.v1.GetDataRequestResponse
+	(*GetPlanLimitsRequest)(nil),            // 104: alveola.tenant.v1.GetPlanLimitsRequest
+	(*GetPlanLimitsResponse)(nil),           // 105: alveola.tenant.v1.GetPlanLimitsResponse
+	(*CreateSubscriptionRequest)(nil),       // 106: alveola.tenant.v1.CreateSubscriptionRequest
+	(*CreateSubscriptionResponse)(nil),      // 107: alveola.tenant.v1.CreateSubscriptionResponse
+	(*CancelSubscriptionRequest)(nil),       // 108: alveola.tenant.v1.CancelSubscriptionRequest
+	(*CancelSubscriptionResponse)(nil),      // 109: alveola.tenant.v1.CancelSubscriptionResponse
+	(*ResumeSubscriptionRequest)(nil),       // 110: alveola.tenant.v1.ResumeSubscriptionRequest
+	(*ResumeSubscriptionResponse)(nil),      // 111: alveola.tenant.v1.ResumeSubscriptionResponse
+	(*HandlePaymentEventRequest)(nil),       // 112: alveola.tenant.v1.HandlePaymentEventRequest
+	(*HandlePaymentEventResponse)(nil),      // 113: alveola.tenant.v1.HandlePaymentEventResponse
+	(*ListInvitationsRequest)(nil),          // 114: alveola.tenant.v1.ListInvitationsRequest
+	(*ListInvitationsResponse)(nil),         // 115: alveola.tenant.v1.ListInvitationsResponse
+	(*ListDataRequestsRequest)(nil),         // 116: alveola.tenant.v1.ListDataRequestsRequest
+	(*ListDataRequestsResponse)(nil),        // 117: alveola.tenant.v1.ListDataRequestsResponse
+	(*UpdateDataRequestStatusRequest)(nil),  // 118: alveola.tenant.v1.UpdateDataRequestStatusRequest
+	(*UpdateDataRequestStatusResponse)(nil), // 119: alveola.tenant.v1.UpdateDataRequestStatusResponse
+	(*GetRetentionPolicyRequest)(nil),       // 120: alveola.tenant.v1.GetRetentionPolicyRequest
+	(*GetRetentionPolicyResponse)(nil),      // 121: alveola.tenant.v1.GetRetentionPolicyResponse
+	(*GetSsoConfigRequest)(nil),             // 122: alveola.tenant.v1.GetSsoConfigRequest
+	(*SsoConfig)(nil),                       // 123: alveola.tenant.v1.SsoConfig
+	(*GetSsoConfigResponse)(nil),            // 124: alveola.tenant.v1.GetSsoConfigResponse
+	(*UpdateSsoConfigRequest)(nil),          // 125: alveola.tenant.v1.UpdateSsoConfigRequest
+	(*UpdateSsoConfigResponse)(nil),         // 126: alveola.tenant.v1.UpdateSsoConfigResponse
+	(*v1.Actor)(nil),                        // 127: alveola.common.v1.Actor
+	(*timestamppb.Timestamp)(nil),           // 128: google.protobuf.Timestamp
+	(v1.Plan)(0),                            // 129: alveola.common.v1.Plan
+	(v1.OrgRole)(0),                         // 130: alveola.common.v1.OrgRole
+	(v1.SiteRole)(0),                        // 131: alveola.common.v1.SiteRole
+	(*v1.PageRequest)(nil),                  // 132: alveola.common.v1.PageRequest
+	(v1.Channel)(0),                         // 133: alveola.common.v1.Channel
+	(*v1.PageResponse)(nil),                 // 134: alveola.common.v1.PageResponse
+	(*fieldmaskpb.FieldMask)(nil),           // 135: google.protobuf.FieldMask
 }
 var file_alveola_tenant_v1_tenant_proto_depIdxs = []int32{
-	125, // 0: alveola.tenant.v1.CustomLimitOverride.granted_by:type_name -> alveola.common.v1.Actor
-	126, // 1: alveola.tenant.v1.CustomLimitOverride.expires_at:type_name -> google.protobuf.Timestamp
-	127, // 2: alveola.tenant.v1.Tenant.plan:type_name -> alveola.common.v1.Plan
+	127, // 0: alveola.tenant.v1.CustomLimitOverride.granted_by:type_name -> alveola.common.v1.Actor
+	128, // 1: alveola.tenant.v1.CustomLimitOverride.expires_at:type_name -> google.protobuf.Timestamp
+	129, // 2: alveola.tenant.v1.Tenant.plan:type_name -> alveola.common.v1.Plan
 	0,   // 3: alveola.tenant.v1.Tenant.status:type_name -> alveola.tenant.v1.TenantStatus
-	126, // 4: alveola.tenant.v1.Tenant.created_at:type_name -> google.protobuf.Timestamp
-	126, // 5: alveola.tenant.v1.Tenant.trial_ends_at:type_name -> google.protobuf.Timestamp
+	128, // 4: alveola.tenant.v1.Tenant.created_at:type_name -> google.protobuf.Timestamp
+	128, // 5: alveola.tenant.v1.Tenant.trial_ends_at:type_name -> google.protobuf.Timestamp
 	13,  // 6: alveola.tenant.v1.Tenant.custom_limit_override:type_name -> alveola.tenant.v1.CustomLimitOverride
-	126, // 7: alveola.tenant.v1.Tenant.deletion_scheduled_at:type_name -> google.protobuf.Timestamp
-	127, // 8: alveola.tenant.v1.CreateTenantRequest.plan:type_name -> alveola.common.v1.Plan
+	128, // 7: alveola.tenant.v1.Tenant.deletion_scheduled_at:type_name -> google.protobuf.Timestamp
+	129, // 8: alveola.tenant.v1.CreateTenantRequest.plan:type_name -> alveola.common.v1.Plan
 	0,   // 9: alveola.tenant.v1.ListTenantsRequest.statuses:type_name -> alveola.tenant.v1.TenantStatus
 	14,  // 10: alveola.tenant.v1.TenantPage.tenants:type_name -> alveola.tenant.v1.Tenant
-	127, // 11: alveola.tenant.v1.UsageReport.plan:type_name -> alveola.common.v1.Plan
-	128, // 12: alveola.tenant.v1.InviteUserRequest.role:type_name -> alveola.common.v1.OrgRole
-	128, // 13: alveola.tenant.v1.Invitation.role:type_name -> alveola.common.v1.OrgRole
+	129, // 11: alveola.tenant.v1.UsageReport.plan:type_name -> alveola.common.v1.Plan
+	130, // 12: alveola.tenant.v1.InviteUserRequest.role:type_name -> alveola.common.v1.OrgRole
+	130, // 13: alveola.tenant.v1.Invitation.role:type_name -> alveola.common.v1.OrgRole
 	4,   // 14: alveola.tenant.v1.Invitation.status:type_name -> alveola.tenant.v1.InvitationStatus
-	126, // 15: alveola.tenant.v1.Invitation.expires_at:type_name -> google.protobuf.Timestamp
-	126, // 16: alveola.tenant.v1.Invitation.accepted_at:type_name -> google.protobuf.Timestamp
-	128, // 17: alveola.tenant.v1.Membership.role:type_name -> alveola.common.v1.OrgRole
+	128, // 15: alveola.tenant.v1.Invitation.expires_at:type_name -> google.protobuf.Timestamp
+	128, // 16: alveola.tenant.v1.Invitation.accepted_at:type_name -> google.protobuf.Timestamp
+	130, // 17: alveola.tenant.v1.Membership.role:type_name -> alveola.common.v1.OrgRole
 	5,   // 18: alveola.tenant.v1.Membership.status:type_name -> alveola.tenant.v1.MembershipStatus
-	126, // 19: alveola.tenant.v1.Membership.joined_at:type_name -> google.protobuf.Timestamp
-	30,  // 20: alveola.tenant.v1.MembershipList.members:type_name -> alveola.tenant.v1.Membership
-	128, // 21: alveola.tenant.v1.AssignRoleRequest.role:type_name -> alveola.common.v1.OrgRole
-	126, // 22: alveola.tenant.v1.Site.created_at:type_name -> google.protobuf.Timestamp
-	34,  // 23: alveola.tenant.v1.SitePage.sites:type_name -> alveola.tenant.v1.Site
-	42,  // 24: alveola.tenant.v1.DeleteSiteResponse.blocking_references:type_name -> alveola.tenant.v1.BlockingReference
-	129, // 25: alveola.tenant.v1.SiteRoleGrant.role:type_name -> alveola.common.v1.SiteRole
-	126, // 26: alveola.tenant.v1.SiteRoleGrant.granted_at:type_name -> google.protobuf.Timestamp
-	129, // 27: alveola.tenant.v1.GrantSiteRoleRequest.role:type_name -> alveola.common.v1.SiteRole
-	43,  // 28: alveola.tenant.v1.SiteRoleGrantList.grants:type_name -> alveola.tenant.v1.SiteRoleGrant
-	128, // 29: alveola.tenant.v1.EffectiveScope.org_role:type_name -> alveola.common.v1.OrgRole
-	43,  // 30: alveola.tenant.v1.EffectiveScope.site_grants:type_name -> alveola.tenant.v1.SiteRoleGrant
-	127, // 31: alveola.tenant.v1.Subscription.plan:type_name -> alveola.common.v1.Plan
+	128, // 19: alveola.tenant.v1.Membership.joined_at:type_name -> google.protobuf.Timestamp
+	31,  // 20: alveola.tenant.v1.MembershipList.members:type_name -> alveola.tenant.v1.Membership
+	130, // 21: alveola.tenant.v1.AssignRoleRequest.role:type_name -> alveola.common.v1.OrgRole
+	128, // 22: alveola.tenant.v1.Site.created_at:type_name -> google.protobuf.Timestamp
+	35,  // 23: alveola.tenant.v1.SitePage.sites:type_name -> alveola.tenant.v1.Site
+	43,  // 24: alveola.tenant.v1.DeleteSiteResponse.blocking_references:type_name -> alveola.tenant.v1.BlockingReference
+	131, // 25: alveola.tenant.v1.SiteRoleGrant.role:type_name -> alveola.common.v1.SiteRole
+	128, // 26: alveola.tenant.v1.SiteRoleGrant.granted_at:type_name -> google.protobuf.Timestamp
+	131, // 27: alveola.tenant.v1.GrantSiteRoleRequest.role:type_name -> alveola.common.v1.SiteRole
+	44,  // 28: alveola.tenant.v1.SiteRoleGrantList.grants:type_name -> alveola.tenant.v1.SiteRoleGrant
+	130, // 29: alveola.tenant.v1.EffectiveScope.org_role:type_name -> alveola.common.v1.OrgRole
+	44,  // 30: alveola.tenant.v1.EffectiveScope.site_grants:type_name -> alveola.tenant.v1.SiteRoleGrant
+	129, // 31: alveola.tenant.v1.Subscription.plan:type_name -> alveola.common.v1.Plan
 	1,   // 32: alveola.tenant.v1.Subscription.provider:type_name -> alveola.tenant.v1.PaymentProvider
 	6,   // 33: alveola.tenant.v1.Subscription.status:type_name -> alveola.tenant.v1.SubscriptionStatus
-	126, // 34: alveola.tenant.v1.Subscription.period_start:type_name -> google.protobuf.Timestamp
-	126, // 35: alveola.tenant.v1.Subscription.period_end:type_name -> google.protobuf.Timestamp
-	126, // 36: alveola.tenant.v1.Subscription.grace_period_ends_at:type_name -> google.protobuf.Timestamp
-	127, // 37: alveola.tenant.v1.ChangePlanRequest.new_plan:type_name -> alveola.common.v1.Plan
-	54,  // 38: alveola.tenant.v1.ChangePlanResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	58,  // 39: alveola.tenant.v1.ChangePlanResponse.blocking:type_name -> alveola.tenant.v1.ExcessResource
-	59,  // 40: alveola.tenant.v1.ChangePlanResponse.retention_warning:type_name -> alveola.tenant.v1.RetentionReduction
+	128, // 34: alveola.tenant.v1.Subscription.period_start:type_name -> google.protobuf.Timestamp
+	128, // 35: alveola.tenant.v1.Subscription.period_end:type_name -> google.protobuf.Timestamp
+	128, // 36: alveola.tenant.v1.Subscription.grace_period_ends_at:type_name -> google.protobuf.Timestamp
+	129, // 37: alveola.tenant.v1.ChangePlanRequest.new_plan:type_name -> alveola.common.v1.Plan
+	55,  // 38: alveola.tenant.v1.ChangePlanResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	59,  // 39: alveola.tenant.v1.ChangePlanResponse.blocking:type_name -> alveola.tenant.v1.ExcessResource
+	60,  // 40: alveola.tenant.v1.ChangePlanResponse.retention_warning:type_name -> alveola.tenant.v1.RetentionReduction
 	2,   // 41: alveola.tenant.v1.ExcessResource.kind:type_name -> alveola.tenant.v1.ExcessResourceKind
-	130, // 42: alveola.tenant.v1.ListInvoicesRequest.page:type_name -> alveola.common.v1.PageRequest
+	132, // 42: alveola.tenant.v1.ListInvoicesRequest.page:type_name -> alveola.common.v1.PageRequest
 	7,   // 43: alveola.tenant.v1.Invoice.status:type_name -> alveola.tenant.v1.InvoiceStatus
-	126, // 44: alveola.tenant.v1.Invoice.period_start:type_name -> google.protobuf.Timestamp
-	126, // 45: alveola.tenant.v1.Invoice.period_end:type_name -> google.protobuf.Timestamp
-	61,  // 46: alveola.tenant.v1.InvoicePage.invoices:type_name -> alveola.tenant.v1.Invoice
+	128, // 44: alveola.tenant.v1.Invoice.period_start:type_name -> google.protobuf.Timestamp
+	128, // 45: alveola.tenant.v1.Invoice.period_end:type_name -> google.protobuf.Timestamp
+	62,  // 46: alveola.tenant.v1.InvoicePage.invoices:type_name -> alveola.tenant.v1.Invoice
 	13,  // 47: alveola.tenant.v1.SetCustomLimitOverrideRequest.override:type_name -> alveola.tenant.v1.CustomLimitOverride
 	8,   // 48: alveola.tenant.v1.DataRequest.kind:type_name -> alveola.tenant.v1.DataRequestKind
 	9,   // 49: alveola.tenant.v1.DataRequest.status:type_name -> alveola.tenant.v1.DataRequestStatus
-	126, // 50: alveola.tenant.v1.DataRequest.requested_at:type_name -> google.protobuf.Timestamp
-	126, // 51: alveola.tenant.v1.DataRequest.due_at:type_name -> google.protobuf.Timestamp
-	126, // 52: alveola.tenant.v1.DataRequest.completed_at:type_name -> google.protobuf.Timestamp
-	125, // 53: alveola.tenant.v1.DataRequest.requested_by:type_name -> alveola.common.v1.Actor
-	69,  // 54: alveola.tenant.v1.DataRequest.steps:type_name -> alveola.tenant.v1.DeletionStep
+	128, // 50: alveola.tenant.v1.DataRequest.requested_at:type_name -> google.protobuf.Timestamp
+	128, // 51: alveola.tenant.v1.DataRequest.due_at:type_name -> google.protobuf.Timestamp
+	128, // 52: alveola.tenant.v1.DataRequest.completed_at:type_name -> google.protobuf.Timestamp
+	127, // 53: alveola.tenant.v1.DataRequest.requested_by:type_name -> alveola.common.v1.Actor
+	70,  // 54: alveola.tenant.v1.DataRequest.steps:type_name -> alveola.tenant.v1.DeletionStep
 	3,   // 55: alveola.tenant.v1.DeletionStep.status:type_name -> alveola.tenant.v1.DeletionStepStatus
-	126, // 56: alveola.tenant.v1.DeletionStep.completed_at:type_name -> google.protobuf.Timestamp
+	128, // 56: alveola.tenant.v1.DeletionStep.completed_at:type_name -> google.protobuf.Timestamp
 	14,  // 57: alveola.tenant.v1.CreateTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
 	14,  // 58: alveola.tenant.v1.GetTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	18,  // 59: alveola.tenant.v1.ListTenantsResponse.result:type_name -> alveola.tenant.v1.TenantPage
-	22,  // 60: alveola.tenant.v1.CheckDeviceQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
-	22,  // 61: alveola.tenant.v1.CheckRuleQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
-	22,  // 62: alveola.tenant.v1.CheckUserQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
-	22,  // 63: alveola.tenant.v1.CheckSiteQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
-	24,  // 64: alveola.tenant.v1.GetUsageReportResponse.usage:type_name -> alveola.tenant.v1.UsageReport
-	26,  // 65: alveola.tenant.v1.InviteUserResponse.invitation:type_name -> alveola.tenant.v1.Invitation
-	30,  // 66: alveola.tenant.v1.AcceptInvitationResponse.membership:type_name -> alveola.tenant.v1.Membership
-	32,  // 67: alveola.tenant.v1.ListMembersResponse.result:type_name -> alveola.tenant.v1.MembershipList
-	30,  // 68: alveola.tenant.v1.AssignRoleResponse.membership:type_name -> alveola.tenant.v1.Membership
-	34,  // 69: alveola.tenant.v1.CreateSiteResponse.site:type_name -> alveola.tenant.v1.Site
-	34,  // 70: alveola.tenant.v1.RenameSiteResponse.site:type_name -> alveola.tenant.v1.Site
-	39,  // 71: alveola.tenant.v1.ListSitesResponse.result:type_name -> alveola.tenant.v1.SitePage
-	34,  // 72: alveola.tenant.v1.GetSiteResponse.site:type_name -> alveola.tenant.v1.Site
-	43,  // 73: alveola.tenant.v1.GrantSiteRoleResponse.grant:type_name -> alveola.tenant.v1.SiteRoleGrant
-	48,  // 74: alveola.tenant.v1.ListSiteRolesResponse.result:type_name -> alveola.tenant.v1.SiteRoleGrantList
-	51,  // 75: alveola.tenant.v1.GetEffectiveScopeResponse.scope:type_name -> alveola.tenant.v1.EffectiveScope
-	54,  // 76: alveola.tenant.v1.GetSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	62,  // 77: alveola.tenant.v1.ListInvoicesResponse.result:type_name -> alveola.tenant.v1.InvoicePage
-	14,  // 78: alveola.tenant.v1.SuspendForNonPaymentResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 79: alveola.tenant.v1.ReinstateTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 80: alveola.tenant.v1.BlockTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 81: alveola.tenant.v1.UnblockTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 82: alveola.tenant.v1.SetCustomLimitOverrideResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	68,  // 83: alveola.tenant.v1.RequestDataExportResponse.request:type_name -> alveola.tenant.v1.DataRequest
-	68,  // 84: alveola.tenant.v1.RequestDataDeletionResponse.request:type_name -> alveola.tenant.v1.DataRequest
-	68,  // 85: alveola.tenant.v1.GetDataRequestResponse.request:type_name -> alveola.tenant.v1.DataRequest
-	127, // 86: alveola.tenant.v1.GetPlanLimitsResponse.plan:type_name -> alveola.common.v1.Plan
-	131, // 87: alveola.tenant.v1.GetPlanLimitsResponse.available_channels:type_name -> alveola.common.v1.Channel
-	126, // 88: alveola.tenant.v1.GetPlanLimitsResponse.override_expires_at:type_name -> google.protobuf.Timestamp
-	127, // 89: alveola.tenant.v1.CreateSubscriptionRequest.plan:type_name -> alveola.common.v1.Plan
-	11,  // 90: alveola.tenant.v1.CreateSubscriptionRequest.billing_period:type_name -> alveola.tenant.v1.BillingPeriod
-	10,  // 91: alveola.tenant.v1.CreateSubscriptionRequest.payment_method:type_name -> alveola.tenant.v1.PaymentMethod
-	54,  // 92: alveola.tenant.v1.CreateSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	54,  // 93: alveola.tenant.v1.CancelSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	54,  // 94: alveola.tenant.v1.ResumeSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	4,   // 95: alveola.tenant.v1.ListInvitationsRequest.statuses:type_name -> alveola.tenant.v1.InvitationStatus
-	130, // 96: alveola.tenant.v1.ListInvitationsRequest.page:type_name -> alveola.common.v1.PageRequest
-	26,  // 97: alveola.tenant.v1.ListInvitationsResponse.invitations:type_name -> alveola.tenant.v1.Invitation
-	132, // 98: alveola.tenant.v1.ListInvitationsResponse.page:type_name -> alveola.common.v1.PageResponse
-	9,   // 99: alveola.tenant.v1.ListDataRequestsRequest.statuses:type_name -> alveola.tenant.v1.DataRequestStatus
-	130, // 100: alveola.tenant.v1.ListDataRequestsRequest.page:type_name -> alveola.common.v1.PageRequest
-	68,  // 101: alveola.tenant.v1.ListDataRequestsResponse.requests:type_name -> alveola.tenant.v1.DataRequest
-	132, // 102: alveola.tenant.v1.ListDataRequestsResponse.page:type_name -> alveola.common.v1.PageResponse
-	9,   // 103: alveola.tenant.v1.UpdateDataRequestStatusRequest.status:type_name -> alveola.tenant.v1.DataRequestStatus
-	125, // 104: alveola.tenant.v1.UpdateDataRequestStatusRequest.actor:type_name -> alveola.common.v1.Actor
-	68,  // 105: alveola.tenant.v1.UpdateDataRequestStatusResponse.request:type_name -> alveola.tenant.v1.DataRequest
-	126, // 106: alveola.tenant.v1.GetRetentionPolicyResponse.effective_from:type_name -> google.protobuf.Timestamp
-	12,  // 107: alveola.tenant.v1.SsoConfig.status:type_name -> alveola.tenant.v1.SsoStatus
-	121, // 108: alveola.tenant.v1.GetSsoConfigResponse.config:type_name -> alveola.tenant.v1.SsoConfig
-	121, // 109: alveola.tenant.v1.UpdateSsoConfigRequest.config:type_name -> alveola.tenant.v1.SsoConfig
-	133, // 110: alveola.tenant.v1.UpdateSsoConfigRequest.update_mask:type_name -> google.protobuf.FieldMask
-	121, // 111: alveola.tenant.v1.UpdateSsoConfigResponse.config:type_name -> alveola.tenant.v1.SsoConfig
-	15,  // 112: alveola.tenant.v1.TenantService.CreateTenant:input_type -> alveola.tenant.v1.CreateTenantRequest
-	16,  // 113: alveola.tenant.v1.TenantService.GetTenant:input_type -> alveola.tenant.v1.GetTenantRequest
-	17,  // 114: alveola.tenant.v1.TenantService.ListTenants:input_type -> alveola.tenant.v1.ListTenantsRequest
-	19,  // 115: alveola.tenant.v1.TenantService.CheckDeviceQuota:input_type -> alveola.tenant.v1.CheckDeviceQuotaRequest
-	20,  // 116: alveola.tenant.v1.TenantService.CheckRuleQuota:input_type -> alveola.tenant.v1.CheckRuleQuotaRequest
-	21,  // 117: alveola.tenant.v1.TenantService.CheckUserQuota:input_type -> alveola.tenant.v1.CheckUserQuotaRequest
-	49,  // 118: alveola.tenant.v1.TenantService.CheckSiteQuota:input_type -> alveola.tenant.v1.CheckSiteQuotaRequest
-	23,  // 119: alveola.tenant.v1.TenantService.GetUsageReport:input_type -> alveola.tenant.v1.GetUsageReportRequest
-	25,  // 120: alveola.tenant.v1.TenantService.InviteUser:input_type -> alveola.tenant.v1.InviteUserRequest
-	27,  // 121: alveola.tenant.v1.TenantService.AcceptInvitation:input_type -> alveola.tenant.v1.AcceptInvitationRequest
-	28,  // 122: alveola.tenant.v1.TenantService.RevokeInvitation:input_type -> alveola.tenant.v1.RevokeInvitationRequest
-	31,  // 123: alveola.tenant.v1.TenantService.ListMembers:input_type -> alveola.tenant.v1.ListMembersRequest
-	33,  // 124: alveola.tenant.v1.TenantService.AssignRole:input_type -> alveola.tenant.v1.AssignRoleRequest
-	52,  // 125: alveola.tenant.v1.TenantService.RemoveMember:input_type -> alveola.tenant.v1.RemoveMemberRequest
-	35,  // 126: alveola.tenant.v1.TenantService.CreateSite:input_type -> alveola.tenant.v1.CreateSiteRequest
-	36,  // 127: alveola.tenant.v1.TenantService.RenameSite:input_type -> alveola.tenant.v1.RenameSiteRequest
-	38,  // 128: alveola.tenant.v1.TenantService.ListSites:input_type -> alveola.tenant.v1.ListSitesRequest
-	37,  // 129: alveola.tenant.v1.TenantService.GetSite:input_type -> alveola.tenant.v1.GetSiteRequest
-	40,  // 130: alveola.tenant.v1.TenantService.DeleteSite:input_type -> alveola.tenant.v1.DeleteSiteRequest
-	44,  // 131: alveola.tenant.v1.TenantService.GrantSiteRole:input_type -> alveola.tenant.v1.GrantSiteRoleRequest
-	45,  // 132: alveola.tenant.v1.TenantService.RevokeSiteRole:input_type -> alveola.tenant.v1.RevokeSiteRoleRequest
-	47,  // 133: alveola.tenant.v1.TenantService.ListSiteRoles:input_type -> alveola.tenant.v1.ListSiteRolesRequest
-	50,  // 134: alveola.tenant.v1.TenantService.GetEffectiveScope:input_type -> alveola.tenant.v1.GetEffectiveScopeRequest
-	102, // 135: alveola.tenant.v1.TenantService.GetPlanLimits:input_type -> alveola.tenant.v1.GetPlanLimitsRequest
-	104, // 136: alveola.tenant.v1.TenantService.CreateSubscription:input_type -> alveola.tenant.v1.CreateSubscriptionRequest
-	106, // 137: alveola.tenant.v1.TenantService.CancelSubscription:input_type -> alveola.tenant.v1.CancelSubscriptionRequest
-	108, // 138: alveola.tenant.v1.TenantService.ResumeSubscription:input_type -> alveola.tenant.v1.ResumeSubscriptionRequest
-	110, // 139: alveola.tenant.v1.TenantService.HandlePaymentEvent:input_type -> alveola.tenant.v1.HandlePaymentEventRequest
-	112, // 140: alveola.tenant.v1.TenantService.ListInvitations:input_type -> alveola.tenant.v1.ListInvitationsRequest
-	114, // 141: alveola.tenant.v1.TenantService.ListDataRequests:input_type -> alveola.tenant.v1.ListDataRequestsRequest
-	116, // 142: alveola.tenant.v1.TenantService.UpdateDataRequestStatus:input_type -> alveola.tenant.v1.UpdateDataRequestStatusRequest
-	118, // 143: alveola.tenant.v1.TenantService.GetRetentionPolicy:input_type -> alveola.tenant.v1.GetRetentionPolicyRequest
-	120, // 144: alveola.tenant.v1.TenantService.GetSsoConfig:input_type -> alveola.tenant.v1.GetSsoConfigRequest
-	123, // 145: alveola.tenant.v1.TenantService.UpdateSsoConfig:input_type -> alveola.tenant.v1.UpdateSsoConfigRequest
-	55,  // 146: alveola.tenant.v1.TenantService.GetSubscription:input_type -> alveola.tenant.v1.GetSubscriptionRequest
-	56,  // 147: alveola.tenant.v1.TenantService.ChangePlan:input_type -> alveola.tenant.v1.ChangePlanRequest
-	60,  // 148: alveola.tenant.v1.TenantService.ListInvoices:input_type -> alveola.tenant.v1.ListInvoicesRequest
-	63,  // 149: alveola.tenant.v1.TenantService.SuspendForNonPayment:input_type -> alveola.tenant.v1.SuspendForNonPaymentRequest
-	64,  // 150: alveola.tenant.v1.TenantService.ReinstateTenant:input_type -> alveola.tenant.v1.ReinstateTenantRequest
-	65,  // 151: alveola.tenant.v1.TenantService.BlockTenant:input_type -> alveola.tenant.v1.BlockTenantRequest
-	66,  // 152: alveola.tenant.v1.TenantService.UnblockTenant:input_type -> alveola.tenant.v1.UnblockTenantRequest
-	67,  // 153: alveola.tenant.v1.TenantService.SetCustomLimitOverride:input_type -> alveola.tenant.v1.SetCustomLimitOverrideRequest
-	70,  // 154: alveola.tenant.v1.TenantService.RequestDataExport:input_type -> alveola.tenant.v1.RequestDataExportRequest
-	71,  // 155: alveola.tenant.v1.TenantService.RequestDataDeletion:input_type -> alveola.tenant.v1.RequestDataDeletionRequest
-	72,  // 156: alveola.tenant.v1.TenantService.GetDataRequest:input_type -> alveola.tenant.v1.GetDataRequestRequest
-	73,  // 157: alveola.tenant.v1.TenantService.CreateTenant:output_type -> alveola.tenant.v1.CreateTenantResponse
-	74,  // 158: alveola.tenant.v1.TenantService.GetTenant:output_type -> alveola.tenant.v1.GetTenantResponse
-	75,  // 159: alveola.tenant.v1.TenantService.ListTenants:output_type -> alveola.tenant.v1.ListTenantsResponse
-	76,  // 160: alveola.tenant.v1.TenantService.CheckDeviceQuota:output_type -> alveola.tenant.v1.CheckDeviceQuotaResponse
-	77,  // 161: alveola.tenant.v1.TenantService.CheckRuleQuota:output_type -> alveola.tenant.v1.CheckRuleQuotaResponse
-	78,  // 162: alveola.tenant.v1.TenantService.CheckUserQuota:output_type -> alveola.tenant.v1.CheckUserQuotaResponse
-	79,  // 163: alveola.tenant.v1.TenantService.CheckSiteQuota:output_type -> alveola.tenant.v1.CheckSiteQuotaResponse
-	80,  // 164: alveola.tenant.v1.TenantService.GetUsageReport:output_type -> alveola.tenant.v1.GetUsageReportResponse
-	81,  // 165: alveola.tenant.v1.TenantService.InviteUser:output_type -> alveola.tenant.v1.InviteUserResponse
-	82,  // 166: alveola.tenant.v1.TenantService.AcceptInvitation:output_type -> alveola.tenant.v1.AcceptInvitationResponse
-	29,  // 167: alveola.tenant.v1.TenantService.RevokeInvitation:output_type -> alveola.tenant.v1.RevokeInvitationResponse
-	83,  // 168: alveola.tenant.v1.TenantService.ListMembers:output_type -> alveola.tenant.v1.ListMembersResponse
-	84,  // 169: alveola.tenant.v1.TenantService.AssignRole:output_type -> alveola.tenant.v1.AssignRoleResponse
-	53,  // 170: alveola.tenant.v1.TenantService.RemoveMember:output_type -> alveola.tenant.v1.RemoveMemberResponse
-	85,  // 171: alveola.tenant.v1.TenantService.CreateSite:output_type -> alveola.tenant.v1.CreateSiteResponse
-	86,  // 172: alveola.tenant.v1.TenantService.RenameSite:output_type -> alveola.tenant.v1.RenameSiteResponse
-	87,  // 173: alveola.tenant.v1.TenantService.ListSites:output_type -> alveola.tenant.v1.ListSitesResponse
-	88,  // 174: alveola.tenant.v1.TenantService.GetSite:output_type -> alveola.tenant.v1.GetSiteResponse
-	41,  // 175: alveola.tenant.v1.TenantService.DeleteSite:output_type -> alveola.tenant.v1.DeleteSiteResponse
-	89,  // 176: alveola.tenant.v1.TenantService.GrantSiteRole:output_type -> alveola.tenant.v1.GrantSiteRoleResponse
-	46,  // 177: alveola.tenant.v1.TenantService.RevokeSiteRole:output_type -> alveola.tenant.v1.RevokeSiteRoleResponse
-	90,  // 178: alveola.tenant.v1.TenantService.ListSiteRoles:output_type -> alveola.tenant.v1.ListSiteRolesResponse
-	91,  // 179: alveola.tenant.v1.TenantService.GetEffectiveScope:output_type -> alveola.tenant.v1.GetEffectiveScopeResponse
-	103, // 180: alveola.tenant.v1.TenantService.GetPlanLimits:output_type -> alveola.tenant.v1.GetPlanLimitsResponse
-	105, // 181: alveola.tenant.v1.TenantService.CreateSubscription:output_type -> alveola.tenant.v1.CreateSubscriptionResponse
-	107, // 182: alveola.tenant.v1.TenantService.CancelSubscription:output_type -> alveola.tenant.v1.CancelSubscriptionResponse
-	109, // 183: alveola.tenant.v1.TenantService.ResumeSubscription:output_type -> alveola.tenant.v1.ResumeSubscriptionResponse
-	111, // 184: alveola.tenant.v1.TenantService.HandlePaymentEvent:output_type -> alveola.tenant.v1.HandlePaymentEventResponse
-	113, // 185: alveola.tenant.v1.TenantService.ListInvitations:output_type -> alveola.tenant.v1.ListInvitationsResponse
-	115, // 186: alveola.tenant.v1.TenantService.ListDataRequests:output_type -> alveola.tenant.v1.ListDataRequestsResponse
-	117, // 187: alveola.tenant.v1.TenantService.UpdateDataRequestStatus:output_type -> alveola.tenant.v1.UpdateDataRequestStatusResponse
-	119, // 188: alveola.tenant.v1.TenantService.GetRetentionPolicy:output_type -> alveola.tenant.v1.GetRetentionPolicyResponse
-	122, // 189: alveola.tenant.v1.TenantService.GetSsoConfig:output_type -> alveola.tenant.v1.GetSsoConfigResponse
-	124, // 190: alveola.tenant.v1.TenantService.UpdateSsoConfig:output_type -> alveola.tenant.v1.UpdateSsoConfigResponse
-	92,  // 191: alveola.tenant.v1.TenantService.GetSubscription:output_type -> alveola.tenant.v1.GetSubscriptionResponse
-	57,  // 192: alveola.tenant.v1.TenantService.ChangePlan:output_type -> alveola.tenant.v1.ChangePlanResponse
-	93,  // 193: alveola.tenant.v1.TenantService.ListInvoices:output_type -> alveola.tenant.v1.ListInvoicesResponse
-	94,  // 194: alveola.tenant.v1.TenantService.SuspendForNonPayment:output_type -> alveola.tenant.v1.SuspendForNonPaymentResponse
-	95,  // 195: alveola.tenant.v1.TenantService.ReinstateTenant:output_type -> alveola.tenant.v1.ReinstateTenantResponse
-	96,  // 196: alveola.tenant.v1.TenantService.BlockTenant:output_type -> alveola.tenant.v1.BlockTenantResponse
-	97,  // 197: alveola.tenant.v1.TenantService.UnblockTenant:output_type -> alveola.tenant.v1.UnblockTenantResponse
-	98,  // 198: alveola.tenant.v1.TenantService.SetCustomLimitOverride:output_type -> alveola.tenant.v1.SetCustomLimitOverrideResponse
-	99,  // 199: alveola.tenant.v1.TenantService.RequestDataExport:output_type -> alveola.tenant.v1.RequestDataExportResponse
-	100, // 200: alveola.tenant.v1.TenantService.RequestDataDeletion:output_type -> alveola.tenant.v1.RequestDataDeletionResponse
-	101, // 201: alveola.tenant.v1.TenantService.GetDataRequest:output_type -> alveola.tenant.v1.GetDataRequestResponse
-	157, // [157:202] is the sub-list for method output_type
-	112, // [112:157] is the sub-list for method input_type
-	112, // [112:112] is the sub-list for extension type_name
-	112, // [112:112] is the sub-list for extension extendee
-	0,   // [0:112] is the sub-list for field type_name
+	14,  // 59: alveola.tenant.v1.ConfirmOwnerEmailResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	19,  // 60: alveola.tenant.v1.ListTenantsResponse.result:type_name -> alveola.tenant.v1.TenantPage
+	23,  // 61: alveola.tenant.v1.CheckDeviceQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
+	23,  // 62: alveola.tenant.v1.CheckRuleQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
+	23,  // 63: alveola.tenant.v1.CheckUserQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
+	23,  // 64: alveola.tenant.v1.CheckSiteQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
+	25,  // 65: alveola.tenant.v1.GetUsageReportResponse.usage:type_name -> alveola.tenant.v1.UsageReport
+	27,  // 66: alveola.tenant.v1.InviteUserResponse.invitation:type_name -> alveola.tenant.v1.Invitation
+	31,  // 67: alveola.tenant.v1.AcceptInvitationResponse.membership:type_name -> alveola.tenant.v1.Membership
+	33,  // 68: alveola.tenant.v1.ListMembersResponse.result:type_name -> alveola.tenant.v1.MembershipList
+	31,  // 69: alveola.tenant.v1.AssignRoleResponse.membership:type_name -> alveola.tenant.v1.Membership
+	35,  // 70: alveola.tenant.v1.CreateSiteResponse.site:type_name -> alveola.tenant.v1.Site
+	35,  // 71: alveola.tenant.v1.RenameSiteResponse.site:type_name -> alveola.tenant.v1.Site
+	40,  // 72: alveola.tenant.v1.ListSitesResponse.result:type_name -> alveola.tenant.v1.SitePage
+	35,  // 73: alveola.tenant.v1.GetSiteResponse.site:type_name -> alveola.tenant.v1.Site
+	44,  // 74: alveola.tenant.v1.GrantSiteRoleResponse.grant:type_name -> alveola.tenant.v1.SiteRoleGrant
+	49,  // 75: alveola.tenant.v1.ListSiteRolesResponse.result:type_name -> alveola.tenant.v1.SiteRoleGrantList
+	52,  // 76: alveola.tenant.v1.GetEffectiveScopeResponse.scope:type_name -> alveola.tenant.v1.EffectiveScope
+	55,  // 77: alveola.tenant.v1.GetSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	63,  // 78: alveola.tenant.v1.ListInvoicesResponse.result:type_name -> alveola.tenant.v1.InvoicePage
+	14,  // 79: alveola.tenant.v1.SuspendForNonPaymentResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 80: alveola.tenant.v1.ReinstateTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 81: alveola.tenant.v1.BlockTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 82: alveola.tenant.v1.UnblockTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 83: alveola.tenant.v1.SetCustomLimitOverrideResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	69,  // 84: alveola.tenant.v1.RequestDataExportResponse.request:type_name -> alveola.tenant.v1.DataRequest
+	69,  // 85: alveola.tenant.v1.RequestDataDeletionResponse.request:type_name -> alveola.tenant.v1.DataRequest
+	69,  // 86: alveola.tenant.v1.GetDataRequestResponse.request:type_name -> alveola.tenant.v1.DataRequest
+	129, // 87: alveola.tenant.v1.GetPlanLimitsResponse.plan:type_name -> alveola.common.v1.Plan
+	133, // 88: alveola.tenant.v1.GetPlanLimitsResponse.available_channels:type_name -> alveola.common.v1.Channel
+	128, // 89: alveola.tenant.v1.GetPlanLimitsResponse.override_expires_at:type_name -> google.protobuf.Timestamp
+	129, // 90: alveola.tenant.v1.CreateSubscriptionRequest.plan:type_name -> alveola.common.v1.Plan
+	11,  // 91: alveola.tenant.v1.CreateSubscriptionRequest.billing_period:type_name -> alveola.tenant.v1.BillingPeriod
+	10,  // 92: alveola.tenant.v1.CreateSubscriptionRequest.payment_method:type_name -> alveola.tenant.v1.PaymentMethod
+	55,  // 93: alveola.tenant.v1.CreateSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	55,  // 94: alveola.tenant.v1.CancelSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	55,  // 95: alveola.tenant.v1.ResumeSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	4,   // 96: alveola.tenant.v1.ListInvitationsRequest.statuses:type_name -> alveola.tenant.v1.InvitationStatus
+	132, // 97: alveola.tenant.v1.ListInvitationsRequest.page:type_name -> alveola.common.v1.PageRequest
+	27,  // 98: alveola.tenant.v1.ListInvitationsResponse.invitations:type_name -> alveola.tenant.v1.Invitation
+	134, // 99: alveola.tenant.v1.ListInvitationsResponse.page:type_name -> alveola.common.v1.PageResponse
+	9,   // 100: alveola.tenant.v1.ListDataRequestsRequest.statuses:type_name -> alveola.tenant.v1.DataRequestStatus
+	132, // 101: alveola.tenant.v1.ListDataRequestsRequest.page:type_name -> alveola.common.v1.PageRequest
+	69,  // 102: alveola.tenant.v1.ListDataRequestsResponse.requests:type_name -> alveola.tenant.v1.DataRequest
+	134, // 103: alveola.tenant.v1.ListDataRequestsResponse.page:type_name -> alveola.common.v1.PageResponse
+	9,   // 104: alveola.tenant.v1.UpdateDataRequestStatusRequest.status:type_name -> alveola.tenant.v1.DataRequestStatus
+	127, // 105: alveola.tenant.v1.UpdateDataRequestStatusRequest.actor:type_name -> alveola.common.v1.Actor
+	69,  // 106: alveola.tenant.v1.UpdateDataRequestStatusResponse.request:type_name -> alveola.tenant.v1.DataRequest
+	128, // 107: alveola.tenant.v1.GetRetentionPolicyResponse.effective_from:type_name -> google.protobuf.Timestamp
+	12,  // 108: alveola.tenant.v1.SsoConfig.status:type_name -> alveola.tenant.v1.SsoStatus
+	123, // 109: alveola.tenant.v1.GetSsoConfigResponse.config:type_name -> alveola.tenant.v1.SsoConfig
+	123, // 110: alveola.tenant.v1.UpdateSsoConfigRequest.config:type_name -> alveola.tenant.v1.SsoConfig
+	135, // 111: alveola.tenant.v1.UpdateSsoConfigRequest.update_mask:type_name -> google.protobuf.FieldMask
+	123, // 112: alveola.tenant.v1.UpdateSsoConfigResponse.config:type_name -> alveola.tenant.v1.SsoConfig
+	15,  // 113: alveola.tenant.v1.TenantService.CreateTenant:input_type -> alveola.tenant.v1.CreateTenantRequest
+	17,  // 114: alveola.tenant.v1.TenantService.GetTenant:input_type -> alveola.tenant.v1.GetTenantRequest
+	16,  // 115: alveola.tenant.v1.TenantService.ConfirmOwnerEmail:input_type -> alveola.tenant.v1.ConfirmOwnerEmailRequest
+	18,  // 116: alveola.tenant.v1.TenantService.ListTenants:input_type -> alveola.tenant.v1.ListTenantsRequest
+	20,  // 117: alveola.tenant.v1.TenantService.CheckDeviceQuota:input_type -> alveola.tenant.v1.CheckDeviceQuotaRequest
+	21,  // 118: alveola.tenant.v1.TenantService.CheckRuleQuota:input_type -> alveola.tenant.v1.CheckRuleQuotaRequest
+	22,  // 119: alveola.tenant.v1.TenantService.CheckUserQuota:input_type -> alveola.tenant.v1.CheckUserQuotaRequest
+	50,  // 120: alveola.tenant.v1.TenantService.CheckSiteQuota:input_type -> alveola.tenant.v1.CheckSiteQuotaRequest
+	24,  // 121: alveola.tenant.v1.TenantService.GetUsageReport:input_type -> alveola.tenant.v1.GetUsageReportRequest
+	26,  // 122: alveola.tenant.v1.TenantService.InviteUser:input_type -> alveola.tenant.v1.InviteUserRequest
+	28,  // 123: alveola.tenant.v1.TenantService.AcceptInvitation:input_type -> alveola.tenant.v1.AcceptInvitationRequest
+	29,  // 124: alveola.tenant.v1.TenantService.RevokeInvitation:input_type -> alveola.tenant.v1.RevokeInvitationRequest
+	32,  // 125: alveola.tenant.v1.TenantService.ListMembers:input_type -> alveola.tenant.v1.ListMembersRequest
+	34,  // 126: alveola.tenant.v1.TenantService.AssignRole:input_type -> alveola.tenant.v1.AssignRoleRequest
+	53,  // 127: alveola.tenant.v1.TenantService.RemoveMember:input_type -> alveola.tenant.v1.RemoveMemberRequest
+	36,  // 128: alveola.tenant.v1.TenantService.CreateSite:input_type -> alveola.tenant.v1.CreateSiteRequest
+	37,  // 129: alveola.tenant.v1.TenantService.RenameSite:input_type -> alveola.tenant.v1.RenameSiteRequest
+	39,  // 130: alveola.tenant.v1.TenantService.ListSites:input_type -> alveola.tenant.v1.ListSitesRequest
+	38,  // 131: alveola.tenant.v1.TenantService.GetSite:input_type -> alveola.tenant.v1.GetSiteRequest
+	41,  // 132: alveola.tenant.v1.TenantService.DeleteSite:input_type -> alveola.tenant.v1.DeleteSiteRequest
+	45,  // 133: alveola.tenant.v1.TenantService.GrantSiteRole:input_type -> alveola.tenant.v1.GrantSiteRoleRequest
+	46,  // 134: alveola.tenant.v1.TenantService.RevokeSiteRole:input_type -> alveola.tenant.v1.RevokeSiteRoleRequest
+	48,  // 135: alveola.tenant.v1.TenantService.ListSiteRoles:input_type -> alveola.tenant.v1.ListSiteRolesRequest
+	51,  // 136: alveola.tenant.v1.TenantService.GetEffectiveScope:input_type -> alveola.tenant.v1.GetEffectiveScopeRequest
+	104, // 137: alveola.tenant.v1.TenantService.GetPlanLimits:input_type -> alveola.tenant.v1.GetPlanLimitsRequest
+	106, // 138: alveola.tenant.v1.TenantService.CreateSubscription:input_type -> alveola.tenant.v1.CreateSubscriptionRequest
+	108, // 139: alveola.tenant.v1.TenantService.CancelSubscription:input_type -> alveola.tenant.v1.CancelSubscriptionRequest
+	110, // 140: alveola.tenant.v1.TenantService.ResumeSubscription:input_type -> alveola.tenant.v1.ResumeSubscriptionRequest
+	112, // 141: alveola.tenant.v1.TenantService.HandlePaymentEvent:input_type -> alveola.tenant.v1.HandlePaymentEventRequest
+	114, // 142: alveola.tenant.v1.TenantService.ListInvitations:input_type -> alveola.tenant.v1.ListInvitationsRequest
+	116, // 143: alveola.tenant.v1.TenantService.ListDataRequests:input_type -> alveola.tenant.v1.ListDataRequestsRequest
+	118, // 144: alveola.tenant.v1.TenantService.UpdateDataRequestStatus:input_type -> alveola.tenant.v1.UpdateDataRequestStatusRequest
+	120, // 145: alveola.tenant.v1.TenantService.GetRetentionPolicy:input_type -> alveola.tenant.v1.GetRetentionPolicyRequest
+	122, // 146: alveola.tenant.v1.TenantService.GetSsoConfig:input_type -> alveola.tenant.v1.GetSsoConfigRequest
+	125, // 147: alveola.tenant.v1.TenantService.UpdateSsoConfig:input_type -> alveola.tenant.v1.UpdateSsoConfigRequest
+	56,  // 148: alveola.tenant.v1.TenantService.GetSubscription:input_type -> alveola.tenant.v1.GetSubscriptionRequest
+	57,  // 149: alveola.tenant.v1.TenantService.ChangePlan:input_type -> alveola.tenant.v1.ChangePlanRequest
+	61,  // 150: alveola.tenant.v1.TenantService.ListInvoices:input_type -> alveola.tenant.v1.ListInvoicesRequest
+	64,  // 151: alveola.tenant.v1.TenantService.SuspendForNonPayment:input_type -> alveola.tenant.v1.SuspendForNonPaymentRequest
+	65,  // 152: alveola.tenant.v1.TenantService.ReinstateTenant:input_type -> alveola.tenant.v1.ReinstateTenantRequest
+	66,  // 153: alveola.tenant.v1.TenantService.BlockTenant:input_type -> alveola.tenant.v1.BlockTenantRequest
+	67,  // 154: alveola.tenant.v1.TenantService.UnblockTenant:input_type -> alveola.tenant.v1.UnblockTenantRequest
+	68,  // 155: alveola.tenant.v1.TenantService.SetCustomLimitOverride:input_type -> alveola.tenant.v1.SetCustomLimitOverrideRequest
+	71,  // 156: alveola.tenant.v1.TenantService.RequestDataExport:input_type -> alveola.tenant.v1.RequestDataExportRequest
+	72,  // 157: alveola.tenant.v1.TenantService.RequestDataDeletion:input_type -> alveola.tenant.v1.RequestDataDeletionRequest
+	73,  // 158: alveola.tenant.v1.TenantService.GetDataRequest:input_type -> alveola.tenant.v1.GetDataRequestRequest
+	74,  // 159: alveola.tenant.v1.TenantService.CreateTenant:output_type -> alveola.tenant.v1.CreateTenantResponse
+	75,  // 160: alveola.tenant.v1.TenantService.GetTenant:output_type -> alveola.tenant.v1.GetTenantResponse
+	76,  // 161: alveola.tenant.v1.TenantService.ConfirmOwnerEmail:output_type -> alveola.tenant.v1.ConfirmOwnerEmailResponse
+	77,  // 162: alveola.tenant.v1.TenantService.ListTenants:output_type -> alveola.tenant.v1.ListTenantsResponse
+	78,  // 163: alveola.tenant.v1.TenantService.CheckDeviceQuota:output_type -> alveola.tenant.v1.CheckDeviceQuotaResponse
+	79,  // 164: alveola.tenant.v1.TenantService.CheckRuleQuota:output_type -> alveola.tenant.v1.CheckRuleQuotaResponse
+	80,  // 165: alveola.tenant.v1.TenantService.CheckUserQuota:output_type -> alveola.tenant.v1.CheckUserQuotaResponse
+	81,  // 166: alveola.tenant.v1.TenantService.CheckSiteQuota:output_type -> alveola.tenant.v1.CheckSiteQuotaResponse
+	82,  // 167: alveola.tenant.v1.TenantService.GetUsageReport:output_type -> alveola.tenant.v1.GetUsageReportResponse
+	83,  // 168: alveola.tenant.v1.TenantService.InviteUser:output_type -> alveola.tenant.v1.InviteUserResponse
+	84,  // 169: alveola.tenant.v1.TenantService.AcceptInvitation:output_type -> alveola.tenant.v1.AcceptInvitationResponse
+	30,  // 170: alveola.tenant.v1.TenantService.RevokeInvitation:output_type -> alveola.tenant.v1.RevokeInvitationResponse
+	85,  // 171: alveola.tenant.v1.TenantService.ListMembers:output_type -> alveola.tenant.v1.ListMembersResponse
+	86,  // 172: alveola.tenant.v1.TenantService.AssignRole:output_type -> alveola.tenant.v1.AssignRoleResponse
+	54,  // 173: alveola.tenant.v1.TenantService.RemoveMember:output_type -> alveola.tenant.v1.RemoveMemberResponse
+	87,  // 174: alveola.tenant.v1.TenantService.CreateSite:output_type -> alveola.tenant.v1.CreateSiteResponse
+	88,  // 175: alveola.tenant.v1.TenantService.RenameSite:output_type -> alveola.tenant.v1.RenameSiteResponse
+	89,  // 176: alveola.tenant.v1.TenantService.ListSites:output_type -> alveola.tenant.v1.ListSitesResponse
+	90,  // 177: alveola.tenant.v1.TenantService.GetSite:output_type -> alveola.tenant.v1.GetSiteResponse
+	42,  // 178: alveola.tenant.v1.TenantService.DeleteSite:output_type -> alveola.tenant.v1.DeleteSiteResponse
+	91,  // 179: alveola.tenant.v1.TenantService.GrantSiteRole:output_type -> alveola.tenant.v1.GrantSiteRoleResponse
+	47,  // 180: alveola.tenant.v1.TenantService.RevokeSiteRole:output_type -> alveola.tenant.v1.RevokeSiteRoleResponse
+	92,  // 181: alveola.tenant.v1.TenantService.ListSiteRoles:output_type -> alveola.tenant.v1.ListSiteRolesResponse
+	93,  // 182: alveola.tenant.v1.TenantService.GetEffectiveScope:output_type -> alveola.tenant.v1.GetEffectiveScopeResponse
+	105, // 183: alveola.tenant.v1.TenantService.GetPlanLimits:output_type -> alveola.tenant.v1.GetPlanLimitsResponse
+	107, // 184: alveola.tenant.v1.TenantService.CreateSubscription:output_type -> alveola.tenant.v1.CreateSubscriptionResponse
+	109, // 185: alveola.tenant.v1.TenantService.CancelSubscription:output_type -> alveola.tenant.v1.CancelSubscriptionResponse
+	111, // 186: alveola.tenant.v1.TenantService.ResumeSubscription:output_type -> alveola.tenant.v1.ResumeSubscriptionResponse
+	113, // 187: alveola.tenant.v1.TenantService.HandlePaymentEvent:output_type -> alveola.tenant.v1.HandlePaymentEventResponse
+	115, // 188: alveola.tenant.v1.TenantService.ListInvitations:output_type -> alveola.tenant.v1.ListInvitationsResponse
+	117, // 189: alveola.tenant.v1.TenantService.ListDataRequests:output_type -> alveola.tenant.v1.ListDataRequestsResponse
+	119, // 190: alveola.tenant.v1.TenantService.UpdateDataRequestStatus:output_type -> alveola.tenant.v1.UpdateDataRequestStatusResponse
+	121, // 191: alveola.tenant.v1.TenantService.GetRetentionPolicy:output_type -> alveola.tenant.v1.GetRetentionPolicyResponse
+	124, // 192: alveola.tenant.v1.TenantService.GetSsoConfig:output_type -> alveola.tenant.v1.GetSsoConfigResponse
+	126, // 193: alveola.tenant.v1.TenantService.UpdateSsoConfig:output_type -> alveola.tenant.v1.UpdateSsoConfigResponse
+	94,  // 194: alveola.tenant.v1.TenantService.GetSubscription:output_type -> alveola.tenant.v1.GetSubscriptionResponse
+	58,  // 195: alveola.tenant.v1.TenantService.ChangePlan:output_type -> alveola.tenant.v1.ChangePlanResponse
+	95,  // 196: alveola.tenant.v1.TenantService.ListInvoices:output_type -> alveola.tenant.v1.ListInvoicesResponse
+	96,  // 197: alveola.tenant.v1.TenantService.SuspendForNonPayment:output_type -> alveola.tenant.v1.SuspendForNonPaymentResponse
+	97,  // 198: alveola.tenant.v1.TenantService.ReinstateTenant:output_type -> alveola.tenant.v1.ReinstateTenantResponse
+	98,  // 199: alveola.tenant.v1.TenantService.BlockTenant:output_type -> alveola.tenant.v1.BlockTenantResponse
+	99,  // 200: alveola.tenant.v1.TenantService.UnblockTenant:output_type -> alveola.tenant.v1.UnblockTenantResponse
+	100, // 201: alveola.tenant.v1.TenantService.SetCustomLimitOverride:output_type -> alveola.tenant.v1.SetCustomLimitOverrideResponse
+	101, // 202: alveola.tenant.v1.TenantService.RequestDataExport:output_type -> alveola.tenant.v1.RequestDataExportResponse
+	102, // 203: alveola.tenant.v1.TenantService.RequestDataDeletion:output_type -> alveola.tenant.v1.RequestDataDeletionResponse
+	103, // 204: alveola.tenant.v1.TenantService.GetDataRequest:output_type -> alveola.tenant.v1.GetDataRequestResponse
+	159, // [159:205] is the sub-list for method output_type
+	113, // [113:159] is the sub-list for method input_type
+	113, // [113:113] is the sub-list for extension type_name
+	113, // [113:113] is the sub-list for extension extendee
+	0,   // [0:113] is the sub-list for field type_name
 }
 
 func init() { file_alveola_tenant_v1_tenant_proto_init() }
@@ -8447,7 +8589,7 @@ func file_alveola_tenant_v1_tenant_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_tenant_v1_tenant_proto_rawDesc), len(file_alveola_tenant_v1_tenant_proto_rawDesc)),
 			NumEnums:      13,
-			NumMessages:   112,
+			NumMessages:   114,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

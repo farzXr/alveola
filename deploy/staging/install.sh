@@ -137,6 +137,8 @@ fi
 # (хранилище сессий).
 ensure_key alveola-app ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-clients bff)"
 ensure_key alveola-app ALVEOLA_REDIS__PASSWORD "$(secret_value redis password)"
+# Административный API Keycloak (R0.4.3): секрет клиента alveola-admin.
+ensure_key alveola-app ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET "$(secret_value keycloak-clients admin)"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"

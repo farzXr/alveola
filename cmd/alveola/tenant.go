@@ -13,6 +13,9 @@ import (
 
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	tenantrepo "alveola/internal/tenant/adapter/repo"
 	tenantapp "alveola/internal/tenant/app"
@@ -48,21 +51,42 @@ func tenantCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	return runTenantCmd(ctx, svc, args, stdout)
 }
 
+// tenantsOutbox — исходящая таблица модуля tenant (0030101_tenants_schema.sql).
+const tenantsOutbox = outbox.Table("tenants")
+
 // newTenantCLI собирает модуль tenant без остального приложения: шина,
-// слушатели и подписчик MQTT служебной команде не нужны.
+// слушатели и подписчик MQTT служебной команде не нужны. События
+// записываются в tenants.outbox, а подписчикам их передаёт шина процесса
+// serve (inproc.OutboxPublisher).
 func newTenantCLI(ctx context.Context, cfg config.Config) (tenantport.Tenant, func(), error) {
 	pool, cleanup, err := pg.New(ctx, cfg.PG)
 	if err != nil {
 		return nil, nil, err
 	}
-	return newTenantService(pool, clock.System{}), cleanup, nil
+	svc, err := newTenantOutboxService(pool, clock.System{})
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return svc, cleanup, nil
+}
+
+// newTenantOutboxService — модуль tenant служебных команд: публикатор
+// только записывает события в outbox.
+func newTenantOutboxService(pool *pg.Pool, clk clock.Clock) (*tenantapp.Service, error) {
+	events, err := inproc.OutboxPublisher(tenantsOutbox, clk)
+	if err != nil {
+		return nil, err
+	}
+	return newTenantService(pool, events, clk), nil
 }
 
 // newTenantService — модуль tenant с тарифной таблицей
-// 14-pricing-model.md. Граф Wire подключит этот же конструктор, когда
-// порт понадобится процессу serve.
-func newTenantService(pool *pg.Pool, clk clock.Clock) *tenantapp.Service {
-	return tenantapp.New(pool, tenantrepo.NewTenantRepo(), tenantdomain.DefaultPlanCatalog(), clk)
+// 14-pricing-model.md; events — публикатор tenants.outbox (в serve — шины,
+// в служебных командах — inproc.OutboxPublisher).
+func newTenantService(pool *pg.Pool, events msgbus.Publisher, clk clock.Clock) *tenantapp.Service {
+	return tenantapp.New(pool, tenantrepo.NewTenantRepo(), tenantrepo.NewMemberRepo(),
+		tenantdomain.DefaultPlanCatalog(), events, clk)
 }
 
 // runTenantCmd выполняет подкоманду над готовым портом (тесты передают

@@ -85,6 +85,13 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	members, err := newIdentityMembers(cfg, bus, logger)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	problemWriter := newProblemWriter(logger)
 	authenticator, err := newAuthenticator(cfg)
 	if err != nil {
@@ -94,7 +101,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	universalClient, cleanup4 := newRedis(cfg, health)
-	manager, err := newSessions(cfg, universalClient, cipher, authenticator, clock, logger)
+	identity := newIdentity(pool, clock)
+	manager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -102,9 +110,19 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	tenant := newTenants(pool, clock)
+	service, err := newTenantModule(pool, bus, clock)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	tenant := newTenants(service)
+	binder := newBinder(tenant, clock, logger)
+	authorizer := newAuthorizer(service)
 	telemetryAggregation := newTelemetryAggregation(conn)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, clock, telemetryAggregation)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, universalClient, telemetryAggregation)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -122,16 +140,17 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	opsServer := newOpsServer(cfg, telemetry, health, problemWriter)
 	app := &App{
-		Logger:        logger,
-		Health:        health,
-		DB:            pool,
-		Bus:           bus,
-		Ingestion:     rawConsumer,
-		Monitoring:    consumers,
-		Notifications: consumer,
-		Public:        publicServer,
-		Support:       supportServer,
-		Ops:           opsServer,
+		Logger:          logger,
+		Health:          health,
+		DB:              pool,
+		Bus:             bus,
+		Ingestion:       rawConsumer,
+		Monitoring:      consumers,
+		Notifications:   consumer,
+		IdentityMembers: members,
+		Public:          publicServer,
+		Support:         supportServer,
+		Ops:             opsServer,
 	}
 	return app, func() {
 		cleanup4()

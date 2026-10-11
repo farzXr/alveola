@@ -1,0 +1,49 @@
+package port
+
+import (
+	"github.com/google/uuid"
+
+	"alveola/internal/platform/msgbus"
+)
+
+// События модуля (00-conventions.md, раздел 11.1): топики —
+// 06-data-contracts.md, раздел 3, JSON-теги — имена полей схемы.
+
+// Топик и тип события изменения участника (06-data-contracts.md, раздел
+// 3: tenant.member.changed.v1, ключ — tenant_id). Avro-схему топика
+// комплект не приводит; состав полей ниже — решение реализации R0.4.3:
+// то, что нужно названным потребителям — Notifications (удаление каналов
+// исключённого, R0.8), Gateway (сброс сессий и кэша решений при смене
+// роли и исключении, R0.4.8) и Identity & Access (привязка учётной записи
+// к организации и письмо подтверждения адреса при добавлении, R0.4.3).
+const (
+	TopicTenantMemberChanged     = "tenant.member.changed.v1"
+	EventTypeTenantMemberChanged = "alveola.tenant.v1.TenantMemberChanged"
+)
+
+// MemberChangeKind — вид изменения участника.
+type MemberChangeKind string
+
+// Виды изменения участника.
+const (
+	// MemberAdded — участник добавлен: владелец при регистрации
+	// организации (R0.4.3), приглашённый при принятии приглашения (R0.4.7).
+	MemberAdded MemberChangeKind = "ADDED"
+	// MemberRoleChanged — роль изменена (R0.4.8).
+	MemberRoleChanged MemberChangeKind = "ROLE_CHANGED"
+	// MemberRemoved — участник исключён (R0.4.8).
+	MemberRemoved MemberChangeKind = "REMOVED"
+)
+
+// TenantMemberChanged — тело события tenant.member.changed.
+type TenantMemberChanged struct {
+	TenantID   uuid.UUID        `json:"tenant_id"`
+	UserID     uuid.UUID        `json:"user_id"`
+	ChangeKind MemberChangeKind `json:"change_kind"`
+	// OrgRole — роль после изменения (у исключённого — роль на момент
+	// исключения).
+	OrgRole OrgRole `json:"org_role"`
+	// PreviousOrgRole — роль до изменения; nil — участник добавлен.
+	PreviousOrgRole *OrgRole      `json:"previous_org_role"`
+	ChangedAt       msgbus.Millis `json:"changed_at"`
+}

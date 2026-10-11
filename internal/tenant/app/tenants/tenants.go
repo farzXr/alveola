@@ -1,12 +1,13 @@
-// Package tenants — сценарии жизненного цикла организации: создание и
-// чтение (alveola.tenant.v1.TenantService: CreateTenant, GetTenant).
-//
-// Регистрация с подтверждением адреса владельца (R0.4.3) и переходы
-// статуса (R0.4.4, R1) добавляются сюда же.
+// Package tenants — сценарии жизненного цикла организации: создание,
+// регистрация с подтверждением адреса владельца, чтение
+// (alveola.tenant.v1.TenantService: CreateTenant, ConfirmOwnerEmail,
+// GetTenant). Переходы статуса по сроку (R0.4.4) и оплате (R3)
+// добавляются сюда же.
 package tenants
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 
@@ -15,6 +16,7 @@ import (
 
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
+	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
 	"alveola/internal/tenant/domain"
 	"alveola/internal/tenant/port"
@@ -30,25 +32,44 @@ type Repository interface {
 	// Current возвращает организацию контекста транзакции;
 	// domain.ErrTenantNotFound, если её нет.
 	Current(ctx context.Context, tx pgx.Tx) (domain.Tenant, error)
+	// UpdateStatus сохраняет статус и окончание пробного периода.
+	UpdateStatus(ctx context.Context, tx pgx.Tx, t domain.Tenant) error
+}
+
+// MemberWriter — участники организации (исходящий порт; реализация —
+// internal/tenant/adapter/repo.MemberRepo).
+type MemberWriter interface {
+	// Insert добавляет участника; domain.ErrUserHasTenant — пользователь
+	// уже состоит в организации.
+	Insert(ctx context.Context, tx pgx.Tx, m domain.Member) error
+	// Get — участник организации контекста; domain.ErrMemberNotFound.
+	Get(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (domain.Member, error)
 }
 
 // Service — создание и чтение организаций.
 type Service struct {
-	pool  *pg.Pool
-	repo  Repository
-	clock clock.Clock
+	pool    *pg.Pool
+	repo    Repository
+	members MemberWriter
+	events  msgbus.Publisher
+	clock   clock.Clock
 }
 
-// New возвращает сервис.
-func New(pool *pg.Pool, repo Repository, clk clock.Clock) *Service {
-	return &Service{pool: pool, repo: repo, clock: clk}
+// New возвращает сервис. events — публикатор исходящей таблицы
+// tenants.outbox (событие tenant.member.changed при регистрации).
+func New(pool *pg.Pool, repo Repository, members MemberWriter, events msgbus.Publisher, clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, members: members, events: events, clock: clk}
 }
 
 // CreateTenant создаёт организацию. Идентификатор — UUIDv7, присваивает
 // сервис. Вставка выполняется в транзакции с контекстом НОВОЙ
 // организации: политика WITH CHECK пропускает ровно эту строку, и
-// служебная роль не нужна.
+// служебная роль не нужна. С владельцем (req.OwnerUserID) — регистрация
+// (register).
 func (s *Service) CreateTenant(ctx context.Context, req port.CreateTenantRequest) (port.CreateTenantResponse, error) {
+	if req.OwnerUserID != uuid.Nil {
+		return s.register(ctx, req)
+	}
 	plan := req.Plan
 	if plan == "" {
 		plan = domain.PlanTrial
@@ -67,6 +88,100 @@ func (s *Service) CreateTenant(ctx context.Context, req port.CreateTenantRequest
 		return port.CreateTenantResponse{}, fmt.Errorf("tenant: создание организации: %w", err)
 	}
 	return port.CreateTenantResponse{Tenant: Info(t)}, nil
+}
+
+// register — регистрация организации пользователем (FR-1, US-101): в
+// одной транзакции организация в PENDING_VERIFICATION, её владелец
+// (tenants.users, OWNER) и событие tenant.member.changed (ADDED). По
+// событию Identity & Access привязывает учётную запись владельца к
+// организации (атрибут tenant_id у провайдера) и просит провайдера
+// отправить письмо подтверждения адреса (FR-5).
+func (s *Service) register(ctx context.Context, req port.CreateTenantRequest) (port.CreateTenantResponse, error) {
+	if req.Plan != "" && req.Plan != domain.PlanTrial {
+		return port.CreateTenantResponse{}, &apperr.Error{Kind: apperr.Invalid, Err: domain.ErrUnknownPlan,
+			Violations: []apperr.Violation{{Pointer: "/plan", Detail: "при регистрации доступен только пробный тариф", Code: "invalid-enum"}}}
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return port.CreateTenantResponse{}, fmt.Errorf("tenant: идентификатор организации: %w", err)
+	}
+	now := s.clock.Now()
+	t, err := domain.NewRegisteredTenant(id, req.Name, now)
+	if err != nil {
+		return port.CreateTenantResponse{}, invalid(err)
+	}
+	owner, err := domain.NewOwner(id, req.OwnerUserID, req.OwnerEmail, req.OwnerDisplayName, now)
+	if err != nil {
+		return port.CreateTenantResponse{}, invalid(err)
+	}
+	payload, err := json.Marshal(port.TenantMemberChanged{
+		TenantID: id, UserID: owner.UserID, ChangeKind: port.MemberAdded,
+		OrgRole: owner.Role, ChangedAt: msgbus.At(now),
+	})
+	if err != nil {
+		return port.CreateTenantResponse{}, fmt.Errorf("tenant: тело события: %w", err)
+	}
+	err = s.pool.InTenantTx(ctx, id, func(tx pgx.Tx) error {
+		if err := s.repo.Insert(ctx, tx, t); err != nil {
+			return err
+		}
+		if err := s.members.Insert(ctx, tx, owner); err != nil {
+			return err
+		}
+		return s.events.Publish(ctx, tx, msgbus.Event{
+			Topic: port.TopicTenantMemberChanged, Type: port.EventTypeTenantMemberChanged,
+			TenantID: id, Key: msgbus.PartitionKey(id, uuid.Nil), Payload: payload, OccurredAt: now,
+		})
+	})
+	if errors.Is(err, domain.ErrUserHasTenant) {
+		return port.CreateTenantResponse{}, apperr.Wrap(apperr.Conflict, err)
+	}
+	if err != nil {
+		return port.CreateTenantResponse{}, fmt.Errorf("tenant: регистрация организации: %w", err)
+	}
+	return port.CreateTenantResponse{Tenant: Info(t)}, nil
+}
+
+// ConfirmOwnerEmail — адрес владельца подтверждён (FR-5): организация
+// из PENDING_VERIFICATION переходит в TRIAL, пробный период начинается
+// сейчас. Вызывающий — не участник — apperr.NotFound (для него
+// организации не существует, FR-51), участник не владелец —
+// apperr.Forbidden.
+func (s *Service) ConfirmOwnerEmail(ctx context.Context, req port.ConfirmOwnerEmailRequest) (port.ConfirmOwnerEmailResponse, error) {
+	if req.TenantID == uuid.Nil || req.UserID == uuid.Nil {
+		return port.ConfirmOwnerEmailResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/tenant_id", Detail: "организация и пользователь обязательны", Code: "required",
+		})
+	}
+	var (
+		t       domain.Tenant
+		changed bool
+	)
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
+		if t, err = s.repo.Current(ctx, tx); err != nil {
+			return err
+		}
+		m, err := s.members.Get(ctx, tx, req.UserID)
+		if err != nil {
+			return err
+		}
+		if m.Role != domain.RoleOwner || m.Status != domain.MemberActive {
+			return domain.ErrNotOwner
+		}
+		if changed = t.ConfirmOwnerEmail(s.clock.Now()); !changed {
+			return nil
+		}
+		return s.repo.UpdateStatus(ctx, tx, t)
+	})
+	switch {
+	case errors.Is(err, domain.ErrTenantNotFound), errors.Is(err, domain.ErrMemberNotFound):
+		return port.ConfirmOwnerEmailResponse{}, apperr.Wrap(apperr.NotFound, err)
+	case errors.Is(err, domain.ErrNotOwner):
+		return port.ConfirmOwnerEmailResponse{}, apperr.Wrap(apperr.Forbidden, err)
+	case err != nil:
+		return port.ConfirmOwnerEmailResponse{}, fmt.Errorf("tenant: подтверждение адреса владельца: %w", err)
+	}
+	return port.ConfirmOwnerEmailResponse{Tenant: Info(t), Confirmed: changed}, nil
 }
 
 // GetTenant возвращает организацию req.TenantID.
@@ -119,6 +234,8 @@ func invalid(err error) error {
 		v = apperr.Violation{Pointer: "/name", Detail: "имя организации не задано", Code: "required"}
 	case errors.Is(err, domain.ErrUnknownPlan):
 		v = apperr.Violation{Pointer: "/plan", Detail: "неизвестный тариф", Code: "invalid-enum"}
+	case errors.Is(err, domain.ErrInvalidEmail):
+		v = apperr.Violation{Pointer: "/ownerEmail", Detail: "неверный адрес электронной почты", Code: "invalid-format"}
 	default:
 		return err
 	}

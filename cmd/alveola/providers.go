@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/redis/go-redis/v9"
@@ -14,10 +15,18 @@ import (
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/gateway/adapter/idem"
 	"alveola/internal/gateway/adapter/oidcclient"
 	"alveola/internal/gateway/adapter/sessionstore"
+	gatewayonboarding "alveola/internal/gateway/app/onboarding"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/tenantctx"
+	identitybus "alveola/internal/identity/adapter/bus"
+	"alveola/internal/identity/adapter/idp"
+	identityrepo "alveola/internal/identity/adapter/repo"
+	identityapp "alveola/internal/identity/app"
+	identityonboarding "alveola/internal/identity/app/onboarding"
+	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
 	monitoringalerts "alveola/internal/monitoring/app/alerts"
@@ -27,6 +36,7 @@ import (
 	notificationrepo "alveola/internal/notification/adapter/repo"
 	notificationdelivery "alveola/internal/notification/app/delivery"
 	"alveola/internal/platform/authn"
+	"alveola/internal/platform/authz"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -45,6 +55,7 @@ import (
 	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
 	"alveola/internal/telemetry/ingestion/app/pipeline"
 	"alveola/internal/telemetry/ingestion/app/validate"
+	tenantapp "alveola/internal/tenant/app"
 	tenantport "alveola/internal/tenant/port"
 )
 
@@ -142,15 +153,58 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 	return c, func() { _ = c.Close() } //nolint:errcheck // закрытие при остановке процесса
 }
 
-// newTenants — порт модуля tenant для Gateway: состояние организации
-// (tenantctx), название в GET /me.
-func newTenants(pool *pg.Pool, clk clock.Clock) tenantport.Tenant { return newTenantService(pool, clk) }
+// newTenantModule — модуль tenant процесса serve (R0.4.3): публикатор
+// исходящей таблицы tenants.outbox регистрируется в шине — события
+// регистрации организации (tenant.member.changed) передаёт она.
+func newTenantModule(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock) (*tenantapp.Service, error) {
+	events, err := bus.Publisher(tenantsOutbox)
+	if err != nil {
+		return nil, err
+	}
+	return newTenantService(pool, events, clk), nil
+}
+
+// newTenants — порт модуля tenant для Gateway: регистрация, состояние
+// организации (tenantctx), название и роль в GET /me.
+func newTenants(svc *tenantapp.Service) tenantport.Tenant { return svc }
+
+// newAuthorizer — решения о доступе (platform/authz): на R0 — библиотека
+// в процессе, роли — из tenants.users (13a-technology-stack.md, раздел
+// 13; R0.4.3). Источники принадлежности устройств и площадок подключат
+// задачи, где появятся проверки по ним (R0.5.x, R1.3).
+func newAuthorizer(svc *tenantapp.Service) authz.Authorizer {
+	return authz.NewEmbedded(svc.RoleSource(), authz.Locators{})
+}
+
+// newIdentity — порт модуля identity (R0.4.3): профили пользователей.
+func newIdentity(pool *pg.Pool, clk clock.Clock) identityport.Identity {
+	return identityapp.New(pool, identityrepo.NewProfileRepo(), clk)
+}
+
+// newIdentityMembers — подписчик tenant.member.changed модуля identity
+// (R0.4.3): привязка учётной записи к организации и письмо подтверждения
+// адреса — через административный API Keycloak. После подтверждения
+// Keycloak возвращает пользователя на вход веб-клиента. Подписка
+// регистрируется до запуска шины.
+func newIdentityMembers(cfg config.Config, bus *inproc.Bus, logger *slog.Logger) (*identitybus.Members, error) {
+	kc, err := idp.New(cfg.KeycloakAdmin, nil)
+	if err != nil {
+		return nil, err
+	}
+	onb := identityonboarding.New(kc, cfg.OIDC.ClientID, strings.TrimSuffix(cfg.HTTP.PublicBaseURL, "/")+httpin.BaseURL+"/auth/login", logger)
+	members := identitybus.NewMembers(onb)
+	if err := bus.Subscribe(members.Subscription()); err != nil {
+		return nil, err
+	}
+	return members, nil
+}
 
 // newSessions — менеджер сессий BFF (R0.4.2). Без oidc.redirect_url вход
 // через BFF выключен: менеджер nil, клиентский API принимает только токен
-// в заголовке.
+// в заголовке. После входа профиль пользователя сверяется с Identity &
+// Access (R0.4.3).
 func newSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Cipher, a *authn.Authenticator,
-	clk clock.Clock, logger *slog.Logger) (*session.Manager, error) {
+	identity identityport.Identity, clk clock.Clock, logger *slog.Logger) (*session.Manager, error) {
 	if cfg.OIDC.RedirectURL == "" {
 		return nil, nil
 	}
@@ -158,7 +212,15 @@ func newSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Ciph
 	if err != nil {
 		return nil, err
 	}
-	return session.NewManager(sessionstore.New(c, cipher), exchanger, a, clk, cfg.Session.TTL, logger), nil
+	profiles := gatewayonboarding.NewProfiles(identity, logger)
+	return session.NewManager(sessionstore.New(c, cipher), exchanger, a, clk, cfg.Session.TTL, logger,
+		session.WithPrincipalHook(profiles.Sync)), nil
+}
+
+// newBinder — контекст организации запроса с кэшем её состояния
+// (tenantctx, R0.4.2) и подтверждением адреса владельца (R0.4.3).
+func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) *tenantctx.Binder {
+	return tenantctx.NewBinder(tenants, clk, tenantctx.DefaultTTL, logger)
 }
 
 // newPublicServer — клиентский API и BFF. Маршруты /api/v1 — все
@@ -166,18 +228,23 @@ func newSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Ciph
 // остальные отвечают 404 (httpin.Unimplemented). Аутентификация — токен
 // доступа области клиентов в заголовке Authorization (bearerAuth) либо
 // сессия BFF в куке (bffSession, R0.4.2); контекст организации и её
-// состояние — tenantctx.
+// состояние — tenantctx; ключ Idempotency-Key изменяющих операций — в
+// Redis (R0.4.3).
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
-	sessions *session.Manager, tenants tenantport.Tenant, clk clock.Clock,
-	telemetry aggregationport.TelemetryAggregation) (PublicServer, error) {
+	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
+	rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
-	httpin.Register(mux, httpin.NewServer(telemetry, tenants), pw, tel.Logger, httpin.Options{
-		Auth:   session.Middleware(sessions, cookies, session.Origins(cfg), authn.Middleware(a, pw, authn.RealmClient), pw),
-		Tenant: tenantctx.NewBinder(tenants, clk, tenantctx.DefaultTTL).Middleware(pw),
-		Public: bff.Public(),
-		Custom: bff.Custom(),
+	srv := httpin.NewServer(httpin.Deps{
+		Telemetry: telemetry, Tenants: tenants, Authz: authorizer, Sessions: sessions, Confirmer: binder,
+	})
+	httpin.Register(mux, srv, pw, tel.Logger, httpin.Options{
+		Auth:        session.Middleware(sessions, cookies, session.Origins(cfg), authn.Middleware(a, pw, authn.RealmClient), pw),
+		Tenant:      binder.Middleware(pw),
+		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
+		Public:      bff.Public(),
+		Custom:      bff.Custom(),
 	})
 	h, err := apiStack(mux, cfg, tel, pw)
 	if err != nil {

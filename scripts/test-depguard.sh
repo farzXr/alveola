@@ -23,6 +23,13 @@ PROBE="zz_depguard_probe.go"
 
 # Каждая строка: каталог-источник | импортируемый пакет | ожидаемое правило
 # (deny:<правило>) либо отсутствие замечаний (allow).
+#
+# Импорт пробы не должен замыкать цикл пакетов: иначе golangci-lint
+# вместо замечания depguard сообщает о цикле (typecheck), и проверка
+# падает по другой причине. Поэтому platform-purity проверяется импортом
+# tenant/domain, который от platform не зависит, а не tenant/port: порт
+# через события зависит от platform/msgbus, а тот — от platform/pg
+# (R0.4.3).
 CASES=(
     "internal/tenant/app|alveola/internal/monitoring/domain|deny:monitoring-internals"
     "internal/tenant/app|alveola/internal/monitoring/port|allow"
@@ -32,7 +39,7 @@ CASES=(
     "internal/monitoring/app|alveola/internal/monitoring/domain|allow"
     "internal/monitoring/domain|alveola/internal/platform/pg|deny:domain-purity"
     "internal/telemetry/ingestion/domain|alveola/internal/platform/msgbus|deny:domain-purity"
-    "internal/platform/pg|alveola/internal/tenant/port|deny:platform-purity"
+    "internal/platform/pg|alveola/internal/tenant/domain|deny:platform-purity"
     "internal/platform/pg|alveola/internal/platform/config|allow"
     "internal/monitoring/app|alveola/gen/alveola/monitoringrules/v1|deny:generated-in-adapters-only"
     "internal/tenant/domain|alveola/api|deny:generated-in-adapters-only"

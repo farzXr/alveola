@@ -83,13 +83,12 @@ type Tenant struct {
 	DeletionScheduledAt time.Time
 }
 
-// NewTenant создаёт организацию с идентификатором id в момент now.
+// NewTenant создаёт организацию с идентификатором id в момент now —
+// служебное создание (подкоманда alveola tenant create, R0.3.1):
+// подтверждать адрес некому, владельца нет.
 //
 // Пробный тариф открывает пробный период: статус TRIAL и окончание через
-// TrialPeriod. Платные тарифы — статус ACTIVE. Статус
-// PENDING_VERIFICATION (организация до подтверждения адреса владельца,
-// FR-5) появится вместе с регистрацией (R0.4.3): служебному созданию
-// организации подтверждать нечего.
+// TrialPeriod. Платные тарифы — статус ACTIVE.
 func NewTenant(id uuid.UUID, name string, plan Plan, now time.Time) (Tenant, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -104,4 +103,33 @@ func NewTenant(id uuid.UUID, name string, plan Plan, now time.Time) (Tenant, err
 		t.TrialEndsAt = t.CreatedAt.Add(TrialPeriod)
 	}
 	return t, nil
+}
+
+// NewRegisteredTenant — организация, зарегистрированная пользователем
+// (FR-1, R0.4.3): пробный тариф, статус PENDING_VERIFICATION до
+// подтверждения адреса владельца (FR-5). Пробный период ещё не начат —
+// он отсчитывается от подтверждения (14-pricing-model.md, раздел 3.1), и
+// TrialEndsAt пусто. Тариф при регистрации фиксирован: платный выбирался
+// бы без оплаты (createOrganization).
+func NewRegisteredTenant(id uuid.UUID, name string, now time.Time) (Tenant, error) {
+	t, err := NewTenant(id, name, PlanTrial, now)
+	if err != nil {
+		return Tenant{}, err
+	}
+	t.Status = StatusPendingVerification
+	t.TrialEndsAt = time.Time{}
+	return t, nil
+}
+
+// ConfirmOwnerEmail — адрес владельца подтверждён в момент now:
+// PENDING_VERIFICATION → TRIAL с окончанием пробного периода через
+// TrialPeriod (FR-5, FR-42). Организация в другом статусе не меняется:
+// changed = false (подтверждение приходит при каждом входе владельца).
+func (t *Tenant) ConfirmOwnerEmail(now time.Time) (changed bool) {
+	if t.Status != StatusPendingVerification {
+		return false
+	}
+	t.Status = StatusTrial
+	t.TrialEndsAt = now.UTC().Add(TrialPeriod)
+	return true
 }
