@@ -1,0 +1,228 @@
+//go:build integration
+
+package app_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	"alveola/internal/device/identity/adapter/repo"
+	"alveola/internal/device/identity/app"
+	"alveola/internal/device/identity/app/registry"
+	"alveola/internal/device/identity/domain"
+	"alveola/internal/device/identity/port"
+	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/config"
+	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/outbox"
+	"alveola/internal/platform/pg"
+	"alveola/internal/platform/testkit"
+	tenantport "alveola/internal/tenant/port"
+	tenantmocks "alveola/internal/tenant/port/mocks"
+)
+
+var now = time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+
+type env struct {
+	db       testkit.PostgresDB
+	tenants  testkit.Tenants
+	pool     *pg.Pool
+	admin    *pgx.Conn
+	registry *registry.Service
+	devices  port.DeviceRegistry
+}
+
+// newEnv — база с фикстурой двух организаций; модуль tenant заменён
+// моком порта (обе организации — на пробном периоде, срок хранения 14
+// дней): модуль device/identity видит организации только через порт.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	db := testkit.PostgresDatabase(t)
+	tenants := testkit.TwoTenants(t, db)
+	pool, closePool, err := pg.New(t.Context(), config.PG{DSN: config.Secret(db.AppDSN), MaxConns: 4})
+	require.NoError(t, err)
+	t.Cleanup(closePool)
+	admin, err := pgx.Connect(t.Context(), db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+
+	tenantPort := tenantmocks.NewTenant(t)
+	tenantPort.EXPECT().GetTenant(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error) {
+			return tenantport.GetTenantResponse{Tenant: tenantport.TenantInfo{
+				TenantID: req.TenantID, Status: tenantport.StatusTrial,
+			}}, nil
+		}).Maybe()
+	tenantPort.EXPECT().GetPlanLimits(mock.Anything, mock.Anything).
+		Return(tenantport.GetPlanLimitsResponse{HistoryRetentionDays: 14}, nil).Maybe()
+
+	clk := clock.NewFake(now)
+	events, err := inproc.OutboxPublisher(outbox.Table("devices"), clk)
+	require.NoError(t, err)
+	r := repo.NewDeviceRepo()
+	return &env{
+		db: db, tenants: tenants, pool: pool, admin: admin,
+		registry: registry.New(pool, r, tenantPort, events, clk),
+		devices:  app.New(pool, r),
+	}
+}
+
+// Результат задачи R0.3.2: устройство, занесённое служебной регистрацией,
+// разрешается в свою организацию портом, который вызывает конвейер
+// приёма.
+func TestRegisterAndResolve(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	tenantA := e.tenants.A.ID
+
+	d, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: tenantA, Serial: "SN-A-0001"})
+	require.NoError(t, err)
+	assert.Equal(t, byte(7), byte(d.ID.Version()))
+	assert.Equal(t, domain.StatusBound, d.Status)
+	assert.Equal(t, int32(14), d.RetentionDays, "срок хранения — из тарифа организации (Р-7)")
+	assert.Equal(t, domain.TenantStatusTrial, d.TenantStatus, "статус организации денормализован (И-4)")
+
+	r, err := e.devices.ResolveDevice(ctx, port.ResolveDeviceRequest{DeviceID: d.ID})
+	require.NoError(t, err)
+	assert.Equal(t, port.ResolveDeviceResponse{
+		Valid: true, TenantID: tenantA, RetentionDays: 14, BindingGeneration: 1, CacheTTLSeconds: 60,
+	}, r)
+
+	// Неизвестное устройство — отказ, а не ошибка.
+	r, err = e.devices.ResolveDevice(ctx, port.ResolveDeviceRequest{DeviceID: uuid.New()})
+	require.NoError(t, err)
+	assert.False(t, r.Valid)
+	assert.Equal(t, port.FailureDeviceUnknown, r.Failure)
+
+	_, err = e.devices.ResolveDevice(ctx, port.ResolveDeviceRequest{})
+	assert.True(t, apperr.Is(err, apperr.Invalid))
+}
+
+// Регистрация в той же транзакции записывает device.binding.changed
+// (BOUND) в devices.outbox: событие с организацией, ключом device_id и
+// телом по схеме DeviceBindingChanged.avsc.
+func TestRegister_PublishesBindingChanged(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	tenantB := e.tenants.B.ID
+	deviceID := uuid.New()
+
+	_, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: tenantB, Serial: "SN-B-1", DeviceID: deviceID})
+	require.NoError(t, err)
+
+	var (
+		tenant                *uuid.UUID
+		key, topic, eventType string
+		payload               []byte
+	)
+	require.NoError(t, e.admin.QueryRow(ctx, `
+		SELECT tenant_id, relation_key, topic, event_type, payload FROM devices.outbox`).
+		Scan(&tenant, &key, &topic, &eventType, &payload))
+	require.NotNil(t, tenant)
+	assert.Equal(t, tenantB, *tenant)
+	assert.Equal(t, deviceID.String(), key, "ключ device.binding.changed — device_id (06, раздел 3)")
+	assert.Equal(t, "device.binding.changed.v1", topic)
+	assert.Equal(t, "alveola.device.v1.DeviceBindingChanged", eventType)
+
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(payload, &body))
+	assert.Equal(t, map[string]any{
+		"device_id":           deviceID.String(),
+		"change_kind":         "BOUND",
+		"previous_tenant_id":  nil,
+		"current_tenant_id":   tenantB.String(),
+		"previous_site_id":    nil,
+		"current_site_id":     nil,
+		"binding_generation":  float64(1),
+		"certificate_revoked": false,
+		"changed_at":          float64(now.UnixMilli()),
+	}, body)
+}
+
+func TestRegister_DuplicateSerialIsConflict(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	_, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: e.tenants.A.ID, Serial: "SN-DUP"})
+	require.NoError(t, err)
+	// Серийный номер уникален поперёк организаций.
+	_, err = e.registry.Register(ctx, registry.RegisterRequest{TenantID: e.tenants.B.ID, Serial: "SN-DUP"})
+	require.ErrorIs(t, err, domain.ErrDuplicateSerial)
+	assert.True(t, apperr.Is(err, apperr.Conflict))
+}
+
+// Отказы разрешения по состоянию устройства и организации — по строке
+// devices.devices (статус организации — денормализованная колонка, И-4).
+func TestResolve_Failures(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	register := func(serial string) uuid.UUID {
+		d, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: e.tenants.A.ID, Serial: serial})
+		require.NoError(t, err)
+		return d.ID
+	}
+	suspended, blockedTenant, blockedDevice := register("SN-1"), register("SN-2"), register("SN-3")
+	for _, q := range []struct {
+		sql string
+		id  uuid.UUID
+	}{
+		{`UPDATE devices.devices SET tenant_status = 'SUSPENDED_NONPAYMENT' WHERE device_id = $1`, suspended},
+		{`UPDATE devices.devices SET tenant_status = 'BLOCKED_ADMIN' WHERE device_id = $1`, blockedTenant},
+		{`UPDATE devices.devices SET status = 'BLOCKED', tenant_id = NULL, tenant_status = NULL WHERE device_id = $1`, blockedDevice},
+	} {
+		_, err := e.admin.Exec(ctx, q.sql, q.id)
+		require.NoError(t, err)
+	}
+	unbound := uuid.New()
+	_, err := e.admin.Exec(ctx, `
+		INSERT INTO devices.devices (device_id, serial_number, status) VALUES ($1, 'SN-4', 'PROVISIONED')`, unbound)
+	require.NoError(t, err)
+
+	for id, want := range map[uuid.UUID]port.FailureClass{
+		suspended:     port.FailureTenantSuspended,
+		blockedTenant: port.FailureTenantBlocked,
+		blockedDevice: port.FailureDeviceBlocked,
+		unbound:       port.FailureDeviceUnbound,
+	} {
+		r, err := e.devices.ResolveDevice(ctx, port.ResolveDeviceRequest{DeviceID: id})
+		require.NoError(t, err)
+		assert.False(t, r.Valid, want)
+		assert.Equal(t, want, r.Failure)
+	}
+}
+
+// Рабочая роль видит только устройства своей организации; служебная роль
+// разрешения не может ничего, кроме чтения семи колонок (И-4).
+func TestDevices_Isolation(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	d, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: e.tenants.A.ID, Serial: "SN-ISO"})
+	require.NoError(t, err)
+
+	require.NoError(t, e.pool.InTenantTx(ctx, e.tenants.B.ID, func(tx pgx.Tx) error {
+		var n int
+		require.NoError(t, tx.QueryRow(ctx, `SELECT count(*) FROM devices.devices WHERE device_id = $1`, d.ID).Scan(&n))
+		assert.Zero(t, n, "устройство tenant-A не видно tenant-B")
+		return nil
+	}))
+	// И-4 tenant-isolation.md: колонка room роли разрешения недоступна.
+	err = e.pool.InSystemTx(ctx, pg.RoleValidator, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT room FROM devices.devices`)
+		return err
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "permission denied")
+}

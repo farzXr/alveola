@@ -30,6 +30,9 @@ type Tenant struct {
 	// OutboxIDs — неопубликованные записи исходящей таблицы-образца
 	// testkit.outbox (R0.2.8): на них проверяется строка И-3 реестра.
 	OutboxIDs []uuid.UUID
+	// DeviceIDs — привязанные устройства организации в devices.devices
+	// (R0.3.2): на них проверяется строка И-4 реестра.
+	DeviceIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -40,7 +43,8 @@ type Tenants struct {
 // TwoTenants создаёт в базе db две организации, tenant-A и tenant-B, с
 // ресурсами каждая (10-test-strategy.md, раздел 5, шаг 1; 00-conventions.md,
 // раздел 12): строка реестра организаций tenants.tenants (R0.3.1),
-// строки таблицы-образца testkit.tenant_probe, записи исходящей
+// привязанное устройство devices.devices (R0.3.2), строки
+// таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
 // организации, дополняет Tenant её идентификаторами и эту функцию — их
@@ -98,6 +102,18 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		tenant.ID, tenant.Name); err != nil {
 		return err
 	}
+	// Привязанное устройство (R0.3.2) — с теми же значениями, что даёт
+	// служебная регистрация alveola device register.
+	deviceID := uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO devices.devices (device_id, tenant_id, serial_number, status, tenant_status,
+		                             retention_days, binding_generation, bound_at)
+		VALUES ($1, $2, $3, 'BOUND', 'TRIAL', 14, 1, now())`,
+		deviceID, tenant.ID, tenant.Name+"-device-1"); err != nil {
+		return err
+	}
+	tenant.DeviceIDs = append(tenant.DeviceIDs, deviceID)
+
 	exec := bobpgx.NewTx(tx, nil)
 	tid := sql.Null[uuid.UUID]{V: tenant.ID, Valid: true}
 	for i := range probesPerTenant {

@@ -1,0 +1,40 @@
+# Модели Bob схемы devices (модуль device/identity) — make gen-db (R0.3.2).
+# Строка подключения передаётся переменной PSQL_DSN из scripts/gen-db.sh.
+# Пояснения к параметрам — internal/platform/testkit/bobgen.yaml.
+#
+# Схема devices — Shared Kernel двух модулей (00-conventions.md, раздел
+# 2.1): DEVICE_CLAIMS и DEVICE_CERTIFICATES пишет модуль
+# device/provisioning и порождает свои модели в своём adapter/repo, когда
+# эти таблицы появятся (R0.5.1, R1.1.x); тогда они исключаются здесь.
+
+psql:
+  driver: github.com/jackc/pgx/v5/stdlib
+  schemas:
+    - devices
+  shared_schema: public
+  uuid_pkg: google
+  # Исходящая таблица devices.outbox моделей не получает (R0.2.8).
+  except:
+    devices.outbox:
+
+aliases:
+  devices.devices:
+    up_singular: Device
+    up_plural: Devices
+    down_singular: device
+    down_plural: devices
+
+type_system: database/sql
+
+plugins_preset: none
+plugins:
+  enums:
+    disabled: false
+  models:
+    disabled: false
+  where:
+    disabled: false
+  dberrors:
+    disabled: false
+
+no_tests: true

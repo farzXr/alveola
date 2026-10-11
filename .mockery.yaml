@@ -17,3 +17,11 @@ packages:
     interfaces:
       RoleSource:
       ResourceLocator:
+  # Входящие порты модулей (R0.3.x): потребители проверяют свою логику
+  # без реализации чужого модуля.
+  alveola/internal/tenant/port:
+    interfaces:
+      Tenant:
+  alveola/internal/device/identity/port:
+    interfaces:
+      DeviceRegistry:

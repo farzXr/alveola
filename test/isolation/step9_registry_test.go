@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"alveola/internal/platform/pg"
+	"alveola/internal/platform/testkit"
 )
 
 // registryRow — строка реестра служебных доступов (tenant-isolation.md,
@@ -46,7 +47,7 @@ var registry = []registryRow{
 	// testkit.outbox — исходящая таблица-образец, созданная той же
 	// функцией platform.create_outbox, что и таблицы модулей (R0.2.8).
 	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
-	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}},
+	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}, Check: checkValidator},
 	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}},
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}},
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
@@ -368,4 +369,60 @@ func checkDLQWriter(t *testing.T, e *env) {
 		})
 		assert.Equal(t, "42501", pgCode(err), "рабочая роль: %s", stmt)
 	}
+}
+
+// checkValidator — И-4 (TC-FR13-04): роль разрешения устройства читает
+// организацию любого устройства (это и есть её назначение) и только семь
+// колонок строки реестра; метаданные (room, serial_number), запись и
+// исходящая таблица схемы ей недоступны. Политика — только на чтение.
+func checkValidator(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+
+	// И-4 tenant-isolation.md: разрешение устройств обеих организаций.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleValidator, func(tx pgx.Tx) error {
+		for _, tenant := range []testkit.Tenant{e.tenants.A, e.tenants.B} {
+			var got uuid.UUID
+			require.NoError(t, tx.QueryRow(ctx, `
+				SELECT tenant_id FROM devices.devices WHERE device_id = $1`, tenant.DeviceIDs[0]).Scan(&got))
+			assert.Equal(t, tenant.ID, got, "организация устройства %s", tenant.Name)
+		}
+		return nil
+	}))
+
+	for _, stmt := range []string{
+		`SELECT room FROM devices.devices`,
+		`SELECT serial_number FROM devices.devices`,
+		`SELECT * FROM devices.devices`,
+		`UPDATE devices.devices SET binding_generation = binding_generation + 1`,
+		`INSERT INTO devices.devices (device_id, serial_number, status) VALUES (gen_random_uuid(), 'x', 'PROVISIONED')`,
+		`DELETE FROM devices.devices`,
+		`SELECT count(*) FROM devices.outbox`,
+	} {
+		// И-4 tenant-isolation.md: операция за пределами прав роли разрешения.
+		err := e.pool.InSystemTx(ctx, pg.RoleValidator, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-4: роли разрешения доступно: %s", stmt)
+	}
+
+	// Колоночные права — ровно перечень строки реестра.
+	rows, err := e.admin.Query(ctx, `
+		SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'alveola_validator' AND table_schema = 'devices' AND table_name = 'devices'
+		  AND privilege_type = 'SELECT'`)
+	require.NoError(t, err)
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		"device_id", "tenant_id", "site_id", "status", "binding_generation", "tenant_status", "retention_days",
+	}, columns, "И-4: колоночные права роли разрешения")
+
+	// Политика роли — только на чтение (polcmd 'r').
+	var cmd string
+	require.NoError(t, e.admin.QueryRow(ctx, `
+		SELECT polcmd::text FROM pg_policy
+		WHERE polrelid = 'devices.devices'::regclass AND 'alveola_validator'::regrole = ANY (polroles)`).Scan(&cmd))
+	assert.Equal(t, "r", cmd, "И-4: политика роли разрешения — FOR SELECT")
 }

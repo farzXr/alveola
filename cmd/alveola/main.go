@@ -7,6 +7,7 @@
 //	alveola [serve]                  запустить слушатели HTTP (по умолчанию)
 //	alveola migrate up|down|status   миграции PostgreSQL
 //	alveola tenant create|show       служебные операции над организациями (R0.3.1)
+//	alveola device register|resolve  служебные операции над реестром устройств (R0.3.2)
 //	alveola version                  напечатать версию сборки
 //
 // main отделён от run, чтобы os.Exit не выполнялся в области видимости
@@ -59,10 +60,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return migrate(ctx, args, stdout)
 	case "tenant":
 		return tenantCmd(ctx, args, stdout)
+	case "device":
+		return deviceCmd(ctx, args, stdout)
 	case "version":
 		_, err := fmt.Fprintf(stdout, "alveola %s\n", version)
 		return err
 	default:
-		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, migrate, tenant, version", cmd)
+		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, migrate, tenant, device, version", cmd)
 	}
 }

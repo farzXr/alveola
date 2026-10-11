@@ -16,10 +16,16 @@
 #   enable  — снято ENABLE ROW LEVEL SECURITY → шаг 5 видит чужие строки;
 #   force   — снято FORCE ROW LEVEL SECURITY  → шаг 5 по каталогу;
 #   nullif  — NULLIF(current_setting(...), '') заменён на current_setting(...)
-#             → шаг 8 падает с ошибкой разбора uuid (SQLSTATE 22P02).
+#             → шаг 8 падает с ошибкой разбора uuid (SQLSTATE 22P02);
+#   validator-columns — колоночный GRANT роли alveola_validator (И-4)
+#             расширен до всей таблицы devices.devices → шаг 9 видит
+#             доступную роли колонку room (R0.3.2). Это аналог четвёртой
+#             мутации для строки, ограниченной не предикатом, а перечнем
+#             колонок: политика И-4 по замыслу USING (true).
 # Четвёртая мутация tenant-isolation.md — расширение предиката служебной
 # роли до USING (true) — появляется вместе с первыми ограниченными
-# политиками служебных ролей (И-1, И-5, И-8) и набором R0.10.1.
+# предикатом политиками служебных ролей (И-1 — R0.5.2, И-5, И-8) и
+# набором R0.10.1.
 #
 # Использование: scripts/mutate-isolation.sh (make mutate-isolation).
 # Нужен Docker.
@@ -60,6 +66,7 @@ MUTATIONS=(
     "enable|print unless /ENABLE ROW LEVEL SECURITY/|TestStep5|ИЗОЛЯЦИЯ НАРУШЕНА"
     "force|print unless /FORCE ROW LEVEL SECURITY/|TestStep5_EveryTenantTableIsProtected|без FORCE ROW LEVEL SECURITY"
     "nullif|s/NULLIF\(current_setting\('app\.tenant_id', true\), ''\)/current_setting('app.tenant_id', true)/g; print|TestStep8_PoolDoesNotLeakTenantContext|SQLSTATE 22P02"
+    "validator-columns|s/GRANT SELECT \(device_id, tenant_id, site_id, status, binding_generation, tenant_status, retention_days\)/GRANT SELECT/; print|TestStep9_ServiceAccessRegistry|И-4: роли разрешения доступно"
 )
 
 survived=0

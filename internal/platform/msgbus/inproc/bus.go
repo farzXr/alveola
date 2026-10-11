@@ -236,6 +236,22 @@ func (b *Bus) Publisher(t outbox.Table) (msgbus.Publisher, error) {
 	return p, nil
 }
 
+// OutboxPublisher возвращает публикатор, который только записывает
+// события в исходящую таблицу t, — без передачи шине. Для служебных
+// подкоманд, выполняемых отдельным процессом (alveola device register,
+// R0.3.2): поднимать в них шину с очередью river незачем, а записи
+// outbox передаёт подписчикам публикатор той же таблицы в процессе serve
+// (Bus.Publisher регистрирует его, Run запускает). Порядок и
+// идемпотентность те же: запись в той же транзакции, ключ и seq задаёт
+// outbox.Writer.
+func OutboxPublisher(t outbox.Table, clk clock.Clock) (msgbus.Publisher, error) {
+	w, err := outbox.NewWriter(t, clk)
+	if err != nil {
+		return nil, err
+	}
+	return &tablePublisher{writer: w}, nil
+}
+
 // Run запускает очередь river и публикаторы outbox и работает до отмены
 // ctx, затем останавливает их мягко: river перестаёт брать задания и
 // дожидается выполняемых обработчиков (не дольше stopTimeout, затем
@@ -300,6 +316,7 @@ func (b *Bus) subscribers(topic string) []msgbus.Subscription {
 }
 
 // tablePublisher — msgbus.Publisher модуля поверх outbox.Writer его схемы.
+// relay — публикатор outbox этой таблицы; nil у OutboxPublisher.
 type tablePublisher struct {
 	writer *outbox.Writer
 	relay  *outbox.Publisher

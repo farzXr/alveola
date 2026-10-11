@@ -42,3 +42,10 @@ func TestRun_TenantUsage(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "alveola tenant create --name")
 }
+
+func TestRun_DeviceUsage(t *testing.T) {
+	t.Parallel()
+	err := run(t.Context(), []string{"device"}, &bytes.Buffer{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "alveola device register --tenant")
+}
