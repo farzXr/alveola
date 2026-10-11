@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 
+	"go.opentelemetry.io/otel/metric"
+
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/app/rules"
 	"alveola/internal/monitoring/domain"
+	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	ingestionport "alveola/internal/telemetry/ingestion/port"
 )
@@ -23,13 +26,36 @@ const (
 
 // Consumers — подписки модуля.
 type Consumers struct {
-	alerts *alerts.Service
-	rules  *rules.Service
+	alerts  *alerts.Service
+	rules   *rules.Service
+	clock   clock.Clock
+	latency metric.Float64Histogram
 }
 
-// New возвращает подписки.
-func New(a *alerts.Service, r *rules.Service) *Consumers {
-	return &Consumers{alerts: a, rules: r}
+// LatencyMetric — сквозная задержка «приём показания → фиксация тревоги»
+// (NFR-PERF-1; 07-slo-catalog.md, раздел 13; 00-conventions.md, раздел
+// 13). Экспортёр Prometheus добавляет к имени единицу: в /metrics —
+// alveola_pipeline_alert_latency_seconds.
+const LatencyMetric = "alveola_pipeline_alert_latency"
+
+// latencyBuckets — границы корзин гистограммы, с. Плотнее всего — вокруг
+// внутренней цели 4 с и внешнего обещания 5 с (P95, NFR-PERF-1):
+// histogram_quantile интерполирует внутри корзины, и при широкой корзине
+// [2, 10) оценка P95 «4,5 с» значила бы лишь «где-то между 2 и 10».
+// Верхние корзины — чтобы деградация (повторы шины с отсрочкой) была
+// видна величиной, а не только «больше 10 с».
+var latencyBuckets = []float64{0.1, 0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7.5, 10, 15, 30, 60, 120}
+
+// New возвращает подписки. clk — часы точки фиксации, mp — метрики.
+func New(a *alerts.Service, r *rules.Service, clk clock.Clock, mp metric.MeterProvider) (*Consumers, error) {
+	latency, err := mp.Meter("alveola/internal/monitoring").Float64Histogram(LatencyMetric,
+		metric.WithUnit("s"),
+		metric.WithDescription("Сквозная задержка от приёма показания (received_at) до фиксации транзакции создания тревоги"),
+		metric.WithExplicitBucketBoundaries(latencyBuckets...))
+	if err != nil {
+		return nil, fmt.Errorf("monitoring: метрика задержки: %w", err)
+	}
+	return &Consumers{alerts: a, rules: r, clock: clk, latency: latency}, nil
 }
 
 // Subscriptions — подписки модуля для регистрации в шине до её запуска.
@@ -71,8 +97,21 @@ func (c *Consumers) HandleReading(ctx context.Context, e msgbus.Event) error {
 	if v.SiteID != nil {
 		r.SiteID = *v.SiteID
 	}
-	if _, err := c.alerts.Evaluate(ctx, r); err != nil {
+	created, err := c.alerts.Evaluate(ctx, r)
+	if err != nil {
 		return err
+	}
+	// Точка фиксации — после успешного Evaluate: транзакция с тревогой и
+	// событием AlertTriggered зафиксирована. Отсчёт — observed_at, равный
+	// received_at исходного сообщения (TelemetryValidated): сквозная
+	// гистограмма, а не сумма стадий — перцентиль суммы не равен сумме
+	// перцентилей (03-srs.md, NFR-PERF-1). Повторная доставка того же
+	// показания тревоги не создаёт и наблюдения не даёт.
+	if len(created) > 0 {
+		d := c.clock.Now().Sub(v.ObservedAt.Time).Seconds()
+		for range created {
+			c.latency.Record(ctx, d)
+		}
 	}
 	return nil
 }

@@ -173,7 +173,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	ingestion, err := newIngestion(cfg, pool, bus, chConn, devices, dlq, newClock(), tel)
 	require.NoError(t, err)
-	monitoring, err := newMonitoring(pool, bus, newClock())
+	monitoring, err := newMonitoring(pool, bus, newClock(), tel)
 	require.NoError(t, err)
 	app := &App{
 		Logger:     tel.Logger,

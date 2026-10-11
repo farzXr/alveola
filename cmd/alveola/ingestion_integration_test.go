@@ -23,14 +23,15 @@ import (
 	"alveola/internal/platform/testkit"
 )
 
-// Сквозной путь R0.3.1–R0.3.7 в собранном приложении (InitializeApp):
+// Сквозной путь R0.3.1–R0.3.8 в собранном приложении (InitializeApp):
 // организация и устройство — служебными подкомандами, токен — alveola
 // device token, показание — публикацией устройства в брокер. Результаты:
 // строка в ClickHouse (R0.3.4); правило устройства, заведённое по
 // событию привязки, и тревога с событием AlertTriggered по показанию выше
 // порога (R0.3.5); письмо о тревоге в SMTP-заглушке и запись журнала
 // доставки (R0.3.6); текущее показание через клиентский API с токеном
-// (R0.3.7).
+// (R0.3.7); наблюдение сквозной задержки «приём → тревога» на /metrics
+// служебного слушателя (R0.3.8).
 func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	a := setEnv(t)
 	ctx := context.Background()
@@ -121,6 +122,20 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 			WHERE a.device_id = $1 AND o.event_type = 'alveola.alert.v1.AlertTriggered'
 			  AND o.published_at IS NOT NULL`) == 1
 	}, 10*time.Second, 200*time.Millisecond, "AlertTriggered опубликован в alerts.events")
+
+	// Сквозная гистограмма NFR-PERF-1 (R0.3.8): одно наблюдение — одна
+	// тревога; метрика отдаётся Prometheus на служебном слушателе.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+a.ops+"/metrics", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	metrics, err := io.ReadAll(resp.Body)
+	require.NoError(t, resp.Body.Close())
+	require.NoError(t, err)
+	assert.Contains(t, string(metrics), "# TYPE alveola_pipeline_alert_latency_seconds histogram")
+	assert.Regexp(t, `(?m)^alveola_pipeline_alert_latency_seconds_count\{[^}]*\} 1$`, string(metrics))
+	assert.Regexp(t, `(?m)^alveola_pipeline_alert_latency_seconds_bucket\{[^}]*le="5"[^}]*\} 1$`, string(metrics),
+		"тревога зафиксирована быстрее 5 с")
 
 	msgs := a.mail.WaitFor(t, a.recipient, 1, 20*time.Second)
 	assert.Equal(t, "[Alveola] Предупреждение: CO₂ 1200 ppm — порог 1000 ppm", msgs[0].Subject)

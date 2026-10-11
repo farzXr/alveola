@@ -220,18 +220,23 @@ const rulesOutbox = outbox.Table("rules")
 
 // newMonitoring собирает модуль Monitoring & Rules (R0.3.5): оценка
 // telemetry.validated с порождением тревоги и AlertTriggered через
-// rules.outbox, засев жёстко заданного правила по device.binding.changed.
-// Подписки регистрируются здесь, до запуска шины (App.Run).
-func newMonitoring(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock) (*monitoringbus.Consumers, error) {
+// rules.outbox, засев жёстко заданного правила по device.binding.changed,
+// сквозная гистограмма задержки «приём → тревога» (R0.3.8). Подписки
+// регистрируются здесь, до запуска шины (App.Run).
+func newMonitoring(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, tel *otel.Telemetry) (*monitoringbus.Consumers, error) {
 	events, err := bus.Publisher(rulesOutbox)
 	if err != nil {
 		return nil, err
 	}
 	repo := monitoringrepo.New()
-	consumers := monitoringbus.New(
+	consumers, err := monitoringbus.New(
 		monitoringalerts.New(pool, repo, repo, repo, events, clk),
 		monitoringrules.New(pool, repo),
+		clk, tel.MeterProvider,
 	)
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range consumers.Subscriptions() {
 		if err := bus.Subscribe(s); err != nil {
 			return nil, err

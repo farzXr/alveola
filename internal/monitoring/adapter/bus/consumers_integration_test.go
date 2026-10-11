@@ -13,8 +13,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
+	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/monitoring/adapter/bus"
@@ -41,6 +45,8 @@ func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 // публикуют модули-производители; события тревог собирает наблюдатель
 // alerts.events.
 type env struct {
+	// metrics — реестр Prometheus метрик модуля (R0.3.8).
+	metrics *prometheus.Registry
 	pool    *pg.Pool
 	admin   *pgx.Conn
 	in      msgbus.Publisher
@@ -68,11 +74,16 @@ func newEnv(t *testing.T) *env {
 		Outbox: outbox.PublisherOptions{Interval: 50 * time.Millisecond}})
 	require.NoError(t, err)
 
-	e := &env{pool: pool, admin: admin}
+	reg := prometheus.NewRegistry()
+	exp, err := otelprom.New(otelprom.WithRegisterer(reg))
+	require.NoError(t, err)
+	e := &env{pool: pool, admin: admin, metrics: reg}
 	events, err := b.Publisher(outbox.Table("rules"))
 	require.NoError(t, err)
 	r := repo.New()
-	consumers := bus.New(alerts.New(pool, r, r, r, events, clk), rules.New(pool, r))
+	consumers, err := bus.New(alerts.New(pool, r, r, r, events, clk), rules.New(pool, r), clk,
+		sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)))
+	require.NoError(t, err)
 	for _, s := range consumers.Subscriptions() {
 		require.NoError(t, b.Subscribe(s))
 	}
@@ -118,9 +129,15 @@ func (e *env) bind(t *testing.T, tenant, device uuid.UUID) {
 
 func (e *env) reading(t *testing.T, tenant, device uuid.UUID, co2 float32, buffered bool) {
 	t.Helper()
+	e.readingAt(t, tenant, device, co2, buffered, time.Now())
+}
+
+// readingAt — показание с моментом приёма observed (received_at).
+func (e *env) readingAt(t *testing.T, tenant, device uuid.UUID, co2 float32, buffered bool, observed time.Time) {
+	t.Helper()
 	e.publish(t, tenant, ingestionport.TopicTelemetryValidated, ingestionport.EventTypeTelemetryValidated,
 		msgbus.PartitionKey(tenant, device), ingestionport.TelemetryValidated{
-			TenantID: tenant, DeviceID: device, ObservedAt: msgbus.At(time.Now()),
+			TenantID: tenant, DeviceID: device, ObservedAt: msgbus.At(observed),
 			CO2PPM: co2, TemperatureC: 22, HumidityPct: 50, AQI: 100,
 			AQIDominantMetric: ingestionport.MetricCO2PPM, AQIFormulaVersion: 1, RetentionDays: 14,
 			Buffered: buffered,
@@ -272,4 +289,62 @@ func TestMonitoring_TenantIsolation(t *testing.T) {
 			WHERE consumer_group = 'monitoring.readings' AND failure_class = 'SCHEMA_INVALID'`).Scan(&n))
 		return n == 1
 	}, 10*time.Second, 100*time.Millisecond, "событие с расхождением организаций — дефект")
+}
+
+// latency — гистограмма alveola_pipeline_alert_latency_seconds из реестра
+// Prometheus; nil — наблюдений ещё не было.
+func (e *env) latency(t *testing.T) *dto.Histogram {
+	t.Helper()
+	families, err := e.metrics.Gather()
+	require.NoError(t, err)
+	for _, f := range families {
+		if f.GetName() == "alveola_pipeline_alert_latency_seconds" {
+			require.Equal(t, dto.MetricType_HISTOGRAM, f.GetType())
+			require.Len(t, f.GetMetric(), 1, "меток с неограниченным числом значений нет")
+			return f.GetMetric()[0].GetHistogram()
+		}
+	}
+	return nil
+}
+
+// Результат задачи R0.3.8: фиксация тревоги даёт одно наблюдение
+// сквозной задержки от received_at (observed_at) показания; показание,
+// не создавшее тревоги (продолжение нарушения), наблюдения не даёт.
+// Корзины — вокруг 4 и 5 с (NFR-PERF-1).
+func TestMonitoring_AlertLatencyHistogram(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device := uuid.New(), uuid.New()
+	e.bind(t, tenant, device)
+	require.Eventually(t, func() bool {
+		return e.count(t, tenant, `SELECT count(*) FROM rules.rules`) == 1
+	}, 10*time.Second, 100*time.Millisecond)
+	assert.Nil(t, e.latency(t), "без тревог наблюдений нет")
+
+	// Показание принято 3 с назад: задержка до фиксации — не меньше 3 с.
+	start := time.Now()
+	e.readingAt(t, tenant, device, 1200, false, start.Add(-3*time.Second))
+	require.Eventually(t, func() bool { return len(e.alertEvents()) == 1 }, 10*time.Second, 100*time.Millisecond)
+	elapsed := time.Since(start)
+	var h *dto.Histogram
+	require.Eventually(t, func() bool { h = e.latency(t); return h != nil }, 5*time.Second, 50*time.Millisecond)
+	assert.Equal(t, uint64(1), h.GetSampleCount())
+	assert.GreaterOrEqual(t, h.GetSampleSum(), 3.0)
+	assert.LessOrEqual(t, h.GetSampleSum(), 3.0+elapsed.Seconds())
+	var bounds []float64
+	for _, b := range h.GetBucket() {
+		bounds = append(bounds, b.GetUpperBound())
+	}
+	assert.Contains(t, bounds, 4.0, "граница внутренней цели P95")
+	assert.Contains(t, bounds, 5.0, "граница внешнего обещания P95")
+
+	e.reading(t, tenant, device, 1500, false)
+	require.Eventually(t, func() bool {
+		var pending int
+		require.NoError(t, e.admin.QueryRow(t.Context(), `
+			SELECT count(*) FROM platform.bus_deliveries
+			WHERE consumer = 'monitoring.readings' AND status = 'PENDING'`).Scan(&pending))
+		return pending == 0
+	}, 10*time.Second, 100*time.Millisecond)
+	assert.Equal(t, uint64(1), e.latency(t).GetSampleCount(), "продолжение нарушения тревоги не создаёт")
 }

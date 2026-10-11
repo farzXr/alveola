@@ -71,7 +71,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumers, err := newMonitoring(pool, bus, clock)
+	consumers, err := newMonitoring(pool, bus, clock, telemetry)
 	if err != nil {
 		cleanup3()
 		cleanup2()
