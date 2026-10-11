@@ -9,6 +9,7 @@ import (
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/pg"
+	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
 )
 
 // PublicServer — слушатель клиентского API и BFF (http.addr).
@@ -24,13 +25,15 @@ type OpsServer struct{ *httpx.Server }
 // каждого слушателя свой тип, потому что Wire различает зависимости по
 // типу, а три *httpx.Server для него неразличимы.
 type App struct {
-	Logger  *slog.Logger
-	Health  *httpx.Health
-	DB      *pg.Pool
-	Bus     *inproc.Bus
-	Public  PublicServer
-	Support SupportServer
-	Ops     OpsServer
+	Logger *slog.Logger
+	Health *httpx.Health
+	DB     *pg.Pool
+	Bus    *inproc.Bus
+	// Ingestion — подписчик MQTT конвейера приёма (R0.3.4).
+	Ingestion *ingestionbus.RawConsumer
+	Public    PublicServer
+	Support   SupportServer
+	Ops       OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа
@@ -62,6 +65,11 @@ func (a *App) Run(ctx context.Context) error {
 	// Шина событий: публикаторы outbox и обработчики подписчиков. При
 	// остановке дожидается выполняемых обработчиков (не дольше 10 с).
 	g.Go(func() error { return a.Bus.Run(gctx) })
+
+	// Конвейер приёма телеметрии: подписка MQTT. При остановке
+	// отключается от брокера; неподтверждённое сообщение брокер
+	// переотправит другой реплике.
+	g.Go(func() error { return a.Ingestion.Run(gctx) })
 
 	business, bctx := errgroup.WithContext(gctx)
 	business.Go(func() error { return a.Public.Serve(bctx) })

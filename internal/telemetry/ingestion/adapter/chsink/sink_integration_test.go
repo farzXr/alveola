@@ -1,0 +1,115 @@
+//go:build integration
+
+package chsink_test
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/testkit"
+	"alveola/internal/telemetry/ingestion/adapter/chsink"
+	"alveola/internal/telemetry/ingestion/port"
+	chmigrations "alveola/migrations/clickhouse"
+)
+
+func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
+
+// newConn — база ClickHouse теста с таблицей readings.
+func newConn(t *testing.T) driver.Conn {
+	t.Helper()
+	db := testkit.ClickHouse(t)
+	require.NoError(t, chmigrations.Run(t.Context(), db.Options(), chmigrations.CommandUp, os.Stderr))
+	conn, err := clickhouse.Open(db.Options())
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	return conn
+}
+
+func event(t *testing.T, v port.TelemetryValidated) msgbus.Event {
+	t.Helper()
+	payload, err := json.Marshal(v)
+	require.NoError(t, err)
+	return msgbus.Event{
+		ID: uuid.Must(uuid.NewV7()), Topic: port.TopicTelemetryValidated, Type: port.EventTypeTelemetryValidated,
+		TenantID: v.TenantID, Key: msgbus.PartitionKey(v.TenantID, v.DeviceID), Payload: payload,
+	}
+}
+
+// Показание события записывается строкой readings со всеми колонками;
+// повтор доставки того же события (тот же event_id) второй строки не
+// создаёт — токен дедупликации (06-data-contracts.md, раздел 3.0).
+func TestSink_WritesReadingOnce(t *testing.T) {
+	t.Parallel()
+	conn := newConn(t)
+	sink := chsink.New(conn)
+	observed := time.Date(2026, 10, 1, 9, 0, 0, 123_000_000, time.UTC)
+	site := uuid.New()
+	v := port.TelemetryValidated{
+		TenantID: uuid.New(), DeviceID: uuid.New(), SiteID: &site,
+		ObservedAt: msgbus.At(observed), MeasuredAt: msgbus.AtPtr(observed.Add(-2 * time.Second)),
+		CO2PPM: 1200, TemperatureC: 23.5, HumidityPct: 41,
+		AQI: 125, AQIDominantMetric: port.MetricCO2PPM, AQIFormulaVersion: 1, RetentionDays: 14,
+	}
+	e := event(t, v)
+	require.NoError(t, sink.Handle(t.Context(), e))
+	require.NoError(t, sink.Handle(t.Context(), e), "повтор доставки — без ошибки")
+
+	var (
+		count                      uint64
+		tenant, device             uuid.UUID
+		siteID                     *uuid.UUID
+		room                       *string
+		observedAt                 time.Time
+		measuredAt                 *time.Time
+		co2, temperature, humidity float32
+		aqi, retention             uint16
+		dominant                   string
+		version, buffered          uint8
+	)
+	require.NoError(t, conn.QueryRow(t.Context(), `SELECT count() FROM readings`).Scan(&count))
+	assert.Equal(t, uint64(1), count, "повтор события отсечён токеном дедупликации")
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT tenant_id, device_id, site_id, room, observed_at, measured_at, co2_ppm, temperature_c,
+		       humidity_pct, aqi, aqi_dominant_metric, aqi_formula_version, retention_days, buffered
+		FROM readings`).Scan(&tenant, &device, &siteID, &room, &observedAt, &measuredAt, &co2,
+		&temperature, &humidity, &aqi, &dominant, &version, &retention, &buffered))
+	assert.Equal(t, v.TenantID, tenant)
+	assert.Equal(t, v.DeviceID, device)
+	require.NotNil(t, siteID)
+	assert.Equal(t, site, *siteID)
+	assert.Nil(t, room)
+	assert.True(t, observed.Equal(observedAt), "observed_at с миллисекундами")
+	require.NotNil(t, measuredAt)
+	assert.True(t, observed.Add(-2*time.Second).Equal(*measuredAt))
+	assert.InDelta(t, 1200, co2, 0)
+	assert.Equal(t, uint16(125), aqi)
+	assert.Equal(t, "CO2_PPM", dominant)
+	assert.Equal(t, uint8(1), version)
+	assert.Equal(t, uint16(14), retention, "срок хранения — в колонке строки (Р-7)")
+	assert.Zero(t, buffered)
+}
+
+// Тело, которое не разбирается или не укладывается в типы колонок, —
+// дефект данных: в очередь неразобранных без повторов.
+func TestSink_DefectsAreNotRetried(t *testing.T) {
+	t.Parallel()
+	sink := chsink.New(newConn(t))
+	bad := event(t, port.TelemetryValidated{TenantID: uuid.New(), DeviceID: uuid.New(), AQI: -1, RetentionDays: 14})
+	err := sink.Handle(t.Context(), bad)
+	require.Error(t, err)
+	assert.True(t, msgbus.Classify(err).Defect, "индекс вне шкалы — дефект")
+
+	broken := msgbus.Event{ID: uuid.New(), Topic: port.TopicTelemetryValidated, Payload: []byte(`{"aqi":"x"}`)}
+	err = sink.Handle(t.Context(), broken)
+	require.Error(t, err)
+	assert.Equal(t, msgbus.FailureSchemaInvalid, msgbus.Classify(err).Class)
+}

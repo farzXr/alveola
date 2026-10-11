@@ -25,3 +25,9 @@ packages:
   alveola/internal/device/identity/port:
     interfaces:
       DeviceRegistry:
+  # Порты входного потока конвейера приёма (R0.3.4): потребитель
+  # проверяется без брокера и без базы.
+  alveola/internal/telemetry/ingestion/adapter/bus:
+    interfaces:
+      MessageSource:
+      Pipeline:

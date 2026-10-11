@@ -71,9 +71,8 @@ func TestRun_DeviceRegisterAndResolve(t *testing.T) {
 // топик телеметрии (R0.3.3). Непривязанному устройству токен не
 // выпускается.
 func TestRun_DeviceTokenConnectsToBroker(t *testing.T) {
-	setEnv(t)
+	setEnv(t) // задаёт и mqtt.device_token_secret брокера testkit
 	broker := testkit.EMQX(t)
-	t.Setenv("ALVEOLA_MQTT__DEVICE_TOKEN_SECRET", broker.DeviceTokenSecret)
 	ctx := context.Background()
 
 	var out strings.Builder

@@ -5,7 +5,7 @@
 // Подкоманды:
 //
 //	alveola [serve]                  запустить слушатели HTTP (по умолчанию)
-//	alveola migrate up|down|status   миграции PostgreSQL
+//	alveola migrate [clickhouse] up|down|status  миграции PostgreSQL либо ClickHouse
 //	alveola tenant create|show       служебные операции над организациями (R0.3.1)
 //	alveola device register|resolve|token  служебные операции над устройствами (R0.3.2, R0.3.3)
 //	alveola version                  напечатать версию сборки

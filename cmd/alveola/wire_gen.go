@@ -51,30 +51,54 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	conn, cleanup3, err := newClickHouse(ctx, cfg)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	deviceRegistry, err := newDeviceRegistry(pool, bus)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	rawConsumer, err := newIngestion(cfg, pool, bus, conn, deviceRegistry, failedMessages, clock, telemetry)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	problemWriter := newProblemWriter(logger)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter)
 	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
 	supportServer, err := newSupportServer(cfg, telemetry, problemWriter)
 	if err != nil {
+		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
 	opsServer := newOpsServer(cfg, telemetry, health, problemWriter)
 	app := &App{
-		Logger:  logger,
-		Health:  health,
-		DB:      pool,
-		Bus:     bus,
-		Public:  publicServer,
-		Support: supportServer,
-		Ops:     opsServer,
+		Logger:    logger,
+		Health:    health,
+		DB:        pool,
+		Bus:       bus,
+		Ingestion: rawConsumer,
+		Public:    publicServer,
+		Support:   supportServer,
+		Ops:       opsServer,
 	}
 	return app, func() {
+		cleanup3()
 		cleanup2()
 		cleanup()
 	}, nil

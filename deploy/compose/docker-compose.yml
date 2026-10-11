@@ -43,7 +43,9 @@ services:
   clickhouse:
     image: clickhouse/clickhouse-server:25.3
     environment:
-      CLICKHOUSE_DB: alveola
+      # База таблиц телеметрии (06-data-contracts.md, раздел 4.4); таблицы
+      # создают миграции (make migrate → alveola migrate clickhouse up).
+      CLICKHOUSE_DB: telemetry
       CLICKHOUSE_USER: ${DEV_CH_USER:-alveola}
       CLICKHOUSE_PASSWORD: ${DEV_CH_PASSWORD:-alveola}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"

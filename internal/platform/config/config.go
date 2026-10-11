@@ -41,6 +41,7 @@ type Config struct {
 	Crypto Crypto `koanf:"crypto"`
 	OIDC   OIDC   `koanf:"oidc"`
 	MQTT   MQTT   `koanf:"mqtt"`
+	CH     CH     `koanf:"ch"`
 }
 
 // App — сведения о процессе.
@@ -148,10 +149,22 @@ type OIDC struct {
 	PlatformClientID string `koanf:"platform_client_id" validate:"required_with=PlatformIssuerURL"`
 }
 
-// MQTT — брокер EMQX (13a-technology-stack.md, раздел 4.3; R0.3.3).
-// Подключение подписчика конвейера приёма (broker_url, client_id,
-// username, password) добавляет задача R0.3.4.
+// MQTT — брокер EMQX (13a-technology-stack.md, раздел 4.3). Подписчик
+// конвейера приёма подключается к слушателю сервисов брокера
+// (deploy/emqx/emqx.conf, порт 1884, R0.3.4); токены устройств
+// тестового контура — R0.3.3.
 type MQTT struct {
+	// BrokerURL — слушатель сервисов: mqtt://emqx:1884 (tls:// — с TLS).
+	BrokerURL string `koanf:"broker_url" validate:"required,url"`
+	// ClientID — идентификатор клиента MQTT подписчика. Пусто —
+	// «alveola-ingestion-<app.instance_id>»: у каждой реплики свой
+	// идентификатор (брокер разрывает прежнее подключение с тем же
+	// идентификатором), а общая подписка делит сообщения между ними.
+	ClientID string `koanf:"client_id"`
+	// Username, Password — учётная запись сервиса во встроенной базе
+	// брокера (deploy/emqx/auth-bootstrap.csv в dev).
+	Username string `koanf:"username" validate:"required"`
+	Password Secret `koanf:"password"`
 	// DeviceTokenSecret — секрет HMAC (HS256) токенов устройств
 	// тестового контура: им подкоманда alveola device token подписывает
 	// токен, а брокер проверяет его тем же секретом (deploy/emqx). Не
@@ -162,6 +175,19 @@ type MQTT struct {
 	// DeviceTokenTTL — срок действия токена устройства: 90 суток, как у
 	// сертификата устройства (FR-17c).
 	DeviceTokenTTL time.Duration `koanf:"device_token_ttl" validate:"gt=0"`
+}
+
+// CH — ClickHouse, хранилище телеметрии (13a-technology-stack.md, раздел
+// 2.2; 06-data-contracts.md, раздел 4.4). На R0–R1 — один узел (13a,
+// раздел 13).
+type CH struct {
+	// Addr — нативный протокол, host:port (9000).
+	Addr string `koanf:"addr" validate:"required,hostname_port"`
+	// Database — база таблиц телеметрии (06, раздел 4.4: telemetry).
+	// Миграции создают её, если её нет.
+	Database string `koanf:"database" validate:"required,ch_identifier"`
+	User     string `koanf:"user" validate:"required"`
+	Password Secret `koanf:"password"`
 }
 
 // SlogLevel возвращает уровень журнала для log/slog. Значение уже
@@ -202,7 +228,12 @@ func defaults() map[string]any {
 		"otel.service_name":        "alveola",
 		"otel.sample_ratio":        1.0,
 		"pg.max_conns":             10,
+		"mqtt.broker_url":          "mqtt://localhost:1884",
+		"mqtt.username":            "alveola-ingestion",
 		"mqtt.device_token_ttl":    "2160h",
+		"ch.addr":                  "localhost:9000",
+		"ch.database":              "telemetry",
+		"ch.user":                  "alveola",
 	}
 }
 

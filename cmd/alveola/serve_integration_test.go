@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -37,7 +38,11 @@ func freeAddr(t *testing.T) string {
 	return addr
 }
 
-type addrs struct{ public, support, ops string }
+type addrs struct {
+	public, support, ops string
+	// db — база теста (AdminDSN — для проверок в обход RLS).
+	db testkit.PostgresDB
+}
 
 // setEnv задаёт конфигурацию приложения переменными окружения — так же,
 // как в кластере. Тесты этого файла поэтому не параллельны.
@@ -50,10 +55,25 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_HTTP__SHUTDOWN_TIMEOUT", "10s")
 	t.Setenv("ALVEOLA_LOG__LEVEL", "warn")
 	db := testkit.PostgresDatabase(t)
+	a.db = db
 	t.Setenv("ALVEOLA_PG__DSN", db.AppDSN)
 	t.Setenv("ALVEOLA_PG__MIGRATE_DSN", db.OwnerDSN)
 	// Ключ dev из .env.example (R0.2.10).
 	t.Setenv("ALVEOLA_CRYPTO__MASTER_KEY", "YWx2ZW9sYS1kZXYta2V5LW5vdC1mb3ItcHJvZC11c2U=") // gitleaks:allow
+	// Хранилище телеметрии и брокер (R0.3.4): база ClickHouse на тест,
+	// брокер общий для пакета. Идентификатор клиента MQTT уникален: брокер
+	// разрывает прежнее подключение с тем же идентификатором.
+	chdb := testkit.ClickHouse(t)
+	t.Setenv("ALVEOLA_CH__ADDR", chdb.Addr)
+	t.Setenv("ALVEOLA_CH__DATABASE", chdb.Database)
+	t.Setenv("ALVEOLA_CH__USER", chdb.User)
+	t.Setenv("ALVEOLA_CH__PASSWORD", chdb.Password)
+	broker := testkit.EMQX(t)
+	t.Setenv("ALVEOLA_MQTT__BROKER_URL", broker.InternalURL)
+	t.Setenv("ALVEOLA_MQTT__USERNAME", broker.ServiceUsername)
+	t.Setenv("ALVEOLA_MQTT__PASSWORD", broker.ServicePassword)
+	t.Setenv("ALVEOLA_MQTT__CLIENT_ID", "alveola-ingestion-"+uuid.NewString())
+	t.Setenv("ALVEOLA_MQTT__DEVICE_TOKEN_SECRET", broker.DeviceTokenSecret)
 	return a
 }
 
@@ -126,14 +146,22 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	bus, err := newBus(pool, newClock(), dlq, tel.Logger)
 	require.NoError(t, err)
+	chConn, closeCH, err := newClickHouse(t.Context(), cfg)
+	require.NoError(t, err)
+	defer closeCH()
+	devices, err := newDeviceRegistry(pool, bus)
+	require.NoError(t, err)
+	ingestion, err := newIngestion(cfg, pool, bus, chConn, devices, dlq, newClock(), tel)
+	require.NoError(t, err)
 	app := &App{
-		Logger:  tel.Logger,
-		Health:  health,
-		DB:      pool,
-		Bus:     bus,
-		Public:  PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
-		Support: support,
-		Ops:     newOpsServer(cfg, tel, health, pw),
+		Logger:    tel.Logger,
+		Health:    health,
+		DB:        pool,
+		Bus:       bus,
+		Ingestion: ingestion,
+		Public:    PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
+		Support:   support,
+		Ops:       newOpsServer(cfg, tel, health, pw),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)

@@ -43,6 +43,12 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, int32(10), cfg.PG.MaxConns)
 	assert.Empty(t, cfg.PG.MigrateDSN.Reveal(), "процессу serve DSN владельца не нужен")
 	assert.Equal(t, 90*24*time.Hour, cfg.MQTT.DeviceTokenTTL, "токен устройства — 90 суток (FR-17c)")
+	assert.Equal(t, "mqtt://localhost:1884", cfg.MQTT.BrokerURL, "слушатель сервисов брокера")
+	assert.Equal(t, "alveola-ingestion", cfg.MQTT.Username)
+	assert.Empty(t, cfg.MQTT.ClientID, "по умолчанию выводится из app.instance_id")
+	assert.Equal(t, "localhost:9000", cfg.CH.Addr)
+	assert.Equal(t, "telemetry", cfg.CH.Database, "06, раздел 4.4: база telemetry")
+	assert.Equal(t, "alveola", cfg.CH.User)
 }
 
 // Секрет из конфигурации не попадает в сообщение об ошибке валидации.
@@ -127,6 +133,9 @@ func TestLoad_FailFast(t *testing.T) {
 		{"ключ шифрования короче 32 байт", []string{"ALVEOLA_CRYPTO__MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAA=="}, true, "crypto.master_key: ожидается ключ AES-256"},
 		{"секрет токенов устройств короче 32 байт", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_SECRET=short"}, true, "mqtt.device_token_secret: длина не меньше 32"},
 		{"нулевой срок токена устройства", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_TTL=0s"}, true, "mqtt.device_token_ttl: должно быть больше 0"},
+		{"адрес брокера не URL", []string{"ALVEOLA_MQTT__BROKER_URL=брокер"}, true, "mqtt.broker_url: ожидается абсолютный URL"},
+		{"адрес ClickHouse без порта", []string{"ALVEOLA_CH__ADDR=clickhouse"}, true, "ch.addr: ожидается адрес вида host:port"},
+		{"имя базы ClickHouse с точкой", []string{"ALVEOLA_CH__DATABASE=tele.metry"}, true, "ch.database: ожидается имя из латинских букв"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -191,4 +200,6 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.NotEmpty(t, cfg.OIDC.IssuerURL)
 	assert.NotEmpty(t, cfg.OIDC.PlatformIssuerURL)
 	assert.NotEmpty(t, cfg.MQTT.DeviceTokenSecret.Reveal())
+	assert.NotEmpty(t, cfg.MQTT.Password.Reveal())
+	assert.NotEmpty(t, cfg.CH.Password.Reveal())
 }

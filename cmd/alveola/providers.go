@@ -6,7 +6,13 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+
+	devicerepo "alveola/internal/device/identity/adapter/repo"
+	deviceapp "alveola/internal/device/identity/app"
+	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -14,7 +20,13 @@ import (
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/otel"
+	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
+	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
+	"alveola/internal/telemetry/ingestion/adapter/chsink"
+	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
+	"alveola/internal/telemetry/ingestion/app/pipeline"
+	"alveola/internal/telemetry/ingestion/app/validate"
 )
 
 // Провайдеры Wire. Граф собирается в wire.go (тег wireinject); здесь —
@@ -122,4 +134,52 @@ func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, 
 	mux.Handle("GET /metrics", tel.MetricsHandler())
 	h := httpx.Chain(mux, httpx.Recoverer(pw, tel.Logger))
 	return OpsServer{httpx.NewServer("ops", cfg.HTTP.OpsAddr, h, cfg.HTTP, tel.Logger)}
+}
+
+// newClickHouse — соединение с базой телеметрии (R0.3.4). В проверку
+// готовности не входит: недоступность ClickHouse задерживает запись
+// показаний (их повторяет шина), но не мешает остальному API.
+func newClickHouse(ctx context.Context, cfg config.Config) (driver.Conn, func(), error) {
+	return ch.New(ctx, cfg.CH)
+}
+
+// newDeviceRegistry — порт модуля device/identity (R0.3.2) для конвейера
+// приёма. Здесь же регистрируется публикатор исходящей таблицы
+// devices.outbox: события привязки, записанные служебной подкомандой
+// alveola device register, передаёт подписчикам шина этого процесса.
+func newDeviceRegistry(pool *pg.Pool, bus *inproc.Bus) (deviceport.DeviceRegistry, error) {
+	if _, err := bus.Publisher(devicesOutbox); err != nil {
+		return nil, err
+	}
+	return deviceapp.New(pool, devicerepo.NewDeviceRepo()), nil
+}
+
+// ingestionOutbox — исходящая таблица конвейера приёма
+// (0030401_ingestion_outbox.sql).
+const ingestionOutbox = outbox.Table("ingestion")
+
+// newIngestion собирает конвейер приёма телеметрии (R0.3.4): подписчик
+// MQTT → проверка принадлежности (порт Device Identity) → индекс →
+// публикация telemetry.validated через ingestion.outbox. Приёмник
+// ClickHouse подписывается на telemetry.validated отдельным потребителем.
+func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driver.Conn,
+	devices deviceport.DeviceRegistry, dlq *msgbus.FailedMessages, clk clock.Clock, tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
+	if err := bus.Subscribe(chsink.New(chConn).Subscription()); err != nil {
+		return nil, err
+	}
+	events, err := bus.Publisher(ingestionOutbox)
+	if err != nil {
+		return nil, err
+	}
+	p, err := pipeline.New(ingestionmqtt.Decoder{}, validate.New(devices), pool, events, dlq, tel.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
+	src, err := ingestionmqtt.NewSource(cfg.MQTT, ingestionmqtt.Options{
+		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: tel.Logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ingestionbus.NewRawConsumer(src, p, ingestionbus.DefaultRetry, tel.Logger), nil
 }

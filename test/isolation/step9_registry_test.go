@@ -46,7 +46,9 @@ var registry = []registryRow{
 	{ID: "И-2", Role: pg.RolePlatformAdmin, Present: devicesFunctionsPresent},
 	// testkit.outbox — исходящая таблица-образец, созданная той же
 	// функцией platform.create_outbox, что и таблицы модулей (R0.2.8).
-	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
+	// ingestion.outbox — исходящая таблица конвейера приёма на R0–R1, где
+	// шина — outbox и river (R0.3.4).
+	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
 	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}, Check: checkValidator},
 	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}},
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}},
@@ -291,7 +293,7 @@ func checkOutboxPublisher(t *testing.T, e *env) {
 	// Таблицы модулей защищены тем же шаблоном, что образец.
 	reference := policiesOf(t, e, "testkit.outbox")
 	require.Len(t, reference, 3, "политики образца: tenant_isolation, publisher_read, publisher_lease")
-	for _, table := range []string{"tenants.outbox", "devices.outbox", "rules.outbox"} {
+	for _, table := range []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox"} {
 		var exists bool
 		require.NoError(t, e.admin.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists))
 		if !exists {

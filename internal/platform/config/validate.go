@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,9 @@ func newValidator() *validator.Validate {
 	if err := v.RegisterValidation("aes256key", isAES256Key); err != nil {
 		panic(err) // то же
 	}
+	if err := v.RegisterValidation("ch_identifier", isCHIdentifier); err != nil {
+		panic(err) // то же
+	}
 	return v
 }
 
@@ -55,6 +59,14 @@ func isListenAddr(fl validator.FieldLevel) bool {
 func isAES256Key(fl validator.FieldLevel) bool {
 	key, err := base64.StdEncoding.DecodeString(fl.Field().String())
 	return err == nil && len(key) == 32
+}
+
+// chIdentifier — имя базы ClickHouse без кавычек: оно подставляется в
+// CREATE DATABASE и в параметры подключения.
+var chIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,62}$`)
+
+func isCHIdentifier(fl validator.FieldLevel) bool {
+	return chIdentifier.MatchString(fl.Field().String())
 }
 
 // ErrInvalid — признак ошибки валидации: errors.Is(err, config.ErrInvalid).
@@ -118,6 +130,10 @@ func describe(fe validator.FieldError) string {
 		return "должно быть больше " + fe.Param()
 	case "min":
 		return "длина не меньше " + fe.Param()
+	case "hostname_port":
+		return "ожидается адрес вида host:port"
+	case "ch_identifier":
+		return "ожидается имя из латинских букв, цифр и подчёркивания"
 	case "gte":
 		return "должно быть не меньше " + fe.Param()
 	case "lte":
