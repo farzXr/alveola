@@ -116,6 +116,8 @@ func describe(fe validator.FieldError) string {
 		return "не должно совпадать с " + fe.Param()
 	case "gt":
 		return "должно быть больше " + fe.Param()
+	case "min":
+		return "длина не меньше " + fe.Param()
 	case "gte":
 		return "должно быть не меньше " + fe.Param()
 	case "lte":

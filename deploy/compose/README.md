@@ -32,7 +32,7 @@ make down              # остановить и удалить данные (т
 | PostgreSQL 17 | `postgres:17-alpine` | `localhost:5432`, база `alveola` | `postgres` / `DEV_PG_SUPERUSER_PASSWORD`; `alveola_owner` / `DEV_PG_OWNER_PASSWORD`; `alveola` / `DEV_PG_APP_PASSWORD` |
 | ClickHouse 25.3 | `clickhouse/clickhouse-server:25.3` | HTTP `localhost:8123`, native `localhost:9000`, база `alveola` | `DEV_CH_USER` / `DEV_CH_PASSWORD` |
 | Redis 8 | `redis:8-alpine` | `localhost:6379` | без пароля |
-| EMQX 5.8.6 | `emqx/emqx:5.8.6` | MQTT `localhost:1883`, MQTT TLS `localhost:8883`, панель <http://localhost:18083> | панель: `admin` / `DEV_EMQX_DASHBOARD_PASSWORD` |
+| EMQX 5.8.6 | `emqx/emqx:5.8.6` | MQTT устройств `localhost:1883`, MQTT сервисов `localhost:1884`, панель <http://localhost:18083> (TLS 8883 выключен до R1.1.4) | панель: `admin` / `DEV_EMQX_DASHBOARD_PASSWORD`; устройства — токен `alveola device token` (секрет `DEV_MQTT_DEVICE_TOKEN_SECRET`); сервисы — `deploy/emqx/auth-bootstrap.csv` |
 | Keycloak 26.3 | `quay.io/keycloak/keycloak:26.3` | <http://localhost:8180> | `DEV_KC_ADMIN_USER` / `DEV_KC_ADMIN_PASSWORD` |
 | Mailpit | `axllent/mailpit:latest` | SMTP `localhost:1025`, веб-интерфейс <http://localhost:8025> | — |
 

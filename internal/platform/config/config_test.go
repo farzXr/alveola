@@ -42,6 +42,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Empty(t, cfg.HTTP.TrustedProxies, "X-Forwarded-For не доверяют никому")
 	assert.Equal(t, int32(10), cfg.PG.MaxConns)
 	assert.Empty(t, cfg.PG.MigrateDSN.Reveal(), "процессу serve DSN владельца не нужен")
+	assert.Equal(t, 90*24*time.Hour, cfg.MQTT.DeviceTokenTTL, "токен устройства — 90 суток (FR-17c)")
 }
 
 // Секрет из конфигурации не попадает в сообщение об ошибке валидации.
@@ -124,6 +125,8 @@ func TestLoad_FailFast(t *testing.T) {
 			"ALVEOLA_OIDC__PLATFORM_ISSUER_URL=http://kc/realms/a", "ALVEOLA_OIDC__PLATFORM_CLIENT_ID=p"}, true, "oidc.platform_issuer_url: не должно совпадать с IssuerURL"},
 		{"ключ шифрования не base64", []string{"ALVEOLA_CRYPTO__MASTER_KEY=не-ключ"}, true, "crypto.master_key: ожидается ключ AES-256"},
 		{"ключ шифрования короче 32 байт", []string{"ALVEOLA_CRYPTO__MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAA=="}, true, "crypto.master_key: ожидается ключ AES-256"},
+		{"секрет токенов устройств короче 32 байт", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_SECRET=short"}, true, "mqtt.device_token_secret: длина не меньше 32"},
+		{"нулевой срок токена устройства", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_TTL=0s"}, true, "mqtt.device_token_ttl: должно быть больше 0"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -187,4 +190,5 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.NotEmpty(t, cfg.Crypto.MasterKey.Reveal())
 	assert.NotEmpty(t, cfg.OIDC.IssuerURL)
 	assert.NotEmpty(t, cfg.OIDC.PlatformIssuerURL)
+	assert.NotEmpty(t, cfg.MQTT.DeviceTokenSecret.Reveal())
 }

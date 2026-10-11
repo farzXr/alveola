@@ -4,14 +4,18 @@ package main
 
 import (
 	"context"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/eclipse/paho.golang/paho"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/testkit"
 )
 
 // field возвращает значение строки «ключ: значение» вывода подкоманды.
@@ -60,4 +64,47 @@ func TestRun_DeviceRegisterAndResolve(t *testing.T) {
 	require.NoError(t, run(ctx, []string{"device", "resolve", "--id", uuid.NewString()}, &out))
 	assert.Equal(t, "false", field(t, out.String(), "valid"))
 	assert.Equal(t, "DEVICE_UNKNOWN", field(t, out.String(), "failure"))
+}
+
+// Токен, выпущенный alveola device token, принимается брокером с
+// конфигурацией deploy/emqx: устройство подключается и публикует в свой
+// топик телеметрии (R0.3.3). Непривязанному устройству токен не
+// выпускается.
+func TestRun_DeviceTokenConnectsToBroker(t *testing.T) {
+	setEnv(t)
+	broker := testkit.EMQX(t)
+	t.Setenv("ALVEOLA_MQTT__DEVICE_TOKEN_SECRET", broker.DeviceTokenSecret)
+	ctx := context.Background()
+
+	var out strings.Builder
+	require.NoError(t, run(ctx, []string{"tenant", "create", "--name", "Школа"}, &out))
+	tenantID := field(t, out.String(), "tenant_id")
+	deviceID := uuid.NewString()
+	require.NoError(t, run(ctx, []string{"device", "register", "--tenant", tenantID,
+		"--serial", "ALV-TOKEN-1", "--id", deviceID}, &out))
+
+	out.Reset()
+	require.NoError(t, run(ctx, []string{"device", "token", "--id", deviceID}, &out))
+	assert.Equal(t, deviceID, field(t, out.String(), "client_id"))
+	password := field(t, out.String(), "password")
+	topic := field(t, out.String(), "telemetry_topic")
+	assert.Equal(t, "devices/"+deviceID+"/telemetry", topic)
+
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", broker.Addr)
+	require.NoError(t, err)
+	client := paho.NewClient(paho.ClientConfig{Conn: conn})
+	ack, err := client.Connect(t.Context(), &paho.Connect{
+		ClientID: deviceID, CleanStart: true, KeepAlive: 30,
+		UsernameFlag: true, Username: deviceID, PasswordFlag: true, Password: []byte(password),
+	})
+	require.NoError(t, err)
+	require.Equal(t, byte(0), ack.ReasonCode, "брокер принял токен подкоманды")
+	defer func() { assert.NoError(t, client.Disconnect(&paho.Disconnect{})) }()
+	resp, err := client.Publish(t.Context(), &paho.Publish{Topic: topic, QoS: 1, Payload: []byte(`{}`)})
+	require.NoError(t, err)
+	assert.Contains(t, []byte{0x00, 0x10}, resp.ReasonCode, "публикация в свой топик принята")
+
+	err = run(ctx, []string{"device", "token", "--id", uuid.NewString()}, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "DEVICE_UNKNOWN")
 }

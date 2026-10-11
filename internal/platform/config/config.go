@@ -40,6 +40,7 @@ type Config struct {
 	PG     PG     `koanf:"pg"`
 	Crypto Crypto `koanf:"crypto"`
 	OIDC   OIDC   `koanf:"oidc"`
+	MQTT   MQTT   `koanf:"mqtt"`
 }
 
 // App — сведения о процессе.
@@ -147,6 +148,22 @@ type OIDC struct {
 	PlatformClientID string `koanf:"platform_client_id" validate:"required_with=PlatformIssuerURL"`
 }
 
+// MQTT — брокер EMQX (13a-technology-stack.md, раздел 4.3; R0.3.3).
+// Подключение подписчика конвейера приёма (broker_url, client_id,
+// username, password) добавляет задача R0.3.4.
+type MQTT struct {
+	// DeviceTokenSecret — секрет HMAC (HS256) токенов устройств
+	// тестового контура: им подкоманда alveola device token подписывает
+	// токен, а брокер проверяет его тем же секретом (deploy/emqx). Не
+	// короче 32 байт — меньший ключ HS256 не принимает и библиотека JOSE.
+	// Нужен только подкоманде; с R1.1.4 устройства аутентифицируются
+	// сертификатом.
+	DeviceTokenSecret Secret `koanf:"device_token_secret" validate:"omitempty,min=32"`
+	// DeviceTokenTTL — срок действия токена устройства: 90 суток, как у
+	// сертификата устройства (FR-17c).
+	DeviceTokenTTL time.Duration `koanf:"device_token_ttl" validate:"gt=0"`
+}
+
 // SlogLevel возвращает уровень журнала для log/slog. Значение уже
 // проверено валидатором.
 func (l Log) SlogLevel() slog.Level {
@@ -185,6 +202,7 @@ func defaults() map[string]any {
 		"otel.service_name":        "alveola",
 		"otel.sample_ratio":        1.0,
 		"pg.max_conns":             10,
+		"mqtt.device_token_ttl":    "2160h",
 	}
 }
 
