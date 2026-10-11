@@ -136,7 +136,7 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	assert.Regexp(t, `(?m)^alveola_pipeline_alert_latency_seconds_bucket\{[^}]*le="5"[^}]*\} 1$`, string(metrics),
 		"тревога зафиксирована быстрее 5 с")
 
-	msgs := a.mail.WaitFor(t, a.recipient, 1, 20*time.Second)
+	msgs := a.mail.WaitFor(t, memberEmail(t, a, tenantID), 1, 20*time.Second)
 	assert.Equal(t, "[Alveola] Предупреждение: CO₂ 1200 ppm — порог 1000 ppm", msgs[0].Subject)
 	text, err := a.mail.Text(t.Context(), msgs[0].ID)
 	require.NoError(t, err)

@@ -1,0 +1,67 @@
+# Модульные тесты правил (promtool test rules, make lint-alerts):
+# AL-NOTIF-E2E срабатывает, когда P95 сквозной задержки критических
+# оповещений выше 25 с не меньше 5 минут (NFR-PERF-2), и только тогда.
+rule_files:
+  - notifications.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Норма: каждую минуту одно критическое письмо за 5–7,5 с — оповещения
+  # нет, P95 — в корзине до 7,5 с.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="critical",le="5"}'
+        values: '0x30'
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="critical",le="7.5"}'
+        values: '0+1x30'
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="critical",le="25"}'
+        values: '0+1x30'
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="critical",le="+Inf"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AL-NOTIF-E2E
+        exp_alerts: []
+
+  # Медленные некритические письма (60 с) показатель критических не
+  # трогают: у предупреждений своя цель — 120 с (NFR-PERF-2a).
+  - interval: 1m
+    input_series:
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="warning",le="25"}'
+        values: '0x30'
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="warning",le="60"}'
+        values: '0+1x30'
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="warning",le="+Inf"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AL-NOTIF-E2E
+        exp_alerts: []
+
+  # Нарушение: критические письма — за 27,5–30 с. Через 5 минут после
+  # того, как P95 вышел за 25 с, — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="critical",le="25"}'
+        values: '0x30'
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="critical",le="30"}'
+        values: '0+1x30'
+      - series: 'alveola_pipeline_notification_latency_seconds_bucket{channel="email",severity="critical",le="+Inf"}'
+        values: '0+1x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AL-NOTIF-E2E
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AL-NOTIF-E2E
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Критические оповещения доставляются дольше 25 с
+              description: >-
+                P95 сквозной задержки «приём показания → приём оповещения
+                провайдером» для критических тревог за 10 минут — 29.75 с
+                (внутренний показатель 25 с, обещание NFR-PERF-2 — 30 с).
+              runbook: 13-runbook.md, 4.18 «Нарушение срока доставки оповещения»

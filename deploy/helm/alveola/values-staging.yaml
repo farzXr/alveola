@@ -34,7 +34,6 @@ config:
     addr: mailpit:1025
     from: noreply@staging.alveola.ru
     tls: none
-    alert_recipient: alerts@staging.alveola.ru
   # Keycloak staging (deploy/staging/keycloak.yaml, R0.4.1). Издатель
   # токена — внешний адрес Keycloak: по нему же уходит браузер при входе,
   # и приложение обращается к нему через Ingress-контроллер (extraEgress

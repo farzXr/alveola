@@ -39,6 +39,20 @@ const (
 	StatusSuppressed Status = "SUPPRESSED"
 )
 
+// SuppressionReason — причина подавления записи журнала; значения —
+// alveola.notifications.v1.SuppressionReason без префикса (CHECK
+// notification_deliveries_suppression_reason_check).
+type SuppressionReason string
+
+// Причины подавления, которые выставляет доставка R0.8.3: канал записи к
+// моменту отправки не подтверждён либо отозван (10d/13: «Доставка идёт
+// ТОЛЬКО на Verified»). Остальные (окно «Не беспокоить», тариф, квота,
+// область действия) — задачи, которые их вводят.
+const (
+	SuppressedChannelNotVerified SuppressionReason = "CHANNEL_NOT_VERIFIED"
+	SuppressedChannelRevoked     SuppressionReason = "CHANNEL_REVOKED"
+)
+
 // Final сообщает, что по записи больше ничего не отправляется: повторная
 // доставка события второго письма не даёт.
 func (s Status) Final() bool {
@@ -125,13 +139,16 @@ type Delivery struct {
 	SiteID   uuid.UUID // uuid.Nil — нераспределено
 	AlertID  uuid.UUID // uuid.Nil — системное уведомление
 	// UserID — адресат-пользователь; uuid.Nil — адресат не пользователь
-	// (адрес из конфигурации скелета, приглашённый).
-	UserID    uuid.UUID
-	ChannelID uuid.UUID // uuid.Nil — канал не из контактных (R0.8.1)
+	// (приглашённый по адресу; адрес из конфигурации скелета в записях до
+	// R0.8.3).
+	UserID uuid.UUID
+	// ChannelID — контактный канал адресата (R0.8.3); uuid.Nil — адрес не
+	// из контактных каналов (системное уведомление, записи скелета).
+	ChannelID uuid.UUID
 	Channel   Channel
 	Status    Status
-	// SuppressionReason — причина подавления при StatusSuppressed (R0.8).
-	SuppressionReason string
+	// SuppressionReason — причина подавления при StatusSuppressed.
+	SuppressionReason SuppressionReason
 	// AddressMasked — адрес по маске (MaskEmail): адрес целиком в журнал
 	// не пишется.
 	AddressMasked     string
@@ -145,19 +162,32 @@ type Delivery struct {
 	DeliveredAt   time.Time // нулевое — доставка не подтверждена
 }
 
-// NewAlertDelivery — новая запись журнала: оповещение о тревоге a по
-// каналу channel на адрес с маской masked, ещё не отправленное.
-func NewAlertDelivery(id uuid.UUID, a AlertRef, channel Channel, masked string) Delivery {
+// NewAlertDelivery — новая запись журнала: оповещение о тревоге a
+// пользователю userID по его контактному каналу c, ещё не отправленное.
+// Маска адреса — из канала: журнал не требует расшифровки (06, раздел
+// 4.1).
+func NewAlertDelivery(id uuid.UUID, a AlertRef, userID uuid.UUID, c ContactChannel) Delivery {
 	return Delivery{
 		ID:            id,
 		TenantID:      a.TenantID,
 		SiteID:        a.SiteID,
 		AlertID:       a.AlertID,
-		Channel:       channel,
+		UserID:        userID,
+		ChannelID:     c.ID,
+		Channel:       c.Channel,
 		Status:        StatusQueued,
-		AddressMasked: masked,
+		AddressMasked: c.MaskedAddress,
 		RepeatIndex:   a.RepeatIndex,
 	}
+}
+
+// Suppress отмечает, что сообщение не отправляется по правилу reason:
+// отдельная запись с причиной, а не отсутствие записи (10d/12,
+// suppressedRule).
+func (d *Delivery) Suppress(reason SuppressionReason) {
+	d.Status = StatusSuppressed
+	d.SuppressionReason = reason
+	d.FailureReason = ""
 }
 
 // Sent отмечает, что сообщение принято релеем в момент at под

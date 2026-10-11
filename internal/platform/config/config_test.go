@@ -51,7 +51,6 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "alveola", cfg.CH.User)
 	assert.Equal(t, "localhost:1025", cfg.SMTP.Addr, "Mailpit локального окружения")
 	assert.Equal(t, "none", cfg.SMTP.TLS)
-	assert.Equal(t, "alerts@alveola.local", cfg.SMTP.AlertRecipient)
 	assert.Equal(t, "localhost:6379", cfg.Redis.Addr)
 	assert.Equal(t, 0, cfg.Redis.DB)
 	assert.Equal(t, "__Host-sid", cfg.Session.CookieName, "кука сессии контракта (bffSession)")

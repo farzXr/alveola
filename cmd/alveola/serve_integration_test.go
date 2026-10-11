@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -43,9 +44,9 @@ type addrs struct {
 	public, support, ops string
 	// db — база теста (AdminDSN — для проверок в обход RLS).
 	db testkit.PostgresDB
-	// mail, recipient — SMTP-заглушка и адрес оповещений теста (R0.3.6).
-	mail      testkit.MailpitServer
-	recipient string
+	// mail — SMTP-заглушка (R0.3.6). Адресаты оповещений — участники
+	// организации теста (R0.8.3, memberEmail).
+	mail testkit.MailpitServer
 	// idp — поставщик идентичности: токены клиентского API (R0.3.7).
 	idp *testkit.OIDCProvider
 }
@@ -82,13 +83,11 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_MQTT__PASSWORD", broker.ServicePassword)
 	t.Setenv("ALVEOLA_MQTT__CLIENT_ID", "alveola-ingestion-"+uuid.NewString())
 	t.Setenv("ALVEOLA_MQTT__DEVICE_TOKEN_SECRET", broker.DeviceTokenSecret)
-	// Оповещения (R0.3.6): Mailpit общий для пакета, адрес получателя —
-	// свой у теста.
+	// Оповещения (R0.3.6): Mailpit общий для пакета; адресаты — участники
+	// организации теста со своими адресами (R0.8.3).
 	a.mail = testkit.Mailpit(t)
-	a.recipient = "alerts-" + uuid.NewString()[:8] + "@example.com"
 	t.Setenv("ALVEOLA_SMTP__ADDR", a.mail.SMTPAddr)
 	t.Setenv("ALVEOLA_SMTP__TLS", "none")
-	t.Setenv("ALVEOLA_SMTP__ALERT_RECIPIENT", a.recipient)
 	// Проверка токенов клиентского API (R0.3.7): без области OIDC serve
 	// не собирается.
 	a.idp = testkit.OIDC(t)
@@ -105,6 +104,19 @@ func setEnv(t *testing.T) addrs {
 	// тесты этого файла организаций не регистрируют и к нему не обращаются.
 	t.Setenv("ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET", "serve-test-secret")
 	return a
+}
+
+// memberEmail — адрес учётной записи единственного активного участника
+// организации tenantID: адресат её оповещений (R0.8.3).
+func memberEmail(t *testing.T, a addrs, tenantID string) string {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
+	var email string
+	require.NoError(t, conn.QueryRow(t.Context(),
+		`SELECT email FROM tenants.users WHERE tenant_id = $1 AND status = 'ACTIVE'`, tenantID).Scan(&email))
+	return email
 }
 
 func get(ctx context.Context, url string) (int, error) {
@@ -196,17 +208,22 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	notificationJobs, err := newNotificationJobs(pool, tel.Logger)
 	require.NoError(t, err)
-	// Исполнитель доставки регистрирует модуль Notifications: клиент river
-	// без исполнителей не запускается.
-	email, err := newEmail(cfg, newClock())
-	require.NoError(t, err)
-	_, err = newNotifications(cfg, pool, bus, notificationJobs, email, newClock(), tel)
-	require.NoError(t, err)
 	lifecycle, err := newAlertLifecycle(pool, bus, monitoringJobs, newClock())
 	require.NoError(t, err)
 	monitoring, err := newMonitoring(lifecycle, bus, newClock(), tel)
 	require.NoError(t, err)
 	tenants, err := newTenantModule(pool, bus, cipher, devices, newRuleRegistry(pool, newClock()), newClock(), tel.Logger)
+	require.NoError(t, err)
+	// Исполнитель доставки регистрирует модуль Notifications: клиент river
+	// без исполнителей не запускается. Адресаты — участники организации
+	// (R0.8.3): отбору нужны порт модуля tenant и контактные каналы.
+	email, err := newEmail(cfg, newClock())
+	require.NoError(t, err)
+	keys, err := newTenantKeys(cfg, pool)
+	require.NoError(t, err)
+	contacts, err := newContactChannels(cfg, pool, keys, rdb, newRateLimiter(rdb, newClock()), newTenants(tenants), newClock())
+	require.NoError(t, err)
+	_, err = newNotifications(pool, bus, notificationJobs, email, contacts, newTenants(tenants), newClock(), tel)
 	require.NoError(t, err)
 	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
 	require.NoError(t, err)

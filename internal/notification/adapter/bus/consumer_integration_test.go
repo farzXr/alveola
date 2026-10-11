@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
@@ -21,16 +22,22 @@ import (
 	"alveola/internal/notification/adapter/email"
 	notificationjobs "alveola/internal/notification/adapter/jobs"
 	"alveola/internal/notification/adapter/repo"
+	"alveola/internal/notification/app/channels"
 	"alveola/internal/notification/app/delivery"
+	"alveola/internal/notification/app/recipients"
+	"alveola/internal/notification/domain"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/pgkeys"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
+	tenantport "alveola/internal/tenant/port"
+	tenantmocks "alveola/internal/tenant/port/mocks"
 )
 
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
@@ -67,9 +74,26 @@ func TestConsumer_AlertTriggeredToMailpit(t *testing.T) {
 	// отправляет исполнитель задания.
 	q, err := jobs.New(pool, jobs.Config{Schema: "notifications", FetchPollInterval: 100 * time.Millisecond})
 	require.NoError(t, err)
+	// Адресат (R0.8.3) — участник организации с адресом recipient: канал
+	// EMAIL заводится при отборе адресатов, адрес шифруется ключом
+	// организации и расшифровывается в момент отправки.
+	keys, err := crypto.NewTenantKeys(testkit.TestMasterKey, pgkeys.New(pool))
+	require.NoError(t, err)
+	mac, err := crypto.NewMAC(testkit.TestHMACKey)
+	require.NoError(t, err)
+	ch := channels.New(channels.Deps{Pool: pool, Repo: repo.NewChannels(), Keys: keys, MAC: mac, Clock: clk})
+	members := tenantmocks.NewTenant(t)
+	member := uuid.New()
+	members.EXPECT().ListMembers(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.ListMembersRequest) (tenantport.ListMembersResponse, error) {
+			return tenantport.ListMembersResponse{Members: []tenantport.MembershipInfo{{TenantID: req.TenantID,
+				UserID: member, Email: recipient, Status: tenantport.MemberStatusActive}}}, nil
+		}).Maybe()
 	svc := delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: q,
-		Email:     email.New(relay, tmpl, email.Config{From: "noreply@alveola.local", BaseURL: "http://localhost:8000"}),
-		Recipient: recipient, Clock: clk, Logger: slog.New(slog.DiscardHandler)})
+		Recipients: recipients.New(members, ch), Addresses: ch,
+		Senders: map[domain.Channel]delivery.Sender{domain.ChannelEmail: email.New(relay, tmpl,
+			email.Config{From: "noreply@alveola.local", BaseURL: "http://localhost:8000"})},
+		Clock: clk, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, notificationjobs.Register(q, svc, notificationjobs.Options{Clock: clk, Meter: noop.NewMeterProvider()}))
 	require.NoError(t, b.Subscribe(bus.New(svc).Subscription()))
 	in, err := b.Publisher(outbox.Table("testkit"))
@@ -130,7 +154,8 @@ func TestConsumer_AlertTriggeredToMailpit(t *testing.T) {
 	assert.Equal(t, "SENT", got[0].status)
 	assert.Equal(t, int32(1), got[0].attempt)
 	assert.Equal(t, "o***@example.com", got[0].masked, "адрес в журнале — по маске")
-	assert.Nil(t, got[0].userID, "адресат скелета — не пользователь")
+	require.NotNil(t, got[0].userID)
+	assert.Equal(t, member, *got[0].userID, "адресат — участник организации (R0.8.3)")
 	assert.NotNil(t, got[0].sentAt)
 	assert.Equal(t, email.MessageID(got[0].id, "noreply@alveola.local"), got[0].msgID)
 	assert.Equal(t, got[0].msgID, "<"+msgs[0].MessageID+">", "Message-ID письма — из delivery_id")

@@ -78,6 +78,21 @@ func (Channels) FindActive(ctx context.Context, tx pgx.Tx, userID uuid.UUID, cha
 	return rows[0], true, nil
 }
 
+// Get — канал в любом состоянии: отправка проверяет состояние сама и
+// подавляет доставку по отозванному каналу с причиной.
+func (Channels) Get(ctx context.Context, tx pgx.Tx, channelID uuid.UUID) (domain.ContactChannel, error) {
+	r, err := models.ContactChannels.Query(
+		models.SelectWhere.ContactChannels.ChannelID.EQ(channelID),
+	).One(ctx, pg.Bob(tx))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ContactChannel{}, domain.ErrChannelNotFound
+	}
+	if err != nil {
+		return domain.ContactChannel{}, fmt.Errorf("notifications.contact_channels: чтение: %w", err)
+	}
+	return channelOf(r), nil
+}
+
 // Lock — действующий канал пользователя под блокировкой строки до конца
 // транзакции: подтверждение и удаление одного канала выполняются по
 // очереди.

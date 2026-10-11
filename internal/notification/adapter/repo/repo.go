@@ -77,7 +77,7 @@ func (Deliveries) Record(ctx context.Context, tx pgx.Tx, d domain.Delivery) erro
 			sent_at = EXCLUDED.sent_at,
 			delivered_at = EXCLUDED.delivered_at`,
 		d.ID, nullUUID(d.SiteID), nullUUID(d.AlertID), nullUUID(d.UserID), nullUUID(d.ChannelID),
-		string(d.Channel), string(d.Status), nullString(d.SuppressionReason), d.AddressMasked,
+		string(d.Channel), string(d.Status), nullString(string(d.SuppressionReason)), d.AddressMasked,
 		nullString(d.ProviderMessageID), nullString(d.FailureReason), d.Attempt, d.RepeatIndex,
 		nullTime(d.SentAt), nullTime(d.DeliveredAt))
 	if err != nil {
@@ -114,7 +114,7 @@ func fromModel(r *models.NotificationDelivery) domain.Delivery {
 		ChannelID:         r.ChannelID.V,
 		Channel:           domain.Channel(r.Channel),
 		Status:            domain.Status(r.Status),
-		SuppressionReason: r.SuppressionReason.V,
+		SuppressionReason: domain.SuppressionReason(r.SuppressionReason.V),
 		AddressMasked:     r.AddressMasked,
 		ProviderMessageID: r.ProviderMessageID.V,
 		FailureReason:     r.FailureReason.V,

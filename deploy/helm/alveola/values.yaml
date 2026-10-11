@@ -83,7 +83,6 @@ config:
     addr: smtp.alveola.ru:587
     from: noreply@alveola.ru
     tls: starttls
-    alert_recipient: alerts@alveola.ru
   oidc:
     issuer_url: https://auth.alveola.ru/realms/alveola
     client_id: alveola-bff

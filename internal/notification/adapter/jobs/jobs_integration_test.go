@@ -14,18 +14,25 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	notificationjobs "alveola/internal/notification/adapter/jobs"
 	"alveola/internal/notification/adapter/repo"
+	"alveola/internal/notification/app/channels"
 	"alveola/internal/notification/app/delivery"
+	"alveola/internal/notification/app/recipients"
 	"alveola/internal/notification/domain"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/pgkeys"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
+	tenantport "alveola/internal/tenant/port"
+	tenantmocks "alveola/internal/tenant/port/mocks"
 )
 
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
@@ -106,8 +113,24 @@ func newEnv(t *testing.T, delay time.Duration) *env {
 	require.NoError(t, err)
 	send := newSender(delay)
 	clk := clock.System{}
-	svc := delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: q, Email: send,
-		Recipient: "ops@example.test", Clock: clk, Logger: slog.New(slog.DiscardHandler)})
+	// Адресат — единственный участник организации с каналом EMAIL
+	// (R0.8.3): по заданию на тревогу.
+	keys, err := crypto.NewTenantKeys(testkit.TestMasterKey, pgkeys.New(pool))
+	require.NoError(t, err)
+	mac, err := crypto.NewMAC(testkit.TestHMACKey)
+	require.NoError(t, err)
+	ch := channels.New(channels.Deps{Pool: pool, Repo: repo.NewChannels(), Keys: keys, MAC: mac, Clock: clk})
+	members := tenantmocks.NewTenant(t)
+	members.EXPECT().ListMembers(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.ListMembersRequest) (tenantport.ListMembersResponse, error) {
+			return tenantport.ListMembersResponse{Members: []tenantport.MembershipInfo{{TenantID: req.TenantID,
+				UserID: uuid.NewSHA1(req.TenantID, []byte("ops")), Email: "ops@example.test",
+				Status: tenantport.MemberStatusActive}}}, nil
+		}).Maybe()
+	svc := delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: q,
+		Recipients: recipients.New(members, ch), Addresses: ch,
+		Senders: map[domain.Channel]delivery.Sender{domain.ChannelEmail: send},
+		Clock:   clk, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, notificationjobs.Register(q, svc, notificationjobs.Options{
 		Ladder: []time.Duration{50 * time.Millisecond, 100 * time.Millisecond}, Clock: clk, Meter: noop.NewMeterProvider()}))
 	e := &env{pool: pool, q: q, svc: svc, send: send, tenant: uuid.New()}

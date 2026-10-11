@@ -55,6 +55,9 @@ type Repo interface {
 	// FindActive — действующий канал пользователя вида channel с
 	// имитовставкой адреса mac.
 	FindActive(ctx context.Context, tx pgx.Tx, userID uuid.UUID, channel domain.Channel, mac []byte) (domain.ContactChannel, bool, error)
+	// Get — канал channelID в любом состоянии (в том числе отозванный);
+	// domain.ErrChannelNotFound — его нет.
+	Get(ctx context.Context, tx pgx.Tx, channelID uuid.UUID) (domain.ContactChannel, error)
 	// Lock — действующий канал channelID пользователя userID под
 	// блокировкой строки; domain.ErrChannelNotFound — его нет.
 	Lock(ctx context.Context, tx pgx.Tx, channelID, userID uuid.UUID) (domain.ContactChannel, error)
@@ -343,6 +346,28 @@ func (m *Manager) RemoveContactChannel(ctx context.Context, req port.RemoveConta
 		return port.RemoveContactChannelResponse{}, notFound(err)
 	}
 	return port.RemoveContactChannelResponse{Removed: true}, nil
+}
+
+// Address — канал channelID и его адрес в открытом виде: для адаптера
+// канала в момент отправки (единственное место, где адрес
+// расшифровывается; 06-data-contracts.md, раздел 4.1). Адрес — только у
+// подтверждённого канала; у неподтверждённого и отозванного — пусто, и
+// доставка подавляется (10d/13: «Доставка идёт ТОЛЬКО на Verified»).
+// Канала нет — domain.ErrChannelNotFound.
+func (m *Manager) Address(ctx context.Context, tenantID, channelID uuid.UUID) (domain.ContactChannel, string, error) {
+	var c domain.ContactChannel
+	err := m.d.Pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) (err error) {
+		c, err = m.d.Repo.Get(ctx, tx, channelID)
+		return err
+	})
+	if err != nil || c.Status != domain.StatusVerified {
+		return c, "", err
+	}
+	plain, err := m.d.Keys.Open(ctx, tenantID, c.AddressCiphertext, addressAAD(c.ID))
+	if err != nil {
+		return c, "", fmt.Errorf("notification: расшифровка адреса канала: %w", err)
+	}
+	return c, string(plain), nil
 }
 
 // SyncMember заводит канал EMAIL участника userID по адресу его учётной

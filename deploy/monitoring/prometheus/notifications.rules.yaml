@@ -1,0 +1,37 @@
+# Правила Prometheus доставки оповещений (R0.8.3).
+#
+# Сквозная задержка критического оповещения (NFR-PERF-2, US-601;
+# 07-slo-catalog.md, раздел 14: P95 «приём показания → передача во
+# внешний канал» для severity=critical — не больше 25 с, внешнее обещание
+# — 30 с; раздел 18.2 — единая точка отсчёта received_at). Источник —
+# гистограмма alveola_pipeline_notification_latency_seconds исполнителя
+# очереди доставки (internal/notification/adapter/jobs): от момента
+# срабатывания тревоги (received_at показания) до приёма письма релеем,
+# только первичные оповещения. Реестр — 07-slo-catalog.md, раздел 2.3;
+# плейбук — 13-runbook.md, 4.18.
+groups:
+  - name: alveola-notifications
+    interval: 1m
+    rules:
+      - record: alveola:notification_latency_critical:p95_10m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(alveola_pipeline_notification_latency_seconds_bucket{severity="critical"}[10m])))
+
+      # Внутренний показатель нарушен: P95 критических за 10 минут выше
+      # 25 с, держится 5 минут (одиночное медленное письмо при редких
+      # тревогах — не нарушение). Без доставок за окно quantile даёт NaN,
+      # и сравнение ложно — тишина не тревожит.
+      - alert: AL-NOTIF-E2E
+        expr: alveola:notification_latency_critical:p95_10m > 25
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Критические оповещения доставляются дольше 25 с
+          description: >-
+            P95 сквозной задержки «приём показания → приём оповещения
+            провайдером» для критических тревог за 10 минут —
+            {{ $value | humanize }} с (внутренний показатель 25 с, обещание
+            NFR-PERF-2 — 30 с).
+          runbook: 13-runbook.md, 4.18 «Нарушение срока доставки оповещения»

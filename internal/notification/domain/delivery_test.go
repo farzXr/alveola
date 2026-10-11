@@ -38,12 +38,16 @@ func TestAlertRef_Key(t *testing.T) {
 func TestDelivery_Lifecycle(t *testing.T) {
 	t.Parallel()
 	ref := AlertRef{AlertID: uuid.New(), TenantID: uuid.New(), DeviceID: uuid.New(), RepeatIndex: 2}
-	d := NewAlertDelivery(uuid.New(), ref, ChannelEmail, "a***@example.com")
+	user := uuid.New()
+	ch := ContactChannel{ID: uuid.New(), Channel: ChannelEmail, MaskedAddress: "a***@example.com"}
+	d := NewAlertDelivery(uuid.New(), ref, user, ch)
 	assert.Equal(t, StatusQueued, d.Status)
 	assert.False(t, d.Status.Final())
 	assert.Equal(t, ref.TenantID, d.TenantID)
 	assert.Equal(t, int32(2), d.RepeatIndex)
-	assert.Equal(t, uuid.Nil, d.UserID, "адресат скелета — не пользователь")
+	assert.Equal(t, user, d.UserID, "адресат — пользователь (R0.8.3)")
+	assert.Equal(t, ch.ID, d.ChannelID)
+	assert.Equal(t, "a***@example.com", d.AddressMasked, "маска — из канала")
 
 	d.AttemptFailed("SMTP 451", false)
 	assert.Equal(t, StatusQueued, d.Status, "транзиентный отказ: попытка повторится")
@@ -57,8 +61,14 @@ func TestDelivery_Lifecycle(t *testing.T) {
 	assert.Equal(t, at, d.SentAt)
 	assert.Empty(t, d.FailureReason, "отказ прежней попытки снят")
 
-	f := NewAlertDelivery(uuid.New(), ref, ChannelEmail, "a***@example.com")
+	f := NewAlertDelivery(uuid.New(), ref, user, ch)
 	f.AttemptFailed("SMTP 550", true)
 	assert.Equal(t, StatusFailed, f.Status)
 	assert.True(t, f.Status.Final(), "окончательный отказ не повторяется")
+
+	s := NewAlertDelivery(uuid.New(), ref, user, ch)
+	s.Suppress(SuppressedChannelRevoked)
+	assert.Equal(t, StatusSuppressed, s.Status)
+	assert.Equal(t, SuppressedChannelRevoked, s.SuppressionReason)
+	assert.True(t, s.Status.Final(), "подавленное не отправляется")
 }

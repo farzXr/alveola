@@ -21,9 +21,9 @@
 // (river: ORDER BY priority, scheduled_at) — предупреждение раньше
 // информационного.
 //
-// Адресат R0.8.2 — по-прежнему адрес из конфигурации скелета
-// (smtp.alert_recipient); отбор адресатов по участникам и их каналам —
-// R0.8.3.
+// Адресаты (R0.8.3) — активные участники организации, канал — адрес
+// учётной записи (app/recipients); адрес расшифровывается в момент
+// отправки (channels.Manager.Address).
 package delivery
 
 import (
@@ -37,6 +37,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"alveola/internal/notification/app/recipients"
 	"alveola/internal/notification/domain"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/jobs"
@@ -197,18 +198,30 @@ type Queue interface {
 	Enqueue(ctx context.Context, tx pgx.Tx, args jobs.JobArgs, opts *jobs.InsertOpts) error
 }
 
+// Recipients — отбор адресатов тревоги (*recipients.Selector; 10d/02).
+type Recipients interface {
+	Select(ctx context.Context, a domain.AlertRef) ([]recipients.Recipient, error)
+}
+
+// Addresses — адрес контактного канала в момент отправки
+// (*channels.Manager): канал и адрес в открытом виде; у неподтверждённого
+// и отозванного канала адрес пуст.
+type Addresses interface {
+	Address(ctx context.Context, tenantID, channelID uuid.UUID) (domain.ContactChannel, string, error)
+}
+
 // Deps — зависимости Service.
 type Deps struct {
 	Pool       *pg.Pool
 	Deliveries Deliveries
 	Queue      Queue
-	Email      Sender
-	// Recipient — адрес получателя всех оповещений скелета
-	// (smtp.alert_recipient); с R0.8.3 адресатов отбирает Recipient
-	// Selector, и поле уходит.
-	Recipient string
-	Clock     clock.Clock
-	Logger    *slog.Logger
+	Recipients Recipients
+	Addresses  Addresses
+	// Senders — адаптеры каналов (10d/07: «один интерфейс на email, SMS и
+	// push»): EMAIL — email-адаптер; push — R0.8.6.
+	Senders map[domain.Channel]Sender
+	Clock   clock.Clock
+	Logger  *slog.Logger
 }
 
 // Service — доставка оповещений о тревогах.
@@ -219,36 +232,58 @@ type Service struct {
 // New собирает сервис.
 func New(d Deps) *Service { return &Service{d: d} }
 
-// DispatchAlert ставит в очередь оповещение о тревоге a: запись журнала
-// QUEUED и задание доставки — в одной транзакции (outbox: запись есть —
-// задание есть).
+// DispatchAlert ставит в очередь оповещение о тревоге a: адресаты — по
+// участникам организации (Recipients), по записи журнала QUEUED и заданию
+// доставки на каждый канал каждого адресата — в одной транзакции (outbox:
+// запись есть — задание есть).
 //
-// Идемпотентна по паре (alert_id, repeat_index): запись журнала этого
-// адресата означает, что оповещение уже поставлено (и, возможно,
-// доставлено), и повторная доставка события второго задания не даёт
-// (10d/01, DispatchKey).
+// Идемпотентна по паре (alert_id, repeat_index): запись журнала для того
+// же пользователя и канала означает, что оповещение ему уже поставлено (и,
+// возможно, доставлено), и повторная доставка события второго задания не
+// даёт (10d/01, DispatchKey). Адресат, появившийся между повторами
+// события (принял приглашение), получает своё оповещение.
+//
+// Ошибка — отказ отбора адресатов или хранилища: шина повторит событие.
+// Адресатов нет (в организации ни одного активного участника) —
+// предупреждение в журнал процесса и nil: повтор этого не изменит.
 func (s *Service) DispatchAlert(ctx context.Context, a domain.AlertRef) error {
-	masked := domain.MaskEmail(s.d.Recipient)
+	rs, err := s.d.Recipients.Select(ctx, a)
+	if err != nil {
+		return fmt.Errorf("notification: отбор адресатов: %w", err)
+	}
+	if len(rs) == 0 {
+		s.d.Logger.WarnContext(ctx, "у тревоги нет адресатов", "alert_id", a.AlertID, "repeat_index", a.RepeatIndex)
+		return nil
+	}
 	opts := Placement(a.Severity)
-	err := s.d.Pool.InTenantTx(ctx, a.TenantID, func(tx pgx.Tx) error {
+	err = s.d.Pool.InTenantTx(ctx, a.TenantID, func(tx pgx.Tx) error {
 		existing, err := s.d.Deliveries.ForDispatch(ctx, tx, a.Key())
 		if err != nil {
 			return err
 		}
+		queued := make(map[[2]uuid.UUID]bool, len(existing))
 		for _, e := range existing {
-			if e.Channel == domain.ChannelEmail && e.UserID == uuid.Nil && e.AddressMasked == masked {
-				return nil
+			queued[[2]uuid.UUID{e.UserID, e.ChannelID}] = true
+		}
+		for _, r := range rs {
+			for _, c := range r.Channels {
+				if queued[[2]uuid.UUID{r.UserID, c.ID}] {
+					continue
+				}
+				id, err := uuid.NewV7()
+				if err != nil {
+					return fmt.Errorf("notification: идентификатор доставки: %w", err)
+				}
+				if err := s.d.Deliveries.Record(ctx, tx, domain.NewAlertDelivery(id, a, r.UserID, c)); err != nil {
+					return err
+				}
+				if err := s.d.Queue.Enqueue(ctx, tx, Args{DeliveryID: id, TenantID: a.TenantID, AlertID: a.AlertID,
+					Alert: SnapshotOf(a)}, &opts); err != nil {
+					return err
+				}
 			}
 		}
-		id, err := uuid.NewV7()
-		if err != nil {
-			return fmt.Errorf("notification: идентификатор доставки: %w", err)
-		}
-		if err := s.d.Deliveries.Record(ctx, tx, domain.NewAlertDelivery(id, a, domain.ChannelEmail, masked)); err != nil {
-			return err
-		}
-		return s.d.Queue.Enqueue(ctx, tx, Args{DeliveryID: id, TenantID: a.TenantID, AlertID: a.AlertID,
-			Alert: SnapshotOf(a)}, &opts)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("notification: постановка доставки: %w", err)
@@ -256,12 +291,34 @@ func (s *Service) DispatchAlert(ctx context.Context, a domain.AlertRef) error {
 	return nil
 }
 
+// Result — итог попытки доставки: для метрики сквозной задержки
+// (NFR-PERF-2) в исполнителе задания.
+type Result struct {
+	// Sent — сообщение принято провайдером в этой попытке.
+	Sent    bool
+	Channel domain.Channel
+	Alert   domain.AlertRef
+	// SentAt — момент приёма провайдером.
+	SentAt time.Time
+}
+
+// Причины отказа без персональных данных (failure_reason журнала).
+const (
+	reasonNoChannel   = "нет контактного канала"
+	reasonNoSender    = "канал не поддерживается"
+	reasonAddress     = "адрес канала недоступен"
+	reasonSendGeneric = "ошибка отправки"
+)
+
 // Deliver выполняет задание доставки args — попытку attempt из
 // maxAttempts (исполнитель задания river, 10d/07).
 //
 // Запись журнала в окончательном состоянии (отправлено, подавлено,
 // окончательный отказ) — задание повторное, сообщение не отправляется
-// (10d/07, dedupRule: отметка по идентификатору задания). Порядок —
+// (10d/07, dedupRule: отметка по идентификатору задания). Адрес —
+// расшифрованный адрес канала записи в момент отправки; канал отозван
+// или не подтверждён — запись SUPPRESSED с причиной (CHANNEL_REVOKED,
+// CHANNEL_NOT_VERIFIED), сообщение не отправляется. Порядок —
 // «отправить, отметить»: SMTP в транзакцию PostgreSQL не входит, и отказ
 // между отправкой и отметкой даёт повторную отправку — с тем же
 // Message-ID (он выведен из delivery_id), по которому почтовые клиенты
@@ -271,7 +328,8 @@ func (s *Service) DispatchAlert(ctx context.Context, a domain.AlertRef) error {
 // Ошибка — транзиентный отказ при оставшихся попытках: river повторит
 // задание по лестнице. Окончательный отказ (5xx) и транзиентный на
 // последней попытке отмечаются FAILED, и метод возвращает nil.
-func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts int) error {
+func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts int) (Result, error) {
+	alert := args.Ref()
 	var (
 		d    domain.Delivery
 		done bool
@@ -290,44 +348,82 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("notification: журнал доставки: %w", err)
+		return Result{}, fmt.Errorf("notification: журнал доставки: %w", err)
 	}
 	if done {
-		return nil
+		return Result{}, nil
 	}
 
-	alert := args.Ref()
-	receipt, sendErr := s.d.Email.Send(ctx, Task{DeliveryID: d.ID, To: s.d.Recipient, Alert: alert})
 	permanent, last := false, attempt >= maxAttempts
+	var sendErr error
+	switch c, address, err := s.address(ctx, args.TenantID, d); {
+	case err != nil:
+		sendErr = err
+		if se := (*SendError)(nil); !errors.As(err, &se) {
+			sendErr = &SendError{Reason: reasonAddress, Err: err}
+		}
+	case c.Status == domain.StatusRevoked:
+		d.Suppress(domain.SuppressedChannelRevoked)
+	case c.Status != domain.StatusVerified:
+		d.Suppress(domain.SuppressedChannelNotVerified)
+	default:
+		sender, ok := s.d.Senders[c.Channel]
+		if !ok {
+			sendErr = &SendError{Reason: reasonNoSender, Permanent: true, Err: fmt.Errorf("канал %s", c.Channel)}
+			break
+		}
+		var receipt Receipt
+		receipt, sendErr = sender.Send(ctx, Task{DeliveryID: d.ID, To: address, Alert: alert})
+		if sendErr == nil {
+			d.Sent(s.d.Clock.Now(), receipt.ProviderMessageID)
+		}
+	}
 	if sendErr != nil {
-		reason := "ошибка отправки"
+		reason := reasonSendGeneric
 		var se *SendError
 		if errors.As(sendErr, &se) {
 			reason, permanent = se.Reason, se.Permanent
 		}
 		d.AttemptFailed(reason, permanent || last)
-	} else {
-		d.Sent(s.d.Clock.Now(), receipt.ProviderMessageID)
 	}
 	if err := s.d.Pool.InTenantTx(ctx, args.TenantID, func(tx pgx.Tx) error {
 		return s.d.Deliveries.Record(ctx, tx, d)
 	}); err != nil {
-		return errors.Join(sendErr, fmt.Errorf("notification: отметка доставки: %w", err))
+		return Result{}, errors.Join(sendErr, fmt.Errorf("notification: отметка доставки: %w", err))
 	}
 
 	attrs := []any{"alert_id", alert.AlertID, "delivery_id", d.ID, "repeat_index", alert.RepeatIndex,
-		"attempt", attempt, "max_attempts", maxAttempts}
+		"attempt", attempt, "max_attempts", maxAttempts, "channel", string(d.Channel)}
 	switch {
+	case d.Status == domain.StatusSuppressed:
+		s.d.Logger.InfoContext(ctx, "оповещение о тревоге подавлено",
+			append(attrs, "suppression_reason", string(d.SuppressionReason))...)
+		return Result{}, nil
 	case sendErr == nil:
 		s.d.Logger.InfoContext(ctx, "оповещение о тревоге отправлено", attrs...)
-		return nil
+		return Result{Sent: true, Channel: d.Channel, Alert: alert, SentAt: d.SentAt}, nil
 	case permanent || last:
 		s.d.Logger.ErrorContext(ctx, "оповещение о тревоге не доставлено: отказ окончательный или попытки исчерпаны",
 			append(attrs, "reason", d.FailureReason)...)
-		return nil
+		return Result{}, nil
 	default:
-		return fmt.Errorf("notification: отправка оповещения: %w", sendErr)
+		return Result{}, fmt.Errorf("notification: отправка оповещения: %w", sendErr)
 	}
+}
+
+// address — канал записи d и его адрес. Записи без канала (скелет до
+// R0.8.3) отправлять некуда — окончательный отказ; канал удалён — как
+// отозванный.
+func (s *Service) address(ctx context.Context, tenantID uuid.UUID, d domain.Delivery) (domain.ContactChannel, string, error) {
+	if d.ChannelID == uuid.Nil {
+		return domain.ContactChannel{Status: domain.StatusVerified}, "", &SendError{Reason: reasonNoChannel, Permanent: true,
+			Err: errors.New("у записи журнала нет канала")}
+	}
+	c, address, err := s.d.Addresses.Address(ctx, tenantID, d.ChannelID)
+	if errors.Is(err, domain.ErrChannelNotFound) {
+		return domain.ContactChannel{Status: domain.StatusRevoked}, "", nil
+	}
+	return c, address, err
 }
 
 // Jitter — источник случайной добавки к паузе повтора: доля [0, 1).

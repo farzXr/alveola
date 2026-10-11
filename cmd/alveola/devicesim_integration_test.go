@@ -78,6 +78,6 @@ func TestServe_DeviceSimulatorEndToEnd(t *testing.T) {
 			Scan(&n) == nil && n == 3
 	}, 20*time.Second, 200*time.Millisecond, "три показания симулятора в ClickHouse")
 
-	msgs := a.mail.WaitFor(t, a.recipient, 1, 20*time.Second)
+	msgs := a.mail.WaitFor(t, memberEmail(t, a, tenantID), 1, 20*time.Second)
 	assert.Contains(t, msgs[0].Subject, "[Alveola] Предупреждение: CO₂")
 }

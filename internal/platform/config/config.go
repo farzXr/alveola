@@ -276,11 +276,10 @@ type SMTP struct {
 	// staging с Mailpit; в prod запрещено, см. Validate), starttls —
 	// STARTTLS после приветствия, tls — TLS с первого байта.
 	TLS string `koanf:"tls" validate:"required,oneof=none starttls tls"`
-	// AlertRecipient — адрес, на который скелет отправляет оповещения о
-	// тревогах всех организаций (R0.3.6). Временный ключ: с R0.8.3
-	// адресатов отбирает Recipient Selector по ролям и контактным каналам
-	// (10d/02), и ключ удаляется.
-	AlertRecipient string `koanf:"alert_recipient" validate:"required,email"`
+	// Адреса получателей оповещений в конфигурации нет: с R0.8.3 их
+	// отбирает модуль Notifications по участникам организации (10d/02);
+	// прежний ключ alert_recipient скелета (R0.3.6) удалён и при загрузке
+	// отвергается как неизвестный.
 }
 
 // SlogLevel возвращает уровень журнала для log/slog. Значение уже
@@ -330,7 +329,6 @@ func defaults() map[string]any {
 		"smtp.addr":                "localhost:1025",
 		"smtp.from":                "noreply@alveola.local",
 		"smtp.tls":                 "none",
-		"smtp.alert_recipient":     "alerts@alveola.local",
 		"redis.addr":               "localhost:6379",
 		"redis.db":                 0,
 		"session.cookie_name":      "__Host-sid",

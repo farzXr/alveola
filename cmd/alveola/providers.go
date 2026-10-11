@@ -60,7 +60,9 @@ import (
 	notificationapp "alveola/internal/notification/app"
 	notificationchannels "alveola/internal/notification/app/channels"
 	notificationdelivery "alveola/internal/notification/app/delivery"
+	notificationrecipients "alveola/internal/notification/app/recipients"
 	notificationsystem "alveola/internal/notification/app/system"
+	notificationdomain "alveola/internal/notification/domain"
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
@@ -704,15 +706,20 @@ func newNotificationJobs(pool *pg.Pool, logger *slog.Logger) (*NotificationJobs,
 	return &NotificationJobs{c}, nil
 }
 
-// newNotifications собирает модуль Notifications (R0.3.6, R0.8.2):
-// подписка на alerts.events — запись журнала доставки и задание очереди
-// notifications в одной транзакции; исполнитель задания отправляет
-// письмо на адрес smtp.alert_recipient. Подписка и исполнитель
-// регистрируются до запуска шины и очереди.
-func newNotifications(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs,
-	sender *notificationemail.Adapter, clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
+// newNotifications собирает модуль Notifications (R0.3.6, R0.8.2, R0.8.3):
+// подписка на alerts.events — отбор адресатов по участникам организации
+// (порт модуля tenant) с каналом EMAIL — адресом учётной записи, по
+// записи журнала доставки и заданию очереди notifications на каждый канал
+// в одной транзакции; исполнитель задания расшифровывает адрес канала и
+// отправляет письмо. Подписка и исполнитель регистрируются до запуска
+// шины и очереди.
+func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sender *notificationemail.Adapter,
+	ch *notificationchannels.Manager, tenants tenantport.Tenant, clk clock.Clock,
+	tel *otel.Telemetry) (*notificationbus.Consumer, error) {
 	svc := notificationdelivery.New(notificationdelivery.Deps{Pool: pool, Deliveries: notificationrepo.New(),
-		Queue: q.Client, Email: sender, Recipient: cfg.SMTP.AlertRecipient, Clock: clk, Logger: tel.Logger})
+		Queue: q.Client, Recipients: notificationrecipients.New(tenants, ch), Addresses: ch,
+		Senders: map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender},
+		Clock:   clk, Logger: tel.Logger})
 	if err := notificationjobs.Register(q.Client, svc, notificationjobs.Options{Clock: clk, Meter: tel.MeterProvider}); err != nil {
 		return nil, err
 	}
