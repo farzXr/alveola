@@ -207,6 +207,7 @@ Connect**, квоты Kafka `per-client` не способны различит�
 | `site.lifecycle.changed.v1` | `tenant_id` | Tenant Management | Device Identity (запрет закрепления за площадкой в архиве), Monitoring & Rules (удаление правил удалённой площадки), Gateway (инвалидация кэша решений) |
 | `tenant.member.changed.v1` | `tenant_id` | Tenant Management | Identity & Access (привязка учётной записи к организации и письмо подтверждения адреса при добавлении; отключение учётной записи и обезличивание профиля при исключении), Notifications (отзыв контактных каналов исключённого участника — шифротекст адреса стирается, строка остаётся целью ссылки журнала доставки — и удаление его настроек), Gateway (завершение сессий BFF участника при смене роли и исключении; с движком авторизации — и инвалидация кэша решений) |
 | `notifications.requested.v1` | `tenant_id` | Tenant Management, Identity & Access | Notifications |
+| `tenant.data-request.created.v1` | `tenant_id` | Tenant Management | Scheduler (постановка задания исполнения заявки в свою очередь; R1.5.2) |
 
 Соглашение об именовании: `<домен>.<сущность>.<событие>.v<N>`. Номер
 версии в имени топика меняется только при несовместимой смене схемы,
@@ -812,6 +813,32 @@ DND применяется только к оповещениям о трево�
 }
 ```
 
+### 3.7c `tenant.data-request.created` — DataRequestCreated (R1.5.2)
+
+Создана заявка организации на выгрузку или удаление данных (FR-46,
+FR-47). Публикуется из `tenants.outbox` в той же транзакции, что и
+строка `DATA_REQUESTS`; по нему Scheduler сам ставит задание исполнения в
+свою очередь (`tenant-isolation.md`, раздел 5.1: сторонние модули в
+очередь Scheduler не пишут). Повтор доставки второго задания не ставит —
+задание уникально по заявке. Тела заявки событие не дублирует: состояние
+исполнитель читает и меняет через порт Tenant Management
+(`GetDataRequest`, `UpdateDataRequestStatus`).
+
+```json
+{
+  "type": "record",
+  "name": "DataRequestCreated",
+  "namespace": "alveola.tenant.v1",
+  "fields": [
+    { "name": "request_id", "type": "string" },
+    { "name": "tenant_id", "type": "string" },
+    { "name": "kind", "type": { "type": "enum", "name": "DataRequestKind", "symbols": ["UNKNOWN", "EXPORT", "DELETION"], "default": "UNKNOWN" } },
+    { "name": "requested_at", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    { "name": "due_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}
+```
+
 ### 3.8 Dead Letter Queue
 
 **DLQ есть у каждого топика, который потребляется**, то есть у семи из
@@ -832,6 +859,7 @@ DND применяется только к оповещениям о трево�
 | `site.lifecycle.changed.v1` | `site.lifecycle.changed.dlq.v1` | Device Identity, Monitoring & Rules |
 | `tenant.member.changed.v1` | `tenant.member.changed.dlq.v1` | Identity & Access, Notifications, Gateway |
 | `notifications.requested.v1` | `notifications.requested.dlq.v1` | Notifications |
+| `tenant.data-request.created.v1` | `tenant.data-request.created.dlq.v1` | Scheduler. Заявка с событием в очереди неразобранных не теряется: задание планировщика `data-request-scan` раз в 15 минут ставит задания заявок, ждущих в `PENDING` дольше 10 минут (R1.5.2) |
 
 Прежний перечень («каждый топик имеет DLQ», но названы четыре из шести) и
 использование несуществующего `alerts.dlq` в диаграммах уровня 3
@@ -998,9 +1026,12 @@ erDiagram
         string status
         uuid requested_by_user_id
         string export_uri
+        timestamp export_expires_at
+        string failure_reason
         timestamp requested_at
         timestamp due_at
         timestamp completed_at
+        timestamp updated_at
     }
     DEVICES {
         uuid device_id PK

@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,6 +38,15 @@ type TelemetryAggregation interface {
 	// переписывается в показаниях и агрегатах, после чего время жизни
 	// строк пересчитывается асинхронно. Вызывает планировщик (R0.6.5).
 	UpdateRetention(ctx context.Context, req UpdateRetentionRequest) (UpdateRetentionResponse, error)
+	// ExportHistory — история показаний организации в машиночитаемом виде
+	// для выгрузки данных организации (FR-46; R1.5.2): CSV с заголовком в
+	// w, по строке на показание, по устройствам и времени. Разрешение — только
+	// сырые показания (агрегаты выводимы из них); пустой Range — весь срок
+	// хранения; пустой DeviceIDs — все устройства организации. Вызывает
+	// планировщик: архив пишет он, форматирование — здесь (10k/07, правка
+	// 4). Отличие от .proto: поток ответов с адресом архива заменён записью
+	// в w — на R2 gRPC-клиент порта перекладывает поток в тот же w.
+	ExportHistory(ctx context.Context, req ExportHistoryRequest, w io.Writer) (ExportHistoryResponse, error)
 }
 
 // Перечисления и сообщения контракта объявлены в domain и доступны
@@ -125,6 +135,28 @@ type UpdateRetentionResponse struct {
 	// выполняется асинхронно; false — менять было нечего.
 	MaterializationStarted bool
 }
+
+// ExportHistoryRequest — сообщение ExportHistoryRequest.
+type ExportHistoryRequest struct {
+	TenantID uuid.UUID
+	// DeviceIDs — пусто — все устройства организации.
+	DeviceIDs []uuid.UUID
+	// Range — пустой — весь срок хранения.
+	Range TimeRange
+	// Resolution — только ResolutionRaw (пустое — сырые показания).
+	Resolution Resolution
+	// DataRequestID — заявка на выгрузку: шаг привязан к ней (FR-48).
+	DataRequestID uuid.UUID
+}
+
+// ExportHistoryResponse — итог выгрузки истории (сообщение ExportProgress
+// завершённого потока): строк записано.
+type ExportHistoryResponse struct {
+	RowsWritten int64
+}
+
+// ExportRow — показание в выгрузке.
+type ExportRow = domain.ExportRow
 
 // TimeRange — alveola.common.v1.TimeRange: полуоткрытый интервал
 // [From, To).

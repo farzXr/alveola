@@ -2115,8 +2115,18 @@ export interface components {
              * @description requestedAt + 30 дней (NFR-COMPL-1)
              */
             dueAt: string;
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description Подписанная ссылка на архив выгрузки (ZIP: JSON по видам данных, показания — CSV, оглавление manifest.json). Только в состоянии ready; действует несколько минут — при каждом чтении заявки выдаётся новая, до срока хранения архива exportExpiresAt.
+             */
             exportUri?: string | null;
+            /**
+             * Format: date-time
+             * @description До какого момента хранится архив выгрузки; после — completed
+             */
+            exportExpiresAt?: string | null;
+            /** @description Причина прерванного исполнения (failed) */
+            failureReason?: string | null;
             /** Format: date-time */
             completedAt?: string | null;
         };
@@ -4289,7 +4299,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items?: components["schemas"]["DataRequest"][];
+                        items: components["schemas"]["DataRequest"][];
+                        nextCursor?: string | null;
                     };
                 };
             };

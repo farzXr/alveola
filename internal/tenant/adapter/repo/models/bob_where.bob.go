@@ -17,23 +17,26 @@ var (
 )
 
 func Where[Q psql.Filterable]() struct {
-	Invitations   invitationWhere[Q]
-	Sites         siteWhere[Q]
-	Tenants       tenantWhere[Q]
-	UserSiteRoles userSiteRoleWhere[Q]
-	Users         userWhere[Q]
+	TenantsDataRequests tenantsDataRequestWhere[Q]
+	Invitations         invitationWhere[Q]
+	Sites               siteWhere[Q]
+	Tenants             tenantWhere[Q]
+	UserSiteRoles       userSiteRoleWhere[Q]
+	Users               userWhere[Q]
 } {
 	return struct {
-		Invitations   invitationWhere[Q]
-		Sites         siteWhere[Q]
-		Tenants       tenantWhere[Q]
-		UserSiteRoles userSiteRoleWhere[Q]
-		Users         userWhere[Q]
+		TenantsDataRequests tenantsDataRequestWhere[Q]
+		Invitations         invitationWhere[Q]
+		Sites               siteWhere[Q]
+		Tenants             tenantWhere[Q]
+		UserSiteRoles       userSiteRoleWhere[Q]
+		Users               userWhere[Q]
 	}{
-		Invitations:   buildInvitationWhere[Q](Invitations.Columns),
-		Sites:         buildSiteWhere[Q](Sites.Columns),
-		Tenants:       buildTenantWhere[Q](Tenants.Columns),
-		UserSiteRoles: buildUserSiteRoleWhere[Q](UserSiteRoles.Columns),
-		Users:         buildUserWhere[Q](Users.Columns),
+		TenantsDataRequests: buildTenantsDataRequestWhere[Q](TenantsDataRequests.Columns),
+		Invitations:         buildInvitationWhere[Q](Invitations.Columns),
+		Sites:               buildSiteWhere[Q](Sites.Columns),
+		Tenants:             buildTenantWhere[Q](Tenants.Columns),
+		UserSiteRoles:       buildUserSiteRoleWhere[Q](UserSiteRoles.Columns),
+		Users:               buildUserWhere[Q](Users.Columns),
 	}
 }

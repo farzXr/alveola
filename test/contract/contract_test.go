@@ -92,7 +92,8 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
 	"listNotificationDeliveries", "getPushConfig",
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
-	"listSiteRoles", "grantSiteRole", "revokeSiteRole"}
+	"listSiteRoles", "grantSiteRole", "revokeSiteRole",
+	"listDataRequests", "createDataRequest", "getDataRequest"}
 
 // supportOperations — реализованные операции консоли поддержки (R1.4):
 // Schemathesis проверяет их отдельным проходом против слушателя консоли
@@ -323,6 +324,38 @@ func TestSchemathesis(t *testing.T) {
 		}).Maybe()
 	tenants.EXPECT().RevokeSiteRole(mock.Anything, mock.Anything).
 		Return(tenantport.RevokeSiteRoleResponse{Revoked: true}, nil).Maybe()
+	// Заявки на выгрузку данных (R1.5.2): заявка принимается в pending со
+	// сроком 30 дней, перечень — готовая и прерванная, карточка — готовая
+	// заявка с идентификатором пути (ссылки нет: хранилище архивов в тесте
+	// не подключено).
+	requestedAt := time.Date(2026, 10, 6, 9, 0, 0, 0, time.UTC)
+	dataRequest := func(tenant, id uuid.UUID, status tenantport.DataRequestStatus) tenantport.DataRequestInfo {
+		r := tenantport.DataRequestInfo{RequestID: id, TenantID: tenant, Kind: tenantport.DataRequestExport, Status: status,
+			RequestedAt: requestedAt, DueAt: requestedAt.Add(30 * 24 * time.Hour)}
+		switch status {
+		case tenantport.DataRequestReady:
+			r.CompletedAt, r.ExportURI, r.ExportExpiresAt = requestedAt.Add(time.Hour), "s3://exports/k.zip", requestedAt.Add(7*24*time.Hour)
+		case tenantport.DataRequestFailed:
+			r.CompletedAt, r.FailureReason = requestedAt.Add(time.Hour), "хранилище недоступно"
+		}
+		return r
+	}
+	tenants.EXPECT().RequestDataExport(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.RequestDataExportRequest) (tenantport.RequestDataExportResponse, error) {
+			return tenantport.RequestDataExportResponse{Created: true,
+				Request: dataRequest(req.TenantID, uuid.New(), tenantport.DataRequestPending)}, nil
+		}).Maybe()
+	tenants.EXPECT().ListDataRequests(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.ListDataRequestsRequest) (tenantport.ListDataRequestsResponse, error) {
+			return tenantport.ListDataRequestsResponse{Requests: []tenantport.DataRequestInfo{
+				dataRequest(req.TenantID, uuid.New(), tenantport.DataRequestReady),
+				dataRequest(req.TenantID, uuid.New(), tenantport.DataRequestFailed),
+			}}, nil
+		}).Maybe()
+	tenants.EXPECT().GetDataRequest(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetDataRequestRequest) (tenantport.GetDataRequestResponse, error) {
+			return tenantport.GetDataRequestResponse{Request: dataRequest(req.TenantID, req.RequestID, tenantport.DataRequestReady)}, nil
+		}).Maybe()
 	// Пользователь токена — владелец организации теста.
 	roles := authzmocks.NewRoleSource(t)
 	roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).Return(authz.Roles{Org: authz.OrgOwner}, nil).Maybe()

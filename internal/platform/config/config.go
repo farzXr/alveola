@@ -64,6 +64,26 @@ type Config struct {
 	Authz Authz `koanf:"authz"`
 	// RateLimit — ограничение частоты клиентского API (R1.3.11).
 	RateLimit RateLimit `koanf:"ratelimit"`
+	// DataLifecycle — выгрузка и удаление данных организации (R1.5.2).
+	DataLifecycle DataLifecycle `koanf:"datalifecycle"`
+}
+
+// DataLifecycle — выгрузка данных организации (FR-46, NFR-COMPL-1;
+// R1.5.2): архивы — в объектном хранилище, ссылка клиенту — подписанная,
+// с коротким сроком. Пустой Bucket — выгрузка не настроена: заявка
+// принимается, а задание переводит её в FAILED с причиной.
+type DataLifecycle struct {
+	// Bucket — бакет архивов выгрузки (alveola-exports); требует
+	// objectstore.endpoint. Без блокировки объектов (Object Lock): архив
+	// удаляется по сроку и при удалении данных организации.
+	Bucket string `koanf:"bucket"`
+	// ExportTTL — сколько хранится архив выгрузки (168h): после срока
+	// заявка — COMPLETED, архив удаляется.
+	ExportTTL time.Duration `koanf:"export_ttl" validate:"gte=1h,lte=720h"`
+	// LinkTTL — срок подписанной ссылки на архив, которую Gateway выдаёт
+	// при каждом чтении заявки (15m): действующей ссылки нет ни в базе, ни
+	// в её резервных копиях.
+	LinkTTL time.Duration `koanf:"link_ttl" validate:"gte=1m,lte=24h"`
 }
 
 // App — сведения о процессе.
@@ -563,6 +583,10 @@ func defaults() map[string]any {
 		// Реализация порта авторизации (R1.3.3): встроенная, пока
 		// отношения не перенесены в движок сверкой (R1.3.4).
 		"authz.engine": "embedded",
+		// Выгрузка данных организации (R1.5.2): архив — неделю, ссылка —
+		// 15 минут.
+		"datalifecycle.export_ttl": "168h",
+		"datalifecycle.link_ttl":   "15m",
 	}
 }
 

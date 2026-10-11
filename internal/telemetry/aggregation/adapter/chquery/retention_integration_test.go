@@ -171,7 +171,7 @@ func TestAggregates_HourlyDailyByFormulaVersion(t *testing.T) {
 func TestUpdateRetention_TC_FR37_02_TariffChange(t *testing.T) {
 	t.Parallel()
 	conn := newConn(t)
-	svc := lifecycle.New(chquery.New(conn))
+	svc := lifecycle.New(chquery.New(conn), nil)
 	down, up, other := uuid.New(), uuid.New(), uuid.New()
 	write(t, conn,
 		// Pro (365 суток) → Trial (14): показание 30-суточной давности удаляется.
@@ -216,7 +216,7 @@ func TestUpdateRetention_TC_FR37_02_TariffChange(t *testing.T) {
 // слиянии.
 func TestUpdateRetention_Invalid(t *testing.T) {
 	t.Parallel()
-	svc := lifecycle.New(chquery.New(newConn(t)))
+	svc := lifecycle.New(chquery.New(newConn(t)), nil)
 	for _, req := range []port.UpdateRetentionRequest{
 		{TenantID: uuid.New(), RetentionDays: 0},
 		{TenantID: uuid.New(), RetentionDays: -14},

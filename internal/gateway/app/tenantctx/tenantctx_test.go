@@ -137,6 +137,9 @@ func TestCheckStatus(t *testing.T) {
 	t.Parallel()
 	const devices = "POST /api/v1/organizations/{orgId}/devices"
 	const export = "POST /api/v1/organizations/{orgId}/data-requests"
+	// Состояние заявки и ссылка на архив (R1.5.2).
+	const exportList = "GET /api/v1/organizations/{orgId}/data-requests"
+	const exportOne = "GET /api/v1/organizations/{orgId}/data-requests/{requestId}"
 	cases := []struct {
 		status  tenantport.Status
 		method  string
@@ -152,6 +155,12 @@ func TestCheckStatus(t *testing.T) {
 		{tenantport.StatusPendingDeletion, http.MethodPatch, devices, apperr.TenantSuspended},
 		{tenantport.StatusBlockedAdmin, http.MethodGet, devices, apperr.TenantBlocked},
 		{tenantport.StatusBlockedAdmin, http.MethodPost, export, apperr.Internal},
+		{tenantport.StatusBlockedAdmin, http.MethodGet, exportList, apperr.Internal},
+		{tenantport.StatusBlockedAdmin, http.MethodGet, exportOne, apperr.Internal},
+		// Организация, отменившая подписку или приостановленная, выгружает
+		// данные (R1.5.2).
+		{tenantport.StatusPendingDeletion, http.MethodPost, export, apperr.Internal},
+		{tenantport.StatusSuspendedNonpayment, http.MethodPost, export, apperr.Internal},
 		{tenantport.Status("UNKNOWN"), http.MethodGet, devices, apperr.TenantBlocked},
 	}
 	for _, tc := range cases {

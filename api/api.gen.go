@@ -2429,12 +2429,20 @@ type DataRequest struct {
 	CompletedAt *time.Time `json:"completedAt,omitempty"`
 
 	// DueAt requestedAt + 30 дней (NFR-COMPL-1)
-	DueAt       time.Time         `json:"dueAt"`
-	ExportUri   *string           `json:"exportUri,omitempty"`
-	Id          string            `json:"id"`
-	Kind        DataRequestKind   `json:"kind"`
-	RequestedAt time.Time         `json:"requestedAt"`
-	Status      DataRequestStatus `json:"status"`
+	DueAt time.Time `json:"dueAt"`
+
+	// ExportExpiresAt До какого момента хранится архив выгрузки; после — completed
+	ExportExpiresAt *time.Time `json:"exportExpiresAt,omitempty"`
+
+	// ExportUri Подписанная ссылка на архив выгрузки (ZIP: JSON по видам данных, показания — CSV, оглавление manifest.json). Только в состоянии ready; действует несколько минут — при каждом чтении заявки выдаётся новая, до срока хранения архива exportExpiresAt.
+	ExportUri *string `json:"exportUri,omitempty"`
+
+	// FailureReason Причина прерванного исполнения (failed)
+	FailureReason *string           `json:"failureReason,omitempty"`
+	Id            string            `json:"id"`
+	Kind          DataRequestKind   `json:"kind"`
+	RequestedAt   time.Time         `json:"requestedAt"`
+	Status        DataRequestStatus `json:"status"`
 }
 
 // DataRequestKind defines model for DataRequest.Kind.
@@ -12115,7 +12123,8 @@ type ListDataRequestsResponseObject interface {
 }
 
 type ListDataRequests200JSONResponse struct {
-	Items *[]DataRequest `json:"items,omitempty"`
+	Items      []DataRequest `json:"items"`
+	NextCursor *string       `json:"nextCursor,omitempty"`
 }
 
 func (response ListDataRequests200JSONResponse) VisitListDataRequestsResponse(w http.ResponseWriter) error {

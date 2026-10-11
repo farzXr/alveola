@@ -69,6 +69,9 @@ type Tenant struct {
 	// SiteIDs — площадка организации в tenants.sites (R1.3.5): без
 	// закреплённых устройств — устройство фикстуры нераспределено.
 	SiteIDs []uuid.UUID
+	// DataRequestIDs — исполненная заявка владельца на выгрузку данных в
+	// tenants.data_requests (R1.5.2).
+	DataRequestIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -83,7 +86,8 @@ type Tenants struct {
 // состояние оценки схемы rules (R0.3.5), запись журнала доставки
 // notifications.notification_deliveries (R0.3.6), владелец tenants.users
 // с профилем profiles.profiles (R0.4.3), действующее приглашение
-// tenants.invitations (R0.4.7), площадка tenants.sites (R1.3.5), ключ организации platform.tenant_keys и
+// tenants.invitations (R0.4.7), площадка tenants.sites (R1.3.5), заявка на
+// выгрузку tenants.data_requests (R1.5.2), ключ организации platform.tenant_keys и
 // контактный канал владельца notifications.contact_channels (R0.8.1),
 // номер события тревоги notifications.alert_progress (R0.8.4), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
@@ -272,6 +276,19 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.UserIDs = append(tenant.UserIDs, ownerID)
+
+	// Исполненная заявка владельца на выгрузку данных (R1.5.2): срок —
+	// 30 дней, архив истёк и удалён.
+	requestID := uuid.Must(uuid.NewV7())
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO tenants.data_requests (request_id, tenant_id, kind, status, requested_by_user_id, export_uri,
+		                                   export_expires_at, requested_at, due_at, completed_at, updated_at)
+		VALUES ($1, $2, 'EXPORT', 'COMPLETED', $3, $4, now() - interval '1 day', now() - interval '8 days',
+		        now() + interval '22 days', now() - interval '8 days', now())`,
+		requestID, tenant.ID, ownerID, "s3://exports/exports/"+tenant.ID.String()+"/"+requestID.String()+".zip"); err != nil {
+		return err
+	}
+	tenant.DataRequestIDs = append(tenant.DataRequestIDs, requestID)
 
 	// Действующее приглашение от владельца (R0.4.7) — те же значения, что
 	// даёт InviteUser: хеш токена SHA-256 в шестнадцатеричной записи, срок

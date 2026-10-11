@@ -152,6 +152,9 @@ type Tenant interface {
 	// адресами участников) либо все роли пользователя. Ровно одно из
 	// SiteID и UserID, иначе apperr.Invalid.
 	ListSiteRoles(ctx context.Context, req ListSiteRolesRequest) (ListSiteRolesResponse, error)
+	// DataRequests — заявки на выгрузку и удаление данных (R1.5.2,
+	// datarequests.go).
+	DataRequests
 }
 
 // Перечисления контракта. Объявлены в domain (00-conventions.md,

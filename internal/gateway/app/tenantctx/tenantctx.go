@@ -226,9 +226,12 @@ var (
 
 // exportPatterns — операции, доступные и заблокированной организации:
 // выгрузка собственных данных (право субъекта данных не зависит от
-// блокировки, 10a/05).
+// блокировки, 10a/05) — заявка, а с R1.5.2 и чтение её состояния и
+// ссылки на архив: без них заявка была бы бесполезна (FR-48).
 var exportPatterns = map[string]bool{
-	"POST /api/v1/organizations/{orgId}/data-requests": true,
+	"POST /api/v1/organizations/{orgId}/data-requests":            true,
+	"GET /api/v1/organizations/{orgId}/data-requests":             true,
+	"GET /api/v1/organizations/{orgId}/data-requests/{requestId}": true,
 }
 
 // CheckStatus — поведение по состоянию организации (10a/05,
@@ -238,7 +241,9 @@ var exportPatterns = map[string]bool{
 //     в полном объёме (что недоступно неподтверждённой организации и
 //     ожидающей оплаты — привязка устройств — решает владелец данных);
 //   - SUSPENDED_NONPAYMENT, PENDING_DELETION — только чтение (и оплата —
-//     с появлением её операций, R3); изменяющие — 403 tenant-suspended;
+//     с появлением её операций, R3) и заявка на выгрузку данных (R1.5.2:
+//     организация, отменившая подписку, выгружает данные до их удаления —
+//     FR-46, BR-20); прочие изменяющие — 403 tenant-suspended;
 //   - BLOCKED_ADMIN — отказ всех операций, кроме выгрузки собственных
 //     данных: 403 tenant-blocked.
 //
@@ -250,7 +255,7 @@ func CheckStatus(status tenantport.Status, method, pattern string) error {
 		tenantport.StatusPendingPayment:
 		return nil
 	case tenantport.StatusSuspendedNonpayment, tenantport.StatusPendingDeletion:
-		if method == http.MethodGet || method == http.MethodHead {
+		if method == http.MethodGet || method == http.MethodHead || exportPatterns[pattern] {
 			return nil
 		}
 		return apperr.Wrap(apperr.TenantSuspended, errSuspended)

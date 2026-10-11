@@ -30,7 +30,7 @@ type probe struct {
 // идентификатору: устройства (карточка, отвязка, состояние связи, история
 // телеметрии), правила, тревоги и их подтверждение, участники,
 // приглашения, контактные каналы, площадки и закрепление устройств за
-// площадками (R1.3.5). Создание правила на чужом устройстве и
+// площадками (R1.3.5), заявки на выгрузку данных (R1.5.2). Создание правила на чужом устройстве и
 // привязка чужого устройства по серийному номеру идентифицируют ресурс
 // телом запроса и проверяются отдельно (TestStep2_ForeignRulesAreIndistinguishable,
 // TestStep2_BindForeignDeviceBySerial).
@@ -48,6 +48,7 @@ func directProbes() []probe {
 	invitation := func(s *stack) uuid.UUID { return s.tenants.B.InvitationIDs[0] }
 	channel := func(s *stack) uuid.UUID { return s.tenants.B.ChannelIDs[0] }
 	site := func(s *stack) uuid.UUID { return s.tenants.B.SiteIDs[0] }
+	request := func(s *stack) uuid.UUID { return s.tenants.B.DataRequestIDs[0] }
 	under := func(prefix, suffix string) func(string) string {
 		return func(id string) string { return prefix + id + suffix }
 	}
@@ -74,6 +75,7 @@ func directProbes() []probe {
 		{"удаление площадки", http.MethodDelete, under("/sites/", ""), "", site},
 		{"закрепление устройства за площадкой", http.MethodPut, under("/devices/", "/site"), `{"siteId":"` + uuid.NewString() + `"}`, device},
 		{"открепление устройства от площадки", http.MethodDelete, under("/devices/", "/site"), "", device},
+		{"заявка на выгрузку данных", http.MethodGet, under("/data-requests/", ""), "", request},
 	}
 }
 

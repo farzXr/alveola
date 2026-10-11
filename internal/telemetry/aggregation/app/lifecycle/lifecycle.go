@@ -2,13 +2,17 @@
 // вызывает планировщик (aggregation.proto: «Шаги жизненного цикла данных
 // (вызывает планировщик)»). Объём R0.6.5 — UpdateRetention (решение Р-7):
 // смена срока хранения существующих показаний при смене тарифа или
-// переопределении срока. Удаление данных организации (FR-47) и пересчёт
-// агрегатов — R1.
+// переопределении срока. Выгрузка истории (FR-46) — R1.5.2; удаление
+// данных организации (FR-47) — R1.5.3; пересчёт агрегатов — R1.
 package lifecycle
 
 import (
 	"context"
+	"encoding/csv"
 	"fmt"
+	"io"
+	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -26,13 +30,81 @@ type Store interface {
 	UpdateRetention(ctx context.Context, tenantID uuid.UUID, days uint16) (int64, bool, error)
 }
 
-// Service — шаги жизненного цикла.
-type Service struct {
-	store Store
+// Exporter — чтение показаний организации для выгрузки
+// (adapter/chquery): по устройствам и времени, по одному показанию в fn.
+type Exporter interface {
+	ExportRaw(ctx context.Context, tenantID uuid.UUID, deviceIDs []uuid.UUID, from, to time.Time,
+		fn func(domain.ExportRow) error) error
 }
 
-// New собирает сервис.
-func New(store Store) *Service { return &Service{store: store} }
+// Service — шаги жизненного цикла.
+type Service struct {
+	store    Store
+	exporter Exporter
+}
+
+// New собирает сервис; exporter — nil, если выгрузка не нужна (служебные
+// подкоманды).
+func New(store Store, exporter Exporter) *Service { return &Service{store: store, exporter: exporter} }
+
+// exportHeader — колонки CSV выгрузки показаний.
+var exportHeader = []string{"device_id", "site_id", "observed_at", "measured_at", "co2_ppm", "temperature_c",
+	"humidity_pct", "aqi", "aqi_dominant_metric", "aqi_formula_version", "buffered"}
+
+// ExportHistory — CSV показаний организации (FR-46). Время — RFC 3339 с
+// миллисекундами в UTC; значения — как хранятся (float32 без округления
+// до отображаемого вида, 06-data-contracts.md, раздел 3.2); пустая
+// площадка и время измерения — пустые ячейки.
+func (s *Service) ExportHistory(ctx context.Context, req port.ExportHistoryRequest, w io.Writer) (port.ExportHistoryResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.ExportHistoryResponse{}, apperr.New(apperr.Invalid, "aggregation: не задана организация")
+	}
+	if req.Resolution != "" && req.Resolution != domain.ResolutionRaw {
+		return port.ExportHistoryResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/resolution", Detail: "выгрузка — только сырые показания", Code: "invalid-enum"})
+	}
+	if s.exporter == nil {
+		return port.ExportHistoryResponse{}, apperr.New(apperr.Unavailable, "aggregation: выгрузка не подключена")
+	}
+	out := csv.NewWriter(w)
+	if err := out.Write(exportHeader); err != nil {
+		return port.ExportHistoryResponse{}, err
+	}
+	var rows int64
+	err := s.exporter.ExportRaw(ctx, req.TenantID, req.DeviceIDs, req.Range.From, req.Range.To, func(r domain.ExportRow) error {
+		rows++
+		return out.Write(exportRecord(r))
+	})
+	if err == nil {
+		out.Flush()
+		err = out.Error()
+	}
+	if err != nil {
+		return port.ExportHistoryResponse{RowsWritten: rows}, fmt.Errorf("aggregation: выгрузка показаний: %w", err)
+	}
+	return port.ExportHistoryResponse{RowsWritten: rows}, nil
+}
+
+func exportRecord(r domain.ExportRow) []string {
+	site, measured := "", ""
+	if r.SiteID != uuid.Nil {
+		site = r.SiteID.String()
+	}
+	if !r.MeasuredAt.IsZero() {
+		measured = r.MeasuredAt.UTC().Format(exportTime)
+	}
+	return []string{
+		r.DeviceID.String(), site, r.ObservedAt.UTC().Format(exportTime), measured,
+		strconv.FormatFloat(float64(r.CO2PPM), 'g', -1, 32),
+		strconv.FormatFloat(float64(r.TemperatureC), 'g', -1, 32),
+		strconv.FormatFloat(float64(r.HumidityPct), 'g', -1, 32),
+		strconv.FormatUint(uint64(r.AQI), 10), r.AQIDominantMetric,
+		strconv.FormatUint(uint64(r.AQIFormulaVersion), 10), strconv.FormatBool(r.Buffered),
+	}
+}
+
+// exportTime — RFC 3339 с миллисекундами (точность DateTime64(3)).
+const exportTime = "2006-01-02T15:04:05.000Z07:00"
 
 // UpdateRetention — новый срок хранения существующих показаний
 // организации (Р-7): без него при понижении тарифа старые строки хранятся

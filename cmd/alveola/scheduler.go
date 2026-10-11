@@ -1,16 +1,31 @@
 package main
 
 import (
+	"context"
+	"time"
+
+	deviceport "alveola/internal/device/identity/port"
+	"alveola/internal/gateway/adapter/exportlink"
+	"alveola/internal/gateway/adapter/httpin"
+	monitoringport "alveola/internal/monitoring/port"
+	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/jobs"
+	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/objectstore"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
+	schedulerbus "alveola/internal/scheduler/adapter/bus"
 	schedulerjobs "alveola/internal/scheduler/adapter/jobs"
+	schedulerobjstore "alveola/internal/scheduler/adapter/objstore"
 	schedulerrepo "alveola/internal/scheduler/adapter/repo"
 	"alveola/internal/scheduler/app/cleanup"
+	"alveola/internal/scheduler/app/datareq"
 	"alveola/internal/scheduler/app/lease"
 	"alveola/internal/scheduler/app/report"
+	aggregationport "alveola/internal/telemetry/aggregation/port"
+	tenantport "alveola/internal/tenant/port"
 )
 
 // Провайдеры модуля Scheduler (R1.5.1) — в своём файле: провайдеры
@@ -23,13 +38,33 @@ import (
 // отдельный Deployment, R2.5.6).
 type SchedulerJobs struct{ *jobs.Client }
 
+// SchedulerSources — порты владельцев данных, которые читает выгрузка
+// данных организации (R1.5.2, FR-46).
+type SchedulerSources struct {
+	Tenants       tenantport.Tenant
+	Devices       deviceport.DeviceRegistry
+	Rules         monitoringport.MonitoringRules
+	Notifications notificationport.Notifications
+	Telemetry     aggregationport.TelemetryAggregation
+}
+
+// newSchedulerSources — порты владельцев данных для планировщика.
+func newSchedulerSources(tenants tenantport.Tenant, devices deviceport.DeviceRegistry, rules monitoringport.MonitoringRules,
+	notifications notificationport.Notifications, telemetry aggregationport.TelemetryAggregation) SchedulerSources {
+	return SchedulerSources{Tenants: tenants, Devices: devices, Rules: rules, Notifications: notifications, Telemetry: telemetry}
+}
+
 // newSchedulerJobs собирает очередь планировщика: ограждение прогонов
 // номером из scheduler.scheduler_runs (10k/02), отчёт о прогонах с
 // метриками времени последнего успеха (10k/09, AL-SCHED-MISS),
 // периодические задания (10k/03) — перечень проверяется здесь, при
 // запуске: опечатка в расписании — отказ запуска, а не задание, которое
-// молча не выполняется.
-func newSchedulerJobs(cfg config.Config, pool *pg.Pool, clk clock.Clock, tel *otel.Telemetry) (*SchedulerJobs, error) {
+// молча не выполняется. Заявки на выгрузку (R1.5.2): подписка на
+// tenant.data-request.created ставит задание, архивы — в бакете
+// datalifecycle.bucket, сроки — наблюдатель с показателем
+// AL-SCHED-FR47.
+func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src SchedulerSources, exports ExportBucket,
+	clk clock.Clock, tel *otel.Telemetry) (*SchedulerJobs, error) {
 	defs := schedulerjobs.Definitions()
 	if err := defs.Validate(); err != nil {
 		return nil, err
@@ -43,13 +78,76 @@ func newSchedulerJobs(cfg config.Config, pool *pg.Pool, clk clock.Clock, tel *ot
 	if err != nil {
 		return nil, err
 	}
+	planner := datareq.NewPlanner(pool.InPlatformTx, c)
+	if err := bus.Subscribe(schedulerbus.NewDataRequests(planner).Subscription()); err != nil {
+		return nil, err
+	}
+	var archives datareq.Archives
+	if exports.Bucket != nil {
+		archives = schedulerobjstore.New(exports.Bucket)
+	}
+	executor := datareq.NewExecutor(datareq.ExecutorDeps{
+		Tenants: src.Tenants,
+		Exporter: datareq.NewExporter(datareq.Sources{Tenants: src.Tenants, Devices: src.Devices, Rules: src.Rules,
+			Notifications: src.Notifications, Telemetry: src.Telemetry}),
+		Archives: archives, ExportTTL: cfg.DataLifecycle.ExportTTL, Planner: planner, Clock: clk, Logger: tel.Logger,
+	})
+	monitor, err := datareq.NewMonitor(src.Tenants, clk, tel.MeterProvider, tel.Logger)
+	if err != nil {
+		return nil, err
+	}
 	guard := lease.New(runs, cfg.App.InstanceID, clk, reporter)
 	if err := schedulerjobs.Register(c, defs, schedulerjobs.Deps{
-		Guard:   guard,
-		Cleanup: cleanup.New(schedulerrepo.NewOutboxPurger(pool), nil, clk),
-		Logger:  tel.Logger,
+		Guard:     guard,
+		Cleanup:   cleanup.New(schedulerrepo.NewOutboxPurger(pool), nil, clk),
+		Requests:  executor,
+		Deadlines: monitor,
+		Logger:    tel.Logger,
 	}); err != nil {
 		return nil, err
 	}
 	return &SchedulerJobs{c}, nil
+}
+
+// ExportBucket — бакет архивов выгрузки данных организации
+// (datalifecycle.bucket); nil внутри — выгрузка не настроена.
+type ExportBucket struct{ *objectstore.Bucket }
+
+// newExportBucket открывает бакет архивов выгрузки: один клиент на процесс
+// для планировщика (запись и удаление архивов) и Gateway (ссылки). Не
+// задан — пустой: заявки на выгрузку переходят в FAILED с причиной, а
+// читаются без ссылки. В dev бакет создаёт само приложение (RustFS из
+// deploy/compose); в staging и prod — администратор (install.sh), а
+// недоступность хранилища при запуске — предупреждение: остальной
+// платформе оно не нужно.
+func newExportBucket(cfg config.Config, tel *otel.Telemetry) (ExportBucket, error) {
+	if cfg.DataLifecycle.Bucket == "" {
+		tel.Logger.Info("выгрузка данных организации не настроена: datalifecycle.bucket не задан")
+		return ExportBucket{}, nil
+	}
+	bucket, err := objectstore.Open(cfg.ObjectStore, cfg.DataLifecycle.Bucket)
+	if err != nil {
+		return ExportBucket{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if cfg.App.Env == "dev" {
+		err = bucket.Create(ctx)
+	} else {
+		err = bucket.Check(ctx)
+	}
+	if err != nil {
+		tel.Logger.Warn("выгрузка данных организации: бакет архивов недоступен", "bucket", cfg.DataLifecycle.Bucket, "err", err)
+	}
+	return ExportBucket{bucket}, nil
+}
+
+// newExportLinks — подписанные ссылки на архивы выгрузки для Gateway
+// (R1.5.2): срок — datalifecycle.link_ttl. Без бакета — nil: заявки
+// читаются без ссылки.
+func newExportLinks(cfg config.Config, b ExportBucket) httpin.ExportLinks {
+	if b.Bucket == nil {
+		return nil
+	}
+	return exportlink.New(b.Bucket, cfg.DataLifecycle.LinkTTL)
 }

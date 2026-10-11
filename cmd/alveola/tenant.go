@@ -108,7 +108,8 @@ func newTenantService(pool *pg.Pool, events msgbus.Publisher, sealer *crypto.Cip
 	d := tenantapp.Deps{
 		Pool: pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
 		Invitations: tenantrepo.NewInvitationRepo(), Sites: tenantrepo.NewSiteRepo(), SiteRoles: tenantrepo.NewSiteRoleRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
-		Events: events, Relations: relations, Clock: clk, Logger: logger,
+		DataRequests: tenantrepo.NewDataRequestRepo(),
+		Events:       events, Relations: relations, Clock: clk, Logger: logger,
 	}
 	if sealer != nil {
 		d.Sealer = sealer

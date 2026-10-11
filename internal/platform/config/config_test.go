@@ -65,6 +65,9 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Empty(t, cfg.ObjectStore.Endpoint, "объектное хранилище по умолчанию не настроено")
 	assert.True(t, cfg.ObjectStore.TLS, "к хранилищу — по HTTPS")
 	assert.Empty(t, cfg.Firmware.Bucket, "сервер OTA по умолчанию выключен")
+	assert.Empty(t, cfg.DataLifecycle.Bucket, "выгрузка по умолчанию не настроена")
+	assert.Equal(t, 168*time.Hour, cfg.DataLifecycle.ExportTTL)
+	assert.Equal(t, 15*time.Minute, cfg.DataLifecycle.LinkTTL)
 	assert.Equal(t, 3, cfg.Firmware.MaxAttempts)
 	assert.Equal(t, "http://localhost:3476", cfg.Permify.URL, "HTTP API Permify из deploy/compose")
 	assert.Equal(t, "t1", cfg.Permify.Tenant, "арендатор, который Permify создаёт сам")
@@ -208,6 +211,12 @@ func TestLoad_FailFast(t *testing.T) {
 			"firmware.bucket: нужен objectstore.endpoint"},
 		{"попыток загрузки образа больше 10", []string{"ALVEOLA_FIRMWARE__MAX_ATTEMPTS=11"}, true,
 			"firmware.max_attempts: должно быть не больше 10"},
+		{"бакет выгрузок без хранилища", []string{"ALVEOLA_DATALIFECYCLE__BUCKET=alveola-exports"}, true,
+			"datalifecycle.bucket: нужен objectstore.endpoint"},
+		{"архив выгрузки дольше 30 суток", []string{"ALVEOLA_DATALIFECYCLE__EXPORT_TTL=721h"}, true,
+			"datalifecycle.export_ttl: должно быть не больше"},
+		{"ссылка на архив дольше суток", []string{"ALVEOLA_DATALIFECYCLE__LINK_TTL=25h"}, true,
+			"datalifecycle.link_ttl: должно быть не больше"},
 		{"адрес Permify не URL", []string{"ALVEOLA_PERMIFY__URL=permify:3476"}, true, "permify.url: ожидается адрес http:// или https://"},
 		{"пустой арендатор Permify", []string{"ALVEOLA_PERMIFY__TENANT="}, true, "permify.tenant: обязательное значение"},
 		{"срок обращения к Permify больше 30 с", []string{"ALVEOLA_PERMIFY__TIMEOUT=1m"}, true, "permify.timeout: должно быть не больше 30s"},

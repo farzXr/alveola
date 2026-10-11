@@ -290,8 +290,10 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	runtime, err := newDeviceRuntime(cfg, pool, bus, store, cmds, newClock(), tel.Logger)
 	require.NoError(t, err)
 	// Очередь планировщика (R1.5.1): App.Run запускает её наравне с
-	// остальными очередями.
-	schedulerJobs, err := newSchedulerJobs(cfg, pool, newClock(), tel)
+	// остальными очередями. Заявок на данные тест не создаёт (R1.5.2):
+	// из владельцев данных нужен только порт заявок модуля tenant.
+	schedulerJobs, err := newSchedulerJobs(cfg, pool, bus, SchedulerSources{Tenants: newTenants(tenants)}, ExportBucket{},
+		newClock(), tel)
 	require.NoError(t, err)
 	app := &App{
 		Logger:         tel.Logger,

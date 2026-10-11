@@ -211,7 +211,7 @@ func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, device
 	alerts monitoringport.MonitoringRules, clk clock.Clock) aggregationport.TelemetryAggregation {
 	reader := chquery.New(conn)
 	return aggregationapp.New(aggregationlatest.New(reader, devices, alerts, clk), aggregationhistory.New(reader, tenants, clk),
-		aggregationlifecycle.New(reader))
+		aggregationlifecycle.New(reader, reader))
 }
 
 // newMonitoringRules — порт модуля monitoring: правила (R0.7.1; предел
@@ -502,14 +502,15 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
-	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications) (PublicServer, error) {
+	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
+	links httpin.ExportLinks) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
 		Notifications: notifications, WebPushPublicKey: cfg.WebPush.VAPIDPublicKey, Authz: authorizer,
-		Sessions: sessions, Confirmer: binder,
+		Sessions: sessions, Confirmer: binder, ExportLinks: links,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {

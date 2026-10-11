@@ -42,6 +42,9 @@ type Server struct {
 	// support — операции консоли поддержки (R1.4); только на слушателе
 	// консоли.
 	support *support.Console
+	// exportLinks — ссылки на архивы выгрузки (R1.5.2); nil — хранилище
+	// архивов не подключено.
+	exportLinks ExportLinks
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -76,6 +79,9 @@ type Deps struct {
 	// Support — операции консоли поддержки (R1.4); задаётся только
 	// серверу слушателя консоли (http.support_addr).
 	Support *support.Console
+	// ExportLinks — подписанные ссылки на архивы выгрузки данных
+	// организации (R1.5.2); nil — datalifecycle.bucket не задан.
+	ExportLinks ExportLinks
 }
 
 // NewServer собирает обработчики над портами модулей.
@@ -83,5 +89,5 @@ func NewServer(d Deps) *Server {
 	return &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
 		rules: d.Monitoring, notifications: d.Notifications, webPushKey: d.WebPushPublicKey, authz: d.Authz,
 		sessions:  d.Sessions,
-		confirmer: d.Confirmer, support: d.Support}
+		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks}
 }

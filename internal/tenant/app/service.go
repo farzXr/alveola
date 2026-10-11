@@ -10,6 +10,7 @@ import (
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
 	"alveola/internal/tenant/app/billing"
+	"alveola/internal/tenant/app/datareq"
 	"alveola/internal/tenant/app/members"
 	"alveola/internal/tenant/app/quota"
 	"alveola/internal/tenant/app/siteroles"
@@ -77,7 +78,10 @@ type Deps struct {
 	// SiteRoles — хранилище ролей на площадках (R1.3.6). Реализация —
 	// internal/tenant/adapter/repo.SiteRoleRepo.
 	SiteRoles siteroles.Repository
-	Events    msgbus.Publisher
+	// DataRequests — хранилище заявок на выгрузку и удаление данных
+	// (R1.5.2). Реализация — internal/tenant/adapter/repo.DataRequestRepo.
+	DataRequests datareq.Repository
+	Events       msgbus.Publisher
 	// Relations — запись отношений движка авторизации в tenants.outbox
 	// (relation.Writer, R1.3.2): роли участников, с R1.3.5 — площадки.
 	Relations Relations
@@ -117,6 +121,8 @@ type Service struct {
 	billing *billing.Service
 	sites   *sites.Service
 	roles   *siteroles.Service
+	// requests — заявки на выгрузку и удаление данных (R1.5.2).
+	requests *datareq.Service
 }
 
 // New собирает сервис модуля.
@@ -154,7 +160,8 @@ func New(d Deps) *Service {
 		billing: billing.New(d.Pool, d.Tenants),
 		sites: sites.New(sites.Deps{Pool: d.Pool, Repo: d.Sites, Quota: q, Relations: d.Relations,
 			SiteRoles: roles, Devices: sd, Rules: sr, Clock: d.Clock}),
-		roles: roles,
+		roles:    roles,
+		requests: datareq.New(d.Pool, d.DataRequests, d.Events, d.Clock),
 	}
 }
 
@@ -295,6 +302,26 @@ func (s *Service) RevokeSiteRole(ctx context.Context, req port.RevokeSiteRoleReq
 // ListSiteRoles — port.Tenant.
 func (s *Service) ListSiteRoles(ctx context.Context, req port.ListSiteRolesRequest) (port.ListSiteRolesResponse, error) {
 	return s.roles.ListSiteRoles(ctx, req)
+}
+
+// RequestDataExport — port.Tenant (port.DataRequests).
+func (s *Service) RequestDataExport(ctx context.Context, req port.RequestDataExportRequest) (port.RequestDataExportResponse, error) {
+	return s.requests.RequestDataExport(ctx, req)
+}
+
+// GetDataRequest — port.Tenant (port.DataRequests).
+func (s *Service) GetDataRequest(ctx context.Context, req port.GetDataRequestRequest) (port.GetDataRequestResponse, error) {
+	return s.requests.GetDataRequest(ctx, req)
+}
+
+// ListDataRequests — port.Tenant (port.DataRequests).
+func (s *Service) ListDataRequests(ctx context.Context, req port.ListDataRequestsRequest) (port.ListDataRequestsResponse, error) {
+	return s.requests.ListDataRequests(ctx, req)
+}
+
+// UpdateDataRequestStatus — port.Tenant (port.DataRequests).
+func (s *Service) UpdateDataRequestStatus(ctx context.Context, req port.UpdateDataRequestStatusRequest) (port.UpdateDataRequestStatusResponse, error) {
+	return s.requests.UpdateDataRequestStatus(ctx, req)
 }
 
 // Проверка на этапе компиляции.

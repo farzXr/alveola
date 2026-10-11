@@ -167,7 +167,7 @@ func newEnv(t *testing.T) *env {
 		svc: app.New(app.Deps{
 			Pool: pool, Tenants: repo.NewTenantRepo(), Members: repo.NewMemberRepo(),
 			Invitations: repo.NewInvitationRepo(), Sites: repo.NewSiteRepo(), SiteRoles: repo.NewSiteRoleRepo(), Plans: domain.DefaultPlanCatalog(),
-			Devices: devices, Rules: rules,
+			Devices: devices, Rules: rules, DataRequests: repo.NewDataRequestRepo(),
 			Events: events, Relations: relations,
 			Sealer: cipher, Emails: emails, Clock: clk, Logger: slog.New(slog.DiscardHandler),
 		}),

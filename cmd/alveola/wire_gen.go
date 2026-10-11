@@ -291,7 +291,17 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	schedulerJobs, err := newSchedulerJobs(cfg, pool, clock, telemetry)
+	notifications := newNotificationPort(pool, manager)
+	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation)
+	exportBucket, err := newExportBucket(cfg, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	schedulerJobs, err := newSchedulerJobs(cfg, pool, bus, schedulerSources, exportBucket, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -319,8 +329,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	problemWriter := newProblemWriter(logger)
 	binder := newBinder(tenant, clock, logger)
 	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
-	notifications := newNotificationPort(pool, manager)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules, notifications)
+	exportLinks := newExportLinks(cfg, exportBucket)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules, notifications, exportLinks)
 	if err != nil {
 		cleanup4()
 		cleanup3()

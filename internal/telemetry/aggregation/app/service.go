@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"io"
 
 	"alveola/internal/telemetry/aggregation/app/history"
 	"alveola/internal/telemetry/aggregation/app/latest"
@@ -38,4 +39,9 @@ func (s *Service) GetHistory(ctx context.Context, req port.GetHistoryRequest) (p
 // UpdateRetention — lifecycle.Service.UpdateRetention.
 func (s *Service) UpdateRetention(ctx context.Context, req port.UpdateRetentionRequest) (port.UpdateRetentionResponse, error) {
 	return s.lifecycle.UpdateRetention(ctx, req)
+}
+
+// ExportHistory — lifecycle.Service.ExportHistory.
+func (s *Service) ExportHistory(ctx context.Context, req port.ExportHistoryRequest, w io.Writer) (port.ExportHistoryResponse, error) {
+	return s.lifecycle.ExportHistory(ctx, req, w)
 }

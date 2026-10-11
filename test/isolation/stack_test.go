@@ -163,7 +163,8 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		Pool: e.pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
 		Invitations: tenantrepo.NewInvitationRepo(), Sites: tenantrepo.NewSiteRepo(), SiteRoles: tenantrepo.NewSiteRoleRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
 		Devices: registry, Rules: ruleCounter, Events: publisher("tenants"), Relations: relations("tenants"),
-		Sealer: cipher, Emails: emails,
+		DataRequests: tenantrepo.NewDataRequestRepo(),
+		Sealer:       cipher, Emails: emails,
 		Clock: clk, Logger: logger,
 	})
 	limiter := ratelimit.New(rdb, clk)
@@ -183,7 +184,7 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		alertquery.New(e.pool, monRepo), lifecycle)
 	reader := chquery.New(chConn)
 	telemetry := aggregationapp.New(aggregationlatest.New(reader, registry, monitoring, clk),
-		aggregationhistory.New(reader, tenants, clk), aggregationlifecycle.New(reader))
+		aggregationhistory.New(reader, tenants, clk), aggregationlifecycle.New(reader, reader))
 	notifications := notificationapp.New(channels.New(channels.Deps{Pool: e.pool, Repo: notificationrepo.NewChannels(),
 		Keys: keys, MAC: mac, Codes: notificationcache.NewCodes(rdb), Attempts: limiter,
 		Members: tenants, Clock: clk}), deliverylog.New(e.pool, notificationrepo.New()))

@@ -179,6 +179,10 @@ func (c Config) crossRules() []string {
 	if c.Firmware.Bucket != "" && c.ObjectStore.Endpoint == "" {
 		problems = append(problems, "firmware.bucket: нужен objectstore.endpoint")
 	}
+	// Архивы выгрузки данных организации — там же (R1.5.2).
+	if c.DataLifecycle.Bucket != "" && c.ObjectStore.Endpoint == "" {
+		problems = append(problems, "datalifecycle.bucket: нужен objectstore.endpoint")
+	}
 	if c.ObjectStore.Endpoint != "" && !c.ObjectStore.TLS && c.App.Env != "dev" {
 		problems = append(problems, "objectstore.tls: false допустимо только в dev")
 	}

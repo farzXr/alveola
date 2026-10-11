@@ -73,3 +73,9 @@ firmware:
     endpoint: s3.ru-1.storage.selcloud.ru:443
     region: ru-1
   bucket: alveola-firmware
+
+# Выгрузка данных организации (R1.5.2): бакет архивов окружения в том же
+# хранилище Selectel; без версионирования и блокировки объектов, доступ —
+# у того же сервисного пользователя, что бакет образов (install.sh).
+dataLifecycle:
+  bucket: alveola-exports

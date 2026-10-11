@@ -8,9 +8,11 @@ package jobs
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"alveola/internal/platform/jobs"
 	"alveola/internal/scheduler/app/cleanup"
+	"alveola/internal/scheduler/app/datareq"
 	"alveola/internal/scheduler/app/lease"
 	"alveola/internal/scheduler/app/schedule"
 	"alveola/internal/scheduler/domain"
@@ -22,7 +24,30 @@ import (
 const (
 	// JobOutboxCleanup — очистка опубликованных записей outbox.
 	JobOutboxCleanup = "outbox-cleanup"
+	// JobDataRequestScan — подхват заявок без задания (R1.5.2).
+	JobDataRequestScan = "data-request-scan"
+	// JobDeadlineCheck — проверка сроков заявок по 152-ФЗ (R1.5.2).
+	JobDeadlineCheck = "deadline-check"
+	// JobExportExpiry — истечение архивов выгрузки (R1.5.2).
+	JobExportExpiry = "export-expiry"
+	// JobDataExport — исполнение заявки на выгрузку (имя прогона; область
+	// ограждения — заявка).
+	JobDataExport = "data-export"
 )
+
+// Расписания заявок (10k/03): подхват — каждые 15 минут, проверка сроков —
+// ежедневно в 09:00 по Москве (рабочее время ответственного за
+// соответствие), истечение архивов — ежечасно (срок архива — с точностью
+// до часа).
+var (
+	DataRequestScanSchedule = domain.Every(15 * time.Minute)
+	DeadlineCheckSchedule   = domain.Daily{Hour: 9, Minute: 0}
+	ExportExpirySchedule    = domain.Every(time.Hour)
+)
+
+// ExportTimeout — предел одного прогона выгрузки: годовая история
+// организации пишется в архив минутами (у river по умолчанию — минута).
+const ExportTimeout = time.Hour
 
 // OutboxCleanupSchedule — каждый день в 05:00 по Москве, в окне
 // обслуживания 03:00–06:00 (10k/03, windowRule). Диаграмма 10k/03
@@ -61,19 +86,87 @@ func (w *OutboxCleanupWorker) Work(ctx context.Context, _ *jobs.Job[OutboxCleanu
 	return err
 }
 
+// DataExportWorker — исполнитель заявки на выгрузку (R1.5.2).
+type DataExportWorker struct {
+	jobs.WorkerDefaults[datareq.ExportArgs]
+	guard    *lease.Guard
+	executor *datareq.Executor
+}
+
+// Timeout — предел прогона выгрузки.
+func (w *DataExportWorker) Timeout(*jobs.Job[datareq.ExportArgs]) time.Duration { return ExportTimeout }
+
+// Work — прогон выгрузки под ограждением; область ограждения — заявка.
+// Последняя попытка задания переводит заявку при отказе в FAILED.
+func (w *DataExportWorker) Work(ctx context.Context, j *jobs.Job[datareq.ExportArgs]) error {
+	err := w.guard.WithFence(ctx, lease.Job{Name: JobDataExport, Key: JobDataExport + "/" + j.Args.RequestID.String()},
+		func(ctx context.Context, f lease.Fence) (domain.Stats, error) {
+			return w.executor.Export(ctx, j.Args, f, j.Attempt >= j.MaxAttempts)
+		})
+	if lease.Fenced(err) {
+		return nil
+	}
+	return err
+}
+
+// DataRequestScanArgs — подхват заявок без задания.
+type DataRequestScanArgs struct{}
+
+// Kind — тип задания river.
+func (DataRequestScanArgs) Kind() string { return "scheduler.data_request_scan" }
+
+// DeadlineCheckArgs — проверка сроков заявок.
+type DeadlineCheckArgs struct{}
+
+// Kind — тип задания river.
+func (DeadlineCheckArgs) Kind() string { return "scheduler.deadline_check" }
+
+// ExportExpiryArgs — истечение архивов выгрузки.
+type ExportExpiryArgs struct{}
+
+// Kind — тип задания river.
+func (ExportExpiryArgs) Kind() string { return "scheduler.export_expiry" }
+
+// periodicWorker — периодическое задание без аргументов: прогон run под
+// ограждением с именем задания.
+type periodicWorker[T jobs.JobArgs] struct {
+	jobs.WorkerDefaults[T]
+	guard *lease.Guard
+	name  string
+	run   func(ctx context.Context, f lease.Fence) (domain.Stats, error)
+}
+
+// Work — прогон под ограждением; вытеснение — успех.
+func (w *periodicWorker[T]) Work(ctx context.Context, _ *jobs.Job[T]) error {
+	err := w.guard.WithFence(ctx, lease.Job{Name: w.name}, w.run)
+	if lease.Fenced(err) {
+		return nil
+	}
+	return err
+}
+
 // Deps — зависимости заданий модуля.
 type Deps struct {
 	Guard   *lease.Guard
 	Cleanup *cleanup.Service
-	Logger  *slog.Logger
+	// Requests — исполнитель заявок на выгрузку и удаление (R1.5.2).
+	Requests *datareq.Executor
+	// Deadlines — наблюдатель сроков заявок (R1.5.2).
+	Deadlines *datareq.Monitor
+	Logger    *slog.Logger
 }
 
-// Definitions — перечень периодических заданий модуля (10k/03). Задачи
-// R1.5.2–R1.5.5 дополняют его.
+// Definitions — перечень периодических заданий модуля (10k/03).
 func Definitions() *schedule.Registry {
 	r := &schedule.Registry{}
 	r.Register(schedule.Definition{Name: JobOutboxCleanup, Schedule: OutboxCleanupSchedule,
 		Args: func() jobs.JobArgs { return OutboxCleanupArgs{} }})
+	r.Register(schedule.Definition{Name: JobDataRequestScan, Schedule: DataRequestScanSchedule,
+		Args: func() jobs.JobArgs { return DataRequestScanArgs{} }})
+	r.Register(schedule.Definition{Name: JobDeadlineCheck, Schedule: DeadlineCheckSchedule,
+		Args: func() jobs.JobArgs { return DeadlineCheckArgs{} }})
+	r.Register(schedule.Definition{Name: JobExportExpiry, Schedule: ExportExpirySchedule,
+		Args: func() jobs.JobArgs { return ExportExpiryArgs{} }})
 	return r
 }
 
@@ -84,6 +177,21 @@ func Register(c *jobs.Client, defs *schedule.Registry, d Deps) error {
 		d.Logger = slog.Default()
 	}
 	if err := jobs.Register(c, &OutboxCleanupWorker{guard: d.Guard, cleanup: d.Cleanup, logger: d.Logger}); err != nil {
+		return err
+	}
+	if err := jobs.Register(c, &DataExportWorker{guard: d.Guard, executor: d.Requests}); err != nil {
+		return err
+	}
+	if err := jobs.Register(c, &periodicWorker[DataRequestScanArgs]{guard: d.Guard, name: JobDataRequestScan,
+		run: func(ctx context.Context, _ lease.Fence) (domain.Stats, error) { return d.Requests.Scan(ctx) }}); err != nil {
+		return err
+	}
+	if err := jobs.Register(c, &periodicWorker[DeadlineCheckArgs]{guard: d.Guard, name: JobDeadlineCheck,
+		run: func(ctx context.Context, _ lease.Fence) (domain.Stats, error) { return d.Deadlines.Run(ctx) }}); err != nil {
+		return err
+	}
+	if err := jobs.Register(c, &periodicWorker[ExportExpiryArgs]{guard: d.Guard, name: JobExportExpiry,
+		run: func(ctx context.Context, f lease.Fence) (domain.Stats, error) { return d.Requests.Expire(ctx, f) }}); err != nil {
 		return err
 	}
 	return defs.Install(c)

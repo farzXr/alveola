@@ -81,6 +81,9 @@ var orgOperations = []operation{
 	{"VerifyContactChannel", http.MethodPost, "/notifications/channels/{channelId}/verify", `{"code":"123456"}`},
 	{"RemoveContactChannel", http.MethodDelete, "/notifications/channels/{channelId}", ""},
 	{"GetPushConfig", http.MethodGet, "/notifications/push-config", ""},
+	{"ListDataRequests", http.MethodGet, "/data-requests", ""},
+	{"CreateDataRequest", http.MethodPost, "/data-requests", `{"kind":"export"}`},
+	{"GetDataRequest", http.MethodGet, "/data-requests/{requestId}", ""},
 	{"GetSubscription", http.MethodGet, "/subscription", ""},
 	{"ChangePlan", http.MethodPut, "/subscription", `{"plan":"basic"}`},
 	{"CreateSubscription", http.MethodPost, "/subscription/checkout", `{"plan":"basic","billingPeriod":"monthly"}`},
@@ -110,6 +113,7 @@ func (op operation) target(org uuid.UUID, t testkit.Tenant) (string, string) {
 		"{alertId}", t.AlertIDs[0].String(), "{userId}", t.UserIDs[0].String(),
 		"{invitationId}", t.InvitationIDs[0].String(), "{channelId}", t.ChannelIDs[0].String(),
 		"{commandId}", t.CommandIDs[0].String(), "{siteId}", t.SiteIDs[0].String(),
+		"{requestId}", t.DataRequestIDs[0].String(),
 		"{from}", to.Add(-6*time.Hour).Format(time.RFC3339), "{to}", to.Format(time.RFC3339))
 	return "/api/v1/organizations/" + org.String() + r.Replace(op.path), r.Replace(op.body)
 }
@@ -169,7 +173,8 @@ func TestStep7_GatewayLayer_ForeignOrganizationPath(t *testing.T) {
 	s := newStack(t, rolesPermissive)
 	ghost := testkit.Tenant{ID: uuid.New(), DeviceIDs: []uuid.UUID{uuid.New()}, RuleIDs: []uuid.UUID{uuid.New()},
 		AlertIDs: []uuid.UUID{uuid.New()}, UserIDs: []uuid.UUID{uuid.New()}, InvitationIDs: []uuid.UUID{uuid.New()},
-		ChannelIDs: []uuid.UUID{uuid.New()}, CommandIDs: []uuid.UUID{uuid.New()}, SiteIDs: []uuid.UUID{uuid.New()}}
+		ChannelIDs: []uuid.UUID{uuid.New()}, CommandIDs: []uuid.UUID{uuid.New()}, SiteIDs: []uuid.UUID{uuid.New()},
+		DataRequestIDs: []uuid.UUID{uuid.New()}}
 	a := s.tenants.A
 	for _, op := range orgOperations {
 		fpath, fbody := op.target(s.tenants.B.ID, s.tenants.B)

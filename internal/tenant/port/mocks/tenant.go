@@ -421,6 +421,63 @@ func (_c *Tenant_DeleteSite_Call) RunAndReturn(run func(context.Context, port.De
 	return _c
 }
 
+// GetDataRequest provides a mock function with given fields: ctx, req
+func (_m *Tenant) GetDataRequest(ctx context.Context, req port.GetDataRequestRequest) (port.GetDataRequestResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetDataRequest")
+	}
+
+	var r0 port.GetDataRequestResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetDataRequestRequest) (port.GetDataRequestResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetDataRequestRequest) port.GetDataRequestResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetDataRequestResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetDataRequestRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_GetDataRequest_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetDataRequest'
+type Tenant_GetDataRequest_Call struct {
+	*mock.Call
+}
+
+// GetDataRequest is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetDataRequestRequest
+func (_e *Tenant_Expecter) GetDataRequest(ctx interface{}, req interface{}) *Tenant_GetDataRequest_Call {
+	return &Tenant_GetDataRequest_Call{Call: _e.mock.On("GetDataRequest", ctx, req)}
+}
+
+func (_c *Tenant_GetDataRequest_Call) Run(run func(ctx context.Context, req port.GetDataRequestRequest)) *Tenant_GetDataRequest_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetDataRequestRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_GetDataRequest_Call) Return(_a0 port.GetDataRequestResponse, _a1 error) *Tenant_GetDataRequest_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_GetDataRequest_Call) RunAndReturn(run func(context.Context, port.GetDataRequestRequest) (port.GetDataRequestResponse, error)) *Tenant_GetDataRequest_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetEffectiveScope provides a mock function with given fields: ctx, req
 func (_m *Tenant) GetEffectiveScope(ctx context.Context, req port.GetEffectiveScopeRequest) (port.GetEffectiveScopeResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -877,6 +934,63 @@ func (_c *Tenant_InviteUser_Call) RunAndReturn(run func(context.Context, port.In
 	return _c
 }
 
+// ListDataRequests provides a mock function with given fields: ctx, req
+func (_m *Tenant) ListDataRequests(ctx context.Context, req port.ListDataRequestsRequest) (port.ListDataRequestsResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListDataRequests")
+	}
+
+	var r0 port.ListDataRequestsResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListDataRequestsRequest) (port.ListDataRequestsResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListDataRequestsRequest) port.ListDataRequestsResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ListDataRequestsResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ListDataRequestsRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_ListDataRequests_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListDataRequests'
+type Tenant_ListDataRequests_Call struct {
+	*mock.Call
+}
+
+// ListDataRequests is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ListDataRequestsRequest
+func (_e *Tenant_Expecter) ListDataRequests(ctx interface{}, req interface{}) *Tenant_ListDataRequests_Call {
+	return &Tenant_ListDataRequests_Call{Call: _e.mock.On("ListDataRequests", ctx, req)}
+}
+
+func (_c *Tenant_ListDataRequests_Call) Run(run func(ctx context.Context, req port.ListDataRequestsRequest)) *Tenant_ListDataRequests_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ListDataRequestsRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_ListDataRequests_Call) Return(_a0 port.ListDataRequestsResponse, _a1 error) *Tenant_ListDataRequests_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_ListDataRequests_Call) RunAndReturn(run func(context.Context, port.ListDataRequestsRequest) (port.ListDataRequestsResponse, error)) *Tenant_ListDataRequests_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListInvitations provides a mock function with given fields: ctx, req
 func (_m *Tenant) ListInvitations(ctx context.Context, req port.ListInvitationsRequest) (port.ListInvitationsResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -1276,6 +1390,63 @@ func (_c *Tenant_RenameSite_Call) RunAndReturn(run func(context.Context, port.Re
 	return _c
 }
 
+// RequestDataExport provides a mock function with given fields: ctx, req
+func (_m *Tenant) RequestDataExport(ctx context.Context, req port.RequestDataExportRequest) (port.RequestDataExportResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RequestDataExport")
+	}
+
+	var r0 port.RequestDataExportResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RequestDataExportRequest) (port.RequestDataExportResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RequestDataExportRequest) port.RequestDataExportResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RequestDataExportResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RequestDataExportRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_RequestDataExport_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RequestDataExport'
+type Tenant_RequestDataExport_Call struct {
+	*mock.Call
+}
+
+// RequestDataExport is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RequestDataExportRequest
+func (_e *Tenant_Expecter) RequestDataExport(ctx interface{}, req interface{}) *Tenant_RequestDataExport_Call {
+	return &Tenant_RequestDataExport_Call{Call: _e.mock.On("RequestDataExport", ctx, req)}
+}
+
+func (_c *Tenant_RequestDataExport_Call) Run(run func(ctx context.Context, req port.RequestDataExportRequest)) *Tenant_RequestDataExport_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RequestDataExportRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_RequestDataExport_Call) Return(_a0 port.RequestDataExportResponse, _a1 error) *Tenant_RequestDataExport_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_RequestDataExport_Call) RunAndReturn(run func(context.Context, port.RequestDataExportRequest) (port.RequestDataExportResponse, error)) *Tenant_RequestDataExport_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RevokeInvitation provides a mock function with given fields: ctx, req
 func (_m *Tenant) RevokeInvitation(ctx context.Context, req port.RevokeInvitationRequest) (port.RevokeInvitationResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -1443,6 +1614,63 @@ func (_c *Tenant_UnblockTenant_Call) Return(_a0 port.UnblockTenantResponse, _a1 
 }
 
 func (_c *Tenant_UnblockTenant_Call) RunAndReturn(run func(context.Context, port.UnblockTenantRequest) (port.UnblockTenantResponse, error)) *Tenant_UnblockTenant_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateDataRequestStatus provides a mock function with given fields: ctx, req
+func (_m *Tenant) UpdateDataRequestStatus(ctx context.Context, req port.UpdateDataRequestStatusRequest) (port.UpdateDataRequestStatusResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateDataRequestStatus")
+	}
+
+	var r0 port.UpdateDataRequestStatusResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.UpdateDataRequestStatusRequest) (port.UpdateDataRequestStatusResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.UpdateDataRequestStatusRequest) port.UpdateDataRequestStatusResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.UpdateDataRequestStatusResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.UpdateDataRequestStatusRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_UpdateDataRequestStatus_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateDataRequestStatus'
+type Tenant_UpdateDataRequestStatus_Call struct {
+	*mock.Call
+}
+
+// UpdateDataRequestStatus is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.UpdateDataRequestStatusRequest
+func (_e *Tenant_Expecter) UpdateDataRequestStatus(ctx interface{}, req interface{}) *Tenant_UpdateDataRequestStatus_Call {
+	return &Tenant_UpdateDataRequestStatus_Call{Call: _e.mock.On("UpdateDataRequestStatus", ctx, req)}
+}
+
+func (_c *Tenant_UpdateDataRequestStatus_Call) Run(run func(ctx context.Context, req port.UpdateDataRequestStatusRequest)) *Tenant_UpdateDataRequestStatus_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.UpdateDataRequestStatusRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_UpdateDataRequestStatus_Call) Return(_a0 port.UpdateDataRequestStatusResponse, _a1 error) *Tenant_UpdateDataRequestStatus_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_UpdateDataRequestStatus_Call) RunAndReturn(run func(context.Context, port.UpdateDataRequestStatusRequest) (port.UpdateDataRequestStatusResponse, error)) *Tenant_UpdateDataRequestStatus_Call {
 	_c.Call.Return(run)
 	return _c
 }

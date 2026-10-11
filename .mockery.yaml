@@ -119,6 +119,8 @@ packages:
   alveola/internal/scheduler/adapter/bus:
     interfaces:
       RetentionApplier:
+      # Подписчик tenant.data-request.created (R1.5.2).
+      RequestPlanner:
   # Планировщик (R1.5.1): ограждение прогонов, отчёт о прогонах и очистка
   # outbox проверяются без базы.
   alveola/internal/scheduler/app/lease:
@@ -131,3 +133,13 @@ packages:
   alveola/internal/scheduler/app/cleanup:
     interfaces:
       Purger:
+  # Заявки на выгрузку и удаление данных (R1.5.2): исполнитель
+  # проверяется без объектного хранилища.
+  alveola/internal/scheduler/app/datareq:
+    interfaces:
+      Archives:
+  # Очередь заданий (R1.5.2): постановка задания заявки проверяется без
+  # river.
+  alveola/internal/platform/jobs:
+    interfaces:
+      Enqueuer:

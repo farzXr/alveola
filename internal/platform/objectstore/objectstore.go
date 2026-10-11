@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"time"
 
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -112,4 +114,49 @@ func (b *Bucket) Get(ctx context.Context, key string) (io.ReadCloser, int64, err
 		return nil, 0, fmt.Errorf("objectstore: чтение %s/%s: %w", b.name, key, err)
 	}
 	return obj, st.Size, nil
+}
+
+// StreamPartSize — размер части многочастной загрузки потока неизвестной
+// длины (PutStream). Без явного размера minio-go берёт часть под
+// наибольший объект S3 (5 ТиБ / 10000 частей ≈ 512 МиБ) и держит её в
+// памяти целиком.
+const StreamPartSize = 16 << 20
+
+// PutStream записывает объект key из потока неизвестной длины (архив
+// выгрузки данных, R1.5.2): многочастная загрузка частями StreamPartSize;
+// Content-MD5 — у каждой части.
+func (b *Bucket) PutStream(ctx context.Context, key string, r io.Reader, contentType string) (int64, error) {
+	info, err := b.c.PutObject(ctx, b.name, key, r, -1, minio.PutObjectOptions{
+		ContentType:    contentType,
+		SendContentMd5: true,
+		PartSize:       StreamPartSize,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("objectstore: запись %s/%s: %w", b.name, key, err)
+	}
+	return info.Size, nil
+}
+
+// Remove удаляет объект key; объекта нет — не ошибка (удаление
+// идемпотентно: шаги заданий повторяются).
+func (b *Bucket) Remove(ctx context.Context, key string) error {
+	if err := b.c.RemoveObject(ctx, b.name, key, minio.RemoveObjectOptions{}); err != nil {
+		if minio.ToErrorResponse(err).Code == minio.NoSuchKey {
+			return nil
+		}
+		return fmt.Errorf("objectstore: удаление %s/%s: %w", b.name, key, err)
+	}
+	return nil
+}
+
+// PresignGet — подписанная ссылка на чтение объекта key, действующая ttl
+// (AWS Signature V4: не больше 7 суток). Ссылка ведёт на адрес хранилища
+// из objectstore.endpoint — клиент скачивает объект напрямую, минуя
+// приложение.
+func (b *Bucket) PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	u, err := b.c.PresignedGetObject(ctx, b.name, key, ttl, url.Values{})
+	if err != nil {
+		return "", fmt.Errorf("objectstore: ссылка на %s/%s: %w", b.name, key, err)
+	}
+	return u.String(), nil
 }

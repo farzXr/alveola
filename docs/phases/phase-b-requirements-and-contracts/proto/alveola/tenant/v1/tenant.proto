@@ -717,6 +717,10 @@ message DataRequest {
   // удаление затрагивает семь схем и объектное хранилище, и частичное
   // исполнение должно быть наблюдаемым.
   repeated DeletionStep steps = 11;
+  // Срок хранения архива выгрузки (R1.5.2): после него заявка — COMPLETED,
+  // архив удаляется. export_uri — адрес архива в объектном хранилище;
+  // ссылку с ограниченным сроком клиенту выдаёт Gateway при чтении.
+  google.protobuf.Timestamp export_expires_at = 12;
 }
 
 message DeletionStep {
@@ -1109,6 +1113,8 @@ message ListInvitationsResponse {
 }
 
 message ListDataRequestsRequest {
+  // Пусто — служебный перебор незавершённых заявок всех организаций
+  // планировщиком (наблюдатель сроков, подхват, истечение архивов; R1.5.2).
   string tenant_id = 1;
   repeated DataRequestStatus statuses = 2;
   alveola.common.v1.PageRequest page = 3;
@@ -1127,6 +1133,8 @@ message UpdateDataRequestStatusRequest {
   string export_uri = 4;
   string failure_reason = 5;
   alveola.common.v1.Actor actor = 6;
+  // Срок хранения архива — при переходе в READY (R1.5.2).
+  google.protobuf.Timestamp export_expires_at = 7;
 }
 
 message UpdateDataRequestStatusResponse {

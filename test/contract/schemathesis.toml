@@ -439,3 +439,26 @@ checks.ignored_auth.enabled = true
 [[operations]]
 include-operation-id = "supportForceRebindDevice"
 checks.ignored_auth.enabled = true
+# Заявки на выгрузку данных организации (R1.5.2): listDataRequests,
+# createDataRequest, getDataRequest — организация из токена теста; порт
+# модуля tenant — мок (заявка в pending со сроком 30 дней, перечень —
+# готовая и прерванная, карточка — готовая с идентификатором пути).
+# createDataRequest: kind=deletion в этой задаче отвечает 422 (удаление —
+# R1.5.3), а с R1.5.3 confirmationPhrase обязана совпасть с названием
+# организации — любое порождённое значение, допустимое схемой, отвергается
+# 422. Проверка «допустимые данные принимаются» поэтому выключена;
+# остальные (код ответа из контракта, тип и схема тела) действуют. Хранилище
+# и исполнение проверяют интеграционные тесты (US-205, cmd/alveola), чужую
+# заявку — модульные тесты Gateway и изоляционный тест шага 2.
+[[operations]]
+include-operation-id = "listDataRequests"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "createDataRequest"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.positive_data_acceptance.enabled = false
+
+[[operations]]
+include-operation-id = "getDataRequest"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

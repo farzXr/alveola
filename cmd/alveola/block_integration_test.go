@@ -50,9 +50,14 @@ func TestServe_US703_BlockUnblock(t *testing.T) {
 	status, _, body = apiCall(t, http.MethodGet, org+"/devices", owner, "", "")
 	assert.Equal(t, http.StatusForbidden, status, body)
 	assert.Contains(t, body, "problems/tenant-blocked")
-	status, _, body = apiCall(t, http.MethodPost, org+"/data-requests", owner, `{"type":"export"}`, "")
-	assert.NotContains(t, body, "tenant-blocked", "выгрузка данных доступна и заблокированной (операция — R1.5)")
-	assert.NotEqual(t, http.StatusForbidden, status)
+	// Выгрузка данных заблокированной доступна (FR-33, R1.5.2): заявка
+	// принимается, её состояние читается.
+	status, header, body := apiCall(t, http.MethodPost, org+"/data-requests", owner, `{"kind":"export"}`, "")
+	require.Equal(t, http.StatusAccepted, status, body)
+	status, _, body = apiCall(t, http.MethodGet, base+header.Get("Location"), owner, "", "")
+	assert.Equal(t, http.StatusOK, status, body)
+	status, _, body = apiCall(t, http.MethodGet, org+"/data-requests", owner, "", "")
+	assert.Equal(t, http.StatusOK, status, body)
 
 	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
 	require.NoError(t, err)

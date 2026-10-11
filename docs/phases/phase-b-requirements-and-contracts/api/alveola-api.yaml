@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.29"
+  version: "1.3.30"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -1776,10 +1776,12 @@ paths:
             application/json:
               schema:
                 type: object
+                required: [items]
                 properties:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/DataRequest' }
+                  nextCursor: { type: [string, 'null'] }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -4601,7 +4603,21 @@ components:
           type: string
           format: date-time
           description: requestedAt + 30 дней (NFR-COMPL-1)
-        exportUri: { type: [string, 'null'], format: uri }
+        exportUri:
+          type: [string, 'null']
+          format: uri
+          description: >
+            Подписанная ссылка на архив выгрузки (ZIP: JSON по видам данных,
+            показания — CSV, оглавление manifest.json). Только в состоянии
+            ready; действует несколько минут — при каждом чтении заявки
+            выдаётся новая, до срока хранения архива exportExpiresAt.
+        exportExpiresAt:
+          type: [string, 'null']
+          format: date-time
+          description: До какого момента хранится архив выгрузки; после — completed
+        failureReason:
+          type: [string, 'null']
+          description: Причина прерванного исполнения (failed)
         completedAt: { type: [string, 'null'], format: date-time }
 
     # Основание операций консоли. Класс пробельных символов в pattern
@@ -5086,3 +5102,10 @@ components:
 #       признак отзыва сертификата) вместо Device: перевыпущенный код
 #       иначе вернуть было некуда. Описание операции: запрет подключения на
 #       5 минут и первичный выпуск заново.
+#
+# v1.3.30 Выгрузка данных организации (R1.5.2), 2026-10-06:
+#       DataRequest.exportExpiresAt (срок хранения архива) и failureReason
+#       (причина failed); exportUri — подписанная ссылка с коротким
+#       сроком, выдаваемая при каждом чтении заявки; listDataRequests —
+#       nextCursor (операция объявляла cursor и limit, но следующей
+#       страницы ответ не возвращал), items обязателен.

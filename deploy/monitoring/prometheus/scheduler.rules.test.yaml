@@ -1,6 +1,7 @@
 # Модульные тесты правил (promtool test rules, make lint-alerts):
 # AL-SCHED-MISS срабатывает, когда задание не выполнялось успешно дольше
-# 2,5 периода или время успеха не наблюдается, и только тогда.
+# 2,5 периода или время успеха не наблюдается, и только тогда;
+# AL-SCHED-FR47 — когда есть заявка с истёкшим сроком (R1.5.2).
 rule_files:
   - scheduler.rules.yaml
 
@@ -73,3 +74,33 @@ tests:
                 Время последнего успешного прогона задания
                 outbox-cleanup не наблюдается: сводка прогонов не читается.
               runbook: 13-runbook.md, 4.33 «Пропуск планового задания»
+
+  # Заявки под угрозой срока, но без просрочки — AL-SCHED-FR47 молчит;
+  # просрочка — оповещение через 5 минут (обе реплики отдают одно значение).
+  - interval: 1m
+    input_series:
+      - series: 'alveola_scheduler_data_requests_at_risk{risk="warning",pod="a"}'
+        values: '2x30'
+      - series: 'alveola_scheduler_data_requests_at_risk{risk="critical",pod="a"}'
+        values: '1x30'
+      - series: 'alveola_scheduler_data_requests_at_risk{risk="breached",pod="a"}'
+        values: '0x10 1x20'
+      - series: 'alveola_scheduler_data_requests_at_risk{risk="breached",pod="b"}'
+        values: '0x10 1x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AL-SCHED-FR47
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AL-SCHED-FR47
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Просрочен срок исполнения заявки на выгрузку или удаление данных
+              description: >-
+                Незавершённых заявок с истёкшим сроком NFR-COMPL-1 (30 дней для
+                заявки организации): 1. Просрочка — нарушение
+                обязанности оператора персональных данных, а не
+                эксплуатационная задержка.
+              runbook: 13-runbook.md, 4.34 «Просрочка исполнения запроса на выгрузку или удаление»

@@ -57,7 +57,9 @@ var registry = []registryRow{
 	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
 	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}, Check: checkValidator},
 	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}, Check: checkInvitationReader},
-	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}, Check: checkTenantScanner},
+	// tenants.data_requests — перебор незавершённых заявок планировщиком
+	// (R1.5.2): наблюдатель сроков, подхват, истечение архивов.
+	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants", "tenants.data_requests"}, Check: checkTenantScanner},
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
 	// runtime.device_commands — засев отметок недоставленных команд
 	// (R1.2.3).
@@ -553,7 +555,22 @@ func checkTenantScanner(t *testing.T, e *env) {
 		return nil
 	}))
 
+	// И-6 tenant-isolation.md: перебор заявок на данные обеих организаций —
+	// колонки состояния и сроков (R1.5.2).
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleTenantScanner, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT request_id FROM tenants.data_requests WHERE due_at > now() AND status <> 'PENDING'`)
+		require.NoError(t, err)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		assert.Subset(t, ids, []uuid.UUID{e.tenants.A.DataRequestIDs[0], e.tenants.B.DataRequestIDs[0]},
+			"заявки обеих организаций видны роли перебора")
+		return nil
+	}))
+
 	for _, stmt := range []string{
+		`SELECT requested_by_user_id FROM tenants.data_requests`,
+		`SELECT export_uri FROM tenants.data_requests`,
+		`UPDATE tenants.data_requests SET status = 'FAILED'`,
 		`SELECT custom_limit_override FROM tenants.tenants`,
 		`SELECT deletion_scheduled_at FROM tenants.tenants`,
 		`SELECT * FROM tenants.tenants`,
@@ -580,11 +597,13 @@ func checkTenantScanner(t *testing.T, e *env) {
 	assert.ElementsMatch(t, []string{"tenant_id", "status", "plan", "trial_ends_at", "name", "created_at"}, columns,
 		"И-6: колоночные права роли перебора")
 
-	var cmd string
-	require.NoError(t, e.admin.QueryRow(ctx, `
-		SELECT polcmd::text FROM pg_policy
-		WHERE polrelid = 'tenants.tenants'::regclass AND 'alveola_tenant_scanner'::regrole = ANY(polroles)`).Scan(&cmd))
-	assert.Equal(t, "r", cmd, "И-6: политика роли перебора — только чтение")
+	for _, table := range []string{"tenants.tenants", "tenants.data_requests"} {
+		var cmd string
+		require.NoError(t, e.admin.QueryRow(ctx, `
+			SELECT polcmd::text FROM pg_policy
+			WHERE polrelid = $1::regclass AND 'alveola_tenant_scanner'::regrole = ANY(polroles)`, table).Scan(&cmd))
+		assert.Equal(t, "r", cmd, "И-6: политика роли перебора на %s — только чтение", table)
+	}
 }
 
 // checkInvitationReader — И-5 (R0.4.7): приём приглашения по токену без
