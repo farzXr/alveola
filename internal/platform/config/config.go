@@ -334,6 +334,11 @@ type Provisioning struct {
 	// (обновление кэша EMQX — не чаще раза в минуту, получение списка
 	// приложением — 10 с), — не меньше 90 с (R1.1.5, NFR-SEC-5).
 	RevocationBanTTL time.Duration `koanf:"revocation_ban_ttl" validate:"gte=90s"`
+	// RotationOverlap — окно перекрытия ротации (R1.1.6; 10f/03):
+	// столько прежний сертификат действует после выпуска нового, если
+	// устройство не подтвердило новый публикацией раньше. Не меньше часа
+	// (период задания) и не больше 14 суток (окно ротации).
+	RotationOverlap time.Duration `koanf:"rotation_overlap" validate:"gte=1h,lte=336h"`
 }
 
 // CH — ClickHouse, хранилище телеметрии (13a-technology-stack.md, раздел
@@ -433,6 +438,8 @@ func defaults() map[string]any {
 		// Запрет идентификатора клиента при отзыве (R1.1.5): с запасом к
 		// нижней границе 90 с.
 		"provisioning.revocation_ban_ttl": "5m",
+		// Окно перекрытия ротации (R1.1.6): трое суток.
+		"provisioning.rotation_overlap": "72h",
 	}
 }
 

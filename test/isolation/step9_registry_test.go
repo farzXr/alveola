@@ -884,6 +884,11 @@ func checkProvisioner(t *testing.T, e *env) {
 			UPDATE devices.device_certificates SET status = 'REVOKED', revocation_reason = 'SUPERSEDED', revoked_at = now()
 			WHERE certificate_id = $1`, certID)
 		require.NoError(t, err)
+		// Ротация (R1.1.6): отметка ожидания замещения.
+		_, err = tx.Exec(ctx, `
+			UPDATE devices.device_certificates SET superseded_by = $1, supersede_deadline = now()
+			WHERE certificate_id = $1`, certID)
+		require.NoError(t, err)
 		// Точка публикации списка отзыва (R1.1.5): запись и чтение списка.
 		_, err = tx.Exec(ctx, `
 			INSERT INTO devices.device_crl (id, crl_der, crl_number, this_update, next_update, fetched_at)

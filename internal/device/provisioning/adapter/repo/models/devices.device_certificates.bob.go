@@ -33,6 +33,9 @@ type DeviceCertificate struct {
 	IssuedAt          time.Time           `db:"issued_at" `
 	ExpiresAt         time.Time           `db:"expires_at" `
 	RevokedAt         sql.Null[time.Time] `db:"revoked_at" `
+	SupersededBy      sql.Null[uuid.UUID] `db:"superseded_by" `
+	SupersedeDeadline sql.Null[time.Time] `db:"supersede_deadline" `
+	CertificateMD5    sql.Null[string]    `db:"certificate_md5" `
 }
 
 // DeviceCertificateSlice is an alias for a slice of pointers to DeviceCertificate.
@@ -47,7 +50,7 @@ type DeviceCertificatesQuery = *psql.ViewQuery[*DeviceCertificate, DeviceCertifi
 
 func buildDeviceCertificateColumns(tableName string) deviceCertificateColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"certificate_id", "device_id", "serial_hex", "fingerprint_sha256", "public_key_sha256", "certificate_pem", "status", "revocation_reason", "issued_at", "expires_at", "revoked_at",
+		"certificate_id", "device_id", "serial_hex", "fingerprint_sha256", "public_key_sha256", "certificate_pem", "status", "revocation_reason", "issued_at", "expires_at", "revoked_at", "superseded_by", "supersede_deadline", "certificate_md5",
 	)
 
 	if tableName != "" {
@@ -68,6 +71,9 @@ func buildDeviceCertificateColumns(tableName string) deviceCertificateColumns {
 		IssuedAt:          buildDeviceCertificateColumn(tableName, "issued_at"),
 		ExpiresAt:         buildDeviceCertificateColumn(tableName, "expires_at"),
 		RevokedAt:         buildDeviceCertificateColumn(tableName, "revoked_at"),
+		SupersededBy:      buildDeviceCertificateColumn(tableName, "superseded_by"),
+		SupersedeDeadline: buildDeviceCertificateColumn(tableName, "supersede_deadline"),
+		CertificateMD5:    buildDeviceCertificateColumn(tableName, "certificate_md5"),
 	}
 }
 
@@ -85,6 +91,9 @@ type deviceCertificateColumns struct {
 	IssuedAt          deviceCertificateColumn
 	ExpiresAt         deviceCertificateColumn
 	RevokedAt         deviceCertificateColumn
+	SupersededBy      deviceCertificateColumn
+	SupersedeDeadline deviceCertificateColumn
+	CertificateMD5    deviceCertificateColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -141,10 +150,13 @@ type DeviceCertificateSetter struct {
 	IssuedAt          *time.Time           `db:"issued_at" `
 	ExpiresAt         *time.Time           `db:"expires_at" `
 	RevokedAt         *sql.Null[time.Time] `db:"revoked_at" `
+	SupersededBy      *sql.Null[uuid.UUID] `db:"superseded_by" `
+	SupersedeDeadline *sql.Null[time.Time] `db:"supersede_deadline" `
+	CertificateMD5    *sql.Null[string]    `db:"certificate_md5" `
 }
 
 func (s DeviceCertificateSetter) SetColumns() []string {
-	vals := make([]string, 0, 11)
+	vals := make([]string, 0, 14)
 	if s.CertificateID != nil {
 		vals = append(vals, "certificate_id")
 	}
@@ -177,6 +189,15 @@ func (s DeviceCertificateSetter) SetColumns() []string {
 	}
 	if s.RevokedAt != nil {
 		vals = append(vals, "revoked_at")
+	}
+	if s.SupersededBy != nil {
+		vals = append(vals, "superseded_by")
+	}
+	if s.SupersedeDeadline != nil {
+		vals = append(vals, "supersede_deadline")
+	}
+	if s.CertificateMD5 != nil {
+		vals = append(vals, "certificate_md5")
 	}
 	return vals
 }
@@ -269,6 +290,33 @@ func (s DeviceCertificateSetter) Overwrite(t *DeviceCertificate) {
 				return *new(sql.Null[time.Time])
 			}
 			v := s.RevokedAt
+			return *v
+		}()
+	}
+	if s.SupersededBy != nil {
+		t.SupersededBy = func() sql.Null[uuid.UUID] {
+			if s.SupersededBy == nil {
+				return *new(sql.Null[uuid.UUID])
+			}
+			v := s.SupersededBy
+			return *v
+		}()
+	}
+	if s.SupersedeDeadline != nil {
+		t.SupersedeDeadline = func() sql.Null[time.Time] {
+			if s.SupersedeDeadline == nil {
+				return *new(sql.Null[time.Time])
+			}
+			v := s.SupersedeDeadline
+			return *v
+		}()
+	}
+	if s.CertificateMD5 != nil {
+		t.CertificateMD5 = func() sql.Null[string] {
+			if s.CertificateMD5 == nil {
+				return *new(sql.Null[string])
+			}
+			v := s.CertificateMD5
 			return *v
 		}()
 	}
@@ -392,6 +440,39 @@ func (s *DeviceCertificateSetter) Apply(q *dialect.InsertQuery) {
 				v := s.RevokedAt
 				return *v
 			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.SupersededBy == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[uuid.UUID] {
+				if s.SupersededBy == nil {
+					return *new(sql.Null[uuid.UUID])
+				}
+				v := s.SupersededBy
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.SupersedeDeadline == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[time.Time] {
+				if s.SupersedeDeadline == nil {
+					return *new(sql.Null[time.Time])
+				}
+				v := s.SupersedeDeadline
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.CertificateMD5 == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[string] {
+				if s.CertificateMD5 == nil {
+					return *new(sql.Null[string])
+				}
+				v := s.CertificateMD5
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -400,7 +481,7 @@ func (s DeviceCertificateSetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s DeviceCertificateSetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 11)
+	exprs := make([]bob.Expression, 0, 14)
 
 	if s.CertificateID != nil {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -479,6 +560,27 @@ func (s DeviceCertificateSetter) Expressions(prefix ...string) []bob.Expression 
 		}})
 	}
 
+	if s.SupersededBy != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "superseded_by")...),
+			psql.Arg(s.SupersededBy),
+		}})
+	}
+
+	if s.SupersedeDeadline != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "supersede_deadline")...),
+			psql.Arg(s.SupersedeDeadline),
+		}})
+	}
+
+	if s.CertificateMD5 != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "certificate_md5")...),
+			psql.Arg(s.CertificateMD5),
+		}})
+	}
+
 	return exprs
 }
 
@@ -489,7 +591,7 @@ func deviceCertificateScanMapper(ctx context.Context, cols []string) (scan.Befor
 		idx int
 		dst func(o *DeviceCertificate) any
 	}
-	targets := make([]target, 0, 11)
+	targets := make([]target, 0, 14)
 	for i, col := range cols {
 		switch col {
 		case "certificate_id":
@@ -514,6 +616,12 @@ func deviceCertificateScanMapper(ctx context.Context, cols []string) (scan.Befor
 			targets = append(targets, target{i, func(o *DeviceCertificate) any { return &o.ExpiresAt }})
 		case "revoked_at":
 			targets = append(targets, target{i, func(o *DeviceCertificate) any { return &o.RevokedAt }})
+		case "superseded_by":
+			targets = append(targets, target{i, func(o *DeviceCertificate) any { return &o.SupersededBy }})
+		case "supersede_deadline":
+			targets = append(targets, target{i, func(o *DeviceCertificate) any { return &o.SupersedeDeadline }})
+		case "certificate_md5":
+			targets = append(targets, target{i, func(o *DeviceCertificate) any { return &o.CertificateMD5 }})
 		}
 	}
 
@@ -801,6 +909,9 @@ type deviceCertificateWhere[Q psql.Filterable] struct {
 	IssuedAt          psql.WhereMod[Q, time.Time]
 	ExpiresAt         psql.WhereMod[Q, time.Time]
 	RevokedAt         psql.WhereNullMod[Q, time.Time]
+	SupersededBy      psql.WhereNullMod[Q, uuid.UUID]
+	SupersedeDeadline psql.WhereNullMod[Q, time.Time]
+	CertificateMD5    psql.WhereNullMod[Q, string]
 }
 
 func (deviceCertificateWhere[Q]) AliasedAs(alias string) deviceCertificateWhere[Q] {
@@ -821,5 +932,8 @@ func buildDeviceCertificateWhere[Q psql.Filterable](cols deviceCertificateColumn
 		IssuedAt:          psql.Where[Q, time.Time](cols.IssuedAt.Expression),
 		ExpiresAt:         psql.Where[Q, time.Time](cols.ExpiresAt.Expression),
 		RevokedAt:         psql.WhereNull[Q, time.Time](cols.RevokedAt.Expression),
+		SupersededBy:      psql.WhereNull[Q, uuid.UUID](cols.SupersededBy.Expression),
+		SupersedeDeadline: psql.WhereNull[Q, time.Time](cols.SupersedeDeadline.Expression),
+		CertificateMD5:    psql.WhereNull[Q, string](cols.CertificateMD5.Expression),
 	}
 }

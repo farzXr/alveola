@@ -182,6 +182,8 @@ func TestLoad_FailFast(t *testing.T) {
 			true, "provisioning.broker_api_url: обязательное значение, если задано Addr"},
 		{"запрет при отзыве короче 90 с", []string{"ALVEOLA_PROVISIONING__REVOCATION_BAN_TTL=60s"}, true,
 			"provisioning.revocation_ban_ttl: должно быть не меньше 90s"},
+		{"окно перекрытия ротации больше 14 суток", []string{"ALVEOLA_PROVISIONING__ROTATION_OVERLAP=337h"}, true,
+			"provisioning.rotation_overlap: должно быть не больше 336h"},
 		{"точка входа на адресе клиентского API", []string{"ALVEOLA_PROVISIONING__ADDR=:8000", "ALVEOLA_PROVISIONING__CERT_FILE=c",
 			"ALVEOLA_PROVISIONING__KEY_FILE=k", "ALVEOLA_PROVISIONING__FACTORY_CA_FILE=f", "ALVEOLA_PROVISIONING__DEVICE_CA_FILE=d"},
 			true, "provisioning.addr: совпадает с адресом другого слушателя"},

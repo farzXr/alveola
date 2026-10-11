@@ -69,6 +69,12 @@ var goMigrations = []goMigration{
 	// журнала доставки. Схема и GRANT USAGE для alveola_app — из
 	// 0030601_notifications_schema.sql.
 	riverMigration(80201, "0080201_notifications_river.go", "notifications", 0, riverSchemaVersion),
+	// R1.1.6: очередь модуля device/provisioning в схеме devices —
+	// периодическое задание окна перекрытия ротации: отзыв прежних
+	// сертификатов с причиной SUPERSEDED (10f/03, step5OwnerRule) и отметка
+	// истёкших. Схема и GRANT USAGE для alveola_app — из
+	// 0030201_devices_schema.sql.
+	riverMigration(1010603, "1010603_devices_river.go", "devices", 0, riverSchemaVersion),
 }
 
 // riverMigration — Go-миграция, переводящая таблицы river в схеме schema

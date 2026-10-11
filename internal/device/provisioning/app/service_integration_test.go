@@ -52,6 +52,8 @@ type env struct {
 	crl     *crl.Publisher
 	broker  *fakeBroker
 	revoker *pki.Revoker
+	rotator *pki.Rotator
+	clock   *testClock
 }
 
 func newEnv(t *testing.T) *env {
@@ -80,14 +82,21 @@ func newEnvWithCA(t *testing.T, caURL string) *env {
 	client, err := stepca.New(stepca.Config{URL: url, RootPEM: root, Provisioner: ca.Provisioner, Key: ca.ProvisionerKey,
 		Timeout: 3 * time.Second})
 	require.NoError(t, err)
-	issuer := pki.NewIssuer(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), 2160*time.Hour, clock.System{}, nil)
+	// Срок первичного выпуска — 10 суток: сертификат сразу в окне ротации
+	// (R1.1.6), и часы центра и приложения совпадают.
+	issuer := pki.NewIssuer(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), 240*time.Hour, clock.System{}, nil)
 	publisher, err := crl.NewPublisher(pool, client, provisioningrepo.CRLs{}, clock.System{}, 0, nil, nil)
 	require.NoError(t, err)
 	broker := &fakeBroker{}
 	revoker := pki.NewRevoker(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), publisher, broker,
 		pki.MinBanTTL, clock.System{}, nil)
-	return &env{svc: app.New(issuer, revoker, "mqtts://mqtt.example:8883"), admin: admin, ca: ca, crl: publisher, broker: broker,
-		revoker: revoker}
+	// Ротация (R1.1.6): часы теста — чтобы двигать время к окну ротации и
+	// концу окна перекрытия.
+	clk := &testClock{now: time.Now()}
+	rotator := pki.NewRotator(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), publisher, revoker,
+		24*time.Hour, 0, clk, nil)
+	return &env{svc: app.New(issuer, revoker, rotator, "mqtts://mqtt.example:8883", clk), admin: admin, ca: ca,
+		crl: publisher, broker: broker, revoker: revoker, rotator: rotator, clock: clk}
 }
 
 // device заносит устройство в реестр в обход модуля: непривязанное

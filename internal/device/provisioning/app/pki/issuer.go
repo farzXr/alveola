@@ -2,11 +2,12 @@
 // Certificate Issuer; R1.1.3): проверка запроса на сертификат, правила
 // повторного выпуска (10f/01, rebootstrapRule), выпуск удостоверяющим
 // центром (step-ca) и запись в реестр сертификатов devices.device_certificates;
-// отзыв (10f/04, Revoker; R1.1.5). Ротацию (10f/03) добавит R1.1.6.
+// отзыв (10f/04, Revoker; R1.1.5), ротация (10f/03, Rotator; R1.1.6).
 package pki
 
 import (
 	"context"
+	"crypto/md5" // #nosec G501 -- CertificateMD5: идентификатор сертификата у брокера, не защита
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -83,6 +84,18 @@ type Repository interface {
 	// RevokedSince — отозванные не раньше since и не истёкшие в момент now
 	// (повтор отзывов после восстановления центра, R1.1.5).
 	RevokedSince(ctx context.Context, tx pgx.Tx, since, now time.Time) ([]domain.Certificate, error)
+	// MarkPending отмечает сертификат ожидающим замещения сертификатом
+	// successor до deadline (R1.1.6).
+	MarkPending(ctx context.Context, tx pgx.Tx, id, successor uuid.UUID, deadline time.Time) error
+	// ByMD5 — сертификат по MD5 (DER); false — нет в реестре (R1.1.6).
+	ByMD5(ctx context.Context, tx pgx.Tx, sum string) (domain.Certificate, bool, error)
+	// Activate — ISSUED → ACTIVE и конец окна перекрытия замещаемых в
+	// момент at (R1.1.6).
+	Activate(ctx context.Context, tx pgx.Tx, id uuid.UUID, at time.Time) error
+	// DueSupersede — ожидающие замещения с окном, закончившимся к now.
+	DueSupersede(ctx context.Context, tx pgx.Tx, now time.Time) ([]domain.Certificate, error)
+	// Expire отмечает EXPIRED истёкшие к now действующие сертификаты.
+	Expire(ctx context.Context, tx pgx.Tx, now time.Time) (int64, error)
 }
 
 // IssueInput — запрос выпуска: запрос на сертификат и идентичность из
@@ -192,6 +205,7 @@ func (i *Issuer) Issue(ctx context.Context, in IssueInput) (domain.Certificate, 
 			State:              domain.StateIssued,
 			IssuedAt:           signed.Certificate.NotBefore.UTC(),
 			ExpiresAt:          signed.Certificate.NotAfter.UTC(),
+			MD5:                CertificateMD5(signed.Certificate),
 		}
 		return i.repo.Insert(ctx, tx, out)
 	})
@@ -235,6 +249,17 @@ func (i *Issuer) supersede(ctx context.Context, tx pgx.Tx, previous []domain.Cer
 // SerialHex — серийный номер в шестнадцатеричном виде без ведущих нулей
 // в нижнем регистре: так его пишут реестр и журнал брокера.
 func SerialHex(n *big.Int) string { return strings.ToLower(n.Text(16)) }
+
+// CertificateMD5 — MD5 сертификата (DER) в шестнадцатеричном виде, нижний
+// регистр: так брокер называет сертификат сессии в поле username
+// (mqtt.peer_cert_as_username = md5, R1.1.6), и по нему авторизационный
+// hook находит сертификат в реестре. MD5 здесь — не защита: сертификат уже
+// проверен TLS-стеком брокера по цепочке, а подобрать сертификат с тем же
+// MD5 может только тот, кто подписывает сертификаты центром.
+func CertificateMD5(c *x509.Certificate) string {
+	sum := md5.Sum(c.Raw) // #nosec G401 -- идентификатор, выбранный брокером, а не защита (см. выше)
+	return hex.EncodeToString(sum[:])
+}
 
 func encodeChain(s Signed) string {
 	var b strings.Builder

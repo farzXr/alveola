@@ -11,6 +11,14 @@
 //
 // Устройство с заводским сертификатом от станции производства —
 // -factory-cert/-factory-key; уже выпущенный операционный — -cert/-key.
+// Ротация (R1.1.6): при запуске, если до истечения сертификата не больше
+// 14 суток (как прошивка), либо принудительно -rotate; -save <каталог> —
+// сохранить полученный сертификат и ключ (operational.crt, operational.key)
+// для следующего запуска с -cert/-key:
+//
+//	go run ./test/devicesim -device <device_id> -serial ALV-0001 -count 1 -save /tmp/dev1
+//	go run ./test/devicesim -cert /tmp/dev1/operational.crt -key /tmp/dev1/operational.key //	    -broker mqtts://localhost:8883 -rotate -save /tmp/dev1 -count 3
+//
 // Параметры — devicesim -h. Остановка — Ctrl+C или по -count.
 package main
 
@@ -63,6 +71,8 @@ func run(args []string) error {
 	scenario := fs.String("scenario", string(sim.ScenarioNormal), "сценарий значений: normal или exceed")
 	count := fs.Int("count", 0, "показаний до остановки; 0 — без предела")
 	firmware := fs.String("firmware", "devicesim-0.2.0", "значение firmware_version")
+	rotate := fs.Bool("rotate", false, "ротировать сертификат при запуске, даже если до истечения больше 14 суток")
+	save := fs.String("save", "", "каталог: сохранить операционный сертификат и ключ (operational.crt, operational.key)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -98,7 +108,8 @@ func run(args []string) error {
 			return fmt.Errorf("CN операционного сертификата — не device_id: %w", err)
 		}
 		cert.Leaf = leaf
-		op = sim.Operational{DeviceID: id, Certificate: cert, TLS: sim.ClientTLS(cert, pool, *brokerName)}
+		op = sim.Operational{DeviceID: id, Certificate: cert, ExpiresAt: leaf.NotAfter,
+			TLS: sim.ClientTLS(cert, pool, *brokerName)}
 	default:
 		factory, err := factoryIdentity(*deviceID, *serial, *factoryCA, *factoryCAKey, *factoryCert, *factoryKey)
 		if err != nil {
@@ -113,6 +124,26 @@ func run(args []string) error {
 		}
 		logger.Info("операционный сертификат получен", "device_id", op.DeviceID, "expires_at", op.ExpiresAt,
 			"serial", op.Certificate.Leaf.SerialNumber.Text(16))
+	}
+	if *rotate || sim.RotationDue(op.ExpiresAt, time.Now()) {
+		rctx, cancel := context.WithTimeout(ctx, time.Minute)
+		rotated, err := sim.Rotate(rctx, sim.RotateConfig{URL: *provisioning, ServerName: *provisioningName, Roots: pool,
+			Current: op.Certificate, BrokerServerName: *brokerName})
+		cancel()
+		if err != nil {
+			return err
+		}
+		logger.Info("сертификат ротирован", "device_id", rotated.DeviceID, "expires_at", rotated.ExpiresAt,
+			"serial", rotated.Certificate.Leaf.SerialNumber.Text(16), "previous", op.Certificate.Leaf.SerialNumber.Text(16))
+		if rotated.MQTTURL == "" {
+			rotated.MQTTURL = op.MQTTURL
+		}
+		op = rotated
+	}
+	if *save != "" {
+		if err := saveOperational(*save, op.Certificate); err != nil {
+			return err
+		}
 	}
 	url := *broker
 	if url == "" {
@@ -160,6 +191,29 @@ func factoryIdentity(deviceID, serial, caFile, caKeyFile, certFile, keyFile stri
 		return tls.Certificate{}, errors.New("-factory-ca-key: ключ не подписывает")
 	}
 	return sim.NewFactoryIdentity(caCert, signer, id, serial)
+}
+
+// saveOperational пишет сертификат с цепочкой и ключ (PKCS#8) в каталог
+// dir: файлы для следующего запуска с -cert/-key.
+func saveOperational(dir string, cert tls.Certificate) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("-save: %w", err)
+	}
+	var chain []byte
+	for _, der := range cert.Certificate {
+		chain = append(chain, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
+	key, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
+	if err != nil {
+		return fmt.Errorf("-save: ключ: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "operational.crt"), chain, 0o600); err != nil {
+		return fmt.Errorf("-save: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "operational.key"), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}), 0o600); err != nil {
+		return fmt.Errorf("-save: %w", err)
+	}
+	return nil
 }
 
 func certPool(path string) (*x509.CertPool, error) {

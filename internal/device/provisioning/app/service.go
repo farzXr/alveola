@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -11,6 +13,7 @@ import (
 	"alveola/internal/device/provisioning/domain"
 	"alveola/internal/device/provisioning/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/clock"
 )
 
 // HeartbeatIntervalSec — период признака живости устройства (FR-18a):
@@ -23,16 +26,39 @@ const HeartbeatIntervalSec = 30
 type Service struct {
 	issuer  *pki.Issuer
 	revoker *pki.Revoker
+	rotator *pki.Rotator
 	mqtt    string
+	clock   clock.Clock
+
+	// inUse — решения CertificateInUse на InUseCacheTTL: hook брокера
+	// спрашивает о каждой публикации, а сертификат меняет состояние раз
+	// в недели.
+	mu    sync.Mutex
+	inUse map[string]inUseEntry
 }
+
+type inUseEntry struct {
+	res   port.CertificateInUseResponse
+	until time.Time
+}
+
+// InUseCacheTTL — сколько решение о сертификате сессии не перечитывается
+// из реестра. Отозванный сертификат hook отклоняет не позже чем через
+// этот срок; немедленный отказ дают запрет идентификатора клиента и
+// разрыв сессии (R1.1.5), поэтому кэш не ослабляет отзыв.
+const InUseCacheTTL = 30 * time.Second
 
 var _ port.DeviceProvisioning = (*Service)(nil)
 
-// New — выпуск issuer и отзыв revoker; mqttEndpoint — слушатель
-// устройств брокера, который получает устройство в ответе
+// New — выпуск issuer, отзыв revoker и ротация rotator; mqttEndpoint —
+// слушатель устройств брокера, который получает устройство в ответе
 // (provisioning.mqtt_url).
-func New(issuer *pki.Issuer, revoker *pki.Revoker, mqttEndpoint string) *Service {
-	return &Service{issuer: issuer, revoker: revoker, mqtt: mqttEndpoint}
+func New(issuer *pki.Issuer, revoker *pki.Revoker, rotator *pki.Rotator, mqttEndpoint string, clk clock.Clock) *Service {
+	if clk == nil {
+		clk = clock.System{}
+	}
+	return &Service{issuer: issuer, revoker: revoker, rotator: rotator, mqtt: mqttEndpoint, clock: clk,
+		inUse: map[string]inUseEntry{}}
 }
 
 // Пояснения отказов для человека (apperr.Explained): различает их клиент по
@@ -58,6 +84,11 @@ func (s *Service) IssueCertificate(ctx context.Context, req port.IssueCertificat
 	if err != nil {
 		return port.IssueCertificateResponse{}, kindOf(err)
 	}
+	return s.response(c), nil
+}
+
+// response — ответ выпуска (первичного и ротации) для сертификата c.
+func (s *Service) response(c domain.Certificate) port.IssueCertificateResponse {
 	id := c.DeviceID.String()
 	return port.IssueCertificateResponse{
 		DeviceID:                  c.DeviceID,
@@ -70,8 +101,70 @@ func (s *Service) IssueCertificate(ctx context.Context, req port.IssueCertificat
 		CommandAckTopic:           "devices/" + id + "/commands/ack",
 		HeartbeatIntervalSec:      HeartbeatIntervalSec,
 		CertificateSerialHex:      c.SerialHex,
+	}
+}
+
+// Пояснения отказов ротации.
+const (
+	detailRotateInvalid = "Сертификат соединения отозван, истёк или неизвестен: ротация невозможна, нужен первичный выпуск."
+	detailRotateEarly   = "До истечения сертификата больше 14 суток: ротация выполняется в последние 14 суток срока."
+)
+
+// RotateCertificate — port.DeviceProvisioning.
+func (s *Service) RotateCertificate(ctx context.Context, req port.RotateCertificateRequest) (port.RotateCertificateResponse, error) {
+	res, err := s.rotator.Rotate(ctx, pki.RotateInput{CSR: req.CSR, DeviceID: req.DeviceID, CurrentSerialHex: req.CurrentCertificateSerialHex})
+	switch {
+	case errors.Is(err, domain.ErrCurrentInvalid):
+		return port.RotateCertificateResponse{}, apperr.Explained(apperr.Unauthenticated, err, detailRotateInvalid)
+	case errors.Is(err, domain.ErrRotationTooEarly):
+		return port.RotateCertificateResponse{}, apperr.Explained(apperr.Conflict, err, detailRotateEarly)
+	case err != nil:
+		return port.RotateCertificateResponse{}, kindOf(err)
+	}
+	return port.RotateCertificateResponse{
+		Certificate:                    s.response(res.Certificate),
+		SupersededCertificateSerialHex: res.Superseded.SerialHex,
+		SupersededState:                string(res.Superseded.State),
+		SupersedeDeadline:              res.Superseded.SupersedeDeadline,
 	}, nil
 }
+
+// CertificateInUse — port.DeviceProvisioning. Решение кэшируется на
+// InUseCacheTTL; неизвестный сертификат кэшируется тоже — чтобы
+// устройства без MD5 в реестре не стоили запроса к базе на каждую
+// публикацию.
+func (s *Service) CertificateInUse(ctx context.Context, req port.CertificateInUseRequest) (port.CertificateInUseResponse, error) {
+	key := req.DeviceID.String() + "/" + req.CertificateMD5
+	now := s.clock.Now()
+	s.mu.Lock()
+	e, ok := s.inUse[key]
+	s.mu.Unlock()
+	if ok && now.Before(e.until) {
+		return e.res, nil
+	}
+	c, found, err := s.rotator.Confirm(ctx, req.DeviceID, req.CertificateMD5)
+	if err != nil {
+		return port.CertificateInUseResponse{}, apperr.Wrap(apperr.Unavailable, err)
+	}
+	res := port.CertificateInUseResponse{Known: found}
+	if found {
+		res.State = string(c.State)
+		res.Allowed = c.DeviceID == req.DeviceID && c.Usable(now)
+	}
+	s.mu.Lock()
+	if len(s.inUse) > maxInUseEntries {
+		// Простая граница памяти: таблица очищается целиком, следующий
+		// запрос каждого устройства перечитает реестр.
+		s.inUse = map[string]inUseEntry{}
+	}
+	s.inUse[key] = inUseEntry{res: res, until: now.Add(InUseCacheTTL)}
+	s.mu.Unlock()
+	return res, nil
+}
+
+// maxInUseEntries — предел записей кэша решений: устройства парка R1 с
+// запасом (сессия устройства — одна запись).
+const maxInUseEntries = 100_000
 
 // RevokeCertificate — port.DeviceProvisioning.
 func (s *Service) RevokeCertificate(ctx context.Context, req port.RevokeCertificateRequest) (port.RevokeCertificateResponse, error) {

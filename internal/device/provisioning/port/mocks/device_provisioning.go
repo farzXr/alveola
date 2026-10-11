@@ -22,6 +22,63 @@ func (_m *DeviceProvisioning) EXPECT() *DeviceProvisioning_Expecter {
 	return &DeviceProvisioning_Expecter{mock: &_m.Mock}
 }
 
+// CertificateInUse provides a mock function with given fields: ctx, req
+func (_m *DeviceProvisioning) CertificateInUse(ctx context.Context, req port.CertificateInUseRequest) (port.CertificateInUseResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CertificateInUse")
+	}
+
+	var r0 port.CertificateInUseResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.CertificateInUseRequest) (port.CertificateInUseResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.CertificateInUseRequest) port.CertificateInUseResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.CertificateInUseResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.CertificateInUseRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceProvisioning_CertificateInUse_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CertificateInUse'
+type DeviceProvisioning_CertificateInUse_Call struct {
+	*mock.Call
+}
+
+// CertificateInUse is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.CertificateInUseRequest
+func (_e *DeviceProvisioning_Expecter) CertificateInUse(ctx interface{}, req interface{}) *DeviceProvisioning_CertificateInUse_Call {
+	return &DeviceProvisioning_CertificateInUse_Call{Call: _e.mock.On("CertificateInUse", ctx, req)}
+}
+
+func (_c *DeviceProvisioning_CertificateInUse_Call) Run(run func(ctx context.Context, req port.CertificateInUseRequest)) *DeviceProvisioning_CertificateInUse_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.CertificateInUseRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceProvisioning_CertificateInUse_Call) Return(_a0 port.CertificateInUseResponse, _a1 error) *DeviceProvisioning_CertificateInUse_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceProvisioning_CertificateInUse_Call) RunAndReturn(run func(context.Context, port.CertificateInUseRequest) (port.CertificateInUseResponse, error)) *DeviceProvisioning_CertificateInUse_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // IssueCertificate provides a mock function with given fields: ctx, req
 func (_m *DeviceProvisioning) IssueCertificate(ctx context.Context, req port.IssueCertificateRequest) (port.IssueCertificateResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -132,6 +189,63 @@ func (_c *DeviceProvisioning_RevokeCertificate_Call) Return(_a0 port.RevokeCerti
 }
 
 func (_c *DeviceProvisioning_RevokeCertificate_Call) RunAndReturn(run func(context.Context, port.RevokeCertificateRequest) (port.RevokeCertificateResponse, error)) *DeviceProvisioning_RevokeCertificate_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RotateCertificate provides a mock function with given fields: ctx, req
+func (_m *DeviceProvisioning) RotateCertificate(ctx context.Context, req port.RotateCertificateRequest) (port.RotateCertificateResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RotateCertificate")
+	}
+
+	var r0 port.RotateCertificateResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RotateCertificateRequest) (port.RotateCertificateResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RotateCertificateRequest) port.RotateCertificateResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RotateCertificateResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RotateCertificateRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceProvisioning_RotateCertificate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RotateCertificate'
+type DeviceProvisioning_RotateCertificate_Call struct {
+	*mock.Call
+}
+
+// RotateCertificate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RotateCertificateRequest
+func (_e *DeviceProvisioning_Expecter) RotateCertificate(ctx interface{}, req interface{}) *DeviceProvisioning_RotateCertificate_Call {
+	return &DeviceProvisioning_RotateCertificate_Call{Call: _e.mock.On("RotateCertificate", ctx, req)}
+}
+
+func (_c *DeviceProvisioning_RotateCertificate_Call) Run(run func(ctx context.Context, req port.RotateCertificateRequest)) *DeviceProvisioning_RotateCertificate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RotateCertificateRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceProvisioning_RotateCertificate_Call) Return(_a0 port.RotateCertificateResponse, _a1 error) *DeviceProvisioning_RotateCertificate_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceProvisioning_RotateCertificate_Call) RunAndReturn(run func(context.Context, port.RotateCertificateRequest) (port.RotateCertificateResponse, error)) *DeviceProvisioning_RotateCertificate_Call {
 	_c.Call.Return(run)
 	return _c
 }

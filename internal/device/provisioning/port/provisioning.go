@@ -12,8 +12,9 @@ import (
 // раздел 2.2). На R0–R1 его реализует internal/device/provisioning/app.
 // Service внутри процесса, на R2 — gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы: ротацию (RotateCertificate)
-// добавит R1.1.6.
+// Объявлены только реализованные методы; GetCertificateStatus .proto
+// заменён CertificateInUse (R1.1.6): брокер знает сертификат сессии по
+// MD5, а не по серийному номеру.
 type DeviceProvisioning interface {
 	// IssueCertificate — первичный выпуск операционного сертификата по
 	// запросу устройства, предъявившего заводской сертификат (FR-13).
@@ -31,6 +32,62 @@ type DeviceProvisioning interface {
 	// Invalid; сертификата с этим серийным номером у устройства нет —
 	// NotFound; центр или брокер недоступны — Unavailable (повторить).
 	RevokeCertificate(ctx context.Context, req RevokeCertificateRequest) (RevokeCertificateResponse, error)
+	// RotateCertificate — плановая ротация (FR-17c, US-304; 10f/03) по
+	// действующему операционному сертификату на новый ключ. Отказы:
+	// сертификат неизвестен, отозван или истёк — Unauthenticated
+	// (FR-17b); устройство заблокировано — Forbidden; до истечения больше
+	// 14 суток — Conflict; запрос неверен либо ключ уже использовался —
+	// Invalid (/csr); центр недоступен — Unavailable.
+	RotateCertificate(ctx context.Context, req RotateCertificateRequest) (RotateCertificateResponse, error)
+	// CertificateInUse — устройство публикует через брокер с сертификатом,
+	// MD5 которого CertificateMD5 (авторизационный hook, R1.1.6):
+	// подтверждает выпущенный (ISSUED → ACTIVE, конец окна перекрытия
+	// прежнего) и сообщает, допустим ли он. Сертификат отозван, истёк или
+	// принадлежит другому устройству — Allowed = false.
+	CertificateInUse(ctx context.Context, req CertificateInUseRequest) (CertificateInUseResponse, error)
+}
+
+// RotateCertificateRequest — alveola.deviceidentity.v1.RotateCertificateRequest.
+// DeviceID добавлен по той же причине, что в IssueCertificateRequest:
+// точка входа извлекает его из проверенного операционного сертификата
+// (CN), а не из тела. Ключ идемпотентности не передаётся: повтор
+// распознаётся по ключу запроса на сертификат (domain.DecideRotation).
+type RotateCertificateRequest struct {
+	CSR                         []byte
+	CurrentCertificateSerialHex string
+	DeviceID                    uuid.UUID
+}
+
+// RotateCertificateResponse — alveola.deviceidentity.v1.RotateCertificateResponse.
+type RotateCertificateResponse struct {
+	Certificate IssueCertificateResponse
+	// SupersededCertificateSerialHex, SupersededState — прежний
+	// сертификат: PENDING_SUPERSEDE до подтверждения нового или конца
+	// окна перекрытия.
+	SupersededCertificateSerialHex string
+	SupersededState                string
+	// SupersedeDeadline — конец окна перекрытия прежнего сертификата.
+	SupersedeDeadline time.Time
+}
+
+// CertificateInUseRequest — сертификат сессии брокера.
+type CertificateInUseRequest struct {
+	// DeviceID — идентификатор клиента MQTT (CN сертификата).
+	DeviceID uuid.UUID
+	// CertificateMD5 — имя пользователя MQTT (mqtt.peer_cert_as_username
+	// = md5): MD5 сертификата в шестнадцатеричном виде.
+	CertificateMD5 string
+}
+
+// CertificateInUseResponse — решение о сертификате сессии.
+type CertificateInUseResponse struct {
+	// Known — сертификат есть в реестре; false — выпущен до R1.1.6 (MD5
+	// не записан) либо вне реестра: решение — за остальными проверками.
+	Known bool
+	// Allowed — сертификат действует и принадлежит устройству.
+	Allowed bool
+	// State — CertificateState без префикса после подтверждения.
+	State string
 }
 
 // RevokeCertificateRequest — alveola.deviceidentity.v1.RevokeCertificateRequest.

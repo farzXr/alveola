@@ -481,7 +481,8 @@ func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, 
 	mux.Handle("GET /healthz", health.Liveness())
 	mux.Handle("GET /readyz", health.Readiness())
 	mux.Handle("GET /metrics", tel.MetricsHandler())
-	mux.Handle("POST "+brokerauthz.Path, hook)
+	// Hook брокера (R0.6.1) с проверкой сертификата сессии (R1.1.6).
+	mux.Handle("POST "+brokerauthz.Path, provisioning.Hook(hook, tel.Logger))
 	if provisioning.CRL != nil {
 		// Список отзыва сертификатов устройств (R1.1.5): его забирает брокер
 		// по адресу crlDistributionPoints сертификата — с того же

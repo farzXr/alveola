@@ -139,11 +139,15 @@ func issued(req port.IssueCertificateRequest) port.IssueCertificateResponse {
 		HeartbeatIntervalSec: 30, CertificateSerialHex: "ab"}
 }
 
-// issueAny — порт отвечает успехом на любой запрос.
+// issueAny — порт отвечает успехом на любой запрос выпуска и ротации.
 func (e *endpoint) issueAny() {
 	e.port.EXPECT().IssueCertificate(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req port.IssueCertificateRequest) (port.IssueCertificateResponse, error) {
 			return issued(req), nil
+		}).Maybe()
+	e.port.EXPECT().RotateCertificate(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req port.RotateCertificateRequest) (port.RotateCertificateResponse, error) {
+			return rotated(req), nil
 		}).Maybe()
 }
 
@@ -259,7 +263,7 @@ func TestEndpoint_ChainPerOperation(t *testing.T) {
 		{"bootstrap по заводскому", factory, bootstrap, http.StatusOK},
 		{"bootstrap по операционному", operational, bootstrap, http.StatusUnauthorized},
 		{"ротация по заводскому", factory, rotate, http.StatusUnauthorized},
-		{"ротация по операционному", operational, rotate, http.StatusNotFound},
+		{"ротация по операционному", operational, rotate, http.StatusOK},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			resp, err := e.post(t, e.clientTLS(c.cert), c.path, nil)
@@ -462,10 +466,16 @@ func TestBootstrap_PortErrors(t *testing.T) {
 // json — запрос bootstrap с телом body и ключом key; тело и код ответа.
 func (e *endpoint) json(t *testing.T, cert tls.Certificate, body, key string) (string, int) {
 	t.Helper()
+	return e.jsonAt(t, cert, bootstrap, body, key)
+}
+
+// jsonAt — запрос операции path с телом body и ключом key.
+func (e *endpoint) jsonAt(t *testing.T, cert tls.Certificate, path, body, key string) (string, int) {
+	t.Helper()
 	cfg := e.clientTLS(cert)
 	tr := &http.Transport{TLSClientConfig: cfg}
 	defer tr.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+e.addr+bootstrap, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+e.addr+path, strings.NewReader(body))
 	require.NoError(t, err)
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)

@@ -9960,9 +9960,21 @@ func (response RotateDeviceCertificate401ApplicationProblemPlusJSONResponse) Vis
 	return err
 }
 
-type RotateDeviceCertificate409ApplicationProblemPlusJSONResponse struct {
-	IdempotencyConflictApplicationProblemPlusJSONResponse
+type RotateDeviceCertificate403ApplicationProblemPlusJSONResponse Problem
+
+func (response RotateDeviceCertificate403ApplicationProblemPlusJSONResponse) VisitRotateDeviceCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
 }
+
+type RotateDeviceCertificate409ApplicationProblemPlusJSONResponse Problem
 
 func (response RotateDeviceCertificate409ApplicationProblemPlusJSONResponse) VisitRotateDeviceCertificateResponse(w http.ResponseWriter) error {
 

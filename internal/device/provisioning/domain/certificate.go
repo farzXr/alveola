@@ -17,10 +17,12 @@ type CertificateState string
 const (
 	// StateIssued — выпущен, устройство ещё не подключалось с ним.
 	StateIssued CertificateState = "ISSUED"
-	// StateActive — устройство установило с ним сессию брокера (R1.1.6).
+	// StateActive — устройство опубликовало с ним сообщение через брокер
+	// (подтверждение сессии авторизационным hook, R1.1.6).
 	StateActive CertificateState = "ACTIVE"
-	// StatePendingSupersede — выпущен следующий, этот действует до
-	// подтверждения применения нового (R1.1.6).
+	// StatePendingSupersede — при ротации выпущен следующий, этот
+	// действует до подтверждения применения нового либо до конца окна
+	// перекрытия (R1.1.6).
 	StatePendingSupersede CertificateState = "PENDING_SUPERSEDE"
 	StateRevoked          CertificateState = "REVOKED"
 	StateExpired          CertificateState = "EXPIRED"
@@ -87,6 +89,14 @@ type Certificate struct {
 	IssuedAt         time.Time
 	ExpiresAt        time.Time
 	RevokedAt        time.Time
+	// SupersededBy — сертификат, выпущенный взамен этого при ротации
+	// (R1.1.6); uuid.Nil — замены нет.
+	SupersededBy uuid.UUID
+	// SupersedeDeadline — конец окна перекрытия прежнего сертификата.
+	SupersedeDeadline time.Time
+	// MD5 — MD5 сертификата (DER), шестнадцатеричный: так его называет
+	// брокер (mqtt.peer_cert_as_username = md5); пусто — выпущен до R1.1.6.
+	MD5 string
 }
 
 // Usable — сертификат действует в момент now: не отозван и не истёк.

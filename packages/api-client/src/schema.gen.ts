@@ -3293,7 +3293,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            /** @description Текущий сертификат отозван или истёк */
+            /** @description Текущий сертификат отозван, истёк, неизвестен реестру либо предъявлен сертификат не операционной иерархии: точка входа проверяет статус отзыва по реестру, а не только цепочку (FR-17b). Восстановление — повторный первичный выпуск. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3302,7 +3302,24 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            409: components["responses"]["IdempotencyConflict"];
+            /** @description Устройство заблокировано платформой (как у bootstrapDevice). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description До истечения текущего сертификата больше 14 суток: ротация выполняется в последние 14 суток срока (FR-17c, US-304; 10f/03, thresholdRule), иначе прошивка в цикле выпускала бы сертификат при каждой перезагрузке. Либо тот же Idempotency-Key с другим запросом или повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.9). Повтор с тем же ключом запроса на сертификат после завершения первой попытки (ответ потерян) — не конфликт: он получает тот же сертификат, 200. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationProblem"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];

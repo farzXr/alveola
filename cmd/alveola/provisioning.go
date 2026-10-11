@@ -3,14 +3,19 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 
+	"golang.org/x/sync/errgroup"
+
+	"alveola/internal/device/provisioning/adapter/brokerhook"
 	provisioningbus "alveola/internal/device/provisioning/adapter/bus"
 	"alveola/internal/device/provisioning/adapter/crl"
 	"alveola/internal/device/provisioning/adapter/emqx"
 	provisioninghttp "alveola/internal/device/provisioning/adapter/httpin"
+	provisioningjobs "alveola/internal/device/provisioning/adapter/jobs"
 	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
 	"alveola/internal/device/provisioning/adapter/stepca"
 	provisioningapp "alveola/internal/device/provisioning/app"
@@ -19,6 +24,7 @@ import (
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
@@ -106,23 +112,38 @@ func newDeviceServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	return DeviceServer{httpx.NewServer("device", p.Addr, h, cfg.HTTP, tel.Logger, opts...)}, nil
 }
 
-// Provisioning — модуль device/provisioning: порт выпуска и отзыва
-// (R1.1.3, R1.1.5) и точка публикации списка отзыва (служебный слушатель,
-// /pki/device.crl) со своим циклом. Без точки входа устройств
+// Provisioning — модуль device/provisioning: порт выпуска, отзыва и
+// ротации (R1.1.3, R1.1.5, R1.1.6), точка публикации списка отзыва
+// (служебный слушатель, /pki/device.crl) и очередь заданий схемы devices
+// (окно перекрытия ротации) со своими циклами. Без точки входа устройств
 // (provisioning.addr пуст) модуль не собирается: поля nil.
 type Provisioning struct {
 	Port provisioningport.DeviceProvisioning
 	CRL  *crl.Publisher
+	Jobs *jobs.Client
 }
 
-// Run обновляет список отзыва до отмены ctx; выключенный модуль ждёт
-// отмены.
+// Run обновляет список отзыва и выполняет задания до отмены ctx;
+// выключенный модуль ждёт отмены.
 func (p Provisioning) Run(ctx context.Context) error {
 	if p.CRL == nil {
 		<-ctx.Done()
 		return nil
 	}
-	return p.CRL.Run(ctx)
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return p.CRL.Run(gctx) })
+	g.Go(func() error { return p.Jobs.Run(gctx) })
+	return g.Wait()
+}
+
+// Hook — авторизационный hook брокера с проверкой сертификата сессии
+// (R1.1.6, adapter/brokerhook) перед hook конвейера приёма; без модуля —
+// hook конвейера как есть.
+func (p Provisioning) Hook(next http.Handler, logger *slog.Logger) http.Handler {
+	if p.Port == nil {
+		return next
+	}
+	return brokerhook.Guard(p.Port, next, logger)
 }
 
 // newProvisioning — модуль device/provisioning: выпуск операционных
@@ -130,7 +151,7 @@ func (p Provisioning) Run(ctx context.Context) error {
 // реестр devices.device_certificates (строка И-10; R1.1.3) и отзыв
 // (R1.1.5): подписка provisioning.revocations на device.binding.changed,
 // публикация списка отзыва брокеру, запрет и разрыв сессии через HTTP API
-// брокера. Корень и ключ провизионера читаются здесь: ошибка — отказ
+// брокера; ротация (R1.1.6) с заданием окна перекрытия. Корень и ключ провизионера читаются здесь: ошибка — отказ
 // запуска, а не отказ первого выпуска.
 func newProvisioning(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk clock.Clock,
 	tel *otel.Telemetry) (Provisioning, error) {
@@ -155,11 +176,21 @@ func newProvisioning(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk cloc
 	repo := provisioningrepo.Certificates{}
 	issuer := pki.NewIssuer(pool, repo, authority, p.CertificateTTL, clk, tel.Logger)
 	revoker := pki.NewRevoker(pool, repo, authority, publisher, broker, p.RevocationBanTTL, clk, tel.Logger)
-	svc := provisioningapp.New(issuer, revoker, p.MQTTURL)
+	rotator := pki.NewRotator(pool, repo, authority, publisher, revoker, p.CertificateTTL, p.RotationOverlap, clk, tel.Logger)
+	svc := provisioningapp.New(issuer, revoker, rotator, p.MQTTURL, clk)
 	if err := bus.Subscribe(provisioningbus.NewRevocations(svc).Subscription()); err != nil {
 		return Provisioning{}, err
 	}
-	return Provisioning{Port: svc, CRL: publisher}, nil
+	// Очередь схемы devices (R1.1.6): окно перекрытия ротации — задание
+	// раз в час, его ставит лидер очереди.
+	queue, err := jobs.New(pool, jobs.Config{Schema: "devices", Logger: tel.Logger})
+	if err != nil {
+		return Provisioning{}, err
+	}
+	if err := provisioningjobs.Register(queue, rotator); err != nil {
+		return Provisioning{}, err
+	}
+	return Provisioning{Port: svc, CRL: publisher, Jobs: queue}, nil
 }
 
 // newStepCA — клиент step-ca из provisioning.ca_*: корень устройств и ключ

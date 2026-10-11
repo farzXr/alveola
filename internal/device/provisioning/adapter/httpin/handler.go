@@ -38,6 +38,11 @@ type RateLimiter interface {
 var (
 	BootstrapPerFingerprint = ratelimit.Limit{Max: 5, Window: time.Hour}
 	BootstrapPerNetwork     = ratelimit.Limit{Max: 60, Window: time.Hour}
+	// RotatePerDevice — предел ротации (R1.1.6): 5 запросов в час на
+	// устройство. Штатно устройство ротирует раз в 90 суток и повторяет
+	// запрос лишь после обрыва; прошивка в цикле иначе выпускала бы
+	// сертификаты (и отзывала замены) без остановки.
+	RotatePerDevice = ratelimit.Limit{Max: 5, Window: time.Hour}
 )
 
 // Options — зависимости точки входа.
@@ -53,10 +58,9 @@ type Options struct {
 	Logger   *slog.Logger
 }
 
-// Handler — маршруты точки входа: первичный выпуск (bootstrapDevice,
-// R1.1.3); ротация (rotateDeviceCertificate) отвечает 404 not-found, пока
-// её не реализует R1.1.6, — как нереализованные операции Gateway
-// (00-conventions.md, раздел 14).
+// Handler — маршруты точки входа: первичный выпуск по заводскому
+// сертификату (bootstrapDevice, R1.1.3) и ротация по операционному
+// (rotateDeviceCertificate, R1.1.6).
 func Handler(opts Options) http.Handler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -64,7 +68,7 @@ func Handler(opts Options) http.Handler {
 	s := &server{opts: opts}
 	mux := http.NewServeMux()
 	mux.Handle(BootstrapPattern, s.requireChain(ChainFactory, s.limitBootstrap(http.HandlerFunc(s.bootstrap))))
-	mux.Handle(RotatePattern, s.requireChain(ChainOperational, s.notImplemented("rotateDeviceCertificate")))
+	mux.Handle(RotatePattern, s.requireChain(ChainOperational, s.limitRotate(http.HandlerFunc(s.rotate))))
 	return mux
 }
 
@@ -90,9 +94,8 @@ func PeerFromContext(ctx context.Context) (Peer, bool) {
 }
 
 var (
-	errWrongChain   = errors.New("httpin: сертификат клиента не той иерархии")
-	errLimited      = errors.New("httpin: превышена частота запросов выпуска")
-	errNotAvailable = errors.New("httpin: операция не реализована")
+	errWrongChain = errors.New("httpin: сертификат клиента не той иерархии")
+	errLimited    = errors.New("httpin: превышена частота запросов выпуска")
 )
 
 // requireChain пропускает запрос только с сертификатом иерархии want:
@@ -156,6 +159,34 @@ func (s *server) limitBootstrap(next http.Handler) http.Handler {
 	})
 }
 
+// limitRotate — предел ротации на устройство (CN операционного
+// сертификата). Как у первичного выпуска, недоступность Redis запрос не
+// останавливает.
+func (s *server) limitRotate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.opts.Limiter == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		p, _ := PeerFromContext(r.Context())
+		d, err := s.opts.Limiter.Take(r.Context(), ratelimit.Key{
+			Name: "rotate:device:" + p.Certificate.Subject.CommonName, Limit: RotatePerDevice,
+		})
+		switch {
+		case err != nil:
+			s.opts.Logger.WarnContext(r.Context(), "точка входа устройств: ограничение частоты недоступно", "err", err)
+		case !d.Allowed:
+			s.opts.Logger.WarnContext(r.Context(), "точка входа устройств: превышена частота ротации",
+				"device", p.Certificate.Subject.CommonName)
+			s.opts.Problems.Write(w, r, apperr.Limited(apperr.RateLimit{
+				Limit: d.Limit, Remaining: d.Remaining, ResetAt: d.ResetAt, RetryAfter: d.RetryAfter,
+			}, errLimited))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // NetworkKey — подсеть адреса: /24 у IPv4, /64 у IPv6.
 func NetworkKey(a netip.Addr) string {
 	a = a.Unmap()
@@ -168,13 +199,4 @@ func NetworkKey(a netip.Addr) string {
 		return a.String()
 	}
 	return p.String()
-}
-
-// notImplemented — 404 not-found с предупреждением в журнале (как
-// httpin.Unimplemented Gateway).
-func (s *server) notImplemented(operation string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.opts.Logger.WarnContext(r.Context(), "запрошена нереализованная операция", "operation", operation)
-		s.opts.Problems.Write(w, r, apperr.Wrap(apperr.NotFound, errNotAvailable))
-	})
 }

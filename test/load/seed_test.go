@@ -289,9 +289,10 @@ func issuer(t *testing.T, cfg config.Config, pool *pg.Pool) func(deviceID uuid.U
 	require.NoError(t, err, "provisioning.ca_provisioner_key_file")
 	client, err := stepca.New(stepca.Config{URL: p.CAURL, RootPEM: root, Provisioner: p.CAProvisioner, Key: string(key)})
 	require.NoError(t, err)
-	// Подготовке нужен только выпуск: отзыва (R1.1.5) она не выполняет.
+	// Подготовке нужен только выпуск: отзыва (R1.1.5) и ротации (R1.1.6)
+	// она не выполняет.
 	svc := provisioningapp.New(pki.NewIssuer(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client),
-		p.CertificateTTL, clock.System{}, nil), nil, p.MQTTURL)
+		p.CertificateTTL, clock.System{}, nil), nil, nil, p.MQTTURL, clock.System{})
 	return func(deviceID uuid.UUID, serial string) (string, string) {
 		devKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		require.NoError(t, err)
