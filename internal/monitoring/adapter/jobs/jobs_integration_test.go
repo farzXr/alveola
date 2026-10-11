@@ -325,3 +325,30 @@ func TestAcknowledge_TC_FR29_02_ConcurrentWithReminder(t *testing.T) {
 		assert.Less(t, seq, ack[0].Seq, "напоминание %d — до подтверждения", indexes[i])
 	}
 }
+
+// R0.7.6: закрытие тревоги подтверждённым возвратом отменяет
+// запланированное напоминание в той же транзакции (10c/11,
+// cancelSemantics: «Закрытие → отмена»). Выдержка 0: возврат за
+// гистерезис (умолчание — 950) подтверждается вторым показанием.
+func TestRecovery_CancelsReminders(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	alertID := e.breach(t, 5*time.Minute)
+	for i := range 2 {
+		e.clock.Advance(30 * time.Second)
+		_, err := e.svc.Evaluate(t.Context(), alerts.Reading{TenantID: e.tenant, DeviceID: e.device,
+			ObservedAt: e.clock.Now(), Values: map[domain.Metric]float64{domain.MetricCO2PPM: 900}})
+		require.NoError(t, err, "показание %d", i)
+	}
+	var state, resolution string
+	require.NoError(t, e.admin.QueryRow(t.Context(), `SELECT state, resolution FROM rules.alerts WHERE alert_id = $1`,
+		alertID).Scan(&state, &resolution))
+	assert.Equal(t, "RESOLVED", state)
+	assert.Equal(t, "RECOVERY_CONFIRMED", resolution)
+	js := e.jobs(t, alertID)
+	require.Len(t, js, 1)
+	assert.Equal(t, "cancelled", js[0].state)
+	events := e.stateChanged(t, alertID)
+	require.Len(t, events, 1)
+	assert.Equal(t, "SYSTEM", events[0].Payload.ActorType)
+}

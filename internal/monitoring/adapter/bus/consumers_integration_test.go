@@ -462,3 +462,124 @@ func TestMonitoring_OpenAlertNotDuplicatedAfterStateLoss(t *testing.T) {
 	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.rule_eval_state WHERE phase = 'FIRING'`),
 		"автомат снова в FIRING")
 }
+
+// eventsOf — события тревог типа typ по порядку получения.
+func (e *env) eventsOf(typ string) []msgbus.Event {
+	var out []msgbus.Event
+	for _, ev := range e.alertEvents() {
+		if ev.Type == typ {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// hysteresisRule — правило «CO₂ > 1000 ppm» с гистерезисом 950 и
+// выдержкой 60 с.
+func (e *env) hysteresisRule(t *testing.T, tenant, device uuid.UUID) {
+	t.Helper()
+	h := 950.0
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	r := domain.Rule{ID: uuid.Must(uuid.NewV7()), TenantID: tenant, Scope: domain.ScopeDevice, DeviceID: device,
+		Metric: domain.MetricCO2PPM, Operator: domain.OperatorGT, Value: 1000, Hysteresis: &h, ForDuration: time.Minute,
+		RepeatInterval: domain.DefaultRepeatInterval, Severity: domain.SeverityWarning, Enabled: true,
+		CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, e.pool.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
+		return repo.New().InsertRule(t.Context(), tx, r)
+	}))
+}
+
+// US-504: «Given значение колеблется вокруг порога в пределах
+// гистерезиса, When обработаны показания, Then новых тревог не создаётся;
+// When значение устойчиво ниже гистерезиса в течение for_duration, Then
+// тревога переходит в RESOLVED». Правило > 1000, гистерезис 950, выдержка
+// 60 с, показания раз в 30 с: тревога — после 60 с выше порога;
+// колебания 960…1040 (TC-FR22a-02) и прерванный возврат (900, затем 1010)
+// её не закрывают и новой не создают; 60 с не выше 950 — RESOLVED с
+// основанием RECOVERY_CONFIRMED и AlertStateChanged (SYSTEM); новое
+// нарушение после закрытия — новая тревога с новым идентификатором
+// (TC-FR22a-03: индекс ключа подавления частичный).
+func TestMonitoring_US504_HysteresisAndAutoResolve(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device := uuid.New(), uuid.New()
+	e.hysteresisRule(t, tenant, device)
+	start := time.Now().Add(-30 * time.Minute).Truncate(time.Second)
+	n := 0
+	feed := func(values ...float32) {
+		for _, v := range values {
+			e.readingAt(t, tenant, device, v, false, start.Add(time.Duration(n)*30*time.Second))
+			n++
+		}
+		e.waitReadings(t, n)
+	}
+	feed(1100, 1100, 1100)
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertTriggered)) == 1 },
+		10*time.Second, 100*time.Millisecond, "60 с выше порога — тревога")
+	first, err := msgbus.Decode[port.AlertTriggeredEvent](e.eventsOf(port.EventTypeAlertTriggered)[0])
+	require.NoError(t, err)
+
+	// Отрицательные проверки — по базе: показания обработаны (feed ждёт),
+	// а событие, если бы оно было, могло ещё не дойти до наблюдателя.
+	feed(960, 1040, 970, 1030, 990, 1010)
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts`), "колебания — новых тревог нет")
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'FIRING'`), "и закрытия нет")
+
+	feed(900, 1010, 900, 900)
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'FIRING'`),
+		"возврат прерван — отсчёт сначала, 30 с мало")
+	feed(900)
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertStateChanged)) == 1 },
+		10*time.Second, 100*time.Millisecond, "60 с не выше гистерезиса — закрыта")
+	closed, err := msgbus.Decode[port.AlertStateChangedEvent](e.eventsOf(port.EventTypeAlertStateChanged)[0])
+	require.NoError(t, err)
+	assert.Equal(t, first.AlertID, closed.AlertID)
+	assert.Equal(t, "RESOLVED", closed.Payload.State)
+	require.NotNil(t, closed.Payload.Resolution)
+	assert.Equal(t, "RECOVERY_CONFIRMED", *closed.Payload.Resolution)
+	assert.Equal(t, "SYSTEM", closed.Payload.ActorType)
+	assert.Greater(t, closed.Seq, first.Seq)
+	assert.Zero(t, e.count(t, tenant, `SELECT count(*) FROM rules.rule_eval_state`), "автомат в NORMAL")
+
+	feed(1100, 1100, 1100)
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertTriggered)) == 2 },
+		10*time.Second, 100*time.Millisecond, "новое нарушение после закрытия — новая тревога")
+	second, err := msgbus.Decode[port.AlertTriggeredEvent](e.eventsOf(port.EventTypeAlertTriggered)[1])
+	require.NoError(t, err)
+	assert.NotEqual(t, first.AlertID, second.AlertID)
+	assert.Equal(t, 2, e.count(t, tenant, `SELECT count(*) FROM rules.alerts`))
+}
+
+// TC-FR22b-01: значение между порогом и гистерезисом НЕ закрывает
+// подтверждённую тревогу — сколько бы ни держалось; закрывает только
+// возврат за гистерезис (ACKNOWLEDGED → RESOLVED).
+func TestMonitoring_TC_FR22b_01_BetweenThresholdAndHysteresisKeepsAcknowledged(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device := uuid.New(), uuid.New()
+	e.hysteresisRule(t, tenant, device)
+	start := time.Now().Add(-30 * time.Minute).Truncate(time.Second)
+	n := 0
+	feed := func(values ...float32) {
+		for _, v := range values {
+			e.readingAt(t, tenant, device, v, false, start.Add(time.Duration(n)*30*time.Second))
+			n++
+		}
+		e.waitReadings(t, n)
+	}
+	feed(1100, 1100, 1100)
+	require.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'FIRING'`))
+	_, err := e.admin.Exec(t.Context(), `
+		UPDATE rules.alerts SET state = 'ACKNOWLEDGED', acknowledged_at = now(), acknowledged_by_user_id = $2
+		WHERE device_id = $1`, device, uuid.New())
+	require.NoError(t, err)
+
+	feed(980, 980, 980, 980, 980, 980)
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'ACKNOWLEDGED'`),
+		"между порогом и гистерезисом — не возврат")
+	feed(940, 940, 940)
+	require.Eventually(t, func() bool {
+		return e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'RESOLVED'
+			AND resolution = 'RECOVERY_CONFIRMED' AND acknowledged_at IS NOT NULL`) == 1
+	}, 10*time.Second, 100*time.Millisecond, "ACKNOWLEDGED → RESOLVED, подтверждение сохранено")
+}

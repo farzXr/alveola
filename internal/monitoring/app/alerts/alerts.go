@@ -10,8 +10,8 @@
 //
 // Объём: срабатывание с подавлением повтора (R0.3.5, R0.7.3), закрытие
 // тревог удалённого правила (R0.7.3), напоминания (R0.7.4),
-// подтверждение (R0.7.5). Закрытие по возврату — R0.7.6, тревога о
-// потере связи — R0.7.7.
+// подтверждение (R0.7.5), закрытие по подтверждённому возврату (R0.7.6).
+// Тревога о потере связи — R0.7.7.
 package alerts
 
 import (
@@ -163,6 +163,12 @@ func (s *Service) Evaluate(ctx context.Context, r Reading) ([]domainalerts.Alert
 			if err := s.saveState(ctx, tx, rule.ID, r.DeviceID, prev, next); err != nil {
 				return err
 			}
+			if tr == eval.TransitionRecoveryConfirmed {
+				if err := s.onRecoveryConfirmed(ctx, tx, rule, r.DeviceID); err != nil {
+					return err
+				}
+				continue
+			}
 			if tr != eval.TransitionBreachConfirmed {
 				continue
 			}
@@ -312,6 +318,34 @@ func (s *Service) repeatInterval(ctx context.Context, tx pgx.Tx, a domainalerts.
 		return 0, err
 	}
 	return interval, nil
+}
+
+// onRecoveryConfirmed — возврат подтверждён (FR-22b; 10c/00: «Recovering
+// → RESOLVED: гистерезис удерживается в течение выдержки»): открытая
+// тревога правила на устройстве — FIRING или ACKNOWLEDGED — закрывается
+// основанием RECOVERY_CONFIRMED, напоминания отменяются,
+// AlertStateChanged (актор SYSTEM). Открытой тревоги нет (закрыта
+// вручную или удалением правила) — закрывать нечего. Ключ подавления
+// освобождается частичным индексом: следующее нарушение — новая тревога.
+func (s *Service) onRecoveryConfirmed(ctx context.Context, tx pgx.Tx, rule domain.Rule, deviceID uuid.UUID) error {
+	open, err := s.alerts.FindOpenByDedupKey(ctx, tx,
+		domainalerts.DedupKey(rule.TenantID, deviceID, rule.ID, domainalerts.KindThresholdBreach))
+	if err != nil || open == nil {
+		return err
+	}
+	a, err := s.alerts.LockAlert(ctx, tx, open.ID)
+	if err != nil {
+		return err
+	}
+	if !a.IsOpen() {
+		// Закрыта между поиском и блокировкой — закрывать нечего.
+		return nil
+	}
+	if err := a.Resolve(domainalerts.ResolutionRecoveryConfirmed, s.clock.Now()); err != nil {
+		return err
+	}
+	_, err = s.changeState(ctx, tx, a, domainalerts.System)
+	return err
 }
 
 // CloseRuleAlerts закрывает открытые тревоги удалённого правила ruleID
