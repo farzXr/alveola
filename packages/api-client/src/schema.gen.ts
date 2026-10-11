@@ -1836,8 +1836,11 @@ export interface components {
              */
             siteId?: string | null;
             repeatIndex?: number;
-            /** Format: uuid */
-            userId: string;
+            /**
+             * Format: uuid
+             * @description Адресат — пользователь платформы. null — адресат задан адресом и пользователем ещё не является: приглашённый (письмо-приглашение, FR-7); у записей до R0.8.3 — адрес из конфигурации скелета.
+             */
+            userId: string | null;
             /** @enum {string} */
             channel: "email" | "push" | "sms";
             /** @example a***@example.com */

@@ -251,3 +251,11 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "removeContactChannel"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Журнал доставки (R0.8.5): listNotificationDeliveries — организация из
+# токена теста; порт — мок (отправленное, подавленное с причиной и
+# приглашение с userId null). Фильтры, страницы и записи чужой организации
+# проверяют тест модуля, модульный тест Gateway и изоляционный тест шага 2.
+[[operations]]
+include-operation-id = "listNotificationDeliveries"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

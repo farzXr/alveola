@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.14"
+  version: "1.3.15"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -3965,7 +3965,13 @@ components:
           format: uuid
           description: Площадка тревоги — снимок; нужна для фильтрации журнала по площадке
         repeatIndex: { type: integer }
-        userId: { type: string, format: uuid }
+        userId:
+          type: [string, 'null']
+          format: uuid
+          description: >
+            Адресат — пользователь платформы. null — адресат задан адресом
+            и пользователем ещё не является: приглашённый (письмо-приглашение,
+            FR-7); у записей до R0.8.3 — адрес из конфигурации скелета.
         channel: { type: string, enum: [email, push, sms] }
         maskedAddress: { type: string, examples: ["a***@example.com"] }
         status: { type: string, enum: [queued, sent, delivered, failed, suppressed] }
@@ -4411,3 +4417,11 @@ components:
 #       lifecyclePolicy: «ACKNOWLEDGED → CancelPending»; 10d/12,
 #       suppressedRule). Прежний перечень не выражал отмену: запись
 #       оставалась бы queued навсегда либо выглядела отказом (R0.8.4).
+#
+# v1.3.15 NotificationDelivery.userId: null допустим — адресат
+#       системного уведомления, заданный адресом (приглашённый, FR-7), не
+#       пользователь платформы; модель данных допускает NULL
+#       (06-data-contracts.md, раздел 4.1, NOTIFICATION_DELIVERIES.user_id),
+#       а журнал обязан показывать и такие записи (FR-31, US-608: «видны
+#       адресат, канал, время, результат»). Прежняя схема требовала UUID,
+#       и запись приглашения в журнал не выдавалась бы вовсе (R0.8.5).

@@ -33,6 +33,7 @@ import (
 	notificationrepo "alveola/internal/notification/adapter/repo"
 	notificationapp "alveola/internal/notification/app"
 	"alveola/internal/notification/app/channels"
+	"alveola/internal/notification/app/deliverylog"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	authzmocks "alveola/internal/platform/authz/mocks"
@@ -106,7 +107,7 @@ func newGateway(t *testing.T) *gateway {
 	require.NoError(t, err)
 	notifications := notificationapp.New(channels.New(channels.Deps{Pool: e.pool, Repo: notificationrepo.NewChannels(),
 		Keys: keys, MAC: mac, Codes: notificationcache.NewCodes(rdb), Attempts: ratelimit.New(rdb, clock.System{}),
-		Members: tenants, Clock: clock.System{}}))
+		Members: tenants, Clock: clock.System{}}), deliverylog.New(e.pool, notificationrepo.New()))
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
@@ -261,4 +262,25 @@ func TestStep2_ForeignContactChannelsAreIndistinguishable(t *testing.T) {
 	require.NoError(t, g.admin.QueryRow(t.Context(),
 		`SELECT verification_status FROM notifications.contact_channels WHERE channel_id = $1`, g.tenants.B.ChannelIDs[0]).Scan(&st))
 	assert.Equal(t, "VERIFIED", st, "канал tenant-B не тронут")
+}
+
+// Шаг 2 для журнала доставки (R0.8.5): в журнале организации A нет
+// записей организации B — ни перечнем, ни отбором по тревоге B (пустой
+// журнал, как у несуществующей тревоги); своя запись — есть.
+func TestStep2_ForeignDeliveriesAreInvisible(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t)
+	log := "/api/v1/organizations/" + g.tenants.A.ID.String() + "/notifications/log"
+
+	status, body := g.call(t, http.MethodGet, log, "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), g.tenants.A.DeliveryIDs[0].String(), "своя запись")
+	assert.NotContains(t, string(body), g.tenants.B.DeliveryIDs[0].String(), "журнал — только своей организации")
+
+	fs, fbody := g.call(t, http.MethodGet, log+"?alertId="+g.tenants.B.AlertIDs[0].String(), "")
+	ms, mbody := g.call(t, http.MethodGet, log+"?alertId="+uuid.NewString(), "")
+	require.Equal(t, http.StatusOK, fs, string(fbody))
+	require.Equal(t, http.StatusOK, ms, string(mbody))
+	assert.JSONEq(t, `{"items":[]}`, string(fbody), "тревога B — пустой журнал")
+	assert.JSONEq(t, string(mbody), string(fbody), "неотличимо от несуществующей тревоги")
 }

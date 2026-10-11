@@ -60,6 +60,7 @@ import (
 	notificationapp "alveola/internal/notification/app"
 	notificationchannels "alveola/internal/notification/app/channels"
 	notificationdelivery "alveola/internal/notification/app/delivery"
+	notificationdeliverylog "alveola/internal/notification/app/deliverylog"
 	notificationrecipients "alveola/internal/notification/app/recipients"
 	notificationsystem "alveola/internal/notification/app/system"
 	notificationdomain "alveola/internal/notification/domain"
@@ -768,10 +769,10 @@ func newContactChannels(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKey
 	}), nil
 }
 
-// newNotificationPort — входящий порт модуля Notifications для Gateway
-// (R0.8.1).
-func newNotificationPort(ch *notificationchannels.Manager) notificationport.Notifications {
-	return notificationapp.New(ch)
+// newNotificationPort — входящий порт модуля Notifications для Gateway:
+// контактные каналы (R0.8.1) и журнал доставки (R0.8.5).
+func newNotificationPort(pool *pg.Pool, ch *notificationchannels.Manager) notificationport.Notifications {
+	return notificationapp.New(ch, notificationdeliverylog.New(pool, notificationrepo.New()))
 }
 
 // newNotificationMembers — подписка модуля Notifications на

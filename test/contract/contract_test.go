@@ -84,7 +84,8 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
 	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
-	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel"}
+	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
+	"listNotificationDeliveries"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -433,6 +434,25 @@ func TestSchemathesis(t *testing.T) {
 				return notificationport.RemoveContactChannelResponse{}, apperr.Wrap(apperr.NotFound, errors.New("канал удалён"))
 			}
 			return notificationport.RemoveContactChannelResponse{Removed: true}, nil
+		}).Maybe()
+	// Журнал доставки (R0.8.5): отправленное письмо о тревоге, подавленное
+	// напоминание и приглашение (адресат — не пользователь) на одной
+	// странице.
+	notifications.EXPECT().GetNotificationLog(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.GetNotificationLogRequest) (notificationport.GetNotificationLogResponse, error) {
+			alert := uuid.New()
+			resp := notificationport.GetNotificationLogResponse{Deliveries: []notificationport.NotificationDelivery{
+				{DeliveryID: uuid.New(), AlertID: alert, SiteID: site, UserID: uuid.New(), Channel: notificationport.ChannelEmail,
+					MaskedAddress: "o***@example.test", Status: "SENT", Attempt: 1, SentAt: channelAt},
+				{DeliveryID: uuid.New(), AlertID: alert, UserID: uuid.New(), Channel: notificationport.ChannelEmail,
+					MaskedAddress: "o***@example.test", Status: "SUPPRESSED", SuppressionReason: "ALERT_ACKNOWLEDGED", RepeatIndex: 1},
+				{DeliveryID: uuid.New(), Channel: notificationport.ChannelEmail, MaskedAddress: "g***@example.test",
+					Status: "FAILED", FailureReason: "SMTP 550", Attempt: 1},
+			}}
+			if req.Page.Cursor == "" {
+				resp.Page.NextCursor = uuid.NewString()
+			}
+			return resp, nil
 		}).Maybe()
 	located := authzmocks.NewResourceLocator(t)
 	located.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(

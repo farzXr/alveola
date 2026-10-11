@@ -263,7 +263,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	binder := newBinder(tenant, clock, logger)
 	authorizer := newAuthorizer(service2, service)
 	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore)
-	notifications := newNotificationPort(manager)
+	notifications := newNotificationPort(pool, manager)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules, notifications)
 	if err != nil {
 		cleanup4()

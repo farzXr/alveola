@@ -42,6 +42,11 @@ type Notifications interface {
 	// нет — apperr.NotFound; адрес учётной записи — apperr.Conflict
 	// (гарантированный канал, решение Р-6, BR-12).
 	RemoveContactChannel(ctx context.Context, req RemoveContactChannelRequest) (RemoveContactChannelResponse, error)
+	// GetNotificationLog — журнал доставки организации (FR-31, US-608):
+	// записи об оповещениях о тревогах и системных уведомлениях, новые
+	// первыми; адрес — только по маске. Фильтры — тревога, адресат,
+	// площадки (снимок площадки тревоги).
+	GetNotificationLog(ctx context.Context, req GetNotificationLogRequest) (GetNotificationLogResponse, error)
 }
 
 // Перечисления, участвующие в запросах и ответах порта.
@@ -49,6 +54,8 @@ type (
 	Channel            = domain.Channel
 	PushProvider       = domain.PushProvider
 	VerificationStatus = domain.VerificationStatus
+	DeliveryStatus     = domain.Status
+	SuppressionReason  = domain.SuppressionReason
 )
 
 // Значения перечислений (каналы — ChannelEmail, ChannelSMS, ChannelPush в
@@ -160,4 +167,57 @@ type RemoveContactChannelRequest struct {
 // RemoveContactChannelResponse — alveola.notifications.v1.RemoveContactChannelResponse.
 type RemoveContactChannelResponse struct {
 	Removed bool
+}
+
+// SiteFilter — alveola.common.v1.SiteFilter: пустой перечень — все
+// площадки; иначе — записи тревог этих площадок (снимок site_id) и, если
+// IncludeUnassigned, записи без площадки.
+type SiteFilter struct {
+	SiteIDs           []uuid.UUID
+	IncludeUnassigned bool
+}
+
+// GetNotificationLogRequest — alveola.notifications.v1.GetNotificationLogRequest.
+// Поле range не перенесено: фильтра по времени в REST нет, и задача,
+// которой он понадобится, добавит его вместе с обработкой.
+type GetNotificationLogRequest struct {
+	TenantID uuid.UUID
+	// AlertID — uuid.Nil — все записи.
+	AlertID uuid.UUID
+	// UserID — uuid.Nil — все адресаты.
+	UserID     uuid.UUID
+	SiteFilter SiteFilter
+	Page       PageRequest
+}
+
+// NotificationDelivery — alveola.notifications.v1.NotificationDelivery.
+// SiteID, RepeatIndex и SuppressionReason — расширение относительно
+// .proto (в сообщении их нет, а журнал REST их показывает: причина
+// подавления — критерий US-608) — передано в R0.10.6.
+type NotificationDelivery struct {
+	DeliveryID uuid.UUID
+	TenantID   uuid.UUID
+	// AlertID — uuid.Nil — системное уведомление.
+	AlertID uuid.UUID
+	// SiteID — uuid.Nil — нераспределено либо системное уведомление.
+	SiteID uuid.UUID
+	// UserID — uuid.Nil — адресат не пользователь (приглашённый).
+	UserID            uuid.UUID
+	Channel           Channel
+	MaskedAddress     string
+	Status            DeliveryStatus
+	SuppressionReason SuppressionReason
+	ProviderMessageID string
+	FailureReason     string
+	Attempt           int32
+	RepeatIndex       int32
+	SentAt            time.Time
+	DeliveredAt       time.Time
+}
+
+// GetNotificationLogResponse — alveola.notifications.v1.GetNotificationLogResponse
+// (NotificationLogPage).
+type GetNotificationLogResponse struct {
+	Deliveries []NotificationDelivery
+	Page       PageResponse
 }

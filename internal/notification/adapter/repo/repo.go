@@ -21,6 +21,7 @@ import (
 
 	"alveola/internal/notification/adapter/repo/models"
 	"alveola/internal/notification/app/delivery"
+	"alveola/internal/notification/app/deliverylog"
 	"alveola/internal/notification/app/system"
 	"alveola/internal/notification/domain"
 	"alveola/internal/platform/pg"
@@ -35,6 +36,7 @@ type Deliveries struct{}
 
 var (
 	_ delivery.Deliveries = Deliveries{}
+	_ deliverylog.Reader  = Deliveries{}
 	_ system.Deliveries   = Deliveries{}
 )
 
@@ -152,6 +154,43 @@ func (Deliveries) Lock(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Del
 		return domain.Delivery{}, fmt.Errorf("notifications.notification_deliveries: чтение: %w", err)
 	}
 	return fromModel(r), nil
+}
+
+// List — страница журнала доставки организации контекста, новые первыми
+// (10d/12, LogReader). Предикат по организации — и в запросе (второй
+// барьер к политике RLS), фильтры площадок — как у журнала тревог.
+func (Deliveries) List(ctx context.Context, tx pgx.Tx, f deliverylog.Filter) ([]domain.Delivery, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT delivery_id FROM notifications.notification_deliveries
+		WHERE tenant_id = `+tenantFromContext+`
+		  AND ($1::uuid IS NULL OR delivery_id < $1)
+		  AND ($2::uuid IS NULL OR alert_id = $2)
+		  AND ($3::uuid IS NULL OR user_id = $3)
+		  AND (coalesce(cardinality($4::uuid[]), 0) = 0 OR site_id = ANY($4) OR ($5 AND site_id IS NULL))
+		ORDER BY delivery_id DESC
+		LIMIT $6`, nullUUID(f.Before), nullUUID(f.AlertID), nullUUID(f.UserID), f.SiteIDs, f.IncludeUnassigned, f.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("notifications.notification_deliveries: выборка: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, fmt.Errorf("notifications.notification_deliveries: выборка: %w", err)
+	}
+	if len(ids) == 0 {
+		return []domain.Delivery{}, nil
+	}
+	list, err := models.NotificationDeliveries.Query(
+		models.SelectWhere.NotificationDeliveries.DeliveryID.In(ids...),
+		sm.OrderBy(models.NotificationDeliveries.Columns.DeliveryID).Desc(),
+	).All(ctx, pg.Bob(tx))
+	if err != nil {
+		return nil, fmt.Errorf("notifications.notification_deliveries: чтение: %w", err)
+	}
+	out := make([]domain.Delivery, 0, len(list))
+	for _, r := range list {
+		out = append(out, fromModel(r))
+	}
+	return out, nil
 }
 
 // fromModel — запись журнала из строки модели.

@@ -2656,7 +2656,9 @@ type NotificationDelivery struct {
 
 	// SuppressionReason alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602).
 	SuppressionReason *NotificationDeliverySuppressionReason `json:"suppressionReason,omitempty"`
-	UserId            openapi_types.UUID                     `json:"userId"`
+
+	// UserId Адресат — пользователь платформы. null — адресат задан адресом и пользователем ещё не является: приглашённый (письмо-приглашение, FR-7); у записей до R0.8.3 — адрес из конфигурации скелета.
+	UserId *openapi_types.UUID `json:"userId"`
 }
 
 // NotificationDeliveryChannel defines model for NotificationDelivery.Channel.

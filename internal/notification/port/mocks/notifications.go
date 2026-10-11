@@ -79,6 +79,63 @@ func (_c *Notifications_AddContactChannel_Call) RunAndReturn(run func(context.Co
 	return _c
 }
 
+// GetNotificationLog provides a mock function with given fields: ctx, req
+func (_m *Notifications) GetNotificationLog(ctx context.Context, req port.GetNotificationLogRequest) (port.GetNotificationLogResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetNotificationLog")
+	}
+
+	var r0 port.GetNotificationLogResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetNotificationLogRequest) (port.GetNotificationLogResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetNotificationLogRequest) port.GetNotificationLogResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetNotificationLogResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetNotificationLogRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Notifications_GetNotificationLog_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetNotificationLog'
+type Notifications_GetNotificationLog_Call struct {
+	*mock.Call
+}
+
+// GetNotificationLog is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetNotificationLogRequest
+func (_e *Notifications_Expecter) GetNotificationLog(ctx interface{}, req interface{}) *Notifications_GetNotificationLog_Call {
+	return &Notifications_GetNotificationLog_Call{Call: _e.mock.On("GetNotificationLog", ctx, req)}
+}
+
+func (_c *Notifications_GetNotificationLog_Call) Run(run func(ctx context.Context, req port.GetNotificationLogRequest)) *Notifications_GetNotificationLog_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetNotificationLogRequest))
+	})
+	return _c
+}
+
+func (_c *Notifications_GetNotificationLog_Call) Return(_a0 port.GetNotificationLogResponse, _a1 error) *Notifications_GetNotificationLog_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Notifications_GetNotificationLog_Call) RunAndReturn(run func(context.Context, port.GetNotificationLogRequest) (port.GetNotificationLogResponse, error)) *Notifications_GetNotificationLog_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListContactChannels provides a mock function with given fields: ctx, req
 func (_m *Notifications) ListContactChannels(ctx context.Context, req port.ListContactChannelsRequest) (port.ListContactChannelsResponse, error) {
 	ret := _m.Called(ctx, req)
