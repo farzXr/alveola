@@ -32,6 +32,13 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	clock := newClock()
+	bus, err := newBus(pool, clock, logger)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	problemWriter := newProblemWriter(logger)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter)
 	if err != nil {
@@ -50,6 +57,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Logger:  logger,
 		Health:  health,
 		DB:      pool,
+		Bus:     bus,
 		Public:  publicServer,
 		Support: supportServer,
 		Ops:     opsServer,

@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/pg"
 )
 
@@ -26,6 +27,7 @@ type App struct {
 	Logger  *slog.Logger
 	Health  *httpx.Health
 	DB      *pg.Pool
+	Bus     *inproc.Bus
 	Public  PublicServer
 	Support SupportServer
 	Ops     OpsServer
@@ -56,6 +58,10 @@ func (a *App) Run(ctx context.Context) error {
 		a.Health.SetShuttingDown()
 		return nil
 	})
+
+	// Шина событий: публикаторы outbox и обработчики подписчиков. При
+	// остановке дожидается выполняемых обработчиков (не дольше 10 с).
+	g.Go(func() error { return a.Bus.Run(gctx) })
 
 	business, bctx := errgroup.WithContext(gctx)
 	business.Go(func() error { return a.Public.Serve(bctx) })

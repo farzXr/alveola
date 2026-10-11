@@ -102,3 +102,50 @@ func TestRun_UnknownCommand(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `неизвестная команда миграций "redo"`)
 }
+
+// Таблицы river создаёт Go-миграция: status называет её по имени, у
+// рабочей роли есть права на таблицы, последовательности и функции river
+// и нет прав на остальные таблицы схемы platform, кроме журнала доставок.
+func TestRiverMigration(t *testing.T) {
+	t.Parallel()
+	db := testkit.PostgresDatabase(t)
+
+	var out bytes.Buffer
+	require.NoError(t, pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandStatus, &out))
+	assert.Contains(t, out.String(), "0020902_platform_river.go")
+
+	owner, err := pgx.Connect(t.Context(), db.OwnerDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, owner.Close(context.Background())) })
+	var version int
+	require.NoError(t, owner.QueryRow(t.Context(),
+		`SELECT max(version) FROM platform.river_migration WHERE line = 'main'`).Scan(&version))
+	assert.Equal(t, 8, version, "версия river закреплена миграцией")
+
+	for _, obj := range []struct{ query, name string }{
+		{`SELECT has_table_privilege('alveola_app', 'platform.river_job', 'SELECT,INSERT,UPDATE,DELETE')`, "river_job"},
+		{`SELECT has_table_privilege('alveola_app', 'platform.river_leader', 'SELECT,INSERT,UPDATE,DELETE')`, "river_leader"},
+		{`SELECT has_table_privilege('alveola_app', 'platform.river_queue', 'SELECT,INSERT,UPDATE,DELETE')`, "river_queue"},
+		{`SELECT has_sequence_privilege('alveola_app', 'platform.river_job_id_seq', 'USAGE')`, "river_job_id_seq"},
+		{`SELECT has_function_privilege('alveola_app',
+		     'platform.river_job_state_in_bitmask(bit, platform.river_job_state)', 'EXECUTE')`, "river_job_state_in_bitmask"},
+	} {
+		var ok bool
+		require.NoError(t, owner.QueryRow(t.Context(), obj.query).Scan(&ok))
+		assert.True(t, ok, "права рабочей роли на %s", obj.name)
+	}
+
+	// Права выданы поимённо: прочие таблицы схемы рабочей роли недоступны.
+	rows, err := owner.Query(t.Context(), `
+		SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'platform' AND c.relkind = 'r'
+		  AND has_table_privilege('alveola_app', c.oid, 'SELECT')
+		ORDER BY 1`)
+	require.NoError(t, err)
+	readable, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	for _, name := range readable {
+		assert.True(t, strings.HasPrefix(name, "river_") || name == "bus_deliveries",
+			"рабочая роль читает platform.%s", name)
+	}
+}

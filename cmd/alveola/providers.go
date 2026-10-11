@@ -7,8 +7,10 @@ import (
 	"net/http"
 
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
 )
@@ -43,6 +45,17 @@ func newPool(ctx context.Context, cfg config.Config, health *httpx.Health) (*pg.
 }
 
 func newLogger(tel *otel.Telemetry) *slog.Logger { return tel.Logger }
+
+// newClock — системные часы (00-conventions.md, раздел 7).
+func newClock() clock.Clock { return clock.System{} }
+
+// newBus — внутрипроцессная шина событий (R0.2.9). Модули получают из неё
+// публикатор своей исходящей таблицы (bus.Publisher(outbox.Table(...)))
+// и регистрируют подписки (bus.Subscribe) в своих провайдерах — до
+// запуска App.Run.
+func newBus(pool *pg.Pool, clk clock.Clock, logger *slog.Logger) (*inproc.Bus, error) {
+	return inproc.New(pool, clk, inproc.Options{Logger: logger})
+}
 
 func newProblemWriter(logger *slog.Logger) httpx.ProblemWriter { return problem.New(logger) }
 

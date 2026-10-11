@@ -57,7 +57,11 @@ func Run(ctx context.Context, dsn, command string, out io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-	p, err := goose.NewProvider(goose.DialectPostgres, db, FS, goose.WithSessionLocker(locker))
+	p, err := goose.NewProvider(goose.DialectPostgres, db, FS,
+		goose.WithSessionLocker(locker),
+		// Таблицы river — Go-миграциями (river.go).
+		goose.WithGoMigrations(gooseGoMigrations()...),
+	)
 	if err != nil {
 		return fmt.Errorf("миграции: %w", err)
 	}
@@ -96,7 +100,7 @@ func printResults(out io.Writer, res []*goose.MigrationResult) {
 			status = "ошибка: " + r.Error.Error()
 		}
 		// Ошибка вывода не меняет результат миграции.
-		fmt.Fprintf(out, "%-4s %s (%s) %s\n", r.Direction, r.Source.Path, r.Duration.Round(1e6), status) //nolint:errcheck // см. комментарий
+		fmt.Fprintf(out, "%-4s %s (%s) %s\n", r.Direction, sourceName(r.Source), r.Duration.Round(1e6), status) //nolint:errcheck // см. комментарий
 	}
 }
 
@@ -110,7 +114,7 @@ func printStatus(ctx context.Context, out io.Writer, p *goose.Provider) error {
 		if s.State == goose.StateApplied {
 			applied = s.AppliedAt.UTC().Format("2006-01-02 15:04:05 MST")
 		}
-		if _, err := fmt.Fprintf(out, "%-40s %s\n", s.Source.Path, applied); err != nil {
+		if _, err := fmt.Fprintf(out, "%-40s %s\n", sourceName(s.Source), applied); err != nil {
 			return err
 		}
 	}

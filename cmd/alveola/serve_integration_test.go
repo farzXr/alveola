@@ -115,9 +115,16 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	support, err := newSupportServer(cfg, tel, pw)
 	require.NoError(t, err)
 	health := httpx.NewHealth()
+	pool, closePool, err := newPool(t.Context(), cfg, health)
+	require.NoError(t, err)
+	defer closePool()
+	bus, err := newBus(pool, newClock(), tel.Logger)
+	require.NoError(t, err)
 	app := &App{
 		Logger:  tel.Logger,
 		Health:  health,
+		DB:      pool,
+		Bus:     bus,
 		Public:  PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
 		Support: support,
 		Ops:     newOpsServer(cfg, tel, health, pw),
