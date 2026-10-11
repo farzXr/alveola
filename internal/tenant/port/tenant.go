@@ -57,6 +57,20 @@ type Tenant interface {
 	// ListInvitations — приглашения организации постранично, новые
 	// последними.
 	ListInvitations(ctx context.Context, req ListInvitationsRequest) (ListInvitationsResponse, error)
+	// ListMembers — активные участники организации постранично в порядке
+	// вступления (FR-49).
+	ListMembers(ctx context.Context, req ListMembersRequest) (ListMembersResponse, error)
+	// AssignRole меняет роль активного участника (FR-8, FR-49): событие
+	// tenant.member.changed (ROLE_CHANGED); новая роль действует со
+	// следующего запроса участника. Участника нет — apperr.NotFound; роль
+	// OWNER назначает и отзывает только владелец — иначе apperr.Forbidden.
+	AssignRole(ctx context.Context, req AssignRoleRequest) (AssignRoleResponse, error)
+	// RemoveMember исключает участника (FR-49): состояние REMOVED,
+	// персональные данные затёрты, событие tenant.member.changed
+	// (REMOVED) — по нему учётная запись отключается у провайдера и
+	// сессии завершаются. Участника нет — apperr.NotFound; исключить
+	// владельца может только владелец — иначе apperr.Forbidden.
+	RemoveMember(ctx context.Context, req RemoveMemberRequest) (RemoveMemberResponse, error)
 }
 
 // Перечисления контракта. Объявлены в domain (00-conventions.md,
@@ -241,14 +255,18 @@ type InvitationInfo struct {
 	AcceptedAt time.Time
 }
 
-// MembershipInfo — сообщение alveola.tenant.v1.Membership.
+// MembershipInfo — сообщение alveola.tenant.v1.Membership. DisplayName —
+// поле 7, добавленное в tenant.proto задачей R0.4.8: перечень участников
+// контракта (Member.displayName) показывает имя, а взять его Gateway
+// больше негде.
 type MembershipInfo struct {
-	TenantID uuid.UUID
-	UserID   uuid.UUID
-	Email    string
-	Role     OrgRole
-	Status   MemberStatus
-	JoinedAt time.Time
+	TenantID    uuid.UUID
+	UserID      uuid.UUID
+	Email       string
+	DisplayName string
+	Role        OrgRole
+	Status      MemberStatus
+	JoinedAt    time.Time
 }
 
 // InviteUserRequest — alveola.tenant.v1.InviteUserRequest. Поле
@@ -312,4 +330,47 @@ type ListInvitationsRequest struct {
 type ListInvitationsResponse struct {
 	Invitations []InvitationInfo
 	Page        PageResponse
+}
+
+// ListMembersRequest — alveola.tenant.v1.ListMembersRequest.
+type ListMembersRequest struct {
+	TenantID uuid.UUID
+	Cursor   string
+	// Limit — 0 — по умолчанию 50, не более 200.
+	Limit int32
+}
+
+// ListMembersResponse — alveola.tenant.v1.ListMembersResponse
+// (MembershipList).
+type ListMembersResponse struct {
+	Members []MembershipInfo
+	// NextCursor — пусто — страница последняя.
+	NextCursor string
+}
+
+// AssignRoleRequest — alveola.tenant.v1.AssignRoleRequest.
+type AssignRoleRequest struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+	Role     OrgRole
+	// ChangedByUserID — кто меняет роль (BR-19): роль OWNER назначает и
+	// отзывает только владелец.
+	ChangedByUserID uuid.UUID
+}
+
+// AssignRoleResponse — alveola.tenant.v1.AssignRoleResponse.
+type AssignRoleResponse struct {
+	Membership MembershipInfo
+}
+
+// RemoveMemberRequest — alveola.tenant.v1.RemoveMemberRequest.
+type RemoveMemberRequest struct {
+	TenantID        uuid.UUID
+	UserID          uuid.UUID
+	RemovedByUserID uuid.UUID
+}
+
+// RemoveMemberResponse — alveola.tenant.v1.RemoveMemberResponse.
+type RemoveMemberResponse struct {
+	Removed bool
 }

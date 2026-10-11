@@ -115,8 +115,8 @@ func TestUS201_InviteAndAccept(t *testing.T) {
 	resp, err := accept(t, e, token, colleague, "colleague@example.test")
 	require.NoError(t, err)
 	assert.Equal(t, port.MembershipInfo{
-		TenantID: tn.TenantID, UserID: colleague, Email: "colleague@example.test", Role: port.RoleAdmin,
-		Status: port.MemberStatusActive, JoinedAt: e.clock.Now(),
+		TenantID: tn.TenantID, UserID: colleague, Email: "colleague@example.test", DisplayName: "Пётр Иванов",
+		Role: port.RoleAdmin, Status: port.MemberStatusActive, JoinedAt: e.clock.Now(),
 	}, resp.Membership)
 
 	var status string

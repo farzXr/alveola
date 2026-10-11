@@ -72,7 +72,8 @@ import (
 // (internal/gateway/adapter/httpin, US-103): код 302, Location, PKCE, 400
 // на абсолютный returnTo.
 var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
-	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation"}
+	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
+	"listMembers", "updateMemberRole", "removeMember"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -160,6 +161,38 @@ func TestSchemathesis(t *testing.T) {
 				return tenantport.RevokeInvitationResponse{}, apperr.Wrap(apperr.NotFound, errors.New("приглашение отозвано"))
 			}
 			return tenantport.RevokeInvitationResponse{Revoked: true}, nil
+		}).Maybe()
+	// Участники (R0.4.8): перечень — владелец и участник без имени, смена
+	// роли — участник с ролью запроса, исключение — успех.
+	tenants.EXPECT().ListMembers(mock.Anything, mock.Anything).Return(tenantport.ListMembersResponse{
+		Members: []tenantport.MembershipInfo{
+			{TenantID: tenant, UserID: uuid.New(), Email: "owner@example.test", DisplayName: "Анна", Role: tenantport.RoleOwner,
+				Status: tenantport.MemberStatusActive, JoinedAt: time.Now().UTC()},
+			{TenantID: tenant, UserID: uuid.New(), Email: "viewer@example.test", Role: tenantport.RoleViewer,
+				Status: tenantport.MemberStatusActive, JoinedAt: time.Now().UTC()},
+		},
+		NextCursor: "next",
+	}, nil).Maybe()
+	// Исключённый участник для мока перестаёт существовать: проверка
+	// Schemathesis «use after free» (сценарный проход) после DELETE ждёт
+	// 404 на любую операцию с тем же участником.
+	var removed sync.Map
+	tenants.EXPECT().AssignRole(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.AssignRoleRequest) (tenantport.AssignRoleResponse, error) {
+			if _, gone := removed.Load(req.UserID); gone {
+				return tenantport.AssignRoleResponse{}, apperr.Wrap(apperr.NotFound, errors.New("участник исключён"))
+			}
+			return tenantport.AssignRoleResponse{Membership: tenantport.MembershipInfo{
+				TenantID: req.TenantID, UserID: req.UserID, Email: "member@example.test", Role: req.Role,
+				Status: tenantport.MemberStatusActive, JoinedAt: time.Now().UTC(),
+			}}, nil
+		}).Maybe()
+	tenants.EXPECT().RemoveMember(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.RemoveMemberRequest) (tenantport.RemoveMemberResponse, error) {
+			if _, gone := removed.LoadOrStore(req.UserID, true); gone {
+				return tenantport.RemoveMemberResponse{}, apperr.Wrap(apperr.NotFound, errors.New("участник исключён"))
+			}
+			return tenantport.RemoveMemberResponse{Removed: true}, nil
 		}).Maybe()
 	// Пользователь токена — владелец организации теста.
 	roles := authzmocks.NewRoleSource(t)

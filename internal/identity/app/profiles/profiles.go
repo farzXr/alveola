@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -26,6 +27,9 @@ type Repository interface {
 	// возвращает сохранённый профиль; created — создан этим вызовом.
 	// Профиль другой организации — domain.ErrProfileTenantMismatch.
 	Upsert(ctx context.Context, tx pgx.Tx, p domain.Profile) (domain.Profile, bool, error)
+	// Anonymize обезличивает профиль userID организации контекста в
+	// момент at; нет профиля или он уже обезличен — без изменений.
+	Anonymize(ctx context.Context, tx pgx.Tx, userID uuid.UUID, at time.Time) error
 }
 
 // Service — профили.
@@ -71,6 +75,17 @@ func (s *Service) ResolveSubject(ctx context.Context, req port.ResolveSubjectReq
 		return port.ResolveSubjectResponse{}, fmt.Errorf("identity: профиль: %w", err)
 	}
 	return port.ResolveSubjectResponse{Profile: info(saved, req.IdpAlias), TenantID: req.TenantID, Created: created}, nil
+}
+
+// Anonymize — обезличивание профиля исключённого участника userID
+// организации tenantID (10g/07, anonymizeRule; R0.4.8): почта и имя
+// затираются одним запросом, идентификатор остаётся — на него ссылается
+// журнал аудита. Повторный вызов ничего не меняет; обезличенный профиль
+// при входе из утверждений не восстанавливается (Upsert).
+func (s *Service) Anonymize(ctx context.Context, tenantID, userID uuid.UUID) error {
+	return s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return s.repo.Anonymize(ctx, tx, userID, s.clock.Now())
+	})
 }
 
 func info(p domain.Profile, alias string) port.ProfileInfo {

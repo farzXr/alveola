@@ -14,6 +14,7 @@ import (
 
 	"alveola/internal/identity/adapter/repo"
 	"alveola/internal/identity/app"
+	identityprofiles "alveola/internal/identity/app/profiles"
 	"alveola/internal/identity/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
@@ -106,4 +107,43 @@ func TestResolveSubject_OtherTenantConflicts(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.svc.ResolveSubject(t.Context(), port.ResolveSubjectRequest{IdpSubjectID: sub.String(), TenantID: uuid.New(), Email: "b@example.test"})
 	assert.True(t, apperr.Is(err, apperr.Conflict), "%v", err)
+}
+
+// Обезличивание профиля исключённого участника (R0.4.8; 10g/07,
+// anonymizeRule): почта и имя затёрты, статус ANONYMIZED с отметкой
+// времени; повтор ничего не меняет; следующий вход по ещё действующему
+// токену профиль не восстанавливает; профиля нет — успех.
+func TestAnonymize(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	profiles := identityprofiles.New(e.pool, repo.NewProfileRepo(), e.clock)
+	sub, tenant := uuid.New(), uuid.New()
+	req := port.ResolveSubjectRequest{IdpSubjectID: sub.String(), Email: "member@example.test", GivenName: "Пётр", TenantID: tenant}
+	_, err := e.svc.ResolveSubject(ctx, req)
+	require.NoError(t, err)
+
+	e.clock.Advance(time.Hour)
+	removedAt := e.clock.Now()
+	require.NoError(t, profiles.Anonymize(ctx, tenant, sub))
+	e.clock.Advance(time.Hour)
+	require.NoError(t, profiles.Anonymize(ctx, tenant, sub), "повтор")
+	_, err = e.svc.ResolveSubject(ctx, req)
+	require.Error(t, err, "обезличенный профиль из утверждений не восстанавливается")
+
+	require.NoError(t, e.pool.InTenantTx(ctx, tenant, func(tx pgx.Tx) error {
+		var (
+			email, name *string
+			status      string
+			at          time.Time
+		)
+		require.NoError(t, tx.QueryRow(ctx, `SELECT email, display_name, status, anonymized_at FROM profiles.profiles
+			WHERE user_id = $1`, sub).Scan(&email, &name, &status, &at))
+		assert.Nil(t, email)
+		assert.Nil(t, name)
+		assert.Equal(t, "ANONYMIZED", status)
+		assert.Equal(t, removedAt, at.UTC(), "отметка — первого обезличивания")
+		return nil
+	}))
+	require.NoError(t, profiles.Anonymize(ctx, tenant, uuid.New()), "профиля нет")
 }

@@ -134,5 +134,20 @@ func (s *Service) ListInvitations(ctx context.Context, req port.ListInvitationsR
 	return s.members.ListInvitations(ctx, req)
 }
 
+// ListMembers — port.Tenant.
+func (s *Service) ListMembers(ctx context.Context, req port.ListMembersRequest) (port.ListMembersResponse, error) {
+	return s.members.ListMembers(ctx, req)
+}
+
+// AssignRole — port.Tenant.
+func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (port.AssignRoleResponse, error) {
+	return s.members.AssignRole(ctx, req)
+}
+
+// RemoveMember — port.Tenant.
+func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
+	return s.members.RemoveMember(ctx, req)
+}
+
 // Проверка на этапе компиляции.
 var _ port.Tenant = (*Service)(nil)

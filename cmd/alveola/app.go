@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	devicebus "alveola/internal/device/identity/adapter/bus"
+	gatewaybus "alveola/internal/gateway/adapter/bus"
 	identitybus "alveola/internal/identity/adapter/bus"
 	"alveola/internal/identity/app/recovery"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
@@ -55,6 +56,10 @@ type App struct {
 	// IdentityMembers — подписка модуля identity на tenant.member.changed
 	// (R0.4.3); цикл — у шины.
 	IdentityMembers *identitybus.Members
+	// GatewayMembers — подписка Gateway на tenant.member.changed:
+	// завершение сессий при смене роли и исключении (R0.4.8); цикл — у
+	// шины.
+	GatewayMembers *gatewaybus.Members
 	// DeviceTenantStatus — подписка модуля device/identity на
 	// tenant.status.changed (R0.4.4); цикл — у шины.
 	DeviceTenantStatus *devicebus.TenantStatus

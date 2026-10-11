@@ -369,7 +369,7 @@ func invitationInfo(inv domain.Invitation, now time.Time) port.InvitationInfo {
 
 func membershipInfo(m domain.Member) port.MembershipInfo {
 	return port.MembershipInfo{
-		TenantID: m.TenantID, UserID: m.UserID, Email: m.Email,
+		TenantID: m.TenantID, UserID: m.UserID, Email: m.Email, DisplayName: m.DisplayName,
 		Role: m.Role, Status: m.Status, JoinedAt: m.JoinedAt,
 	}
 }

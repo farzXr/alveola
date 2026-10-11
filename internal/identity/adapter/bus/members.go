@@ -22,13 +22,22 @@ type MemberAdder interface {
 	MemberAdded(ctx context.Context, tenantID, userID uuid.UUID) error
 }
 
+// MemberRemover — действия при исключении участника
+// (internal/identity/app/offboarding.Service, R0.4.8).
+type MemberRemover interface {
+	MemberRemoved(ctx context.Context, tenantID, userID uuid.UUID) error
+}
+
 // Members — подписчик tenant.member.changed.
 type Members struct {
-	onboarding MemberAdder
+	onboarding  MemberAdder
+	offboarding MemberRemover
 }
 
 // NewMembers возвращает подписчика.
-func NewMembers(onboarding MemberAdder) *Members { return &Members{onboarding: onboarding} }
+func NewMembers(onboarding MemberAdder, offboarding MemberRemover) *Members {
+	return &Members{onboarding: onboarding, offboarding: offboarding}
+}
 
 // Subscription — подписка для регистрации в шине до её запуска.
 func (c *Members) Subscription() msgbus.Subscription {
@@ -41,11 +50,13 @@ func (c *Members) Subscription() msgbus.Subscription {
 
 var errTenantMismatch = errors.New("организация в теле события не совпадает с заголовком tenant_id")
 
-// Handle обрабатывает событие изменения участника. Объём R0.4.3 —
-// добавление (ADDED): привязка учётной записи к организации и письмо
-// подтверждения адреса. Смена роли и исключение (отключение учётной
-// записи, 10e/08, idpInTxRule) — R0.4.8; до неё такие события
-// пропускаются.
+// Handle обрабатывает событие изменения участника: добавление (ADDED,
+// R0.4.3) — привязка учётной записи к организации и письмо подтверждения
+// адреса; исключение (REMOVED, R0.4.8) — отключение учётной записи у
+// провайдера и обезличивание профиля (10e/08, idpInTxRule: действие во
+// внешней системе — по событию из исходящей таблицы). Смена роли
+// (ROLE_CHANGED) провайдера не касается: роль организации в токен не
+// выпускается и читается из tenants.users на каждый запрос.
 func (c *Members) Handle(ctx context.Context, e msgbus.Event) error {
 	ev, err := msgbus.Decode[tenantport.TenantMemberChanged](e)
 	if err != nil {
@@ -62,7 +73,9 @@ func (c *Members) Handle(ctx context.Context, e msgbus.Event) error {
 			return msgbus.Defect(msgbus.FailureOther, err)
 		}
 		return err
-	case tenantport.MemberRoleChanged, tenantport.MemberRemoved:
+	case tenantport.MemberRemoved:
+		return c.offboarding.MemberRemoved(ctx, ev.TenantID, ev.UserID)
+	case tenantport.MemberRoleChanged:
 		return nil
 	default:
 		// Вид из более новой схемы — не дефект: пропускается.

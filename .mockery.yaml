@@ -56,11 +56,23 @@ packages:
       Store:
       OIDC:
       Verifier:
+  # Сессии для подписчика tenant.member.changed Gateway (R0.4.8):
+  # завершение сессий проверяется без Redis.
+  alveola/internal/gateway/adapter/bus:
+    interfaces:
+      Sessions:
   # Исходящий порт провайдера идентификации (R0.4.3): действия при
   # добавлении участника проверяются без Keycloak.
   alveola/internal/identity/app/onboarding:
     interfaces:
       Provisioner:
+  # Исходящие порты действий при исключении участника (R0.4.8):
+  # отключение учётной записи и обезличивание профиля проверяются без
+  # Keycloak и базы.
+  alveola/internal/identity/app/offboarding:
+    interfaces:
+      Provisioner:
+      Profiles:
   # Восстановление доступа (R0.4.5): ответ и обработка проверяются без
   # Keycloak.
   alveola/internal/identity/app/recovery:

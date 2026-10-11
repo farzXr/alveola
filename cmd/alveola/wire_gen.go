@@ -106,37 +106,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	members, err := newIdentityMembers(cfg, keycloakAdmin, bus, logger)
-	if err != nil {
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	tenantStatus, err := newDeviceTenantStatus(pool, bus)
-	if err != nil {
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	service, err := newTenantModule(pool, bus, cipher, clock, logger)
-	if err != nil {
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	tenantJobs, err := newTenantJobs(pool, service, logger)
-	if err != nil {
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	recoveryService := newRecovery(cfg, keycloakAdmin, logger)
-	problemWriter := newProblemWriter(logger)
-	authenticator, err := newAuthenticator(cfg)
+	members, err := newIdentityMembers(cfg, pool, keycloakAdmin, bus, clock, logger)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -144,7 +114,16 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	universalClient, cleanup4 := newRedis(cfg, health)
-	identity := newIdentity(pool, recoveryService, clock)
+	authenticator, err := newAuthenticator(cfg)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	service := newRecovery(cfg, keycloakAdmin, logger)
+	identity := newIdentity(pool, service, clock)
 	manager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
 	if err != nil {
 		cleanup4()
@@ -153,9 +132,42 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	tenant := newTenants(service)
+	busMembers, err := newGatewayMembers(manager, bus, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	tenantStatus, err := newDeviceTenantStatus(pool, bus)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	appService, err := newTenantModule(pool, bus, cipher, clock, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	tenantJobs, err := newTenantJobs(pool, appService, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	problemWriter := newProblemWriter(logger)
+	tenant := newTenants(appService)
 	binder := newBinder(tenant, clock, logger)
-	authorizer := newAuthorizer(service)
+	authorizer := newAuthorizer(appService)
 	telemetryAggregation := newTelemetryAggregation(conn)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation)
 	if err != nil {
@@ -184,9 +196,10 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Notifications:      consumer,
 		NotificationSystem: system,
 		IdentityMembers:    members,
+		GatewayMembers:     busMembers,
 		DeviceTenantStatus: tenantStatus,
 		TenantJobs:         tenantJobs,
-		Recovery:           recoveryService,
+		Recovery:           service,
 		Public:             publicServer,
 		Support:            supportServer,
 		Ops:                opsServer,

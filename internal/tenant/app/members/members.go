@@ -1,8 +1,9 @@
 // Package members — участники организации и их роли (C4 L4
 // 10e/08-membership-manager.puml): источник ролей движка авторизации
 // (authz.RoleSource) и область действия для отображения
-// (GetEffectiveScope, R0.4.3), приглашения (invitations.go, R0.4.7).
-// Смена роли, исключение и защита последнего Owner — R0.4.8–R0.4.9.
+// (GetEffectiveScope, R0.4.3), приглашения (invitations.go, R0.4.7),
+// перечень, смена роли и исключение участника (manage.go, R0.4.8).
+// Защита последнего Owner — R0.4.9.
 package members
 
 import (
@@ -33,6 +34,14 @@ type Repository interface {
 	Insert(ctx context.Context, tx pgx.Tx, m domain.Member) error
 	// ActiveEmailExists — есть ли активный участник с адресом.
 	ActiveEmailExists(ctx context.Context, tx pgx.Tx, email string) (bool, error)
+	// UpdateRole сохраняет роль активного участника;
+	// domain.ErrMemberNotFound.
+	UpdateRole(ctx context.Context, tx pgx.Tx, userID uuid.UUID, role domain.OrgRole) error
+	// Remove исключает активного участника с затиранием персональных
+	// данных; domain.ErrMemberNotFound.
+	Remove(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error
+	// List — страница активных участников после курсора.
+	List(ctx context.Context, tx pgx.Tx, after MemberCursor, limit int32) ([]domain.Member, error)
 }
 
 // TenantReader — организация контекста транзакции (название в письме

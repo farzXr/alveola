@@ -344,6 +344,11 @@ message Membership {
   alveola.common.v1.OrgRole role = 4;
   MembershipStatus status = 5;
   google.protobuf.Timestamp joined_at = 6;
+  // Отображаемое имя участника: перечень участников REST-контракта
+  // (Member.displayName) его показывает, а Gateway взять его больше негде.
+  // Пусто — у исключённого (анонимизированного) участника и у участника
+  // без имени в учётной записи.
+  string display_name = 7;
 }
 
 message ListMembersRequest {

@@ -8,7 +8,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -67,6 +69,20 @@ func (ProfileRepo) Upsert(ctx context.Context, tx pgx.Tx, p domain.Profile) (dom
 	out.Email, out.DisplayName, out.Status = email.V, name.V, domain.Status(status)
 	out.CreatedAt, out.SyncedAt = out.CreatedAt.UTC(), out.SyncedAt.UTC()
 	return out, inserted, nil
+}
+
+// Anonymize — profiles.Repository: почта и отображаемое имя затираются,
+// профиль — ANONYMIZED с отметкой времени (ограничение
+// profiles_anonymized_check). Уже обезличенный профиль не меняется:
+// отметка остаётся первой.
+func (ProfileRepo) Anonymize(ctx context.Context, tx pgx.Tx, userID uuid.UUID, at time.Time) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE profiles.profiles
+		SET email = NULL, display_name = NULL, status = 'ANONYMIZED', anonymized_at = $2
+		WHERE user_id = $1 AND status <> 'ANONYMIZED'`, userID, at.UTC()); err != nil {
+		return fmt.Errorf("profiles.profiles: обезличивание: %w", err)
+	}
+	return nil
 }
 
 func nullString(s string) sql.Null[string] { return sql.Null[string]{V: s, Valid: s != ""} }

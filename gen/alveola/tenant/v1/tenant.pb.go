@@ -2067,13 +2067,18 @@ func (x *RevokeInvitationResponse) GetRevoked() bool {
 }
 
 type Membership struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Email         string                 `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
-	Role          v1.OrgRole             `protobuf:"varint,4,opt,name=role,proto3,enum=alveola.common.v1.OrgRole" json:"role,omitempty"`
-	Status        MembershipStatus       `protobuf:"varint,5,opt,name=status,proto3,enum=alveola.tenant.v1.MembershipStatus" json:"status,omitempty"`
-	JoinedAt      *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=joined_at,json=joinedAt,proto3" json:"joined_at,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	UserId   string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	Email    string                 `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
+	Role     v1.OrgRole             `protobuf:"varint,4,opt,name=role,proto3,enum=alveola.common.v1.OrgRole" json:"role,omitempty"`
+	Status   MembershipStatus       `protobuf:"varint,5,opt,name=status,proto3,enum=alveola.tenant.v1.MembershipStatus" json:"status,omitempty"`
+	JoinedAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=joined_at,json=joinedAt,proto3" json:"joined_at,omitempty"`
+	// Отображаемое имя участника: перечень участников REST-контракта
+	// (Member.displayName) его показывает, а Gateway взять его больше негде.
+	// Пусто — у исключённого (анонимизированного) участника и у участника
+	// без имени в учётной записи.
+	DisplayName   string `protobuf:"bytes,7,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2148,6 +2153,13 @@ func (x *Membership) GetJoinedAt() *timestamppb.Timestamp {
 		return x.JoinedAt
 	}
 	return nil
+}
+
+func (x *Membership) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
 }
 
 type ListMembersRequest struct {
@@ -7737,7 +7749,7 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12+\n" +
 	"\x12revoked_by_user_id\x18\x03 \x01(\tR\x0frevokedByUserId\"4\n" +
 	"\x18RevokeInvitationResponse\x12\x18\n" +
-	"\arevoked\x18\x01 \x01(\bR\arevoked\"\xfe\x01\n" +
+	"\arevoked\x18\x01 \x01(\bR\arevoked\"\xa1\x02\n" +
 	"\n" +
 	"Membership\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
@@ -7745,7 +7757,8 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x05email\x18\x03 \x01(\tR\x05email\x12.\n" +
 	"\x04role\x18\x04 \x01(\x0e2\x1a.alveola.common.v1.OrgRoleR\x04role\x12;\n" +
 	"\x06status\x18\x05 \x01(\x0e2#.alveola.tenant.v1.MembershipStatusR\x06status\x127\n" +
-	"\tjoined_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\bjoinedAt\"_\n" +
+	"\tjoined_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\bjoinedAt\x12!\n" +
+	"\fdisplay_name\x18\a \x01(\tR\vdisplayName\"_\n" +
 	"\x12ListMembersRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x16\n" +
 	"\x06cursor\x18\x02 \x01(\tR\x06cursor\x12\x14\n" +

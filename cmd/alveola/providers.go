@@ -15,6 +15,7 @@ import (
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
+	gatewaybus "alveola/internal/gateway/adapter/bus"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/adapter/idem"
@@ -28,7 +29,9 @@ import (
 	"alveola/internal/identity/adapter/idp"
 	identityrepo "alveola/internal/identity/adapter/repo"
 	identityapp "alveola/internal/identity/app"
+	identityoffboarding "alveola/internal/identity/app/offboarding"
 	identityonboarding "alveola/internal/identity/app/onboarding"
+	identityprofiles "alveola/internal/identity/app/profiles"
 	"alveola/internal/identity/app/recovery"
 	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
@@ -236,14 +239,34 @@ func newIdentity(pool *pg.Pool, rec *recovery.Service, clk clock.Clock) identity
 	return identityapp.New(pool, identityrepo.NewProfileRepo(), rec, clk)
 }
 
-// newIdentityMembers — подписчик tenant.member.changed модуля identity
-// (R0.4.3): привязка учётной записи к организации и письмо подтверждения
-// адреса — через административный API Keycloak. После подтверждения
-// Keycloak возвращает пользователя на вход веб-клиента. Подписка
-// регистрируется до запуска шины.
-func newIdentityMembers(cfg config.Config, kc *idp.KeycloakAdmin, bus *inproc.Bus, logger *slog.Logger) (*identitybus.Members, error) {
+// newIdentityMembers — подписчик tenant.member.changed модуля identity:
+// привязка учётной записи к организации и письмо подтверждения адреса при
+// добавлении участника (R0.4.3), отключение учётной записи и
+// обезличивание профиля при исключении (R0.4.8) — через административный
+// API Keycloak. После подтверждения адреса Keycloak возвращает
+// пользователя на вход веб-клиента. Подписка регистрируется до запуска
+// шины.
+func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin, bus *inproc.Bus, clk clock.Clock,
+	logger *slog.Logger) (*identitybus.Members, error) {
 	onb := identityonboarding.New(kc, cfg.OIDC.ClientID, loginURL(cfg), logger)
-	members := identitybus.NewMembers(onb)
+	off := identityoffboarding.New(kc, identityprofiles.New(pool, identityrepo.NewProfileRepo(), clk), logger)
+	members := identitybus.NewMembers(onb, off)
+	if err := bus.Subscribe(members.Subscription()); err != nil {
+		return nil, err
+	}
+	return members, nil
+}
+
+// newGatewayMembers — подписчик tenant.member.changed Gateway (R0.4.8):
+// при смене роли и исключении участника все его сессии BFF завершаются
+// (10a/03, invalidationRule). Без входа через BFF (sessions == nil)
+// подписка остаётся, а завершать нечего.
+func newGatewayMembers(sessions *session.Manager, bus *inproc.Bus, logger *slog.Logger) (*gatewaybus.Members, error) {
+	var s gatewaybus.Sessions
+	if sessions != nil {
+		s = sessions
+	}
+	members := gatewaybus.NewMembers(s, logger)
 	if err := bus.Subscribe(members.Subscription()); err != nil {
 		return nil, err
 	}

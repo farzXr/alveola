@@ -24,6 +24,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"alveola/internal/identity/app/offboarding"
 	"alveola/internal/identity/app/onboarding"
 	"alveola/internal/identity/app/recovery"
 	"alveola/internal/identity/domain"
@@ -45,8 +46,9 @@ type KeycloakAdmin struct {
 }
 
 var (
-	_ onboarding.Provisioner = (*KeycloakAdmin)(nil)
-	_ recovery.Provisioner   = (*KeycloakAdmin)(nil)
+	_ onboarding.Provisioner  = (*KeycloakAdmin)(nil)
+	_ offboarding.Provisioner = (*KeycloakAdmin)(nil)
+	_ recovery.Provisioner    = (*KeycloakAdmin)(nil)
 )
 
 // New возвращает клиента по разделу конфигурации keycloak_admin.
@@ -165,6 +167,27 @@ func (k *KeycloakAdmin) ExecuteActionsEmail(ctx context.Context, id string, acti
 		"redirect_uri": {redirectURI},
 	}
 	return k.call(ctx, http.MethodPut, "/users/"+url.PathEscape(id)+"/execute-actions-email?"+q.Encode(), actions, http.StatusNoContent, nil)
+}
+
+// DisableUser — offboarding.Provisioner: учётная запись отключается
+// (enabled = false), её сессии у провайдера завершаются (logout), и
+// обновить токен исключённый уже не может. Представление учётной записи
+// отправляется целиком, как в SetAttribute: с декларативным профилем
+// отсутствующие в запросе атрибуты считаются удалёнными. Уже отключённая
+// — без изменения представления, сессии завершаются повторно (успех).
+func (k *KeycloakAdmin) DisableUser(ctx context.Context, id string) error {
+	path := "/users/" + url.PathEscape(id)
+	var rep map[string]any
+	if err := k.call(ctx, http.MethodGet, path, nil, http.StatusOK, &rep); err != nil {
+		return err
+	}
+	if enabled, _ := rep["enabled"].(bool); enabled { //nolint:errcheck // нет поля — учётная запись не включена
+		rep["enabled"] = false
+		if err := k.call(ctx, http.MethodPut, path, rep, http.StatusNoContent, nil); err != nil {
+			return err
+		}
+	}
+	return k.call(ctx, http.MethodPost, path+"/logout", nil, http.StatusNoContent, nil)
 }
 
 func account(u user) domain.Account {

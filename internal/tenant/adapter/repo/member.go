@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/stephenafamo/bob/dialect/psql"
+	"github.com/stephenafamo/bob/dialect/psql/sm"
 
 	"alveola/internal/platform/pg"
 	"alveola/internal/tenant/adapter/repo/dberrors"
@@ -68,6 +70,10 @@ func (MemberRepo) Get(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (domain.
 	if err != nil {
 		return domain.Member{}, fmt.Errorf("tenants.users: чтение: %w", err)
 	}
+	return member(row), nil
+}
+
+func member(row *models.User) domain.Member {
 	return domain.Member{
 		TenantID:     row.TenantID,
 		UserID:       row.UserID,
@@ -77,7 +83,7 @@ func (MemberRepo) Get(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (domain.
 		Role:         domain.OrgRole(row.OrgRole),
 		Status:       domain.MemberStatus(row.Status),
 		JoinedAt:     row.JoinedAt.UTC(),
-	}, nil
+	}
 }
 
 // ActiveEmailExists сообщает, есть ли в организации контекста активный
@@ -91,4 +97,56 @@ func (MemberRepo) ActiveEmailExists(ctx context.Context, tx pgx.Tx, email string
 		return false, fmt.Errorf("tenants.users: поиск по адресу: %w", err)
 	}
 	return ok, nil
+}
+
+// UpdateRole сохраняет роль активного участника userID организации
+// контекста; участника нет — domain.ErrMemberNotFound.
+func (MemberRepo) UpdateRole(ctx context.Context, tx pgx.Tx, userID uuid.UUID, role domain.OrgRole) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE tenants.users SET org_role = $2 WHERE user_id = $1 AND status = 'ACTIVE'`, userID, string(role))
+	if err != nil {
+		return fmt.Errorf("tenants.users: смена роли: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrMemberNotFound
+	}
+	return nil
+}
+
+// Remove исключает активного участника userID организации контекста:
+// состояние REMOVED, почта и отображаемое имя затираются одним запросом
+// (10e/08, removeFlow, шаги 2–3). Участника нет — domain.ErrMemberNotFound.
+func (MemberRepo) Remove(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE tenants.users SET status = 'REMOVED', email = NULL, display_name = NULL
+		WHERE user_id = $1 AND status = 'ACTIVE'`, userID)
+	if err != nil {
+		return fmt.Errorf("tenants.users: исключение: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrMemberNotFound
+	}
+	return nil
+}
+
+// List — активные участники организации контекста после after в порядке
+// (joined_at, user_id), не больше limit. Ключ страницы — пара: отметки
+// вступления совпадают у участников, принятых в одну микросекунду.
+func (MemberRepo) List(ctx context.Context, tx pgx.Tx, after members.MemberCursor, limit int32) ([]domain.Member, error) {
+	rows, err := models.Users.Query(
+		models.SelectWhere.Users.Status.EQ(string(domain.MemberActive)),
+		sm.Where(psql.Group(psql.Quote("joined_at"), psql.Quote("user_id")).GT(
+			psql.Group(psql.Arg(after.JoinedAt), psql.Arg(after.UserID)))),
+		sm.OrderBy(psql.Quote("joined_at")),
+		sm.OrderBy(psql.Quote("user_id")),
+		sm.Limit(limit),
+	).All(ctx, pg.Bob(tx))
+	if err != nil {
+		return nil, fmt.Errorf("tenants.users: перечень: %w", err)
+	}
+	out := make([]domain.Member, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, member(row))
+	}
+	return out, nil
 }

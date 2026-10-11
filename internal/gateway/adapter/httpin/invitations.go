@@ -3,7 +3,6 @@ package httpin
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -123,12 +122,7 @@ func (s *Server) AcceptInvitation(ctx context.Context, req api.AcceptInvitationR
 	if err != nil {
 		return nil, err
 	}
-	out := member(resp.Membership)
-	if p.Name != "" {
-		name := strings.TrimSpace(p.Name)
-		out.DisplayName = &name
-	}
-	return api.AcceptInvitation200JSONResponse(out), nil
+	return api.AcceptInvitation200JSONResponse(member(resp.Membership)), nil
 }
 
 // invitation — приглашение в типах контракта.
@@ -152,10 +146,11 @@ var invitationStatus = map[tenantport.InvitationStatus]api.InvitationStatus{
 // member — участник в типах контракта.
 func member(m tenantport.MembershipInfo) api.Member {
 	out := api.Member{
-		UserId: m.UserID.String(),
-		Email:  openapi_types.Email(m.Email),
-		Role:   orgRole[m.Role],
-		Status: memberStatus[m.Status],
+		UserId:      m.UserID.String(),
+		Email:       openapi_types.Email(m.Email),
+		DisplayName: displayName(m.DisplayName),
+		Role:        orgRole[m.Role],
+		Status:      memberStatus[m.Status],
 	}
 	if !m.JoinedAt.IsZero() {
 		joined := m.JoinedAt

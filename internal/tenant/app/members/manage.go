@@ -1,0 +1,184 @@
+package members
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"alveola/internal/platform/apperr"
+	"alveola/internal/tenant/domain"
+	"alveola/internal/tenant/port"
+)
+
+// MemberCursor — ключ страницы перечня участников: пара (joined_at,
+// user_id) последнего участника предыдущей страницы. Нулевое значение —
+// начало перечня.
+type MemberCursor struct {
+	JoinedAt time.Time
+	UserID   uuid.UUID
+}
+
+// ListMembers — port.Tenant (FR-49): активные участники в порядке
+// вступления. Исключённые в перечень не входят: их почта и имя затёрты
+// (10e/08, anonymizationRule), а участником организации они больше не
+// являются. Нераспознанный курсор — пустая последняя страница
+// (ListInvitations).
+func (s *Service) ListMembers(ctx context.Context, req port.ListMembersRequest) (port.ListMembersResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.ListMembersResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/tenant_id", Detail: "идентификатор организации не задан", Code: "required",
+		})
+	}
+	after, ok := decodeMemberCursor(req.Cursor)
+	if !ok {
+		return port.ListMembersResponse{Members: []port.MembershipInfo{}}, nil
+	}
+	limit := pageLimit(req.Limit)
+	var list []domain.Member
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
+		list, err = s.repo.List(ctx, tx, after, limit+1)
+		return err
+	})
+	if err != nil {
+		return port.ListMembersResponse{}, fmt.Errorf("tenant: перечень участников: %w", err)
+	}
+	out := port.ListMembersResponse{Members: make([]port.MembershipInfo, 0, min(len(list), int(limit)))}
+	for i, m := range list {
+		if i == int(limit) {
+			last := list[i-1]
+			out.NextCursor = encodeMemberCursor(MemberCursor{JoinedAt: last.JoinedAt, UserID: last.UserID})
+			break
+		}
+		out.Members = append(out.Members, membershipInfo(m))
+	}
+	return out, nil
+}
+
+// AssignRole — port.Tenant (FR-8, FR-49; US-211). В одной транзакции с
+// контекстом организации: меняющий и участник — активные участники; роль
+// OWNER назначает и отзывает только владелец (domain.CanGrant); та же
+// роль — без изменений и без события; иначе роль сохраняется, и в
+// исходящую таблицу — tenant.member.changed (ROLE_CHANGED) с прежней
+// ролью: по нему Gateway завершает сессии участника (10a/03,
+// invalidationRule).
+//
+// Решения о доступе читают роль из tenants.users на каждый запрос
+// (RoleSource без кэша), поэтому новая роль действует со следующего же
+// запроса участника — и с токеном, выпущенным до смены.
+func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (port.AssignRoleResponse, error) {
+	if req.TenantID == uuid.Nil || req.ChangedByUserID == uuid.Nil {
+		return port.AssignRoleResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/tenant_id", Detail: "организация и меняющий роль обязательны", Code: "required",
+		})
+	}
+	if !req.Role.Valid() {
+		return port.AssignRoleResponse{}, &apperr.Error{Kind: apperr.Invalid, Err: domain.ErrInvalidRole,
+			Violations: []apperr.Violation{{Pointer: "/role", Detail: "неизвестная роль", Code: "invalid-enum"}}}
+	}
+	now := s.clock.Now()
+	var target domain.Member
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		actor, err := s.active(ctx, tx, req.ChangedByUserID)
+		if err != nil {
+			return err
+		}
+		if target, err = s.active(ctx, tx, req.UserID); err != nil {
+			return err
+		}
+		if err := domain.CanGrant(actor.Role, target.Role, req.Role); err != nil {
+			return err
+		}
+		if target.Role == req.Role {
+			return nil
+		}
+		previous := target.Role
+		target.Role = req.Role
+		if err := s.repo.UpdateRole(ctx, tx, target.UserID, target.Role); err != nil {
+			return err
+		}
+		return publishMemberChanged(ctx, tx, s.events, target, port.MemberRoleChanged, &previous, now)
+	})
+	if err != nil {
+		return port.AssignRoleResponse{}, manageError(err, "смена роли")
+	}
+	return port.AssignRoleResponse{Membership: membershipInfo(target)}, nil
+}
+
+// RemoveMember — port.Tenant (FR-49; US-211). Одна транзакция (10e/08,
+// removeFlow): исключающий и участник — активные участники; исключить
+// владельца может только владелец; участник — REMOVED с затёртыми почтой
+// и именем; в исходящую таблицу — tenant.member.changed (REMOVED) с ролью
+// на момент исключения. По событию Identity & Access отключает учётную
+// запись у провайдера и обезличивает профиль, Gateway завершает сессии
+// (действия во внешних системах — через исходящую таблицу, а не вызовом
+// после коммита: 10e/08, idpInTxRule). Ролей на площадках и отношений
+// движка авторизации до R1 нет; запись журнала аудита — R1.4.2.
+func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
+	if req.TenantID == uuid.Nil || req.RemovedByUserID == uuid.Nil {
+		return port.RemoveMemberResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/tenant_id", Detail: "организация и исключающий обязательны", Code: "required",
+		})
+	}
+	now := s.clock.Now()
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		actor, err := s.active(ctx, tx, req.RemovedByUserID)
+		if err != nil {
+			return err
+		}
+		target, err := s.active(ctx, tx, req.UserID)
+		if err != nil {
+			return err
+		}
+		if err := domain.CanGrant(actor.Role, target.Role, ""); err != nil {
+			return err
+		}
+		if err := s.repo.Remove(ctx, tx, target.UserID); err != nil {
+			return err
+		}
+		role := target.Role
+		target.Remove()
+		return publishMemberChanged(ctx, tx, s.events, target, port.MemberRemoved, &role, now)
+	})
+	if err != nil {
+		return port.RemoveMemberResponse{}, manageError(err, "исключение участника")
+	}
+	return port.RemoveMemberResponse{Removed: true}, nil
+}
+
+func manageError(err error, op string) error {
+	switch {
+	case errors.Is(err, domain.ErrMemberNotFound):
+		return apperr.Wrap(apperr.NotFound, err)
+	case errors.Is(err, domain.ErrOwnerRoleRequiresOwner):
+		return apperr.Wrap(apperr.Forbidden, err)
+	default:
+		return fmt.Errorf("tenant: %s: %w", op, err)
+	}
+}
+
+// encodeMemberCursor и decodeMemberCursor — курсор перечня участников:
+// base64url от 8 байт отметки вступления (наносекунды Unix) и 16 байт
+// идентификатора. Пустой курсор — начало перечня.
+func encodeMemberCursor(c MemberCursor) string {
+	b := make([]byte, 8, 24)
+	binary.BigEndian.PutUint64(b, uint64(c.JoinedAt.UnixNano())) // #nosec G115 -- отметка после 1970 года, знак не теряется
+	return base64.RawURLEncoding.EncodeToString(append(b, c.UserID[:]...))
+}
+
+func decodeMemberCursor(s string) (MemberCursor, bool) {
+	if s == "" {
+		return MemberCursor{}, true
+	}
+	b, err := base64.RawURLEncoding.DecodeString(s)
+	if err != nil || len(b) != 24 {
+		return MemberCursor{}, false
+	}
+	ns := int64(binary.BigEndian.Uint64(b[:8])) // #nosec G115 -- обратное преобразование encodeMemberCursor
+	return MemberCursor{JoinedAt: time.Unix(0, ns).UTC(), UserID: uuid.UUID(b[8:])}, true
+}

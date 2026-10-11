@@ -129,3 +129,14 @@ func NewInvitedMember(inv Invitation, userID uuid.UUID, displayName string, now 
 		Role: inv.Role, Status: MemberActive, JoinedAt: now.UTC(),
 	}
 }
+
+// Remove — участник исключён: состояние REMOVED, а персональные данные
+// затёрты — почта и отображаемое имя (10e/08, anonymizationRule:
+// исключение — анонимизация, а не смена состояния). Идентификатор,
+// организация, роль на момент исключения и отметка вступления остаются:
+// на идентификатор ссылается журнал аудита.
+func (m *Member) Remove() {
+	m.Status = MemberRemoved
+	m.Email = ""
+	m.DisplayName = ""
+}
