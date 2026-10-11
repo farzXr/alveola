@@ -167,7 +167,8 @@ func TestBroker_DeviceAuthentication(t *testing.T) {
 
 // Подписчик конвейера приёма подписывается на телеметрию всех устройств
 // только общей подпиской на слушателе сервисов и получает публикацию
-// устройства; более широкий фильтр ему не разрешён.
+// устройства; более широкий фильтр ему не разрешён. С R0.5.5 та же
+// учётная запись подписывается и на признаки живости (Device Runtime).
 func TestBroker_ServiceSharedSubscription(t *testing.T) {
 	t.Parallel()
 	b := newBroker(t)
@@ -197,7 +198,10 @@ func TestBroker_ServiceSharedSubscription(t *testing.T) {
 	group := "test-" + uuid.NewString()[:8]
 	assert.Equal(t, byte(rcGrantedQoS1), subscribeRC(t, svc, "$share/"+group+"/devices/+/telemetry"))
 	assert.Equal(t, byte(rcNotAuthorized), subscribeRC(t, svc, "devices/#"))
-	assert.Equal(t, byte(rcNotAuthorized), subscribeRC(t, svc, "$share/"+group+"/devices/+/heartbeat"))
+	// Признаки живости — подписка Device Runtime (R0.5.5) той же учётной
+	// записью; команды устройств сервису читать незачем.
+	assert.Equal(t, byte(rcGrantedQoS1), subscribeRC(t, svc, "$share/"+group+"/devices/+/heartbeat"))
+	assert.Equal(t, byte(rcNotAuthorized), subscribeRC(t, svc, "$share/"+group+"/devices/+/commands"))
 
 	assert.Equal(t, byte(rcSuccess), publishRC(t, b.device(t, id), topic))
 	select {

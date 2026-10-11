@@ -164,6 +164,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	redisStatusStore := newRuntimeStore(universalClient)
+	deviceRuntime, err := newDeviceRuntime(cfg, pool, bus, redisStatusStore, clock, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	problemWriter := newProblemWriter(logger)
 	tenant := newTenants(appService)
 	binder := newBinder(tenant, clock, logger)
@@ -179,7 +188,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	deviceRegistry := newDevices(pool, bindingManager)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter)
+	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -210,6 +220,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		DeviceTenantStatus: tenantStatus,
 		TenantJobs:         tenantJobs,
 		Recovery:           recoveryService,
+		Runtime:            deviceRuntime,
 		Public:             publicServer,
 		Support:            supportServer,
 		Ops:                opsServer,

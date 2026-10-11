@@ -40,6 +40,8 @@ import (
 
 	deviceport "alveola/internal/device/identity/port"
 	devicemocks "alveola/internal/device/identity/port/mocks"
+	runtimeport "alveola/internal/device/runtime/port"
+	runtimemocks "alveola/internal/device/runtime/port/mocks"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/adapter/idem"
@@ -76,7 +78,7 @@ import (
 var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
-	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice"}
+	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -243,11 +245,18 @@ func TestSchemathesis(t *testing.T) {
 				ReportedTelemetryIntervalSec: 30, BoundAt: time.Now().UTC().Truncate(time.Second),
 			}}, nil
 		}).Maybe()
-	devices.EXPECT().ListDevices(mock.Anything, mock.Anything).Return(deviceport.ListDevicesResponse{
-		Devices: []deviceport.Device{{DeviceID: uuid.New(), TenantID: tenant, SerialNumber: "ALV-0002", Room: "Класс 101",
-			Status: deviceport.DeviceStatusBound, BindingGeneration: 1, RequestedTelemetryIntervalSec: 30}},
-		Page: deviceport.PageResponse{NextCursor: "next"},
-	}, nil).Maybe()
+	// Следующая страница есть только у первой: обход страниц
+	// (getDevicesStatus, R0.5.5) обязан завершиться.
+	devices.EXPECT().ListDevices(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.ListDevicesRequest) (deviceport.ListDevicesResponse, error) {
+			resp := deviceport.ListDevicesResponse{Devices: []deviceport.Device{{DeviceID: uuid.New(), TenantID: tenant,
+				SerialNumber: "ALV-0002", Room: "Класс 101", Status: deviceport.DeviceStatusBound, BindingGeneration: 1,
+				RequestedTelemetryIntervalSec: 30}}}
+			if req.Page.Cursor == "" {
+				resp.Page.NextCursor = "next"
+			}
+			return resp, nil
+		}).Maybe()
 	// Отвязка (R0.5.4): устройство после отвязки и новый код. Отвязанное
 	// устройство организации больше не принадлежит: источник
 	// принадлежности его не находит — проверка Schemathesis «use after
@@ -260,6 +269,26 @@ func TestSchemathesis(t *testing.T) {
 				DeviceID: req.DeviceID, SerialNumber: "ALV-0001", Status: deviceport.DeviceStatusUnbound,
 				BindingGeneration: 3, RequestedTelemetryIntervalSec: 30,
 			}, NewClaimCode: "ABCDE-FGHJK"}, nil
+		}).Maybe()
+	// Состояние связи (R0.5.5): устройство в сети с последним признаком;
+	// пакет — по элементу на запрошенное устройство.
+	runtime := runtimemocks.NewDeviceRuntime(t)
+	connectivity := func(id uuid.UUID) runtimeport.DeviceConnectivity {
+		at := time.Now().UTC().Truncate(time.Second)
+		return runtimeport.DeviceConnectivity{DeviceID: id, TenantID: tenant, SiteID: site, State: runtimeport.StateOnline,
+			Reason: runtimeport.ReasonReconnect, LastSeenAt: at, ChangedAt: at, TimeoutSec: 85}
+	}
+	runtime.EXPECT().GetDeviceStatus(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req runtimeport.GetDeviceStatusRequest) (runtimeport.GetDeviceStatusResponse, error) {
+			return runtimeport.GetDeviceStatusResponse{Connectivity: connectivity(req.DeviceID)}, nil
+		}).Maybe()
+	runtime.EXPECT().BatchGetDeviceStatus(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req runtimeport.BatchGetDeviceStatusRequest) (runtimeport.BatchGetDeviceStatusResponse, error) {
+			out := runtimeport.BatchGetDeviceStatusResponse{}
+			for _, id := range req.DeviceIDs {
+				out.Items = append(out.Items, connectivity(id))
+			}
+			return out, nil
 		}).Maybe()
 	located := authzmocks.NewResourceLocator(t)
 	located.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
@@ -302,7 +331,7 @@ func TestSchemathesis(t *testing.T) {
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
-		Telemetry: agg, Tenants: tenants, Devices: devices, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located}),
+		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located}),
 		Sessions: sessions, Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),

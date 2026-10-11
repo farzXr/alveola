@@ -7,6 +7,8 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	devicebus "alveola/internal/device/identity/adapter/bus"
+	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
+	"alveola/internal/device/runtime/app/liveness"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
 	identitybus "alveola/internal/identity/adapter/bus"
 	"alveola/internal/identity/app/recovery"
@@ -32,6 +34,22 @@ type OpsServer struct{ *httpx.Server }
 // Свой тип: очереди модулей — отдельные клиенты river, и Wire различает
 // их по типу.
 type TenantJobs struct{ *jobs.Client }
+
+// DeviceRuntime — фоновые циклы модуля device/runtime (R0.5.5):
+// подписчик признаков живости и обход индекса присутствия с засевом.
+// Подписка на device.binding.changed — у шины.
+type DeviceRuntime struct {
+	Heartbeats *runtimemqtt.Subscriber
+	Sweeper    *liveness.Sweeper
+}
+
+// Run выполняет оба цикла до отмены ctx.
+func (r *DeviceRuntime) Run(ctx context.Context) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error { return r.Heartbeats.Run(gctx) })
+	g.Go(func() error { return r.Sweeper.Run(gctx) })
+	return g.Wait()
+}
 
 // App — собранное приложение. Поля заполняет Wire (wire.Struct): у
 // каждого слушателя свой тип, потому что Wire различает зависимости по
@@ -68,9 +86,11 @@ type App struct {
 	TenantJobs *TenantJobs
 	// Recovery — очередь восстановления доступа модуля identity (R0.4.5).
 	Recovery *recovery.Service
-	Public   PublicServer
-	Support  SupportServer
-	Ops      OpsServer
+	// Runtime — состояние связи устройств (R0.5.5).
+	Runtime *DeviceRuntime
+	Public  PublicServer
+	Support SupportServer
+	Ops     OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа
@@ -114,6 +134,9 @@ func (a *App) Run(ctx context.Context) error {
 	// отключается от брокера; неподтверждённое сообщение брокер
 	// переотправит другой реплике.
 	g.Go(func() error { return a.Ingestion.Run(gctx) })
+
+	// Device Runtime: признаки живости и обход индекса присутствия.
+	g.Go(func() error { return a.Runtime.Run(gctx) })
 
 	business, bctx := errgroup.WithContext(gctx)
 	business.Go(func() error { return a.Public.Serve(bctx) })

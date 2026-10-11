@@ -1,0 +1,281 @@
+//go:build integration
+
+package liveness_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"alveola/internal/device/runtime/adapter/bus"
+	"alveola/internal/device/runtime/adapter/cache"
+	"alveola/internal/device/runtime/adapter/repo"
+	"alveola/internal/device/runtime/app/liveness"
+	"alveola/internal/device/runtime/domain"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/config"
+	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/outbox"
+	"alveola/internal/platform/pg"
+	"alveola/internal/platform/testkit"
+)
+
+func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
+
+var t0 = time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
+
+type env struct {
+	tenants testkit.Tenants
+	admin   *pgx.Conn
+	rdb     redis.UniversalClient
+	clock   *clock.Fake
+	tracker *liveness.Tracker
+	sweeper *liveness.Sweeper
+	store   *cache.RedisStatusStore
+}
+
+// newEnv — база с фикстурой двух организаций (у каждой одно привязанное
+// устройство), Redis, поддельные часы; события — в runtime.outbox.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	db := testkit.PostgresDatabase(t)
+	tenants := testkit.TwoTenants(t, db)
+	pool, closePool, err := pg.New(t.Context(), config.PG{DSN: config.Secret(db.AppDSN), MaxConns: 4})
+	require.NoError(t, err)
+	t.Cleanup(closePool)
+	admin, err := pgx.Connect(t.Context(), db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+	rdb := redis.NewClient(testkit.Redis(t).Options())
+	t.Cleanup(func() { assert.NoError(t, rdb.Close()) })
+
+	clk := clock.NewFake(t0)
+	events, err := inproc.OutboxPublisher(outbox.Table("runtime"), clk)
+	require.NoError(t, err)
+	store := cache.New(rdb)
+	producer := bus.NewStatusChangeProducer(pool, events)
+	return &env{
+		tenants: tenants, admin: admin, rdb: rdb, clock: clk, store: store,
+		tracker: liveness.NewTracker(store, producer, clk, nil),
+		sweeper: liveness.NewSweeper(store, producer, pool, repo.BoundDevices{}, clk, nil),
+	}
+}
+
+// event — событие device.status.changed из runtime.outbox.
+type event struct {
+	TenantID   uuid.UUID  `json:"tenant_id"`
+	DeviceID   uuid.UUID  `json:"device_id"`
+	SiteID     *uuid.UUID `json:"site_id"`
+	Status     string     `json:"status"`
+	Reason     string     `json:"reason"`
+	LastSeenAt int64      `json:"last_seen_at"`
+	ChangedAt  int64      `json:"changed_at"`
+}
+
+// events — события устройств devices (все, если не заданы) в порядке
+// записи. Устройства обеих организаций фикстуры засеваются, и молчащее
+// устройство другой организации в проверке одного устройства не нужно.
+func (e *env) events(t *testing.T, devices ...uuid.UUID) []event {
+	t.Helper()
+	q := `SELECT payload FROM runtime.outbox WHERE topic = 'device.status.changed.v1'`
+	args := []any{}
+	if len(devices) > 0 {
+		q += ` AND (payload->>'device_id')::uuid = ANY($1)`
+		args = append(args, devices)
+	}
+	rows, err := e.admin.Query(t.Context(), q+` ORDER BY seq`, args...)
+	require.NoError(t, err)
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	require.NoError(t, err)
+	out := make([]event, len(payloads))
+	for i, p := range payloads {
+		require.NoError(t, json.Unmarshal(p, &out[i]))
+	}
+	return out
+}
+
+// sweepUntil сдвигает часы шагами обхода (5 с) до момента until, выполняя
+// обход на каждом шаге, как Run.
+func (e *env) sweepUntil(t *testing.T, until time.Time) {
+	t.Helper()
+	for !e.clock.Now().After(until) {
+		_, err := e.sweeper.SweepOnce(t.Context())
+		require.NoError(t, err)
+		e.clock.Advance(domain.SweepInterval)
+	}
+}
+
+// TC-NFR-PERF3-01: устройство замолкает — состояние «нет связи»
+// фиксируется не позднее 90 с после последнего признака живости с учётом
+// периода обхода. Проверяется худший случай: признак приходит при
+// разных сдвигах относительно моментов обхода, в том числе сразу после
+// обхода.
+func TestNFR_PERF3_01_DetectionWithin90s(t *testing.T) {
+	t.Parallel()
+	for _, offset := range []time.Duration{0, time.Millisecond, 2500 * time.Millisecond, 4999 * time.Millisecond} {
+		e := newEnv(t)
+		ctx := t.Context()
+		device := e.tenants.A.DeviceIDs[0]
+		_, err := e.sweeper.SweepOnce(ctx) // засев: устройство в наблюдении
+		require.NoError(t, err)
+		e.clock.Advance(offset)
+		last := e.clock.Now()
+		require.NoError(t, e.tracker.OnHeartbeat(ctx, device, last))
+		e.clock.Set(t0.Add(domain.SweepInterval)) // моменты обхода — t0 + 5k с
+
+		var detected time.Time
+		for i := 0; i < 40 && detected.IsZero(); i++ {
+			_, err := e.sweeper.SweepOnce(ctx)
+			require.NoError(t, err)
+			for _, ev := range e.events(t, device) {
+				if ev.Status == "OFFLINE" {
+					detected = e.clock.Now()
+				}
+			}
+			e.clock.Advance(domain.SweepInterval)
+		}
+		require.False(t, detected.IsZero(), "сдвиг %s: потеря связи не обнаружена", offset)
+		assert.LessOrEqual(t, detected.Sub(last), domain.DetectionBudget, "сдвиг %s: обнаружение ≤ 90 с", offset)
+		assert.GreaterOrEqual(t, detected.Sub(last), domain.HeartbeatTimeout, "сдвиг %s: не раньше порога", offset)
+	}
+}
+
+// US-310 (TC-NFR-PERF3-02): «Given интервал передачи показаний 300 с,
+// When устройство работает исправно, Then оно не переходит в состояние
+// „нет связи“ между передачами; When устройство замолчало, Then потеря
+// связи обнаружена не позднее 90 с». Показаний за 20 минут нет вовсе —
+// состояние связи держит признак живости раз в 30 с (FR-18a); после
+// последнего признака — OFFLINE с причиной HEARTBEAT_TIMEOUT, организацией
+// и моментом последнего признака.
+func TestUS310_HeartbeatKeepsOnlineDespiteTelemetryInterval(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	device := e.tenants.A.DeviceIDs[0]
+	_, err := e.sweeper.SweepOnce(ctx)
+	require.NoError(t, err)
+
+	nextHeartbeat := e.clock.Now()
+	end := t0.Add(20 * time.Minute)
+	for e.clock.Now().Before(end) {
+		if !e.clock.Now().Before(nextHeartbeat) {
+			require.NoError(t, e.tracker.OnHeartbeat(ctx, device, e.clock.Now()))
+			nextHeartbeat = nextHeartbeat.Add(30 * time.Second)
+		}
+		_, err := e.sweeper.SweepOnce(ctx)
+		require.NoError(t, err)
+		e.clock.Advance(domain.SweepInterval)
+	}
+	evs := e.events(t, device)
+	require.Len(t, evs, 1, "за 20 минут — только переход в ONLINE")
+	assert.Equal(t, "ONLINE", evs[0].Status)
+	assert.Equal(t, "RECONNECT", evs[0].Reason)
+
+	last := nextHeartbeat.Add(-30 * time.Second)
+	e.sweepUntil(t, last.Add(domain.DetectionBudget))
+	evs = e.events(t, device)
+	require.Len(t, evs, 2)
+	off := evs[1]
+	assert.Equal(t, "OFFLINE", off.Status)
+	assert.Equal(t, "HEARTBEAT_TIMEOUT", off.Reason)
+	assert.Equal(t, e.tenants.A.ID, off.TenantID)
+	assert.Equal(t, device, off.DeviceID)
+	assert.Nil(t, off.SiteID)
+	assert.Equal(t, last.UnixMilli(), off.LastSeenAt)
+	assert.LessOrEqual(t, off.ChangedAt-off.LastSeenAt, domain.DetectionBudget.Milliseconds())
+}
+
+// TC-NFR-PERF3-02 (tenant-isolation.md, строка И-8) и «пустой индекс не
+// означает, что все устройства молчат»: после полной утраты хранилища
+// индекс засевается из реестра (по отсутствию отметки засева), живое
+// устройство отмечается в льготный период, молчащее — обнаруживается за
+// «льготный период + порог + обход», и шторма по всему парку нет. Без
+// засева устройства без записи обход не трогает вовсе.
+func TestNFR_PERF3_02_SeedAfterStoreLoss(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	live, silent := e.tenants.A.DeviceIDs[0], e.tenants.B.DeviceIDs[0]
+
+	// Пустое хранилище и отметка засева — обход ничего не публикует.
+	require.NoError(t, e.store.MarkSeeded(ctx))
+	e.sweepUntil(t, t0.Add(3*time.Minute))
+	assert.Empty(t, e.events(t), "пустой индекс — не «все молчат»")
+
+	require.NoError(t, e.rdb.FlushDB(ctx).Err()) // утрата хранилища
+	lost := e.clock.Now()
+	_, err := e.sweeper.SweepOnce(ctx) // отметки нет — засев
+	require.NoError(t, err)
+	l, found, err := e.store.Get(ctx, silent)
+	require.NoError(t, err)
+	require.True(t, found, "привязанное устройство засеяно")
+	assert.Equal(t, domain.StatusUnknown, l.Status)
+	assert.Equal(t, e.tenants.B.ID, l.Ref.TenantID)
+
+	for e.clock.Now().Before(lost.Add(domain.HeartbeatTimeout + domain.SweepInterval + domain.SweepInterval)) {
+		require.NoError(t, e.tracker.OnHeartbeat(ctx, live, e.clock.Now()))
+		_, err := e.sweeper.SweepOnce(ctx)
+		require.NoError(t, err)
+		e.clock.Advance(domain.SweepInterval)
+	}
+	evs := e.events(t)
+	require.Len(t, evs, 2, "ONLINE живого и OFFLINE молчащего — и только")
+	byDevice := map[uuid.UUID]event{evs[0].DeviceID: evs[0], evs[1].DeviceID: evs[1]}
+	assert.Equal(t, "ONLINE", byDevice[live].Status)
+	assert.Equal(t, "OFFLINE", byDevice[silent].Status)
+	assert.Equal(t, "HEARTBEAT_TIMEOUT", byDevice[silent].Reason)
+	assert.Equal(t, e.tenants.B.ID, byDevice[silent].TenantID)
+	assert.Equal(t, byDevice[silent].ChangedAt, byDevice[silent].LastSeenAt,
+		"признака после утраты не было — последним считается момент обнаружения")
+
+	require.NoError(t, e.tracker.OnHeartbeat(ctx, silent, e.clock.Now()))
+	evs = e.events(t)
+	assert.Equal(t, "RECONNECT", evs[len(evs)-1].Reason, "возврат закрывает тревогу")
+}
+
+// Смена привязки (10h/02, bindingChangeRule): отвязка снимает устройство
+// с наблюдения и публикует прежней организации OFFLINE с причиной
+// DEVICE_UNBOUND; тревоги о потере связи по нему потом не будет. Новая
+// привязка ставит устройство на наблюдение с состоянием UNKNOWN.
+func TestBindingChangeStopsWatching(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	device := e.tenants.A.DeviceIDs[0]
+	_, err := e.sweeper.SweepOnce(ctx)
+	require.NoError(t, err)
+	require.NoError(t, e.tracker.OnHeartbeat(ctx, device, e.clock.Now()))
+	e.clock.Advance(10 * time.Second)
+
+	require.NoError(t, e.tracker.OnBindingChanged(ctx, liveness.BindingChange{
+		DeviceID: device, PreviousTenantID: e.tenants.A.ID, ChangedAt: e.clock.Now(),
+	}))
+	e.sweepUntil(t, t0.Add(5*time.Minute))
+	evs := e.events(t, device)
+	require.Len(t, evs, 2, "ONLINE и DEVICE_UNBOUND — тревоги о потере связи нет")
+	assert.Equal(t, "OFFLINE", evs[1].Status)
+	assert.Equal(t, "DEVICE_UNBOUND", evs[1].Reason)
+	assert.Equal(t, e.tenants.A.ID, evs[1].TenantID)
+	assert.Equal(t, t0.UnixMilli(), evs[1].LastSeenAt)
+
+	_, _, tracked, err := e.store.Heartbeat(ctx, device, e.clock.Now(), domain.HeartbeatTimeout)
+	require.NoError(t, err)
+	assert.False(t, tracked, "отвязанное устройство не отслеживается")
+
+	require.NoError(t, e.tracker.OnBindingChanged(ctx, liveness.BindingChange{
+		DeviceID: device, TenantID: e.tenants.B.ID, ChangedAt: e.clock.Now(),
+	}))
+	l, found, err := e.store.Get(ctx, device)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, domain.StatusUnknown, l.Status)
+	assert.Equal(t, e.tenants.B.ID, l.Ref.TenantID)
+}

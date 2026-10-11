@@ -28,6 +28,11 @@ packages:
   alveola/internal/device/identity/port:
     interfaces:
       DeviceRegistry:
+  # Порт Device Runtime (R0.5.5): состояние связи в обработчиках Gateway
+  # проверяется без Redis.
+  alveola/internal/device/runtime/port:
+    interfaces:
+      DeviceRuntime:
   # Порты входного потока конвейера приёма (R0.3.4): потребитель
   # проверяется без брокера и без базы.
   alveola/internal/telemetry/ingestion/adapter/bus:

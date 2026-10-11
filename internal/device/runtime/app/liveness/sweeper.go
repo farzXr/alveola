@@ -1,0 +1,133 @@
+package liveness
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"alveola/internal/device/runtime/domain"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/pg"
+)
+
+// claimBatch — устройств за одну операцию отбора шарда (10h/04,
+// sweepAlgorithm).
+const claimBatch = 500
+
+// Sweeper — обход индекса (10h/04, Timeout Sweeper) и засев индекса из
+// реестра (10h/03, seedRule).
+//
+// Решение реализации: координатора шардов (10h/05) на R0 нет — каждая
+// реплика обходит все шарды. Правильность обеспечивает атомарность
+// отбора в хранилище, а не координатор: две реплики, отобравшие одно
+// устройство, получат переход ровно одна (TestSweep_ConcurrentClaimsOnce).
+// Координатор экономит работу и нужен при десятках тысяч устройств (R2).
+type Sweeper struct {
+	store    Store
+	producer Producer
+	pool     *pg.Pool
+	lister   BoundLister
+	clock    clock.Clock
+	interval time.Duration
+	logger   *slog.Logger
+}
+
+// NewSweeper возвращает обход. pool и lister — засев индекса из реестра
+// под ролью alveola_liveness_seeder (И-8).
+func NewSweeper(store Store, producer Producer, pool *pg.Pool, lister BoundLister, clk clock.Clock, logger *slog.Logger) *Sweeper {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Sweeper{store: store, producer: producer, pool: pool, lister: lister, clock: clk,
+		interval: domain.SweepInterval, logger: logger}
+}
+
+// Run обходит индекс каждые 5 с до отмены ctx. Отказ хранилища или базы
+// не останавливает приложение: обход повторяется на следующем шаге, а в
+// журнал пишется ошибка.
+func (s *Sweeper) Run(ctx context.Context) error {
+	ticker := time.NewTicker(s.interval)
+	defer ticker.Stop()
+	for {
+		if _, err := s.SweepOnce(ctx); err != nil && ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "runtime: обход индекса присутствия", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// SweepOnce — один обход: засев при утрате хранилища (отметки засева
+// нет), затем отбор просроченных устройств всех шардов и публикация
+// переходов. Возвращает число опубликованных переходов.
+func (s *Sweeper) SweepOnce(ctx context.Context) (int, error) {
+	seeded, err := s.store.Seeded(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("runtime: отметка засева: %w", err)
+	}
+	if !seeded {
+		if _, err := s.Seed(ctx); err != nil {
+			return 0, err
+		}
+	}
+	now := s.clock.Now()
+	published := 0
+	var errs []error
+	for shard := range domain.ShardCount {
+		claimed, err := s.store.ClaimExpired(ctx, shard, now, claimBatch)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("шард %d: %w", shard, err))
+			continue
+		}
+		for _, t := range claimed {
+			if err := s.producer.Publish(ctx, t); err != nil {
+				// Событие не записано — переход возвращается в индекс, и
+				// следующий обход повторит его: тревога о потере связи не
+				// теряется из-за кратковременного отказа базы.
+				errs = append(errs, fmt.Errorf("устройство %s: %w", t.Ref.DeviceID, err))
+				if rqErr := s.store.Requeue(ctx, t); rqErr != nil {
+					errs = append(errs, fmt.Errorf("возврат %s: %w", t.Ref.DeviceID, rqErr))
+				}
+				continue
+			}
+			published++
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return published, fmt.Errorf("runtime: обход: %w", err)
+	}
+	return published, nil
+}
+
+// Seed засевает индекс привязанными устройствами реестра со сроком
+// «сейчас плюс порог» (льготный период: живые устройства успевают
+// отметиться, засев сам не порождает тревог по всему парку) и отмечает
+// засев. Возвращает число новых записей.
+func (s *Sweeper) Seed(ctx context.Context) (int, error) {
+	var refs []domain.DeviceRef
+	// И-8 tenant-isolation.md: засев индекса обхода — привязанные
+	// устройства всех организаций, четыре колонки.
+	err := s.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) (err error) {
+		refs, err = s.lister.ListBound(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("runtime: привязанные устройства для засева: %w", err)
+	}
+	n, err := s.store.Seed(ctx, refs, s.clock.Now().Add(domain.HeartbeatTimeout))
+	if err != nil {
+		return 0, fmt.Errorf("runtime: засев индекса: %w", err)
+	}
+	if err := s.store.MarkSeeded(ctx); err != nil {
+		return 0, fmt.Errorf("runtime: отметка засева: %w", err)
+	}
+	s.logger.InfoContext(ctx, "runtime: индекс присутствия засеян", "bound", len(refs), "new", n)
+	return n, nil
+}

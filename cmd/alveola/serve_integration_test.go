@@ -193,6 +193,10 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	kc, err := newKeycloakAdmin(cfg)
 	require.NoError(t, err)
+	rdb, closeRedis := newRedis(cfg, health)
+	defer closeRedis()
+	runtime, err := newDeviceRuntime(cfg, pool, bus, newRuntimeStore(rdb), newClock(), tel.Logger)
+	require.NoError(t, err)
 	app := &App{
 		Logger:     tel.Logger,
 		Health:     health,
@@ -202,6 +206,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 		Monitoring: monitoring,
 		TenantJobs: tenantJobs,
 		Recovery:   newRecovery(cfg, kc, tel.Logger),
+		Runtime:    runtime,
 		Public:     PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
 		Support:    support,
 		Ops:        newOpsServer(cfg, tel, health, pw),

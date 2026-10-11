@@ -91,6 +91,32 @@ func Register(mux *http.ServeMux, si api.StrictServerInterface, pw httpx.Problem
 			pw.Write(w, r, apperr.Wrap(apperr.BadRequest, err))
 		},
 	})
+	for path, allow := range shadowedPaths {
+		if opts.Include != nil && !opts.Include(http.MethodGet+" "+path) {
+			continue
+		}
+		for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+			mux.Handle(m+" "+path, methodNotAllowed(allow))
+		}
+	}
+}
+
+// shadowedPaths — пути контракта, совпадающие с шаблоном соседней
+// операции: GET …/devices/status (getDevicesStatus, R0.5.5) совпадает с
+// …/devices/{deviceId}, у которого объявлены PATCH и DELETE. Без явных
+// маршрутов PATCH …/devices/status попал бы в updateDevice с deviceId
+// «status», а ответ 405 на OPTIONS перечислял бы в Allow чужие методы.
+// Значение — методы пути по контракту.
+var shadowedPaths = map[string]string{
+	BaseURL + "/organizations/{orgId}/devices/status": "GET, HEAD",
+}
+
+// methodNotAllowed — 405 с перечнем методов пути (RFC 9110, 15.5.6).
+func methodNotAllowed(allow string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Allow", allow)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	})
 }
 
 // authMux — api.ServeMux, который регистрирует каждый маршрут в mux

@@ -53,12 +53,13 @@ var registry = []registryRow{
 	// функцией platform.create_outbox, что и таблицы модулей (R0.2.8).
 	// ingestion.outbox — исходящая таблица конвейера приёма на R0–R1, где
 	// шина — outbox и river (R0.3.4).
-	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
+	// runtime.outbox — исходящая таблица Device Runtime (R0.5.5).
+	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
 	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}, Check: checkValidator},
 	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}, Check: checkInvitationReader},
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}, Check: checkTenantScanner},
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
-	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}},
+	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}, Check: checkLivenessSeeder},
 	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
 }
 
@@ -298,7 +299,7 @@ func checkOutboxPublisher(t *testing.T, e *env) {
 	// Таблицы модулей защищены тем же шаблоном, что образец.
 	reference := policiesOf(t, e, "testkit.outbox")
 	require.Len(t, reference, 3, "политики образца: tenant_isolation, publisher_read, publisher_lease")
-	for _, table := range []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox"} {
+	for _, table := range []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox"} {
 		var exists bool
 		require.NoError(t, e.admin.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists))
 		if !exists {
@@ -780,4 +781,65 @@ func checkPlatformAdmin(t *testing.T, e *env) {
 	var tenant *uuid.UUID
 	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_id FROM devices.devices WHERE device_id = $1`, device).Scan(&tenant))
 	assert.Nil(t, tenant)
+}
+
+// checkLivenessSeeder — И-8 (R0.5.5; TC-NFR-PERF3-02): роль засева индекса
+// обхода читает привязанные устройства всех организаций — и только их, и
+// только четыре колонки; непривязанные устройства, метаданные (room,
+// serial_number), запись и чужие таблицы ей недоступны.
+func checkLivenessSeeder(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	unbound := uuid.New()
+	_, err := e.admin.Exec(ctx, `
+		INSERT INTO devices.devices (device_id, serial_number, status) VALUES ($1, 'seeder-unbound-1', 'PROVISIONED')`, unbound)
+	require.NoError(t, err)
+
+	// И-8 tenant-isolation.md: привязанные устройства всех организаций.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT device_id, tenant_id FROM devices.devices`)
+		if err != nil {
+			return err
+		}
+		got := map[uuid.UUID]uuid.UUID{}
+		for rows.Next() {
+			var id, tenant uuid.UUID
+			if err := rows.Scan(&id, &tenant); err != nil {
+				return err
+			}
+			got[id] = tenant
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, e.tenants.A.ID, got[e.tenants.A.DeviceIDs[0]], "И-8: устройство tenant-A видно роли засева")
+		assert.Equal(t, e.tenants.B.ID, got[e.tenants.B.DeviceIDs[0]], "И-8: устройство tenant-B видно роли засева")
+		_, seen := got[unbound]
+		assert.False(t, seen, "TC-NFR-PERF3-02: роли засева видно непривязанное устройство")
+		return nil
+	}))
+
+	for _, stmt := range []string{
+		`SELECT room FROM devices.devices`,
+		`SELECT serial_number FROM devices.devices`,
+		`SELECT * FROM devices.devices`,
+		`UPDATE devices.devices SET status = 'BLOCKED'`,
+		`INSERT INTO devices.devices (device_id, serial_number, status) VALUES (gen_random_uuid(), 'x', 'PROVISIONED')`,
+		`SELECT count(*) FROM devices.device_claims`,
+		`SELECT count(*) FROM runtime.outbox`,
+	} {
+		// И-8 tenant-isolation.md: операция за пределами прав роли засева.
+		err := e.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-8: роли засева доступно: %s", stmt)
+	}
+
+	rows, err := e.admin.Query(ctx, `
+		SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'alveola_liveness_seeder' AND table_schema = 'devices' AND table_name = 'devices'
+		  AND privilege_type = 'SELECT'`)
+	require.NoError(t, err)
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"device_id", "tenant_id", "site_id", "status"}, columns, "И-8: колоночные права роли засева")
 }

@@ -150,3 +150,20 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "unbindDevice"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Состояние связи (R0.5.5): getDeviceStatus, getDevicesStatus — организация
+# из токена теста; порты реестра и Device Runtime — моки (устройство в
+# сети). Чужое устройство и обнаружение потери связи проверяют модульные
+# тесты Gateway и интеграционные тесты модуля device/runtime (US-310).
+[[operations]]
+include-operation-id = "getDeviceStatus"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+#
+# Путь /organizations/{orgId}/devices/status совпадает с шаблоном
+# /organizations/{orgId}/devices/{deviceId}, у которого объявлены PATCH и
+# DELETE: проверка «неподдерживаемый метод — 405» требует явных маршрутов
+# 405 для этого пути (httpin.shadowedPaths).
+[[operations]]
+include-operation-id = "getDevicesStatus"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

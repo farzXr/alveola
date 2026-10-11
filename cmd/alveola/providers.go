@@ -17,6 +17,13 @@ import (
 	"alveola/internal/device/identity/app/claim"
 	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
+	runtimebus "alveola/internal/device/runtime/adapter/bus"
+	runtimecache "alveola/internal/device/runtime/adapter/cache"
+	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
+	runtimerepo "alveola/internal/device/runtime/adapter/repo"
+	"alveola/internal/device/runtime/app/liveness"
+	runtimestatus "alveola/internal/device/runtime/app/status"
+	runtimeport "alveola/internal/device/runtime/port"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
@@ -315,12 +322,13 @@ func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) 
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
-	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter) (PublicServer, error) {
+	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
-		Telemetry: telemetry, Tenants: tenants, Devices: devices, Authz: authorizer, Sessions: sessions, Confirmer: binder,
+		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Authz: authorizer, Sessions: sessions,
+		Confirmer: binder,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
@@ -419,6 +427,49 @@ func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, tenants
 	repo := devicerepo.NewDeviceRepo()
 	attempts := claim.New(pool, repo, limiter, clk, logger)
 	return binding.New(pool, repo, tenants, events, mac, attempts, clk), nil
+}
+
+// runtimeOutbox — исходящая таблица модуля device/runtime
+// (0050501_runtime_outbox.sql).
+const runtimeOutbox = outbox.Table("runtime")
+
+// newRuntimeStore — хранилище состояний связи и индекс обхода в Redis
+// (R0.5.5).
+func newRuntimeStore(rdb redis.UniversalClient) *runtimecache.RedisStatusStore {
+	return runtimecache.New(rdb)
+}
+
+// newDeviceRuntime собирает Device Runtime (R0.5.5): подписчик признаков
+// живости MQTT → индекс присутствия в Redis; обход индекса раз в 5 с с
+// засевом из реестра (И-8); device.status.changed — через runtime.outbox;
+// подписка на device.binding.changed регистрируется в шине до её запуска.
+func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *runtimecache.RedisStatusStore,
+	clk clock.Clock, logger *slog.Logger) (*DeviceRuntime, error) {
+	events, err := bus.Publisher(runtimeOutbox)
+	if err != nil {
+		return nil, err
+	}
+	producer := runtimebus.NewStatusChangeProducer(pool, events)
+	tracker := liveness.NewTracker(store, producer, clk, logger)
+	if err := bus.Subscribe(runtimebus.NewBindings(tracker).Subscription()); err != nil {
+		return nil, err
+	}
+	heartbeats, err := runtimemqtt.New(cfg.MQTT, tracker, runtimemqtt.Options{
+		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &DeviceRuntime{
+		Heartbeats: heartbeats,
+		Sweeper:    liveness.NewSweeper(store, producer, pool, runtimerepo.BoundDevices{}, clk, logger),
+	}, nil
+}
+
+// newDeviceRuntimePort — порт Device Runtime для Gateway: состояние связи
+// устройств (R0.5.5).
+func newDeviceRuntimePort(store *runtimecache.RedisStatusStore) runtimeport.DeviceRuntime {
+	return runtimestatus.New(store)
 }
 
 // newRateLimiter — общий ограничитель частоты на Redis (R0.5.3;
