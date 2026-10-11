@@ -139,7 +139,8 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 	tenant.DeviceIDs = append(tenant.DeviceIDs, deviceID)
 
 	// Правило устройства, сработавшая по нему тревога и состояние оценки
-	// (R0.3.5) — те же значения, что у жёстко заданного правила.
+	// (R0.3.5): правило «CO₂ > 1000 ppm» со срабатыванием на первом
+	// показании.
 	ruleID, alertID := uuid.New(), uuid.New()
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO rules.rules (rule_id, tenant_id, device_id, scope, metric, operator, value,

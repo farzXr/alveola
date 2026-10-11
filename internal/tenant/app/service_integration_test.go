@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	deviceport "alveola/internal/device/identity/port"
+	monitoringport "alveola/internal/monitoring/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -38,6 +39,8 @@ type env struct {
 	// devices — занятое устройствами по организациям (порт Device
 	// Identity в отчёте об использовании, R0.4.12).
 	devices *fakeDevices
+	// rules — занятое правилами (порт Monitoring & Rules, R0.7.1).
+	rules *fakeRules
 }
 
 // fakeDevices — quota.Devices: число привязанных устройств, заданное
@@ -60,6 +63,25 @@ func (f *fakeDevices) CountDevices(_ context.Context, req deviceport.CountDevice
 	return deviceport.CountDevicesResponse{BoundCount: f.count[req.TenantID]}, nil
 }
 
+// fakeRules — quota.Rules: занятое правилами, заданное тестом (правила —
+// в схеме модуля monitoring, решение Р-11).
+type fakeRules struct {
+	mu    sync.Mutex
+	count map[uuid.UUID]monitoringport.CountRulesResponse
+}
+
+func (f *fakeRules) set(tenant uuid.UUID, total, maxPerDevice int32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.count[tenant] = monitoringport.CountRulesResponse{TotalRuleCount: total, MaxRulesOnSingleDevice: maxPerDevice}
+}
+
+func (f *fakeRules) CountRules(_ context.Context, req monitoringport.CountRulesRequest) (monitoringport.CountRulesResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.count[req.TenantID], nil
+}
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	db := testkit.PostgresDatabase(t)
@@ -78,15 +100,18 @@ func newEnv(t *testing.T) *env {
 	cipher, err := crypto.New([]byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
 	devices := &fakeDevices{count: map[uuid.UUID]int32{}}
+	rules := &fakeRules{count: map[uuid.UUID]monitoringport.CountRulesResponse{}}
 	return &env{
 		db:      db,
 		pool:    pool,
 		clock:   clk,
 		cipher:  cipher,
 		devices: devices,
+		rules:   rules,
 		svc: app.New(app.Deps{
 			Pool: pool, Tenants: repo.NewTenantRepo(), Members: repo.NewMemberRepo(),
-			Invitations: repo.NewInvitationRepo(), Plans: domain.DefaultPlanCatalog(), Devices: devices, Events: events,
+			Invitations: repo.NewInvitationRepo(), Plans: domain.DefaultPlanCatalog(), Devices: devices, Rules: rules,
+			Events: events,
 			Sealer: cipher, Clock: clk, Logger: slog.New(slog.DiscardHandler),
 		}),
 	}

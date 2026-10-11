@@ -24,3 +24,58 @@ actions:
   - target: $.components.schemas.Device.properties.status
     update:
       x-go-type-name: DeviceLifecycleStatus
+
+  # Числа правил (R0.7.1). Генератор отображает `type: number` без
+  # format в float32, а порог и гистерезис хранятся и сравниваются в
+  # float64 (rules.rules.value — double precision): 22.4 из JSON,
+  # прочитанное в float32 и расширенное до float64, — это
+  # 22.399999618530273, и правило «температура ≥ 22.4» не срабатывало
+  # бы на показании 22.4. Контракт формата не задаёт, и float64 читает
+  # любое число JSON без потери.
+  - target: $.components.schemas.ThresholdRuleCommon.properties.value
+    update:
+      x-go-type: float64
+  - target: $.components.schemas.ThresholdRuleCommon.properties.hysteresisValue
+    update:
+      x-go-type: float64
+  - target: $.components.schemas.ThresholdRuleUpdate.properties.value
+    update:
+      x-go-type: float64
+
+  # Целые секунды правила. JSON Schema считает 400.0 целым числом
+  # (integer — значение без дробной части, а не запись без точки), и
+  # клиент вправе его прислать; декодер Go в int такое число не читает, и
+  # допустимый по схеме запрос получал бы 400 (найдено Schemathesis).
+  # Число читается как float64, а целость и границы проверяет Gateway.
+  - target: $.components.schemas.ThresholdRuleCommon.properties.forDurationSec
+    update:
+      x-go-type: float64
+  - target: $.components.schemas.ThresholdRuleCommon.properties.repeatIntervalSec
+    update:
+      x-go-type: float64
+
+  # Частичное изменение правила (updateRule): у трёх полей null и
+  # отсутствие означают разное — null возвращает значение по умолчанию
+  # (гистерезис по оператору, выдержка 60 с, период 900 с), отсутствие
+  # не меняет поле (ThresholdRuleUpdate: «отсутствующее поле НЕ
+  # изменяется»). Указатель, который порождает генератор, их не
+  # различает: оба случая дают nil. json.RawMessage без указателя
+  # сохраняет разницу — nil при отсутствии, «null» при null (указатель на
+  # RawMessage декодер JSON при null обнуляет, поэтому
+  # x-go-type-skip-optional-pointer), — а разбор значения выполняет
+  # Gateway (internal/gateway/adapter/httpin/rules.go). Импорт
+  # encoding/json не объявляется (x-go-type-import): порождённый файл
+  # импортирует пакет сам, и второй импорт — ошибка компиляции
+  # «json redeclared».
+  - target: $.components.schemas.ThresholdRuleUpdate.properties.hysteresisValue
+    update:
+      x-go-type: json.RawMessage
+      x-go-type-skip-optional-pointer: true
+  - target: $.components.schemas.ThresholdRuleUpdate.properties.forDurationSec
+    update:
+      x-go-type: json.RawMessage
+      x-go-type-skip-optional-pointer: true
+  - target: $.components.schemas.ThresholdRuleUpdate.properties.repeatIntervalSec
+    update:
+      x-go-type: json.RawMessage
+      x-go-type-skip-optional-pointer: true

@@ -33,6 +33,7 @@ func usageReport(r tenantport.UsageReport) api.UsageReport {
 	plan := api.UsageReportPlan(strings.ToLower(string(r.Plan)))
 	pending, rules, retention, overridden := int(r.PendingInvitations), int(r.RulesPerDeviceLimit),
 		int(r.HistoryRetentionDays), r.LimitsOverridden
+	maxRules, totalRules := int(r.MaxRulesOnSingleDevice), int(r.TotalRuleCount)
 	out := api.UsageReport{
 		Plan:                   &plan,
 		DeviceCount:            int(r.Devices.Current),
@@ -43,6 +44,8 @@ func usageReport(r tenantport.UsageReport) api.UsageReport {
 		SiteCount:              int(r.Sites.Current),
 		SiteLimit:              int(r.Sites.Limit),
 		RulesPerDeviceLimit:    &rules,
+		MaxRulesOnSingleDevice: &maxRules,
+		TotalRuleCount:         &totalRules,
 		HistoryRetentionDays:   &retention,
 		LimitsOverridden:       &overridden,
 		Warnings:               []api.UsageWarning{},

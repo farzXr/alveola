@@ -49,6 +49,13 @@ const (
 	// TenantBlocked — организация заблокирована администратором платформы
 	// (FR-33): операции не выполняются, кроме выгрузки собственных данных.
 	TenantBlocked
+	// PreconditionFailed — версия ресурса не совпала с If-Match: ресурс
+	// изменён другим запросом (ответ PreconditionFailed контракта, 412;
+	// изменение правила, R0.7.1). В gRPC — Aborted: конфликт параллельных
+	// изменений, который клиент разрешает перечитыванием и повтором, а не
+	// FailedPrecondition — тот означает состояние, которое повтор не
+	// исправит.
+	PreconditionFailed
 )
 
 // kinds — единственная таблица отображения (00-conventions.md, раздел 8).
@@ -57,19 +64,20 @@ var kinds = [...]struct {
 	http int
 	grpc codes.Code
 }{
-	Internal:        {"Internal", http.StatusInternalServerError, codes.Internal},
-	NotFound:        {"NotFound", http.StatusNotFound, codes.NotFound},
-	Invalid:         {"Invalid", http.StatusUnprocessableEntity, codes.InvalidArgument},
-	Conflict:        {"Conflict", http.StatusConflict, codes.FailedPrecondition},
-	Forbidden:       {"Forbidden", http.StatusForbidden, codes.PermissionDenied},
-	Unauthenticated: {"Unauthenticated", http.StatusUnauthorized, codes.Unauthenticated},
-	StepUpRequired:  {"StepUpRequired", http.StatusUnauthorized, codes.Unauthenticated},
-	QuotaExceeded:   {"QuotaExceeded", http.StatusTooManyRequests, codes.ResourceExhausted},
-	RateLimited:     {"RateLimited", http.StatusTooManyRequests, codes.ResourceExhausted},
-	Unavailable:     {"Unavailable", http.StatusServiceUnavailable, codes.Unavailable},
-	BadRequest:      {"BadRequest", http.StatusBadRequest, codes.InvalidArgument},
-	TenantSuspended: {"TenantSuspended", http.StatusForbidden, codes.PermissionDenied},
-	TenantBlocked:   {"TenantBlocked", http.StatusForbidden, codes.PermissionDenied},
+	Internal:           {"Internal", http.StatusInternalServerError, codes.Internal},
+	NotFound:           {"NotFound", http.StatusNotFound, codes.NotFound},
+	Invalid:            {"Invalid", http.StatusUnprocessableEntity, codes.InvalidArgument},
+	Conflict:           {"Conflict", http.StatusConflict, codes.FailedPrecondition},
+	Forbidden:          {"Forbidden", http.StatusForbidden, codes.PermissionDenied},
+	Unauthenticated:    {"Unauthenticated", http.StatusUnauthorized, codes.Unauthenticated},
+	StepUpRequired:     {"StepUpRequired", http.StatusUnauthorized, codes.Unauthenticated},
+	QuotaExceeded:      {"QuotaExceeded", http.StatusTooManyRequests, codes.ResourceExhausted},
+	RateLimited:        {"RateLimited", http.StatusTooManyRequests, codes.ResourceExhausted},
+	Unavailable:        {"Unavailable", http.StatusServiceUnavailable, codes.Unavailable},
+	BadRequest:         {"BadRequest", http.StatusBadRequest, codes.InvalidArgument},
+	TenantSuspended:    {"TenantSuspended", http.StatusForbidden, codes.PermissionDenied},
+	TenantBlocked:      {"TenantBlocked", http.StatusForbidden, codes.PermissionDenied},
+	PreconditionFailed: {"PreconditionFailed", http.StatusPreconditionFailed, codes.Aborted},
 }
 
 func (k Kind) valid() bool { return int(k) < len(kinds) }

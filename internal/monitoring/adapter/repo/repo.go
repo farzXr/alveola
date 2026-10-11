@@ -85,34 +85,6 @@ func (Repo) DeviceRules(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) ([]d
 	return out, nil
 }
 
-// InsertIfAbsent добавляет правило; false — правило с тем же
-// идентификатором уже есть.
-func (Repo) InsertIfAbsent(ctx context.Context, tx pgx.Tx, r domain.Rule) (bool, error) {
-	var hysteresis sql.Null[float64]
-	if r.Hysteresis != nil {
-		hysteresis = sql.Null[float64]{V: *r.Hysteresis, Valid: true}
-	}
-	forDuration, err := seconds("for_duration_sec", r.ForDuration)
-	if err != nil {
-		return false, err
-	}
-	repeatInterval, err := seconds("repeat_interval_sec", r.RepeatInterval)
-	if err != nil {
-		return false, err
-	}
-	tag, err := tx.Exec(ctx, `
-		INSERT INTO rules.rules (rule_id, tenant_id, device_id, site_id, scope, metric, operator, value,
-		                         hysteresis_value, for_duration_sec, repeat_interval_sec, severity, enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		ON CONFLICT (rule_id) DO NOTHING`,
-		r.ID, r.TenantID, nullUUID(r.DeviceID), nullUUID(r.SiteID), string(r.Scope), string(r.Metric),
-		string(r.Operator), r.Value, hysteresis, forDuration, repeatInterval, string(r.Severity), r.Enabled)
-	if err != nil {
-		return false, fmt.Errorf("rules.rules: вставка: %w", err)
-	}
-	return tag.RowsAffected() == 1, nil
-}
-
 // LoadBatch — состояния оценки всех правил устройства одним запросом
 // (10c/08, batchLoad).
 func (Repo) LoadBatch(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) (map[uuid.UUID]eval.State, error) {

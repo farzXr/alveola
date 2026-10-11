@@ -1359,10 +1359,10 @@ export interface components {
         QuotaProblem: components["schemas"]["Problem"] & {
             quota?: {
                 /**
-                 * @description Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения.
+                 * @description Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения. rules — правила на устройство (FR-24): current и limit относятся к устройству запроса.
                  * @enum {string}
                  */
-                resource: "devices" | "users" | "sites";
+                resource: "devices" | "users" | "sites" | "rules";
                 /** @description Занято сейчас */
                 current: number;
                 /** @description Предел тарифа с учётом индивидуального расширения (FR-45) */
@@ -1704,7 +1704,7 @@ export interface components {
             hysteresisValue?: number | null;
             /** @description Длительность непрерывного нарушения до срабатывания. null — значение по умолчанию 60. Значение 0 означает срабатывание по первому же показанию и обрабатывается как отдельный случай: иначе тревога возникает только на втором показании, то есть через интервал передачи, что нарушает NFR-PERF-1. */
             forDurationSec?: number | null;
-            /** @description Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. */
+            /** @description Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. Ненулевой период — не меньше 300 секунд (10c/11-repeat-scheduler.puml, intervalRule): меньшие значения не добавляют сведений, но умножают расход квоты оповещений; меньшее значение — 422. */
             repeatIntervalSec?: number | null;
             /** @enum {string|null} */
             severity?: "info" | "warning" | "critical" | null;
@@ -3287,7 +3287,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Превышен лимит правил на устройство по тарифу */
+            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.5). Исчерпанный лимит правил на устройство — не конфликт, а 429 quota-exceeded с ресурсом rules (FR-24, FR-11a). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3357,6 +3357,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.5). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -3386,6 +3395,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -3396,6 +3406,16 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.5). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["ValidationProblem"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];

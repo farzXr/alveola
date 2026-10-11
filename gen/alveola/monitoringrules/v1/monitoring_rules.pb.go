@@ -123,8 +123,12 @@ type ThresholdRule struct {
 	Enabled           bool                   `protobuf:"varint,11,opt,name=enabled,proto3" json:"enabled,omitempty"`
 	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	UpdatedAt         *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Версия представления правила (ETag REST): изменение с устаревшей
+	// версией отклоняется (UpdateRuleRequest.if_match), и чужое
+	// изменение не теряется молча.
+	Etag          string `protobuf:"bytes,17,opt,name=etag,proto3" json:"etag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ThresholdRule) Reset() {
@@ -267,6 +271,13 @@ func (x *ThresholdRule) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *ThresholdRule) GetEtag() string {
+	if x != nil {
+		return x.Etag
+	}
+	return ""
 }
 
 type CreateRuleRequest struct {
@@ -436,8 +447,12 @@ type UpdateRuleRequest struct {
 	// обнулил бы длительность нарушения и период повтора.
 	UpdateMask     *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
 	IdempotencyKey string                 `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Ожидаемая версия правила (ThresholdRule.etag, заголовок If-Match
+	// REST). Не совпала — FAILED_PRECONDITION (412 precondition-failed);
+	// пусто — без проверки.
+	IfMatch       string `protobuf:"bytes,13,opt,name=if_match,json=ifMatch,proto3" json:"if_match,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateRuleRequest) Reset() {
@@ -501,6 +516,13 @@ func (x *UpdateRuleRequest) GetUpdateMask() *fieldmaskpb.FieldMask {
 func (x *UpdateRuleRequest) GetIdempotencyKey() string {
 	if x != nil {
 		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *UpdateRuleRequest) GetIfMatch() string {
+	if x != nil {
+		return x.IfMatch
 	}
 	return ""
 }
@@ -848,6 +870,105 @@ func (x *DeleteRuleResponse) GetDeleted() bool {
 	return false
 }
 
+type CountRulesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CountRulesRequest) Reset() {
+	*x = CountRulesRequest{}
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CountRulesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CountRulesRequest) ProtoMessage() {}
+
+func (x *CountRulesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CountRulesRequest.ProtoReflect.Descriptor instead.
+func (*CountRulesRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *CountRulesRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+type CountRulesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Правила организации (не удалённые) — UsageReport.total_rule_count.
+	TotalRuleCount int32 `protobuf:"varint,1,opt,name=total_rule_count,json=totalRuleCount,proto3" json:"total_rule_count,omitempty"`
+	// Наибольшее число правил на одном устройстве — то, что сверяется с
+	// пределом на устройство (UsageReport.max_rules_on_single_device).
+	MaxRulesOnSingleDevice int32 `protobuf:"varint,2,opt,name=max_rules_on_single_device,json=maxRulesOnSingleDevice,proto3" json:"max_rules_on_single_device,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *CountRulesResponse) Reset() {
+	*x = CountRulesResponse{}
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CountRulesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CountRulesResponse) ProtoMessage() {}
+
+func (x *CountRulesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CountRulesResponse.ProtoReflect.Descriptor instead.
+func (*CountRulesResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *CountRulesResponse) GetTotalRuleCount() int32 {
+	if x != nil {
+		return x.TotalRuleCount
+	}
+	return 0
+}
+
+func (x *CountRulesResponse) GetMaxRulesOnSingleDevice() int32 {
+	if x != nil {
+		return x.MaxRulesOnSingleDevice
+	}
+	return 0
+}
+
 type Alert struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	AlertId  string                 `protobuf:"bytes,1,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"` // присваивается здесь, FR-22c
@@ -900,7 +1021,7 @@ type Alert struct {
 
 func (x *Alert) Reset() {
 	*x = Alert{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[9]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -912,7 +1033,7 @@ func (x *Alert) String() string {
 func (*Alert) ProtoMessage() {}
 
 func (x *Alert) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[9]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -925,7 +1046,7 @@ func (x *Alert) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Alert.ProtoReflect.Descriptor instead.
 func (*Alert) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{9}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Alert) GetAlertId() string {
@@ -1078,7 +1199,7 @@ type GetAlertRequest struct {
 
 func (x *GetAlertRequest) Reset() {
 	*x = GetAlertRequest{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[10]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +1211,7 @@ func (x *GetAlertRequest) String() string {
 func (*GetAlertRequest) ProtoMessage() {}
 
 func (x *GetAlertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[10]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +1224,7 @@ func (x *GetAlertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAlertRequest.ProtoReflect.Descriptor instead.
 func (*GetAlertRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{10}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetAlertRequest) GetAlertId() string {
@@ -1141,7 +1262,7 @@ type ListAlertsRequest struct {
 
 func (x *ListAlertsRequest) Reset() {
 	*x = ListAlertsRequest{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[11]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1153,7 +1274,7 @@ func (x *ListAlertsRequest) String() string {
 func (*ListAlertsRequest) ProtoMessage() {}
 
 func (x *ListAlertsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[11]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1166,7 +1287,7 @@ func (x *ListAlertsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAlertsRequest.ProtoReflect.Descriptor instead.
 func (*ListAlertsRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{11}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ListAlertsRequest) GetTenantId() string {
@@ -1228,7 +1349,7 @@ type AlertPage struct {
 
 func (x *AlertPage) Reset() {
 	*x = AlertPage{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[12]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1240,7 +1361,7 @@ func (x *AlertPage) String() string {
 func (*AlertPage) ProtoMessage() {}
 
 func (x *AlertPage) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[12]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1253,7 +1374,7 @@ func (x *AlertPage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AlertPage.ProtoReflect.Descriptor instead.
 func (*AlertPage) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{12}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *AlertPage) GetAlerts() []*Alert {
@@ -1282,7 +1403,7 @@ type AcknowledgeAlertRequest struct {
 
 func (x *AcknowledgeAlertRequest) Reset() {
 	*x = AcknowledgeAlertRequest{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[13]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1294,7 +1415,7 @@ func (x *AcknowledgeAlertRequest) String() string {
 func (*AcknowledgeAlertRequest) ProtoMessage() {}
 
 func (x *AcknowledgeAlertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[13]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1307,7 +1428,7 @@ func (x *AcknowledgeAlertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcknowledgeAlertRequest.ProtoReflect.Descriptor instead.
 func (*AcknowledgeAlertRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{13}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AcknowledgeAlertRequest) GetAlertId() string {
@@ -1351,7 +1472,7 @@ type ResolveAlertRequest struct {
 
 func (x *ResolveAlertRequest) Reset() {
 	*x = ResolveAlertRequest{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[14]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1363,7 +1484,7 @@ func (x *ResolveAlertRequest) String() string {
 func (*ResolveAlertRequest) ProtoMessage() {}
 
 func (x *ResolveAlertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[14]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1376,7 +1497,7 @@ func (x *ResolveAlertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveAlertRequest.ProtoReflect.Descriptor instead.
 func (*ResolveAlertRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{14}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ResolveAlertRequest) GetAlertId() string {
@@ -1423,7 +1544,7 @@ type CreateRuleResponse struct {
 
 func (x *CreateRuleResponse) Reset() {
 	*x = CreateRuleResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[15]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1435,7 +1556,7 @@ func (x *CreateRuleResponse) String() string {
 func (*CreateRuleResponse) ProtoMessage() {}
 
 func (x *CreateRuleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[15]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1448,7 +1569,7 @@ func (x *CreateRuleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateRuleResponse.ProtoReflect.Descriptor instead.
 func (*CreateRuleResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{15}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CreateRuleResponse) GetRule() *ThresholdRule {
@@ -1467,7 +1588,7 @@ type UpdateRuleResponse struct {
 
 func (x *UpdateRuleResponse) Reset() {
 	*x = UpdateRuleResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[16]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1479,7 +1600,7 @@ func (x *UpdateRuleResponse) String() string {
 func (*UpdateRuleResponse) ProtoMessage() {}
 
 func (x *UpdateRuleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[16]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1492,7 +1613,7 @@ func (x *UpdateRuleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateRuleResponse.ProtoReflect.Descriptor instead.
 func (*UpdateRuleResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{16}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *UpdateRuleResponse) GetRule() *ThresholdRule {
@@ -1511,7 +1632,7 @@ type GetRuleResponse struct {
 
 func (x *GetRuleResponse) Reset() {
 	*x = GetRuleResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[17]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1523,7 +1644,7 @@ func (x *GetRuleResponse) String() string {
 func (*GetRuleResponse) ProtoMessage() {}
 
 func (x *GetRuleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[17]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1536,7 +1657,7 @@ func (x *GetRuleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuleResponse.ProtoReflect.Descriptor instead.
 func (*GetRuleResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{17}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetRuleResponse) GetRule() *ThresholdRule {
@@ -1560,7 +1681,7 @@ type ListRulesResponse struct {
 
 func (x *ListRulesResponse) Reset() {
 	*x = ListRulesResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[18]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1572,7 +1693,7 @@ func (x *ListRulesResponse) String() string {
 func (*ListRulesResponse) ProtoMessage() {}
 
 func (x *ListRulesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[18]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1585,7 +1706,7 @@ func (x *ListRulesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRulesResponse.ProtoReflect.Descriptor instead.
 func (*ListRulesResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{18}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListRulesResponse) GetResult() *ThresholdRuleList {
@@ -1609,7 +1730,7 @@ type ListRulesBySiteResponse struct {
 
 func (x *ListRulesBySiteResponse) Reset() {
 	*x = ListRulesBySiteResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[19]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1621,7 +1742,7 @@ func (x *ListRulesBySiteResponse) String() string {
 func (*ListRulesBySiteResponse) ProtoMessage() {}
 
 func (x *ListRulesBySiteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[19]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1634,7 +1755,7 @@ func (x *ListRulesBySiteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRulesBySiteResponse.ProtoReflect.Descriptor instead.
 func (*ListRulesBySiteResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{19}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ListRulesBySiteResponse) GetResult() *ThresholdRuleList {
@@ -1653,7 +1774,7 @@ type GetAlertResponse struct {
 
 func (x *GetAlertResponse) Reset() {
 	*x = GetAlertResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[20]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1665,7 +1786,7 @@ func (x *GetAlertResponse) String() string {
 func (*GetAlertResponse) ProtoMessage() {}
 
 func (x *GetAlertResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[20]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1678,7 +1799,7 @@ func (x *GetAlertResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAlertResponse.ProtoReflect.Descriptor instead.
 func (*GetAlertResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{20}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetAlertResponse) GetAlert() *Alert {
@@ -1702,7 +1823,7 @@ type ListAlertsResponse struct {
 
 func (x *ListAlertsResponse) Reset() {
 	*x = ListAlertsResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[21]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1714,7 +1835,7 @@ func (x *ListAlertsResponse) String() string {
 func (*ListAlertsResponse) ProtoMessage() {}
 
 func (x *ListAlertsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[21]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1727,7 +1848,7 @@ func (x *ListAlertsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAlertsResponse.ProtoReflect.Descriptor instead.
 func (*ListAlertsResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{21}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ListAlertsResponse) GetResult() *AlertPage {
@@ -1746,7 +1867,7 @@ type AcknowledgeAlertResponse struct {
 
 func (x *AcknowledgeAlertResponse) Reset() {
 	*x = AcknowledgeAlertResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[22]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1758,7 +1879,7 @@ func (x *AcknowledgeAlertResponse) String() string {
 func (*AcknowledgeAlertResponse) ProtoMessage() {}
 
 func (x *AcknowledgeAlertResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[22]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1771,7 +1892,7 @@ func (x *AcknowledgeAlertResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcknowledgeAlertResponse.ProtoReflect.Descriptor instead.
 func (*AcknowledgeAlertResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{22}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AcknowledgeAlertResponse) GetAlert() *Alert {
@@ -1790,7 +1911,7 @@ type ResolveAlertResponse struct {
 
 func (x *ResolveAlertResponse) Reset() {
 	*x = ResolveAlertResponse{}
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[23]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1802,7 +1923,7 @@ func (x *ResolveAlertResponse) String() string {
 func (*ResolveAlertResponse) ProtoMessage() {}
 
 func (x *ResolveAlertResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[23]
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1815,7 +1936,7 @@ func (x *ResolveAlertResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveAlertResponse.ProtoReflect.Descriptor instead.
 func (*ResolveAlertResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{23}
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ResolveAlertResponse) GetAlert() *Alert {
@@ -1829,7 +1950,7 @@ var File_alveola_monitoringrules_v1_monitoring_rules_proto protoreflect.FileDesc
 
 const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\n" +
-	"1alveola/monitoringrules/v1/monitoring_rules.proto\x12\x1aalveola.monitoringrules.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a google/protobuf/field_mask.proto\x1a\x1ealveola/common/v1/common.proto\"\x93\x06\n" +
+	"1alveola/monitoringrules/v1/monitoring_rules.proto\x12\x1aalveola.monitoringrules.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a google/protobuf/field_mask.proto\x1a\x1ealveola/common/v1/common.proto\"\xa7\x06\n" +
 	"\rThresholdRule\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
@@ -1849,7 +1970,8 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAtB\x13\n" +
+	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x12\n" +
+	"\x04etag\x18\x11 \x01(\tR\x04etagB\x13\n" +
 	"\x11_hysteresis_valueB\x13\n" +
 	"\x11_for_duration_secB\x16\n" +
 	"\x14_repeat_interval_sec\"\x96\x04\n" +
@@ -1866,14 +1988,15 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\x0fidempotency_key\x18\n" +
 	" \x01(\tR\x0eidempotencyKey\x12;\n" +
 	"\x05scope\x18\v \x01(\x0e2%.alveola.monitoringrules.v1.RuleScopeR\x05scope\x12\x17\n" +
-	"\asite_id\x18\f \x01(\tR\x06siteId\"\xd1\x02\n" +
+	"\asite_id\x18\f \x01(\tR\x06siteId\"\xec\x02\n" +
 	"\x11UpdateRuleRequest\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12=\n" +
 	"\x04rule\x18\x03 \x01(\v2).alveola.monitoringrules.v1.ThresholdRuleR\x04rule\x12;\n" +
 	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\x12'\n" +
-	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKeyJ\x04\b\x06\x10\rR\boperatorR\x05valueR\x10hysteresis_valueR\x10for_duration_secR\x13repeat_interval_secR\bseverityR\aenabled\"F\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\x12\x19\n" +
+	"\bif_match\x18\r \x01(\tR\aifMatchJ\x04\b\x06\x10\rR\boperatorR\x05valueR\x10hysteresis_valueR\x10for_duration_secR\x13repeat_interval_secR\bseverityR\aenabled\"F\n" +
 	"\x0eGetRuleRequest\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"\xc8\x01\n" +
@@ -1894,7 +2017,12 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\".\n" +
 	"\x12DeleteRuleResponse\x12\x18\n" +
-	"\adeleted\x18\x01 \x01(\bR\adeleted\"\xf5\x06\n" +
+	"\adeleted\x18\x01 \x01(\bR\adeleted\"0\n" +
+	"\x11CountRulesRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"z\n" +
+	"\x12CountRulesResponse\x12(\n" +
+	"\x10total_rule_count\x18\x01 \x01(\x05R\x0etotalRuleCount\x12:\n" +
+	"\x1amax_rules_on_single_device\x18\x02 \x01(\x05R\x16maxRulesOnSingleDevice\"\xf5\x06\n" +
 	"\x05Alert\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
@@ -1968,7 +2096,7 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\tRuleScope\x12\x1a\n" +
 	"\x16RULE_SCOPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11RULE_SCOPE_DEVICE\x10\x01\x12\x13\n" +
-	"\x0fRULE_SCOPE_SITE\x10\x022\xef\b\n" +
+	"\x0fRULE_SCOPE_SITE\x10\x022\xdc\t\n" +
 	"\x16MonitoringRulesService\x12k\n" +
 	"\n" +
 	"CreateRule\x12-.alveola.monitoringrules.v1.CreateRuleRequest\x1a..alveola.monitoringrules.v1.CreateRuleResponse\x12k\n" +
@@ -1978,7 +2106,9 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\tListRules\x12,.alveola.monitoringrules.v1.ListRulesRequest\x1a-.alveola.monitoringrules.v1.ListRulesResponse\x12k\n" +
 	"\n" +
 	"DeleteRule\x12-.alveola.monitoringrules.v1.DeleteRuleRequest\x1a..alveola.monitoringrules.v1.DeleteRuleResponse\x12z\n" +
-	"\x0fListRulesBySite\x122.alveola.monitoringrules.v1.ListRulesBySiteRequest\x1a3.alveola.monitoringrules.v1.ListRulesBySiteResponse\x12e\n" +
+	"\x0fListRulesBySite\x122.alveola.monitoringrules.v1.ListRulesBySiteRequest\x1a3.alveola.monitoringrules.v1.ListRulesBySiteResponse\x12k\n" +
+	"\n" +
+	"CountRules\x12-.alveola.monitoringrules.v1.CountRulesRequest\x1a..alveola.monitoringrules.v1.CountRulesResponse\x12e\n" +
 	"\bGetAlert\x12+.alveola.monitoringrules.v1.GetAlertRequest\x1a,.alveola.monitoringrules.v1.GetAlertResponse\x12k\n" +
 	"\n" +
 	"ListAlerts\x12-.alveola.monitoringrules.v1.ListAlertsRequest\x1a..alveola.monitoringrules.v1.ListAlertsResponse\x12}\n" +
@@ -1999,7 +2129,7 @@ func file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP() []byte
 }
 
 var file_alveola_monitoringrules_v1_monitoring_rules_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_alveola_monitoringrules_v1_monitoring_rules_proto_goTypes = []any{
 	(RuleScope)(0),                   // 0: alveola.monitoringrules.v1.RuleScope
 	(*ThresholdRule)(nil),            // 1: alveola.monitoringrules.v1.ThresholdRule
@@ -2011,97 +2141,101 @@ var file_alveola_monitoringrules_v1_monitoring_rules_proto_goTypes = []any{
 	(*ThresholdRuleList)(nil),        // 7: alveola.monitoringrules.v1.ThresholdRuleList
 	(*DeleteRuleRequest)(nil),        // 8: alveola.monitoringrules.v1.DeleteRuleRequest
 	(*DeleteRuleResponse)(nil),       // 9: alveola.monitoringrules.v1.DeleteRuleResponse
-	(*Alert)(nil),                    // 10: alveola.monitoringrules.v1.Alert
-	(*GetAlertRequest)(nil),          // 11: alveola.monitoringrules.v1.GetAlertRequest
-	(*ListAlertsRequest)(nil),        // 12: alveola.monitoringrules.v1.ListAlertsRequest
-	(*AlertPage)(nil),                // 13: alveola.monitoringrules.v1.AlertPage
-	(*AcknowledgeAlertRequest)(nil),  // 14: alveola.monitoringrules.v1.AcknowledgeAlertRequest
-	(*ResolveAlertRequest)(nil),      // 15: alveola.monitoringrules.v1.ResolveAlertRequest
-	(*CreateRuleResponse)(nil),       // 16: alveola.monitoringrules.v1.CreateRuleResponse
-	(*UpdateRuleResponse)(nil),       // 17: alveola.monitoringrules.v1.UpdateRuleResponse
-	(*GetRuleResponse)(nil),          // 18: alveola.monitoringrules.v1.GetRuleResponse
-	(*ListRulesResponse)(nil),        // 19: alveola.monitoringrules.v1.ListRulesResponse
-	(*ListRulesBySiteResponse)(nil),  // 20: alveola.monitoringrules.v1.ListRulesBySiteResponse
-	(*GetAlertResponse)(nil),         // 21: alveola.monitoringrules.v1.GetAlertResponse
-	(*ListAlertsResponse)(nil),       // 22: alveola.monitoringrules.v1.ListAlertsResponse
-	(*AcknowledgeAlertResponse)(nil), // 23: alveola.monitoringrules.v1.AcknowledgeAlertResponse
-	(*ResolveAlertResponse)(nil),     // 24: alveola.monitoringrules.v1.ResolveAlertResponse
-	(v1.Metric)(0),                   // 25: alveola.common.v1.Metric
-	(v1.ComparisonOperator)(0),       // 26: alveola.common.v1.ComparisonOperator
-	(v1.Severity)(0),                 // 27: alveola.common.v1.Severity
-	(*timestamppb.Timestamp)(nil),    // 28: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil),    // 29: google.protobuf.FieldMask
-	(*v1.PageRequest)(nil),           // 30: alveola.common.v1.PageRequest
-	(*v1.PageResponse)(nil),          // 31: alveola.common.v1.PageResponse
-	(v1.AlertKind)(0),                // 32: alveola.common.v1.AlertKind
-	(v1.AlertState)(0),               // 33: alveola.common.v1.AlertState
-	(v1.AlertResolution)(0),          // 34: alveola.common.v1.AlertResolution
-	(*v1.TimeRange)(nil),             // 35: alveola.common.v1.TimeRange
-	(*v1.SiteFilter)(nil),            // 36: alveola.common.v1.SiteFilter
+	(*CountRulesRequest)(nil),        // 10: alveola.monitoringrules.v1.CountRulesRequest
+	(*CountRulesResponse)(nil),       // 11: alveola.monitoringrules.v1.CountRulesResponse
+	(*Alert)(nil),                    // 12: alveola.monitoringrules.v1.Alert
+	(*GetAlertRequest)(nil),          // 13: alveola.monitoringrules.v1.GetAlertRequest
+	(*ListAlertsRequest)(nil),        // 14: alveola.monitoringrules.v1.ListAlertsRequest
+	(*AlertPage)(nil),                // 15: alveola.monitoringrules.v1.AlertPage
+	(*AcknowledgeAlertRequest)(nil),  // 16: alveola.monitoringrules.v1.AcknowledgeAlertRequest
+	(*ResolveAlertRequest)(nil),      // 17: alveola.monitoringrules.v1.ResolveAlertRequest
+	(*CreateRuleResponse)(nil),       // 18: alveola.monitoringrules.v1.CreateRuleResponse
+	(*UpdateRuleResponse)(nil),       // 19: alveola.monitoringrules.v1.UpdateRuleResponse
+	(*GetRuleResponse)(nil),          // 20: alveola.monitoringrules.v1.GetRuleResponse
+	(*ListRulesResponse)(nil),        // 21: alveola.monitoringrules.v1.ListRulesResponse
+	(*ListRulesBySiteResponse)(nil),  // 22: alveola.monitoringrules.v1.ListRulesBySiteResponse
+	(*GetAlertResponse)(nil),         // 23: alveola.monitoringrules.v1.GetAlertResponse
+	(*ListAlertsResponse)(nil),       // 24: alveola.monitoringrules.v1.ListAlertsResponse
+	(*AcknowledgeAlertResponse)(nil), // 25: alveola.monitoringrules.v1.AcknowledgeAlertResponse
+	(*ResolveAlertResponse)(nil),     // 26: alveola.monitoringrules.v1.ResolveAlertResponse
+	(v1.Metric)(0),                   // 27: alveola.common.v1.Metric
+	(v1.ComparisonOperator)(0),       // 28: alveola.common.v1.ComparisonOperator
+	(v1.Severity)(0),                 // 29: alveola.common.v1.Severity
+	(*timestamppb.Timestamp)(nil),    // 30: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil),    // 31: google.protobuf.FieldMask
+	(*v1.PageRequest)(nil),           // 32: alveola.common.v1.PageRequest
+	(*v1.PageResponse)(nil),          // 33: alveola.common.v1.PageResponse
+	(v1.AlertKind)(0),                // 34: alveola.common.v1.AlertKind
+	(v1.AlertState)(0),               // 35: alveola.common.v1.AlertState
+	(v1.AlertResolution)(0),          // 36: alveola.common.v1.AlertResolution
+	(*v1.TimeRange)(nil),             // 37: alveola.common.v1.TimeRange
+	(*v1.SiteFilter)(nil),            // 38: alveola.common.v1.SiteFilter
 }
 var file_alveola_monitoringrules_v1_monitoring_rules_proto_depIdxs = []int32{
-	25, // 0: alveola.monitoringrules.v1.ThresholdRule.metric:type_name -> alveola.common.v1.Metric
-	26, // 1: alveola.monitoringrules.v1.ThresholdRule.operator:type_name -> alveola.common.v1.ComparisonOperator
+	27, // 0: alveola.monitoringrules.v1.ThresholdRule.metric:type_name -> alveola.common.v1.Metric
+	28, // 1: alveola.monitoringrules.v1.ThresholdRule.operator:type_name -> alveola.common.v1.ComparisonOperator
 	0,  // 2: alveola.monitoringrules.v1.ThresholdRule.scope:type_name -> alveola.monitoringrules.v1.RuleScope
-	27, // 3: alveola.monitoringrules.v1.ThresholdRule.severity:type_name -> alveola.common.v1.Severity
-	28, // 4: alveola.monitoringrules.v1.ThresholdRule.created_at:type_name -> google.protobuf.Timestamp
-	28, // 5: alveola.monitoringrules.v1.ThresholdRule.updated_at:type_name -> google.protobuf.Timestamp
-	25, // 6: alveola.monitoringrules.v1.CreateRuleRequest.metric:type_name -> alveola.common.v1.Metric
-	26, // 7: alveola.monitoringrules.v1.CreateRuleRequest.operator:type_name -> alveola.common.v1.ComparisonOperator
-	27, // 8: alveola.monitoringrules.v1.CreateRuleRequest.severity:type_name -> alveola.common.v1.Severity
+	29, // 3: alveola.monitoringrules.v1.ThresholdRule.severity:type_name -> alveola.common.v1.Severity
+	30, // 4: alveola.monitoringrules.v1.ThresholdRule.created_at:type_name -> google.protobuf.Timestamp
+	30, // 5: alveola.monitoringrules.v1.ThresholdRule.updated_at:type_name -> google.protobuf.Timestamp
+	27, // 6: alveola.monitoringrules.v1.CreateRuleRequest.metric:type_name -> alveola.common.v1.Metric
+	28, // 7: alveola.monitoringrules.v1.CreateRuleRequest.operator:type_name -> alveola.common.v1.ComparisonOperator
+	29, // 8: alveola.monitoringrules.v1.CreateRuleRequest.severity:type_name -> alveola.common.v1.Severity
 	0,  // 9: alveola.monitoringrules.v1.CreateRuleRequest.scope:type_name -> alveola.monitoringrules.v1.RuleScope
 	1,  // 10: alveola.monitoringrules.v1.UpdateRuleRequest.rule:type_name -> alveola.monitoringrules.v1.ThresholdRule
-	29, // 11: alveola.monitoringrules.v1.UpdateRuleRequest.update_mask:type_name -> google.protobuf.FieldMask
-	30, // 12: alveola.monitoringrules.v1.ListRulesRequest.page:type_name -> alveola.common.v1.PageRequest
-	30, // 13: alveola.monitoringrules.v1.ListRulesBySiteRequest.page:type_name -> alveola.common.v1.PageRequest
+	31, // 11: alveola.monitoringrules.v1.UpdateRuleRequest.update_mask:type_name -> google.protobuf.FieldMask
+	32, // 12: alveola.monitoringrules.v1.ListRulesRequest.page:type_name -> alveola.common.v1.PageRequest
+	32, // 13: alveola.monitoringrules.v1.ListRulesBySiteRequest.page:type_name -> alveola.common.v1.PageRequest
 	1,  // 14: alveola.monitoringrules.v1.ThresholdRuleList.rules:type_name -> alveola.monitoringrules.v1.ThresholdRule
-	31, // 15: alveola.monitoringrules.v1.ThresholdRuleList.page:type_name -> alveola.common.v1.PageResponse
-	32, // 16: alveola.monitoringrules.v1.Alert.kind:type_name -> alveola.common.v1.AlertKind
-	33, // 17: alveola.monitoringrules.v1.Alert.state:type_name -> alveola.common.v1.AlertState
-	27, // 18: alveola.monitoringrules.v1.Alert.severity:type_name -> alveola.common.v1.Severity
-	25, // 19: alveola.monitoringrules.v1.Alert.metric:type_name -> alveola.common.v1.Metric
-	34, // 20: alveola.monitoringrules.v1.Alert.resolution:type_name -> alveola.common.v1.AlertResolution
-	28, // 21: alveola.monitoringrules.v1.Alert.triggered_at:type_name -> google.protobuf.Timestamp
-	28, // 22: alveola.monitoringrules.v1.Alert.acknowledged_at:type_name -> google.protobuf.Timestamp
-	28, // 23: alveola.monitoringrules.v1.Alert.resolved_at:type_name -> google.protobuf.Timestamp
-	33, // 24: alveola.monitoringrules.v1.ListAlertsRequest.states:type_name -> alveola.common.v1.AlertState
-	35, // 25: alveola.monitoringrules.v1.ListAlertsRequest.range:type_name -> alveola.common.v1.TimeRange
-	36, // 26: alveola.monitoringrules.v1.ListAlertsRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
-	32, // 27: alveola.monitoringrules.v1.ListAlertsRequest.kinds:type_name -> alveola.common.v1.AlertKind
-	30, // 28: alveola.monitoringrules.v1.ListAlertsRequest.page:type_name -> alveola.common.v1.PageRequest
-	10, // 29: alveola.monitoringrules.v1.AlertPage.alerts:type_name -> alveola.monitoringrules.v1.Alert
-	31, // 30: alveola.monitoringrules.v1.AlertPage.page:type_name -> alveola.common.v1.PageResponse
+	33, // 15: alveola.monitoringrules.v1.ThresholdRuleList.page:type_name -> alveola.common.v1.PageResponse
+	34, // 16: alveola.monitoringrules.v1.Alert.kind:type_name -> alveola.common.v1.AlertKind
+	35, // 17: alveola.monitoringrules.v1.Alert.state:type_name -> alveola.common.v1.AlertState
+	29, // 18: alveola.monitoringrules.v1.Alert.severity:type_name -> alveola.common.v1.Severity
+	27, // 19: alveola.monitoringrules.v1.Alert.metric:type_name -> alveola.common.v1.Metric
+	36, // 20: alveola.monitoringrules.v1.Alert.resolution:type_name -> alveola.common.v1.AlertResolution
+	30, // 21: alveola.monitoringrules.v1.Alert.triggered_at:type_name -> google.protobuf.Timestamp
+	30, // 22: alveola.monitoringrules.v1.Alert.acknowledged_at:type_name -> google.protobuf.Timestamp
+	30, // 23: alveola.monitoringrules.v1.Alert.resolved_at:type_name -> google.protobuf.Timestamp
+	35, // 24: alveola.monitoringrules.v1.ListAlertsRequest.states:type_name -> alveola.common.v1.AlertState
+	37, // 25: alveola.monitoringrules.v1.ListAlertsRequest.range:type_name -> alveola.common.v1.TimeRange
+	38, // 26: alveola.monitoringrules.v1.ListAlertsRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
+	34, // 27: alveola.monitoringrules.v1.ListAlertsRequest.kinds:type_name -> alveola.common.v1.AlertKind
+	32, // 28: alveola.monitoringrules.v1.ListAlertsRequest.page:type_name -> alveola.common.v1.PageRequest
+	12, // 29: alveola.monitoringrules.v1.AlertPage.alerts:type_name -> alveola.monitoringrules.v1.Alert
+	33, // 30: alveola.monitoringrules.v1.AlertPage.page:type_name -> alveola.common.v1.PageResponse
 	1,  // 31: alveola.monitoringrules.v1.CreateRuleResponse.rule:type_name -> alveola.monitoringrules.v1.ThresholdRule
 	1,  // 32: alveola.monitoringrules.v1.UpdateRuleResponse.rule:type_name -> alveola.monitoringrules.v1.ThresholdRule
 	1,  // 33: alveola.monitoringrules.v1.GetRuleResponse.rule:type_name -> alveola.monitoringrules.v1.ThresholdRule
 	7,  // 34: alveola.monitoringrules.v1.ListRulesResponse.result:type_name -> alveola.monitoringrules.v1.ThresholdRuleList
 	7,  // 35: alveola.monitoringrules.v1.ListRulesBySiteResponse.result:type_name -> alveola.monitoringrules.v1.ThresholdRuleList
-	10, // 36: alveola.monitoringrules.v1.GetAlertResponse.alert:type_name -> alveola.monitoringrules.v1.Alert
-	13, // 37: alveola.monitoringrules.v1.ListAlertsResponse.result:type_name -> alveola.monitoringrules.v1.AlertPage
-	10, // 38: alveola.monitoringrules.v1.AcknowledgeAlertResponse.alert:type_name -> alveola.monitoringrules.v1.Alert
-	10, // 39: alveola.monitoringrules.v1.ResolveAlertResponse.alert:type_name -> alveola.monitoringrules.v1.Alert
+	12, // 36: alveola.monitoringrules.v1.GetAlertResponse.alert:type_name -> alveola.monitoringrules.v1.Alert
+	15, // 37: alveola.monitoringrules.v1.ListAlertsResponse.result:type_name -> alveola.monitoringrules.v1.AlertPage
+	12, // 38: alveola.monitoringrules.v1.AcknowledgeAlertResponse.alert:type_name -> alveola.monitoringrules.v1.Alert
+	12, // 39: alveola.monitoringrules.v1.ResolveAlertResponse.alert:type_name -> alveola.monitoringrules.v1.Alert
 	2,  // 40: alveola.monitoringrules.v1.MonitoringRulesService.CreateRule:input_type -> alveola.monitoringrules.v1.CreateRuleRequest
 	3,  // 41: alveola.monitoringrules.v1.MonitoringRulesService.UpdateRule:input_type -> alveola.monitoringrules.v1.UpdateRuleRequest
 	4,  // 42: alveola.monitoringrules.v1.MonitoringRulesService.GetRule:input_type -> alveola.monitoringrules.v1.GetRuleRequest
 	5,  // 43: alveola.monitoringrules.v1.MonitoringRulesService.ListRules:input_type -> alveola.monitoringrules.v1.ListRulesRequest
 	8,  // 44: alveola.monitoringrules.v1.MonitoringRulesService.DeleteRule:input_type -> alveola.monitoringrules.v1.DeleteRuleRequest
 	6,  // 45: alveola.monitoringrules.v1.MonitoringRulesService.ListRulesBySite:input_type -> alveola.monitoringrules.v1.ListRulesBySiteRequest
-	11, // 46: alveola.monitoringrules.v1.MonitoringRulesService.GetAlert:input_type -> alveola.monitoringrules.v1.GetAlertRequest
-	12, // 47: alveola.monitoringrules.v1.MonitoringRulesService.ListAlerts:input_type -> alveola.monitoringrules.v1.ListAlertsRequest
-	14, // 48: alveola.monitoringrules.v1.MonitoringRulesService.AcknowledgeAlert:input_type -> alveola.monitoringrules.v1.AcknowledgeAlertRequest
-	15, // 49: alveola.monitoringrules.v1.MonitoringRulesService.ResolveAlert:input_type -> alveola.monitoringrules.v1.ResolveAlertRequest
-	16, // 50: alveola.monitoringrules.v1.MonitoringRulesService.CreateRule:output_type -> alveola.monitoringrules.v1.CreateRuleResponse
-	17, // 51: alveola.monitoringrules.v1.MonitoringRulesService.UpdateRule:output_type -> alveola.monitoringrules.v1.UpdateRuleResponse
-	18, // 52: alveola.monitoringrules.v1.MonitoringRulesService.GetRule:output_type -> alveola.monitoringrules.v1.GetRuleResponse
-	19, // 53: alveola.monitoringrules.v1.MonitoringRulesService.ListRules:output_type -> alveola.monitoringrules.v1.ListRulesResponse
-	9,  // 54: alveola.monitoringrules.v1.MonitoringRulesService.DeleteRule:output_type -> alveola.monitoringrules.v1.DeleteRuleResponse
-	20, // 55: alveola.monitoringrules.v1.MonitoringRulesService.ListRulesBySite:output_type -> alveola.monitoringrules.v1.ListRulesBySiteResponse
-	21, // 56: alveola.monitoringrules.v1.MonitoringRulesService.GetAlert:output_type -> alveola.monitoringrules.v1.GetAlertResponse
-	22, // 57: alveola.monitoringrules.v1.MonitoringRulesService.ListAlerts:output_type -> alveola.monitoringrules.v1.ListAlertsResponse
-	23, // 58: alveola.monitoringrules.v1.MonitoringRulesService.AcknowledgeAlert:output_type -> alveola.monitoringrules.v1.AcknowledgeAlertResponse
-	24, // 59: alveola.monitoringrules.v1.MonitoringRulesService.ResolveAlert:output_type -> alveola.monitoringrules.v1.ResolveAlertResponse
-	50, // [50:60] is the sub-list for method output_type
-	40, // [40:50] is the sub-list for method input_type
+	10, // 46: alveola.monitoringrules.v1.MonitoringRulesService.CountRules:input_type -> alveola.monitoringrules.v1.CountRulesRequest
+	13, // 47: alveola.monitoringrules.v1.MonitoringRulesService.GetAlert:input_type -> alveola.monitoringrules.v1.GetAlertRequest
+	14, // 48: alveola.monitoringrules.v1.MonitoringRulesService.ListAlerts:input_type -> alveola.monitoringrules.v1.ListAlertsRequest
+	16, // 49: alveola.monitoringrules.v1.MonitoringRulesService.AcknowledgeAlert:input_type -> alveola.monitoringrules.v1.AcknowledgeAlertRequest
+	17, // 50: alveola.monitoringrules.v1.MonitoringRulesService.ResolveAlert:input_type -> alveola.monitoringrules.v1.ResolveAlertRequest
+	18, // 51: alveola.monitoringrules.v1.MonitoringRulesService.CreateRule:output_type -> alveola.monitoringrules.v1.CreateRuleResponse
+	19, // 52: alveola.monitoringrules.v1.MonitoringRulesService.UpdateRule:output_type -> alveola.monitoringrules.v1.UpdateRuleResponse
+	20, // 53: alveola.monitoringrules.v1.MonitoringRulesService.GetRule:output_type -> alveola.monitoringrules.v1.GetRuleResponse
+	21, // 54: alveola.monitoringrules.v1.MonitoringRulesService.ListRules:output_type -> alveola.monitoringrules.v1.ListRulesResponse
+	9,  // 55: alveola.monitoringrules.v1.MonitoringRulesService.DeleteRule:output_type -> alveola.monitoringrules.v1.DeleteRuleResponse
+	22, // 56: alveola.monitoringrules.v1.MonitoringRulesService.ListRulesBySite:output_type -> alveola.monitoringrules.v1.ListRulesBySiteResponse
+	11, // 57: alveola.monitoringrules.v1.MonitoringRulesService.CountRules:output_type -> alveola.monitoringrules.v1.CountRulesResponse
+	23, // 58: alveola.monitoringrules.v1.MonitoringRulesService.GetAlert:output_type -> alveola.monitoringrules.v1.GetAlertResponse
+	24, // 59: alveola.monitoringrules.v1.MonitoringRulesService.ListAlerts:output_type -> alveola.monitoringrules.v1.ListAlertsResponse
+	25, // 60: alveola.monitoringrules.v1.MonitoringRulesService.AcknowledgeAlert:output_type -> alveola.monitoringrules.v1.AcknowledgeAlertResponse
+	26, // 61: alveola.monitoringrules.v1.MonitoringRulesService.ResolveAlert:output_type -> alveola.monitoringrules.v1.ResolveAlertResponse
+	51, // [51:62] is the sub-list for method output_type
+	40, // [40:51] is the sub-list for method input_type
 	40, // [40:40] is the sub-list for extension type_name
 	40, // [40:40] is the sub-list for extension extendee
 	0,  // [0:40] is the sub-list for field type_name
@@ -2119,7 +2253,7 @@ func file_alveola_monitoringrules_v1_monitoring_rules_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc), len(file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   24,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -21,6 +21,7 @@ import (
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/app/tenantctx"
+	monitoringmocks "alveola/internal/monitoring/port/mocks"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	authzmocks "alveola/internal/platform/authz/mocks"
@@ -44,6 +45,8 @@ type env struct {
 	located *authzmocks.ResourceLocator
 	// runtime — порт Device Runtime (R0.5.5).
 	runtime *runtimemocks.DeviceRuntime
+	// rules — порт Monitoring & Rules: правила и тревоги (R0.7).
+	rules *monitoringmocks.MonitoringRules
 }
 
 // newEnv — маршруты Gateway на собственном mux с настоящей проверкой
@@ -76,10 +79,11 @@ func newEnv(t *testing.T) *env {
 	devices := devicemocks.NewDeviceRegistry(t)
 	located := authzmocks.NewResourceLocator(t)
 	runtime := runtimemocks.NewDeviceRuntime(t)
+	rules := monitoringmocks.NewMonitoringRules(t)
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
-		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime,
+		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: rules,
 		Authz: authz.NewEmbedded(roles, authz.Locators{Device: located}), Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:   authn.Middleware(a, pw, authn.RealmClient),
@@ -88,7 +92,7 @@ func newEnv(t *testing.T) *env {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, idp: idp, port: agg, tenants: tenants, roles: roles, devices: devices, located: located,
-		runtime: runtime}
+		runtime: runtime, rules: rules}
 }
 
 // owner — пользователь — владелец любой организации.

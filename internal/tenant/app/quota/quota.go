@@ -5,7 +5,8 @@
 // схеме tenants, и их пределы проверяет этот сервис (CheckUser — R0.4.11,
 // CheckSite — R1.3.5) общим механизмом check. Отчёт об использовании
 // (GetUsageReport, R0.4.12) собирает занятое всех ресурсов: устройства —
-// у Device Identity через её порт.
+// у Device Identity через её порт, правила — у Monitoring & Rules
+// (R0.7.1).
 package quota
 
 import (
@@ -20,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	deviceport "alveola/internal/device/identity/port"
+	monitoringport "alveola/internal/monitoring/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/pg"
@@ -51,9 +53,19 @@ type Devices interface {
 	CountDevices(ctx context.Context, req deviceport.CountDevicesRequest) (deviceport.CountDevicesResponse, error)
 }
 
-// errNoDevices — порт устройств не подключён: процесс собран без отчёта
-// об использовании (служебные подкоманды).
-var errNoDevices = errors.New("tenant: отчёт об использовании: порт устройств не подключён")
+// Rules — занятое правилами: порт Monitoring & Rules
+// (monitoringport.MonitoringRules, решение Р-11 — правила считает их
+// владелец).
+type Rules interface {
+	CountRules(ctx context.Context, req monitoringport.CountRulesRequest) (monitoringport.CountRulesResponse, error)
+}
+
+// Порт устройств или правил не подключён: процесс собран без отчёта об
+// использовании (служебные подкоманды).
+var (
+	errNoDevices = errors.New("tenant: отчёт об использовании: порт устройств не подключён")
+	errNoRules   = errors.New("tenant: отчёт об использовании: порт правил не подключён")
+)
 
 // Service — пределы тарифа.
 type Service struct {
@@ -61,6 +73,7 @@ type Service struct {
 	repo    TenantReader
 	counter Counter
 	devices Devices
+	rules   Rules
 	plans   domain.PlanCatalog
 	clock   clock.Clock
 }
@@ -68,8 +81,9 @@ type Service struct {
 // New возвращает сервис с тарифной таблицей plans. Часы — зависимость, а
 // не деталь: сравнение срока расширения с текущим моментом — часть
 // решения, и тест обязан временем управлять (10e/07, overrideExpiryRule).
-func New(pool *pg.Pool, repo TenantReader, counter Counter, devices Devices, plans domain.PlanCatalog, clk clock.Clock) *Service {
-	return &Service{pool: pool, repo: repo, counter: counter, devices: devices, plans: plans, clock: clk}
+func New(pool *pg.Pool, repo TenantReader, counter Counter, devices Devices, rules Rules, plans domain.PlanCatalog,
+	clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, counter: counter, devices: devices, rules: rules, plans: plans, clock: clk}
 }
 
 // GetPlanLimits возвращает эффективные пределы организации req.TenantID.
@@ -111,6 +125,7 @@ func (s *Service) GetPlanLimits(ctx context.Context, req port.GetPlanLimitsReque
 // (как в CheckUser): отчёт показывает то, что сверяется с пределом.
 // Устройства считает Device Identity в своей транзакции: отчёт —
 // справочный, без блокировок, и не обязан быть одним снимком.
+// Правила считает Monitoring & Rules (CountRules) — так же справочно.
 // Площадок до R1.3 нет — занятое 0. Порог предупреждения (FR-12)
 // вычисляет вызывающий по Usage.NearLimit: предупреждение не блокирует
 // работу.
@@ -141,17 +156,26 @@ func (s *Service) GetUsageReport(ctx context.Context, req port.GetUsageReportReq
 	if err != nil {
 		return port.GetUsageReportResponse{}, err
 	}
+	if s.rules == nil {
+		return port.GetUsageReportResponse{}, errNoRules
+	}
+	rules, err := s.rules.CountRules(ctx, monitoringport.CountRulesRequest{TenantID: req.TenantID})
+	if err != nil {
+		return port.GetUsageReportResponse{}, err
+	}
 	eff, err := s.plans.For(t.Plan, t.Override, s.clock.Now())
 	if err != nil {
 		return port.GetUsageReportResponse{}, err
 	}
 	report := port.UsageReport{
-		TenantID:             t.ID,
-		Plan:                 eff.Plan,
-		PendingInvitations:   int32(min(pending, 1<<31-1)), // #nosec G115 -- ограничено сверху
-		RulesPerDeviceLimit:  eff.RulesPerDevice,
-		HistoryRetentionDays: eff.RetentionDays,
-		LimitsOverridden:     eff.Overridden,
+		TenantID:               t.ID,
+		Plan:                   eff.Plan,
+		PendingInvitations:     int32(min(pending, 1<<31-1)), // #nosec G115 -- ограничено сверху
+		RulesPerDeviceLimit:    eff.RulesPerDevice,
+		MaxRulesOnSingleDevice: rules.MaxRulesOnSingleDevice,
+		TotalRuleCount:         rules.TotalRuleCount,
+		HistoryRetentionDays:   eff.RetentionDays,
+		LimitsOverridden:       eff.Overridden,
 	}
 	for _, r := range []struct {
 		dst      *domain.Usage

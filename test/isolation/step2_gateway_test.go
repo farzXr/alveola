@@ -1,0 +1,160 @@
+//go:build isolation
+
+package isolation
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	devicerepo "alveola/internal/device/identity/adapter/repo"
+	deviceapp "alveola/internal/device/identity/app"
+	"alveola/internal/gateway/adapter/httpin"
+	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/gateway/app/tenantctx"
+	monitoringrepo "alveola/internal/monitoring/adapter/repo"
+	monitoringapp "alveola/internal/monitoring/app"
+	"alveola/internal/monitoring/app/alertquery"
+	"alveola/internal/monitoring/app/rules"
+	"alveola/internal/platform/authn"
+	"alveola/internal/platform/authz"
+	authzmocks "alveola/internal/platform/authz/mocks"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/testkit"
+	tenantport "alveola/internal/tenant/port"
+	tenantmocks "alveola/internal/tenant/port/mocks"
+)
+
+// gateway — клиентский API поверх настоящих модулей и базы с фикстурой
+// двух организаций: правила и тревоги — Monitoring & Rules над схемой
+// rules, принадлежность устройств решениям о доступе — реестр устройств
+// над devices.devices. Моки — только состояние организации (tenantctx) и
+// роль: любой пользователь — владелец организации своего токена.
+type gateway struct {
+	*env
+	srv *httptest.Server
+	idp *testkit.OIDCProvider
+}
+
+func newGateway(t *testing.T) *gateway {
+	t.Helper()
+	e := newEnv(t, 8)
+	idp := testkit.OIDC(t)
+	a, err := authn.New(idp.Config())
+	require.NoError(t, err)
+	logger := slog.New(slog.DiscardHandler)
+	pw := problem.New(logger)
+	tenants := tenantmocks.NewTenant(t)
+	tenants.EXPECT().GetTenant(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error) {
+			return tenantport.GetTenantResponse{Tenant: tenantport.TenantInfo{TenantID: req.TenantID,
+				Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial}}, nil
+		}).Maybe()
+	tenants.EXPECT().GetPlanLimits(mock.Anything, mock.Anything).
+		Return(tenantport.GetPlanLimitsResponse{RulesPerDeviceLimit: 3}, nil).Maybe()
+	roles := authzmocks.NewRoleSource(t)
+	roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).Return(authz.Roles{Org: authz.OrgOwner}, nil).Maybe()
+	devices := deviceapp.New(e.pool, devicerepo.NewDeviceRepo(), nil)
+	repo := monitoringrepo.New()
+	monitoring := monitoringapp.New(rules.New(e.pool, repo, devices, tenants, clock.System{}),
+		alertquery.New(e.pool, repo))
+	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
+	mux := http.NewServeMux()
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{
+		Tenants: tenants, Devices: devices, Monitoring: monitoring,
+		Authz: authz.NewEmbedded(roles, authz.Locators{Device: devices.Locator()}), Confirmer: binder,
+	}), pw, logger, httpin.Options{Auth: authn.Middleware(a, pw, authn.RealmClient), Tenant: binder.Middleware(pw)})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return &gateway{env: e, srv: srv, idp: idp}
+}
+
+// call — запрос пользователя организации A к её же маршруту.
+func (g *gateway) call(t *testing.T, method, path, body string) (int, []byte) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, g.srv.URL+path, strings.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+g.idp.Token(t, g.tenants.A.UserIDs[0], g.tenants.A.ID))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", uuid.NewString())
+	req.Header.Set("If-Match", `"any"`)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	out, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, out
+}
+
+// problemFields — поля тела ответа об ошибке, по которым сравниваются
+// «чужой» и «несуществующий» (10-test-strategy.md, TC-FR10-01: type,
+// title, status, detail; traceId и instance различаются у любых двух
+// запросов).
+func problemFields(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var p map[string]any
+	require.NoError(t, json.Unmarshal(body, &p), string(body))
+	delete(p, "traceId")
+	delete(p, "instance")
+	return p
+}
+
+// Шаг 2 (10-test-strategy.md, раздел 5): пользователь tenant-A пытается
+// прочитать, изменить и удалить правило tenant-B (R0.7.1) и создать
+// правило на устройстве tenant-B. Шаг 3–4: каждая попытка — 404, тело
+// совпадает с ответом для заведомо несуществующего идентификатора, и
+// строки tenant-B не изменились. Собственное правило tenant-A
+// читается — проверка не вырождена в «всё отвечает 404».
+func TestStep2_ForeignRulesAreIndistinguishable(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t)
+	orgA := "/api/v1/organizations/" + g.tenants.A.ID.String()
+	foreign, missing := g.tenants.B.RuleIDs[0].String(), uuid.NewString()
+
+	status, body := g.call(t, http.MethodGet, orgA+"/rules/"+g.tenants.A.RuleIDs[0].String(), "")
+	require.Equal(t, http.StatusOK, status, "своё правило: %s", body)
+
+	for _, op := range []struct{ method, body string }{
+		{http.MethodGet, ""},
+		{http.MethodPatch, `{"value":5000}`},
+		{http.MethodDelete, ""},
+	} {
+		fs, fbody := g.call(t, op.method, orgA+"/rules/"+foreign, op.body)
+		ms, mbody := g.call(t, op.method, orgA+"/rules/"+missing, op.body)
+		require.Equal(t, http.StatusNotFound, fs, "%s чужого правила: %s", op.method, fbody)
+		require.Equal(t, http.StatusNotFound, ms, "%s несуществующего правила: %s", op.method, mbody)
+		assert.Equal(t, problemFields(t, mbody), problemFields(t, fbody), "%s: чужое неотличимо от несуществующего", op.method)
+	}
+
+	createOn := func(device string) (int, []byte) {
+		return g.call(t, http.MethodPost, orgA+"/rules",
+			`{"scope":"device","deviceId":"`+device+`","metric":"co2Ppm","operator":"gt","value":1000}`)
+	}
+	fs, fbody := createOn(g.tenants.B.DeviceIDs[0].String())
+	ms, mbody := createOn(uuid.NewString())
+	require.Equal(t, http.StatusNotFound, fs, string(fbody))
+	require.Equal(t, http.StatusNotFound, ms, string(mbody))
+	assert.Equal(t, problemFields(t, mbody), problemFields(t, fbody), "правило на устройстве tenant-B")
+
+	var value float64
+	var deleted bool
+	require.NoError(t, g.admin.QueryRow(t.Context(),
+		`SELECT value, deleted_at IS NOT NULL FROM rules.rules WHERE rule_id = $1`, g.tenants.B.RuleIDs[0]).Scan(&value, &deleted))
+	assert.InDelta(t, 1000, value, 0, "правило tenant-B не изменено")
+	assert.False(t, deleted, "правило tenant-B не удалено")
+	var n int
+	require.NoError(t, g.admin.QueryRow(t.Context(),
+		`SELECT count(*) FROM rules.rules WHERE device_id = $1`, g.tenants.B.DeviceIDs[0]).Scan(&n))
+	assert.Equal(t, 1, n, "на устройстве tenant-B правило не создано")
+}

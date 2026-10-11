@@ -164,7 +164,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	appService, err := newTenantModule(pool, bus, cipher, service, clock, logger)
+	appService := newRuleRegistry(pool, clock)
+	service2, err := newTenantModule(pool, bus, cipher, service, appService, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -172,7 +173,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	tenant := newTenants(appService)
+	tenant := newTenants(service2)
 	limiter := newRateLimiter(universalClient, clock)
 	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, limiter, clock, logger)
 	if err != nil {
@@ -183,7 +184,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	deviceRegistry := newDevices(pool, bindingManager)
-	monitoringRules := newMonitoringRules(pool)
+	monitoringRules := newMonitoringRules(pool, tenant, service, clock)
 	telemetryAggregation := newTelemetryAggregation(conn, tenant, deviceRegistry, monitoringRules, clock)
 	busTenantStatus, err := newSchedulerRetention(tenant, telemetryAggregation, bus, logger)
 	if err != nil {
@@ -193,7 +194,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	tenantJobs, err := newTenantJobs(pool, appService, logger)
+	tenantJobs, err := newTenantJobs(pool, service2, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -212,9 +213,9 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	problemWriter := newProblemWriter(logger)
 	binder := newBinder(tenant, clock, logger)
-	authorizer := newAuthorizer(appService, service)
+	authorizer := newAuthorizer(service2, service)
 	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules)
 	if err != nil {
 		cleanup4()
 		cleanup3()

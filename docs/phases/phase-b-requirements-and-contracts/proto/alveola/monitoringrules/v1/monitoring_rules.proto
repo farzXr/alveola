@@ -38,6 +38,12 @@ service MonitoringRulesService {
   // её владелец. Симметрично DeviceIdentity.ListDevicesBySite.
   rpc ListRulesBySite(ListRulesBySiteRequest) returns (ListRulesBySiteResponse);
 
+  // Занятое правилами для отчёта об использовании (FR-11, US-202):
+  // Tenant Management отдаёт пределы тарифа, а число правил считает
+  // владелец схемы rules (решение Р-11) — симметрично
+  // DeviceIdentity.CountDevices.
+  rpc CountRules(CountRulesRequest) returns (CountRulesResponse);
+
   // ---- Жизненный цикл тревоги ----
   rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
   rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
@@ -109,6 +115,11 @@ message ThresholdRule {
   bool enabled = 11;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;
+
+  // Версия представления правила (ETag REST): изменение с устаревшей
+  // версией отклоняется (UpdateRuleRequest.if_match), и чужое
+  // изменение не теряется молча.
+  string etag = 17;
 }
 
 message CreateRuleRequest {
@@ -161,6 +172,10 @@ message UpdateRuleRequest {
   // обнулил бы длительность нарушения и период повтора.
   google.protobuf.FieldMask update_mask = 4;
   string idempotency_key = 5;
+  // Ожидаемая версия правила (ThresholdRule.etag, заголовок If-Match
+  // REST). Не совпала — FAILED_PRECONDITION (412 precondition-failed);
+  // пусто — без проверки.
+  string if_match = 13;
 
   reserved 6 to 12;
   reserved "operator", "value", "hysteresis_value", "for_duration_sec",
@@ -205,6 +220,18 @@ message DeleteRuleRequest {
 
 message DeleteRuleResponse {
   bool deleted = 1;
+}
+
+message CountRulesRequest {
+  string tenant_id = 1;
+}
+
+message CountRulesResponse {
+  // Правила организации (не удалённые) — UsageReport.total_rule_count.
+  int32 total_rule_count = 1;
+  // Наибольшее число правил на одном устройстве — то, что сверяется с
+  // пределом на устройство (UsageReport.max_rules_on_single_device).
+  int32 max_rules_on_single_device = 2;
 }
 
 // ---- Тревоги ----

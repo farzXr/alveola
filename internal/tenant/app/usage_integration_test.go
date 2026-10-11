@@ -20,7 +20,8 @@ import (
 // Отчёт: устройства — от Device Identity (8 из 10, порог достигнут),
 // пользователи — участники и действующие приглашения (владелец, участник
 // и приглашение — 3 из 5, порога нет), площадки — 0 из 1; предел правил
-// на устройство и срок хранения — по тарифу.
+// на устройство и срок хранения — по тарифу, занятое правилами — от
+// Monitoring & Rules (R0.7.1).
 func TestUS202_UsageReport(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -30,18 +31,21 @@ func TestUS202_UsageReport(t *testing.T) {
 	join(t, e, tn.TenantID, owner, "member@example.test", port.RoleViewer)
 	invite(t, e, tn.TenantID, owner, "pending@example.test", port.RoleViewer)
 	e.devices.set(tn.TenantID, 8)
+	e.rules.set(tn.TenantID, 5, 2)
 
 	got, err := e.svc.GetUsageReport(t.Context(), port.GetUsageReportRequest{TenantID: tn.TenantID})
 	require.NoError(t, err)
 	assert.Equal(t, port.UsageReport{
-		TenantID:             tn.TenantID,
-		Plan:                 port.PlanBasic,
-		Devices:              port.Usage{Resource: port.QuotaDevices, Current: 8, Limit: 10},
-		Users:                port.Usage{Resource: port.QuotaUsers, Current: 3, Limit: 5},
-		PendingInvitations:   1,
-		Sites:                port.Usage{Resource: port.QuotaSites, Current: 0, Limit: 1},
-		RulesPerDeviceLimit:  3,
-		HistoryRetentionDays: 90,
+		TenantID:               tn.TenantID,
+		Plan:                   port.PlanBasic,
+		Devices:                port.Usage{Resource: port.QuotaDevices, Current: 8, Limit: 10},
+		Users:                  port.Usage{Resource: port.QuotaUsers, Current: 3, Limit: 5},
+		PendingInvitations:     1,
+		Sites:                  port.Usage{Resource: port.QuotaSites, Current: 0, Limit: 1},
+		RulesPerDeviceLimit:    3,
+		MaxRulesOnSingleDevice: 2,
+		TotalRuleCount:         5,
+		HistoryRetentionDays:   90,
 	}, got.Usage)
 	assert.True(t, got.Usage.Devices.NearLimit(), "8 из 10 — 80 %")
 	assert.False(t, got.Usage.Devices.Exhausted(), "предупреждение, а не блокировка")

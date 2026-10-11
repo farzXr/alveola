@@ -45,6 +45,7 @@ import (
 	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
+	monitoringapp "alveola/internal/monitoring/app"
 	"alveola/internal/monitoring/app/alertquery"
 	monitoringalerts "alveola/internal/monitoring/app/alerts"
 	monitoringrules "alveola/internal/monitoring/app/rules"
@@ -179,10 +180,23 @@ func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, device
 		aggregationlifecycle.New(reader))
 }
 
-// newMonitoringRules — порт модуля monitoring: чтение тревог (ListAlerts,
-// R0.6.7).
-func newMonitoringRules(pool *pg.Pool) monitoringport.MonitoringRules {
-	return alertquery.New(pool, monitoringrepo.New())
+// newMonitoringRules — порт модуля monitoring: правила (R0.7.1; предел
+// правил на устройство — из порта модуля tenant, принадлежность
+// устройства — из реестра устройств) и чтение тревог (ListAlerts, R0.6.7).
+func newMonitoringRules(pool *pg.Pool, tenants tenantport.Tenant, devices *deviceapp.Service,
+	clk clock.Clock) monitoringport.MonitoringRules {
+	repo := monitoringrepo.New()
+	return monitoringapp.New(monitoringrules.New(pool, repo, devices, tenants, clk), alertquery.New(pool, repo))
+}
+
+// newRuleRegistry — модуль monitoring без порта пределов и реестра
+// устройств: подсчёт правил для отчёта об использовании модуля tenant
+// (R0.7.1). Отдельно от newMonitoringRules: правила зависят от модуля
+// tenant (предел), а модуль tenant — от числа правил, и один провайдер
+// замкнул бы граф Wire в цикл (как newDeviceRegistry и newDeviceBinding).
+func newRuleRegistry(pool *pg.Pool, clk clock.Clock) *monitoringapp.Service {
+	repo := monitoringrepo.New()
+	return monitoringapp.New(monitoringrules.New(pool, repo, nil, nil, clk), alertquery.New(pool, repo))
 }
 
 // newRedis — клиент Redis: серверные сессии BFF (R0.4.2), далее ключи
@@ -198,17 +212,18 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 // исходящей таблицы tenants.outbox регистрируется в шине — события
 // регистрации организации (tenant.member.changed) и запросы писем
 // приглашения (notifications.requested, R0.4.7) передаёт она. Токены
-// приглашений запечатываются ключом платформы. Занятое устройствами для
-// отчёта об использовании (R0.4.12) — у Device Identity через её порт
-// (экземпляр без привязки по коду: привязка сама зависит от модуля tenant,
-// newDeviceBinding).
-func newTenantModule(pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, devices *deviceapp.Service, clk clock.Clock,
-	logger *slog.Logger) (*tenantapp.Service, error) {
+// приглашений запечатываются ключом платформы. Занятое устройствами и
+// правилами для отчёта об использовании (R0.4.12, R0.7.1) — у Device
+// Identity и Monitoring & Rules через их порты (экземпляры без привязки
+// по коду и без создания правил: оба сами зависят от модуля tenant,
+// newDeviceBinding и newMonitoringRules).
+func newTenantModule(pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, devices *deviceapp.Service,
+	rules *monitoringapp.Service, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
 		return nil, err
 	}
-	return newTenantService(pool, events, cipher, devices, clk, logger), nil
+	return newTenantService(pool, events, cipher, devices, rules, clk, logger), nil
 }
 
 // newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):
@@ -355,13 +370,14 @@ func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) 
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
-	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime) (PublicServer, error) {
+	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
+	monitoring monitoringport.MonitoringRules) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
-		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Authz: authorizer, Sessions: sessions,
-		Confirmer: binder,
+		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
+		Authz: authorizer, Sessions: sessions, Confirmer: binder,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
@@ -601,8 +617,8 @@ const rulesOutbox = outbox.Table("rules")
 
 // newMonitoring собирает модуль Monitoring & Rules (R0.3.5): оценка
 // telemetry.validated с порождением тревоги и AlertTriggered через
-// rules.outbox, засев жёстко заданного правила по device.binding.changed,
-// сквозная гистограмма задержки «приём → тревога» (R0.3.8). Подписки
+// rules.outbox, сквозная гистограмма задержки «приём → тревога» (R0.3.8).
+// Правила создаёт пользователь (newMonitoringRules, R0.7.1). Подписки
 // регистрируются здесь, до запуска шины (App.Run).
 func newMonitoring(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, tel *otel.Telemetry) (*monitoringbus.Consumers, error) {
 	events, err := bus.Publisher(rulesOutbox)
@@ -610,11 +626,7 @@ func newMonitoring(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, tel *otel.Te
 		return nil, err
 	}
 	repo := monitoringrepo.New()
-	consumers, err := monitoringbus.New(
-		monitoringalerts.New(pool, repo, repo, repo, events, clk),
-		monitoringrules.New(pool, repo),
-		clk, tel.MeterProvider,
-	)
+	consumers, err := monitoringbus.New(monitoringalerts.New(pool, repo, repo, repo, events, clk), clk, tel.MeterProvider)
 	if err != nil {
 		return nil, err
 	}

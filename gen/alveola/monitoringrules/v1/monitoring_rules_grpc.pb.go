@@ -25,6 +25,7 @@ const (
 	MonitoringRulesService_ListRules_FullMethodName        = "/alveola.monitoringrules.v1.MonitoringRulesService/ListRules"
 	MonitoringRulesService_DeleteRule_FullMethodName       = "/alveola.monitoringrules.v1.MonitoringRulesService/DeleteRule"
 	MonitoringRulesService_ListRulesBySite_FullMethodName  = "/alveola.monitoringrules.v1.MonitoringRulesService/ListRulesBySite"
+	MonitoringRulesService_CountRules_FullMethodName       = "/alveola.monitoringrules.v1.MonitoringRulesService/CountRules"
 	MonitoringRulesService_GetAlert_FullMethodName         = "/alveola.monitoringrules.v1.MonitoringRulesService/GetAlert"
 	MonitoringRulesService_ListAlerts_FullMethodName       = "/alveola.monitoringrules.v1.MonitoringRulesService/ListAlerts"
 	MonitoringRulesService_AcknowledgeAlert_FullMethodName = "/alveola.monitoringrules.v1.MonitoringRulesService/AcknowledgeAlert"
@@ -45,6 +46,11 @@ type MonitoringRulesServiceClient interface {
 	// ссылки на площадку хранит держатель данных, а удаление инициирует
 	// её владелец. Симметрично DeviceIdentity.ListDevicesBySite.
 	ListRulesBySite(ctx context.Context, in *ListRulesBySiteRequest, opts ...grpc.CallOption) (*ListRulesBySiteResponse, error)
+	// Занятое правилами для отчёта об использовании (FR-11, US-202):
+	// Tenant Management отдаёт пределы тарифа, а число правил считает
+	// владелец схемы rules (решение Р-11) — симметрично
+	// DeviceIdentity.CountDevices.
+	CountRules(ctx context.Context, in *CountRulesRequest, opts ...grpc.CallOption) (*CountRulesResponse, error)
 	// ---- Жизненный цикл тревоги ----
 	GetAlert(ctx context.Context, in *GetAlertRequest, opts ...grpc.CallOption) (*GetAlertResponse, error)
 	ListAlerts(ctx context.Context, in *ListAlertsRequest, opts ...grpc.CallOption) (*ListAlertsResponse, error)
@@ -120,6 +126,16 @@ func (c *monitoringRulesServiceClient) ListRulesBySite(ctx context.Context, in *
 	return out, nil
 }
 
+func (c *monitoringRulesServiceClient) CountRules(ctx context.Context, in *CountRulesRequest, opts ...grpc.CallOption) (*CountRulesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CountRulesResponse)
+	err := c.cc.Invoke(ctx, MonitoringRulesService_CountRules_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *monitoringRulesServiceClient) GetAlert(ctx context.Context, in *GetAlertRequest, opts ...grpc.CallOption) (*GetAlertResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetAlertResponse)
@@ -174,6 +190,11 @@ type MonitoringRulesServiceServer interface {
 	// ссылки на площадку хранит держатель данных, а удаление инициирует
 	// её владелец. Симметрично DeviceIdentity.ListDevicesBySite.
 	ListRulesBySite(context.Context, *ListRulesBySiteRequest) (*ListRulesBySiteResponse, error)
+	// Занятое правилами для отчёта об использовании (FR-11, US-202):
+	// Tenant Management отдаёт пределы тарифа, а число правил считает
+	// владелец схемы rules (решение Р-11) — симметрично
+	// DeviceIdentity.CountDevices.
+	CountRules(context.Context, *CountRulesRequest) (*CountRulesResponse, error)
 	// ---- Жизненный цикл тревоги ----
 	GetAlert(context.Context, *GetAlertRequest) (*GetAlertResponse, error)
 	ListAlerts(context.Context, *ListAlertsRequest) (*ListAlertsResponse, error)
@@ -206,6 +227,9 @@ func (UnimplementedMonitoringRulesServiceServer) DeleteRule(context.Context, *De
 }
 func (UnimplementedMonitoringRulesServiceServer) ListRulesBySite(context.Context, *ListRulesBySiteRequest) (*ListRulesBySiteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListRulesBySite not implemented")
+}
+func (UnimplementedMonitoringRulesServiceServer) CountRules(context.Context, *CountRulesRequest) (*CountRulesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CountRules not implemented")
 }
 func (UnimplementedMonitoringRulesServiceServer) GetAlert(context.Context, *GetAlertRequest) (*GetAlertResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetAlert not implemented")
@@ -349,6 +373,24 @@ func _MonitoringRulesService_ListRulesBySite_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MonitoringRulesService_CountRules_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CountRulesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonitoringRulesServiceServer).CountRules(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonitoringRulesService_CountRules_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonitoringRulesServiceServer).CountRules(ctx, req.(*CountRulesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MonitoringRulesService_GetAlert_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetAlertRequest)
 	if err := dec(in); err != nil {
@@ -451,6 +493,10 @@ var MonitoringRulesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListRulesBySite",
 			Handler:    _MonitoringRulesService_ListRulesBySite_Handler,
+		},
+		{
+			MethodName: "CountRules",
+			Handler:    _MonitoringRulesService_CountRules_Handler,
 		},
 		{
 			MethodName: "GetAlert",

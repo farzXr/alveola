@@ -1050,6 +1050,7 @@ func (e ProblemType) Valid() bool {
 // Defines values for QuotaProblemQuotaResource.
 const (
 	QuotaProblemQuotaResourceDevices QuotaProblemQuotaResource = "devices"
+	QuotaProblemQuotaResourceRules   QuotaProblemQuotaResource = "rules"
 	QuotaProblemQuotaResourceSites   QuotaProblemQuotaResource = "sites"
 	QuotaProblemQuotaResourceUsers   QuotaProblemQuotaResource = "users"
 )
@@ -1058,6 +1059,8 @@ const (
 func (e QuotaProblemQuotaResource) Valid() bool {
 	switch e {
 	case QuotaProblemQuotaResourceDevices:
+		return true
+	case QuotaProblemQuotaResourceRules:
 		return true
 	case QuotaProblemQuotaResourceSites:
 		return true
@@ -2437,7 +2440,7 @@ type DeviceScopedRule struct {
 	DeviceId openapi_types.UUID `json:"deviceId"`
 
 	// ForDurationSec Длительность непрерывного нарушения до срабатывания. null — значение по умолчанию 60. Значение 0 означает срабатывание по первому же показанию и обрабатывается как отдельный случай: иначе тревога возникает только на втором показании, то есть через интервал передачи, что нарушает NFR-PERF-1.
-	ForDurationSec *int `json:"forDurationSec,omitempty"`
+	ForDurationSec *float64 `json:"forDurationSec,omitempty"`
 
 	// HysteresisValue Значение возврата в единицах метрики. null означает «не задано» и подставляет значение по умолчанию; ноль — законное значение «возврат ровно на пороге», поэтому признаком «не задано» он быть не может.
 	// Значение по умолчанию зависит от оператора, а не выражается одним процентом: для gt и gte это value − 0,05 × |value|, для lt и lte — value + 0,05 × |value|. Формулировка «5 % от value» без указания направления неоднозначна.
@@ -2445,15 +2448,15 @@ type DeviceScopedRule struct {
 	//
 	//
 	// Examples: 950
-	HysteresisValue *float32                 `json:"hysteresisValue,omitempty"`
+	HysteresisValue *float64                 `json:"hysteresisValue,omitempty"`
 	Metric          DeviceScopedRuleMetric   `json:"metric"`
 	Operator        DeviceScopedRuleOperator `json:"operator"`
 
-	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания.
-	RepeatIntervalSec *int                      `json:"repeatIntervalSec,omitempty"`
+	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. Ненулевой период — не меньше 300 секунд (10c/11-repeat-scheduler.puml, intervalRule): меньшие значения не добавляют сведений, но умножают расход квоты оповещений; меньшее значение — 422.
+	RepeatIntervalSec *float64                  `json:"repeatIntervalSec,omitempty"`
 	Scope             DeviceScopedRuleScope     `json:"scope"`
 	Severity          *DeviceScopedRuleSeverity `json:"severity,omitempty"`
-	Value             float32                   `json:"value"`
+	Value             float64                   `json:"value"`
 }
 
 // DeviceScopedRuleMetric defines model for DeviceScopedRule.Metric.
@@ -2774,7 +2777,7 @@ type QuotaProblem struct {
 		// Limit Предел тарифа с учётом индивидуального расширения (FR-45)
 		Limit int `json:"limit"`
 
-		// Resource Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения.
+		// Resource Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения. rules — правила на устройство (FR-24): current и limit относятся к устройству запроса.
 		Resource QuotaProblemQuotaResource `json:"resource"`
 	} `json:"quota,omitempty"`
 	Status int    `json:"status"`
@@ -2785,7 +2788,7 @@ type QuotaProblem struct {
 	Type    QuotaProblemType `json:"type"`
 }
 
-// QuotaProblemQuotaResource Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения.
+// QuotaProblemQuotaResource Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения. rules — правила на устройство (FR-24): current и limit относятся к устройству запроса.
 type QuotaProblemQuotaResource string
 
 // QuotaProblemType defines model for QuotaProblem.Type.
@@ -2881,7 +2884,7 @@ type SiteRoleGrantList struct {
 // SiteScopedRule defines model for SiteScopedRule.
 type SiteScopedRule struct {
 	// ForDurationSec Длительность непрерывного нарушения до срабатывания. null — значение по умолчанию 60. Значение 0 означает срабатывание по первому же показанию и обрабатывается как отдельный случай: иначе тревога возникает только на втором показании, то есть через интервал передачи, что нарушает NFR-PERF-1.
-	ForDurationSec *int `json:"forDurationSec,omitempty"`
+	ForDurationSec *float64 `json:"forDurationSec,omitempty"`
 
 	// HysteresisValue Значение возврата в единицах метрики. null означает «не задано» и подставляет значение по умолчанию; ноль — законное значение «возврат ровно на пороге», поэтому признаком «не задано» он быть не может.
 	// Значение по умолчанию зависит от оператора, а не выражается одним процентом: для gt и gte это value − 0,05 × |value|, для lt и lte — value + 0,05 × |value|. Формулировка «5 % от value» без указания направления неоднозначна.
@@ -2889,18 +2892,18 @@ type SiteScopedRule struct {
 	//
 	//
 	// Examples: 950
-	HysteresisValue *float32               `json:"hysteresisValue,omitempty"`
+	HysteresisValue *float64               `json:"hysteresisValue,omitempty"`
 	Metric          SiteScopedRuleMetric   `json:"metric"`
 	Operator        SiteScopedRuleOperator `json:"operator"`
 
-	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания.
-	RepeatIntervalSec *int                    `json:"repeatIntervalSec,omitempty"`
+	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. Ненулевой период — не меньше 300 секунд (10c/11-repeat-scheduler.puml, intervalRule): меньшие значения не добавляют сведений, но умножают расход квоты оповещений; меньшее значение — 422.
+	RepeatIntervalSec *float64                `json:"repeatIntervalSec,omitempty"`
 	Scope             SiteScopedRuleScope     `json:"scope"`
 	Severity          *SiteScopedRuleSeverity `json:"severity,omitempty"`
 
 	// SiteId Правило применяется ко всем устройствам площадки, для которых нет собственного правила по той же метрике.
 	SiteId openapi_types.UUID `json:"siteId"`
-	Value  float32            `json:"value"`
+	Value  float64            `json:"value"`
 }
 
 // SiteScopedRuleMetric defines model for SiteScopedRule.Metric.
@@ -3083,7 +3086,7 @@ type ThresholdRule struct {
 // ThresholdRuleCommon defines model for ThresholdRuleCommon.
 type ThresholdRuleCommon struct {
 	// ForDurationSec Длительность непрерывного нарушения до срабатывания. null — значение по умолчанию 60. Значение 0 означает срабатывание по первому же показанию и обрабатывается как отдельный случай: иначе тревога возникает только на втором показании, то есть через интервал передачи, что нарушает NFR-PERF-1.
-	ForDurationSec *int `json:"forDurationSec,omitempty"`
+	ForDurationSec *float64 `json:"forDurationSec,omitempty"`
 
 	// HysteresisValue Значение возврата в единицах метрики. null означает «не задано» и подставляет значение по умолчанию; ноль — законное значение «возврат ровно на пороге», поэтому признаком «не задано» он быть не может.
 	// Значение по умолчанию зависит от оператора, а не выражается одним процентом: для gt и gte это value − 0,05 × |value|, для lt и lte — value + 0,05 × |value|. Формулировка «5 % от value» без указания направления неоднозначна.
@@ -3091,14 +3094,14 @@ type ThresholdRuleCommon struct {
 	//
 	//
 	// Examples: 950
-	HysteresisValue *float32                    `json:"hysteresisValue,omitempty"`
+	HysteresisValue *float64                    `json:"hysteresisValue,omitempty"`
 	Metric          ThresholdRuleCommonMetric   `json:"metric"`
 	Operator        ThresholdRuleCommonOperator `json:"operator"`
 
-	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания.
-	RepeatIntervalSec *int                         `json:"repeatIntervalSec,omitempty"`
+	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. Ненулевой период — не меньше 300 секунд (10c/11-repeat-scheduler.puml, intervalRule): меньшие значения не добавляют сведений, но умножают расход квоты оповещений; меньшее значение — 422.
+	RepeatIntervalSec *float64                     `json:"repeatIntervalSec,omitempty"`
 	Severity          *ThresholdRuleCommonSeverity `json:"severity,omitempty"`
-	Value             float32                      `json:"value"`
+	Value             float64                      `json:"value"`
 }
 
 // ThresholdRuleCommonMetric defines model for ThresholdRuleCommon.Metric.
@@ -3124,12 +3127,12 @@ type ThresholdRuleRequest struct {
 // ThresholdRuleUpdate Частичное изменение: отсутствующее поле НЕ изменяется. Для соответствующего вызова gRPC это означает обязательный FieldMask — без него отсутствие логического поля неотличимо от значения false, и частичное изменение выключило бы правило.
 type ThresholdRuleUpdate struct {
 	Enabled           *bool                        `json:"enabled,omitempty"`
-	ForDurationSec    *int                         `json:"forDurationSec,omitempty"`
-	HysteresisValue   *float32                     `json:"hysteresisValue,omitempty"`
+	ForDurationSec    json.RawMessage              `json:"forDurationSec,omitempty"`
+	HysteresisValue   json.RawMessage              `json:"hysteresisValue,omitempty"`
 	Operator          *ThresholdRuleUpdateOperator `json:"operator,omitempty"`
-	RepeatIntervalSec *int                         `json:"repeatIntervalSec,omitempty"`
+	RepeatIntervalSec json.RawMessage              `json:"repeatIntervalSec,omitempty"`
 	Severity          *ThresholdRuleUpdateSeverity `json:"severity,omitempty"`
-	Value             *float32                     `json:"value,omitempty"`
+	Value             *float64                     `json:"value,omitempty"`
 }
 
 // ThresholdRuleUpdateOperator defines model for ThresholdRuleUpdate.Operator.
@@ -15792,6 +15795,20 @@ func (response DeleteRule404ApplicationProblemPlusJSONResponse) VisitDeleteRuleR
 	return err
 }
 
+type DeleteRule409ApplicationProblemPlusJSONResponse Problem
+
+func (response DeleteRule409ApplicationProblemPlusJSONResponse) VisitDeleteRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteRule429ApplicationProblemPlusJSONResponse struct {
 	TooManyRequestsApplicationProblemPlusJSONResponse
 }
@@ -15978,15 +15995,25 @@ type UpdateRuleResponseObject interface {
 	VisitUpdateRuleResponse(w http.ResponseWriter) error
 }
 
-type UpdateRule200JSONResponse ThresholdRule
+type UpdateRule200ResponseHeaders struct {
+	ETag *string
+}
+
+type UpdateRule200JSONResponse struct {
+	Body    ThresholdRule
+	Headers UpdateRule200ResponseHeaders
+}
 
 func (response UpdateRule200JSONResponse) VisitUpdateRuleResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -16052,6 +16079,36 @@ func (response UpdateRule404ApplicationProblemPlusJSONResponse) VisitUpdateRuleR
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRule409ApplicationProblemPlusJSONResponse Problem
+
+func (response UpdateRule409ApplicationProblemPlusJSONResponse) VisitUpdateRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRule412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRule412ApplicationProblemPlusJSONResponse) VisitUpdateRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
 	_, err := buf.WriteTo(w)
 	return err
 }

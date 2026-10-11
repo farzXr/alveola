@@ -194,7 +194,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	monitoring, err := newMonitoring(pool, bus, newClock(), tel)
 	require.NoError(t, err)
-	tenants, err := newTenantModule(pool, bus, cipher, devices, newClock(), tel.Logger)
+	tenants, err := newTenantModule(pool, bus, cipher, devices, newRuleRegistry(pool, newClock()), newClock(), tel.Logger)
 	require.NoError(t, err)
 	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
 	require.NoError(t, err)

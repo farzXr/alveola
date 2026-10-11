@@ -176,3 +176,31 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "getDevicesStatus"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Правила (R0.7.1): createRule, listRules, getRule, updateRule, deleteRule —
+# организация из токена теста; порт Monitoring & Rules — мок (создание —
+# правило устройства тела, карточка и изменение — правило пути, удалённое
+# правило — 404, перечень — одна страница). Правило площадки — 404
+# (площадок до R1.3 нет). If-Match обязателен: устаревшую версию (412),
+# квоту (429) и чужое правило проверяют модульные тесты Gateway, тест
+# модуля и изоляционный тест шага 2. ruleId — строка схемы: всё, что не
+# UUID, — 404.
+[[operations]]
+include-operation-id = "createRule"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "listRules"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "getRule"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "updateRule"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "deleteRule"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

@@ -34,8 +34,6 @@ type Service struct {
 	repo Repository
 }
 
-var _ port.MonitoringRules = (*Service)(nil)
-
 // New собирает сервис.
 func New(pool *pg.Pool, repo Repository) *Service { return &Service{pool: pool, repo: repo} }
 

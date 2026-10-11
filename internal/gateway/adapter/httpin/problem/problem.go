@@ -93,6 +93,8 @@ var templates = map[apperr.Kind]template{
 	apperr.BadRequest:      {"bad-request", "Некорректный запрос", "Неверный формат параметра или тела запроса."},
 	apperr.TenantSuspended: {"tenant-suspended", "Организация приостановлена", "Изменения недоступны до возобновления обслуживания."},
 	apperr.TenantBlocked:   {"tenant-blocked", "Организация заблокирована", "Обслуживание организации заблокировано."},
+	apperr.PreconditionFailed: {"precondition-failed", "Ресурс изменён",
+		"Ресурс изменён другим запросом: перечитайте его и повторите изменение."},
 }
 
 // Mapper формирует ответ об ошибке.

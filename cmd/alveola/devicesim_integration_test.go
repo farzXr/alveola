@@ -22,7 +22,8 @@ import (
 // Результат задачи R0.3.10 без железа: симулятор устройства с токеном из
 // вывода alveola device token публикует показания и признак живости
 // (FR-18, FR-18a); показания проходят весь путь — строки в ClickHouse,
-// тревога по превышению и письмо в SMTP-заглушке.
+// тревога по превышению правила, созданного через клиентский API
+// (R0.7.1), и письмо в SMTP-заглушке.
 func TestServe_DeviceSimulatorEndToEnd(t *testing.T) {
 	a := setEnv(t)
 	ctx := context.Background()
@@ -50,6 +51,7 @@ func TestServe_DeviceSimulatorEndToEnd(t *testing.T) {
 		}
 	}()
 	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	adminWithCO2Rule(t, a, tenantID, deviceID)
 
 	simCtx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()

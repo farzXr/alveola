@@ -9,25 +9,20 @@ import (
 
 	"go.opentelemetry.io/otel/metric"
 
-	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/monitoring/app/alerts"
-	"alveola/internal/monitoring/app/rules"
 	"alveola/internal/monitoring/domain"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	ingestionport "alveola/internal/telemetry/ingestion/port"
 )
 
-// Имена потребителей в шине (msgbus.Subscription.Consumer).
-const (
-	ReadingsConsumer = "monitoring.readings"
-	BindingsConsumer = "monitoring.bindings"
-)
+// ReadingsConsumer — имя потребителя telemetry.validated в шине
+// (msgbus.Subscription.Consumer).
+const ReadingsConsumer = "monitoring.readings"
 
 // Consumers — подписки модуля.
 type Consumers struct {
 	alerts  *alerts.Service
-	rules   *rules.Service
 	clock   clock.Clock
 	latency metric.Float64Histogram
 }
@@ -47,7 +42,7 @@ const LatencyMetric = "alveola_pipeline_alert_latency"
 var latencyBuckets = []float64{0.1, 0.25, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7.5, 10, 15, 30, 60, 120}
 
 // New возвращает подписки. clk — часы точки фиксации, mp — метрики.
-func New(a *alerts.Service, r *rules.Service, clk clock.Clock, mp metric.MeterProvider) (*Consumers, error) {
+func New(a *alerts.Service, clk clock.Clock, mp metric.MeterProvider) (*Consumers, error) {
 	latency, err := mp.Meter("alveola/internal/monitoring").Float64Histogram(LatencyMetric,
 		metric.WithUnit("s"),
 		metric.WithDescription("Сквозная задержка от приёма показания (received_at) до фиксации транзакции создания тревоги"),
@@ -55,14 +50,19 @@ func New(a *alerts.Service, r *rules.Service, clk clock.Clock, mp metric.MeterPr
 	if err != nil {
 		return nil, fmt.Errorf("monitoring: метрика задержки: %w", err)
 	}
-	return &Consumers{alerts: a, rules: r, clock: clk, latency: latency}, nil
+	return &Consumers{alerts: a, clock: clk, latency: latency}, nil
 }
 
 // Subscriptions — подписки модуля для регистрации в шине до её запуска.
+//
+// Подписки на device.binding.changed нет (R0.7.1): засев правила по
+// привязке удалён — правила создаёт пользователь (CreateRule). Закрытие
+// тревог отвязанного устройства приходит событием Device Runtime
+// (device.status.changed, DEVICE_UNBOUND — R0.7.7), площадка открытых
+// тревог при переносе устройства — с площадками (R1.3).
 func (c *Consumers) Subscriptions() []msgbus.Subscription {
 	return []msgbus.Subscription{
 		{Topic: ingestionport.TopicTelemetryValidated, Consumer: ReadingsConsumer, Handler: c.HandleReading},
-		{Topic: deviceport.TopicDeviceBindingChanged, Consumer: BindingsConsumer, Handler: c.HandleBinding},
 	}
 }
 
@@ -114,34 +114,4 @@ func (c *Consumers) HandleReading(ctx context.Context, e msgbus.Event) error {
 		}
 	}
 	return nil
-}
-
-// HandleBinding отрабатывает смену привязки устройства
-// (device.binding.changed). На R0.3 — засев жёстко заданного правила
-// привязанному устройству (app/rules); закрытие тревог отвязанного
-// устройства и смена площадки открытых тревог — R0.7.
-func (c *Consumers) HandleBinding(ctx context.Context, e msgbus.Event) error {
-	v, err := msgbus.Decode[deviceport.DeviceBindingChanged](e)
-	if err != nil {
-		return err
-	}
-	switch v.ChangeKind {
-	case deviceport.BindingBound, deviceport.BindingForceRebound:
-	case deviceport.BindingUnbound, deviceport.BindingSiteAssigned, deviceport.BindingSiteDetached,
-		deviceport.BindingSiteChanged, deviceport.BindingUnknown:
-		// Закрытие тревог отвязанного устройства и смена площадки —
-		// R0.7; неизвестный вид от более новой схемы не обрабатывается.
-		return nil
-	default:
-		return nil
-	}
-	if v.CurrentTenantID == nil {
-		return msgbus.Defect(msgbus.FailureSchemaInvalid,
-			fmt.Errorf("событие %s без current_tenant_id", v.ChangeKind))
-	}
-	if *v.CurrentTenantID != e.TenantID {
-		return msgbus.Defect(msgbus.FailureSchemaInvalid, errTenantMismatch)
-	}
-	_, err = c.rules.EnsureSkeletonRule(ctx, *v.CurrentTenantID, v.DeviceID)
-	return err
 }

@@ -33,6 +33,7 @@ func TestKind_Mapping(t *testing.T) {
 		{BadRequest, http.StatusBadRequest, codes.InvalidArgument},
 		{TenantSuspended, http.StatusForbidden, codes.PermissionDenied},
 		{TenantBlocked, http.StatusForbidden, codes.PermissionDenied},
+		{PreconditionFailed, http.StatusPreconditionFailed, codes.Aborted},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.http, tc.kind.HTTPStatus(), tc.kind.String())

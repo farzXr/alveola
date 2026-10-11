@@ -442,9 +442,10 @@ type GetUsageReportRequest struct {
 
 // UsageReport — сообщение alveola.tenant.v1.UsageReport: пары
 // «занято — предел» (device_count/device_limit, user_count/user_limit,
-// site_count/site_limit) — значениями Usage. Поля
-// max_rules_on_single_device и total_rule_count появятся с правилами
-// (R0.7): их считает Monitoring & Rules (решение Р-11).
+// site_count/site_limit) — значениями Usage. Правила считает Monitoring
+// & Rules (решение Р-11; R0.7.1): предел — на устройство, поэтому
+// занятое — наибольшее число правил на одном устройстве, а всего правил
+// организации — справочно, пределом не является.
 type UsageReport struct {
 	TenantID uuid.UUID
 	Plan     Plan
@@ -455,8 +456,13 @@ type UsageReport struct {
 	// PendingInvitations — действующие приглашения среди Users.Current.
 	PendingInvitations int32
 	// Sites — площадки; до R1.3 их нет, занятое — 0.
-	Sites                Usage
-	RulesPerDeviceLimit  int32
+	Sites               Usage
+	RulesPerDeviceLimit int32
+	// MaxRulesOnSingleDevice — наибольшее число правил на одном
+	// устройстве (сверяется с RulesPerDeviceLimit).
+	MaxRulesOnSingleDevice int32
+	// TotalRuleCount — всего правил организации.
+	TotalRuleCount       int32
 	HistoryRetentionDays int32
 	// LimitsOverridden — действует индивидуальное расширение (FR-45).
 	LimitsOverridden bool

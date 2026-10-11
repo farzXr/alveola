@@ -37,7 +37,7 @@ func newRequest(t *testing.T) *http.Request {
 func TestMapper_EveryKind(t *testing.T) {
 	t.Parallel()
 	m := New(slog.New(slog.DiscardHandler))
-	for kind := apperr.Internal; kind <= apperr.TenantBlocked; kind++ {
+	for kind := apperr.Internal; kind <= apperr.PreconditionFailed; kind++ {
 		rec, p := write(t, m, newRequest(t), apperr.New(kind, "x"))
 		assert.Equal(t, kind.HTTPStatus(), rec.Code, kind.String())
 		assert.Equal(t, kind.HTTPStatus(), p.Status, kind.String())

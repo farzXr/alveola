@@ -51,6 +51,8 @@ import (
 	"alveola/internal/gateway/app/tenantctx"
 	identityport "alveola/internal/identity/port"
 	identitymocks "alveola/internal/identity/port/mocks"
+	monitoringport "alveola/internal/monitoring/port"
+	monitoringmocks "alveola/internal/monitoring/port/mocks"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
@@ -78,7 +80,8 @@ import (
 var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
-	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus"}
+	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
+	"createRule", "listRules", "getRule", "updateRule", "deleteRule"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -312,6 +315,48 @@ func TestSchemathesis(t *testing.T) {
 			}
 			return out, nil
 		}).Maybe()
+	// Правила (R0.7.1): создание — правило устройства тела с умолчаниями,
+	// карточка и изменение — правило с идентификатором пути на устройстве
+	// организации теста, перечень — одна страница. Удалённое правило для
+	// мока перестаёт существовать: проверка «use after free» ждёт 404.
+	monitoring := monitoringmocks.NewMonitoringRules(t)
+	ruleAt := time.Now().UTC().Truncate(time.Second)
+	thresholdRule := func(id, device uuid.UUID) monitoringport.ThresholdRule {
+		return monitoringport.ThresholdRule{RuleID: id, TenantID: tenant, DeviceID: device,
+			Metric: monitoringport.RuleMetricCO2PPM, Operator: monitoringport.OperatorGT, Value: 1000,
+			Scope: monitoringport.RuleScopeDevice, ForDurationSec: 60, RepeatIntervalSec: 900,
+			Severity: monitoringport.RuleSeverityWarning, Enabled: true, CreatedAt: ruleAt, UpdatedAt: ruleAt, ETag: `"v1"`}
+	}
+	var deletedRules sync.Map
+	ruleGone := apperr.Wrap(apperr.NotFound, errors.New("правило удалено"))
+	monitoring.EXPECT().CreateRule(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.CreateRuleRequest) (monitoringport.CreateRuleResponse, error) {
+			return monitoringport.CreateRuleResponse{Rule: thresholdRule(uuid.New(), req.DeviceID)}, nil
+		}).Maybe()
+	monitoring.EXPECT().GetRule(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.GetRuleRequest) (monitoringport.GetRuleResponse, error) {
+			if _, gone := deletedRules.Load(req.RuleID); gone {
+				return monitoringport.GetRuleResponse{}, ruleGone
+			}
+			return monitoringport.GetRuleResponse{Rule: thresholdRule(req.RuleID, uuid.New())}, nil
+		}).Maybe()
+	monitoring.EXPECT().UpdateRule(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.UpdateRuleRequest) (monitoringport.UpdateRuleResponse, error) {
+			return monitoringport.UpdateRuleResponse{Rule: thresholdRule(req.RuleID, uuid.New())}, nil
+		}).Maybe()
+	monitoring.EXPECT().DeleteRule(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.DeleteRuleRequest) (monitoringport.DeleteRuleResponse, error) {
+			deletedRules.Store(req.RuleID, true)
+			return monitoringport.DeleteRuleResponse{Deleted: true}, nil
+		}).Maybe()
+	monitoring.EXPECT().ListRules(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.ListRulesRequest) (monitoringport.ListRulesResponse, error) {
+			resp := monitoringport.ListRulesResponse{Rules: []monitoringport.ThresholdRule{thresholdRule(uuid.New(), uuid.New())}}
+			if req.Page.Cursor == "" {
+				resp.Page.NextCursor = uuid.NewString()
+			}
+			return resp, nil
+		}).Maybe()
 	located := authzmocks.NewResourceLocator(t)
 	located.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, _ uuid.UUID, r authz.Resource) (authz.Placement, bool, error) {
@@ -353,7 +398,8 @@ func TestSchemathesis(t *testing.T) {
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
-		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located}),
+		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
+		Authz:    authz.NewEmbedded(roles, authz.Locators{Device: located}),
 		Sessions: sessions, Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),

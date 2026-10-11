@@ -20,11 +20,10 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
-	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/monitoring/adapter/bus"
 	"alveola/internal/monitoring/adapter/repo"
 	"alveola/internal/monitoring/app/alerts"
-	"alveola/internal/monitoring/app/rules"
+	"alveola/internal/monitoring/domain"
 	"alveola/internal/monitoring/port"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -40,10 +39,10 @@ import (
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 
 // env — модуль monitoring на работающей шине. Входящие события
-// (device.binding.changed, telemetry.validated) публикуются через
-// исходящую таблицу-образец testkit.outbox — тем же путём, каким их
-// публикуют модули-производители; события тревог собирает наблюдатель
-// alerts.events.
+// (telemetry.validated) публикуются через исходящую таблицу-образец
+// testkit.outbox — тем же путём, каким их публикуют модули-производители;
+// события тревог собирает наблюдатель alerts.events. Правила заводятся
+// записью в rules.rules тем же репозиторием, что у CreateRule (R0.7.1).
 type env struct {
 	// metrics — реестр Prometheus метрик модуля (R0.3.8).
 	metrics *prometheus.Registry
@@ -81,8 +80,7 @@ func newEnv(t *testing.T) *env {
 	events, err := b.Publisher(outbox.Table("rules"))
 	require.NoError(t, err)
 	r := repo.New()
-	consumers, err := bus.New(alerts.New(pool, r, r, r, events, clk), rules.New(pool, r), clk,
-		sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)))
+	consumers, err := bus.New(alerts.New(pool, r, r, r, events, clk), clk, sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)))
 	require.NoError(t, err)
 	for _, s := range consumers.Subscriptions() {
 		require.NoError(t, b.Subscribe(s))
@@ -118,13 +116,21 @@ func (e *env) publish(t *testing.T, tenant uuid.UUID, topic, typ, key string, bo
 	}))
 }
 
-func (e *env) bind(t *testing.T, tenant, device uuid.UUID) {
+// rule заводит устройству device организации tenant правило
+// «CO₂ > 1000 ppm» с срабатыванием на первом показании.
+func (e *env) rule(t *testing.T, tenant, device uuid.UUID) domain.Rule {
 	t.Helper()
-	e.publish(t, tenant, deviceport.TopicDeviceBindingChanged, deviceport.EventTypeDeviceBindingChanged,
-		device.String(), deviceport.DeviceBindingChanged{
-			DeviceID: device, ChangeKind: deviceport.BindingBound, CurrentTenantID: &tenant,
-			BindingGeneration: 1, ChangedAt: msgbus.At(time.Now()),
-		})
+	id, err := uuid.NewV7()
+	require.NoError(t, err)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	r := domain.Rule{ID: id, TenantID: tenant, Scope: domain.ScopeDevice, DeviceID: device,
+		Metric: domain.MetricCO2PPM, Operator: domain.OperatorGT, Value: 1000, ForDuration: 0,
+		RepeatInterval: domain.DefaultRepeatInterval, Severity: domain.SeverityWarning, Enabled: true,
+		CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, e.pool.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
+		return repo.New().InsertRule(t.Context(), tx, r)
+	}))
+	return r
 }
 
 func (e *env) reading(t *testing.T, tenant, device uuid.UUID, co2 float32, buffered bool) {
@@ -160,20 +166,16 @@ func (e *env) alertEvents() []msgbus.Event {
 	return append([]msgbus.Event(nil), e.alerted...)
 }
 
-// Результат задачи R0.3.5: показание выше порога жёстко заданного
-// правила создаёт тревогу и событие AlertTriggered в alerts.events через
-// rules.outbox; показание ниже порога — нет.
+// Результат задачи R0.3.5: показание выше порога правила создаёт
+// тревогу и событие AlertTriggered в alerts.events через rules.outbox;
+// показание ниже порога — нет.
 func TestMonitoring_ThresholdBreachCreatesAlertAndEvent(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	tenant, device, quiet := uuid.New(), uuid.New(), uuid.New()
 
-	e.bind(t, tenant, device)
-	e.bind(t, tenant, quiet)
-	require.Eventually(t, func() bool {
-		return e.count(t, tenant, `SELECT count(*) FROM rules.rules`) == 2
-	}, 10*time.Second, 100*time.Millisecond, "правило заведено каждому привязанному устройству")
-	rule := rules.SkeletonRule(tenant, device)
+	rule := e.rule(t, tenant, device)
+	e.rule(t, tenant, quiet)
 
 	e.reading(t, tenant, quiet, 800, false)
 	e.reading(t, tenant, device, 1200, false)
@@ -231,11 +233,8 @@ func TestMonitoring_NoDuplicateAndBufferedIgnored(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	tenant, device, buffered := uuid.New(), uuid.New(), uuid.New()
-	e.bind(t, tenant, device)
-	e.bind(t, tenant, buffered)
-	require.Eventually(t, func() bool {
-		return e.count(t, tenant, `SELECT count(*) FROM rules.rules`) == 2
-	}, 10*time.Second, 100*time.Millisecond)
+	e.rule(t, tenant, device)
+	e.rule(t, tenant, buffered)
 
 	e.reading(t, tenant, buffered, 3000, true)
 	e.reading(t, tenant, device, 1200, false)
@@ -263,10 +262,7 @@ func TestMonitoring_TenantIsolation(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	tenantA, tenantB, device := uuid.New(), uuid.New(), uuid.New()
-	e.bind(t, tenantA, device)
-	require.Eventually(t, func() bool {
-		return e.count(t, tenantA, `SELECT count(*) FROM rules.rules`) == 1
-	}, 10*time.Second, 100*time.Millisecond)
+	e.rule(t, tenantA, device)
 	e.reading(t, tenantA, device, 1200, false)
 	require.Eventually(t, func() bool { return len(e.alertEvents()) == 1 }, 10*time.Second, 100*time.Millisecond)
 
@@ -315,10 +311,7 @@ func TestMonitoring_AlertLatencyHistogram(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	tenant, device := uuid.New(), uuid.New()
-	e.bind(t, tenant, device)
-	require.Eventually(t, func() bool {
-		return e.count(t, tenant, `SELECT count(*) FROM rules.rules`) == 1
-	}, 10*time.Second, 100*time.Millisecond)
+	e.rule(t, tenant, device)
 	assert.Nil(t, e.latency(t), "без тревог наблюдений нет")
 
 	// Показание принято 3 с назад: задержка до фиксации — не меньше 3 с.

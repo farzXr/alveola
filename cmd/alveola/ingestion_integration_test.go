@@ -26,9 +26,9 @@ import (
 // Сквозной путь R0.3.1–R0.3.8 в собранном приложении (InitializeApp):
 // организация и устройство — служебными подкомандами, токен — alveola
 // device token, показание — публикацией устройства в брокер. Результаты:
-// строка в ClickHouse (R0.3.4); правило устройства, заведённое по
-// событию привязки, и тревога с событием AlertTriggered по показанию выше
-// порога (R0.3.5); письмо о тревоге в SMTP-заглушке и запись журнала
+// строка в ClickHouse (R0.3.4); правило устройства, созданное через
+// клиентский API (R0.7.1), и тревога с событием AlertTriggered по
+// показанию выше порога (R0.3.5); письмо о тревоге в SMTP-заглушке и запись журнала
 // доставки (R0.3.6); текущее показание через клиентский API с токеном
 // (R0.3.7) — с категорией индекса, признаком устаревания, числом
 // открытых тревог и состоянием подключения (R0.6.7); наблюдение
@@ -98,9 +98,6 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 		`SELECT aqi FROM readings WHERE device_id = toUUID(?)`, deviceID).Scan(&aqi))
 	assert.Equal(t, uint16(75), aqi, "900 ppm — середина [800, 1000) → 75")
 
-	// Событие привязки, записанное подкомандой device register, передано
-	// шиной процесса serve (публикатор devices.outbox зарегистрирован), и
-	// Monitoring & Rules завёл устройству жёстко заданное правило.
 	pgConn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, pgConn.Close(context.Background())) }()
@@ -109,9 +106,9 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 		require.NoError(t, pgConn.QueryRow(t.Context(), query, deviceID).Scan(&n))
 		return n
 	}
-	require.Eventually(t, func() bool {
-		return count(`SELECT count(*) FROM rules.rules WHERE device_id = $1 AND metric = 'CO2_PPM' AND value = 1000`) == 1
-	}, 10*time.Second, 200*time.Millisecond, "правило устройства заведено по событию привязки")
+	// Правило «CO₂ > 1000 ppm» создаёт администратор организации через
+	// клиентский API (R0.7.1).
+	token := adminWithCO2Rule(t, a, tenantID, deviceID)
 	assert.Zero(t, count(`SELECT count(*) FROM rules.alerts WHERE device_id = $1`), "900 ppm — ниже порога")
 
 	publish(`{"co2_ppm":1200,"temperature_c":22,"humidity_pct":50}`)
@@ -151,16 +148,7 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	}, 10*time.Second, 200*time.Millisecond, "запись журнала доставки SENT")
 
 	// Текущие показания через клиентский API: последнее — 1200 ppm.
-	// Токен — пользователя этой организации; чужая организация — 404.
-	// Право organization.view проверяется по роли участника (R0.4.3):
-	// пользователь токена — участник организации (служебное создание
-	// организации владельца не заводит, поэтому строка — прямой записью).
-	user := uuid.New()
-	_, err = pgConn.Exec(t.Context(), `
-		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email, org_role, status)
-		VALUES ($1, $2, $3, 'viewer@example.test', 'VIEWER', 'ACTIVE')`, user, tenantID, user.String())
-	require.NoError(t, err)
-	token := a.idp.Token(t, user, uuid.MustParse(tenantID))
+	// Токен — участника этой организации; чужая организация — 404.
 	latest := func(org string) (int, string) {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
 			"http://"+a.public+"/api/v1/organizations/"+org+"/telemetry/latest", nil)

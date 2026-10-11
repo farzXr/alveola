@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -16,9 +17,31 @@ import (
 //
 // Объявлены только реализованные методы. ListAlerts — в объёме,
 // нужном текущим показаниям (R0.6.7: число открытых тревог устройства);
-// фильтры по периоду, площадкам и видам тревог, правила и жизненный цикл
-// тревоги добавят задачи R0.7.
+// фильтры по периоду, площадкам и видам тревог и жизненный цикл тревоги
+// добавят задачи R0.7.2–R0.7.7.
 type MonitoringRules interface {
+	// CreateRule создаёт пороговое правило устройства (FR-21, FR-21a).
+	// Устройство чужой организации и несуществующее — apperr.NotFound
+	// (FR-51); исчерпан предел правил на устройство — apperr.QuotaExceeded
+	// с ресурсом rules (FR-24): предел — из GetPlanLimits Tenant
+	// Management, занятое считается здесь под консультативной блокировкой
+	// по устройству в транзакции вставки (решение Р-11); нарушение
+	// инвариантов — apperr.Invalid с полями.
+	CreateRule(ctx context.Context, req CreateRuleRequest) (CreateRuleResponse, error)
+	// UpdateRule изменяет поля правила из UpdateMask (FR-52). Версия не
+	// совпала с IfMatch — apperr.PreconditionFailed; правила нет —
+	// apperr.NotFound.
+	UpdateRule(ctx context.Context, req UpdateRuleRequest) (UpdateRuleResponse, error)
+	// GetRule — правило организации; удалённого, чужого и
+	// несуществующего нет (apperr.NotFound).
+	GetRule(ctx context.Context, req GetRuleRequest) (GetRuleResponse, error)
+	// ListRules — правила организации постранично, новые первыми.
+	ListRules(ctx context.Context, req ListRulesRequest) (ListRulesResponse, error)
+	// DeleteRule удаляет правило (мягко, FR-52): из оценки оно
+	// исключается сразу, состояние оценки удаляется в той же транзакции.
+	DeleteRule(ctx context.Context, req DeleteRuleRequest) (DeleteRuleResponse, error)
+	// CountRules — занятое правилами для отчёта об использовании (FR-11).
+	CountRules(ctx context.Context, req CountRulesRequest) (CountRulesResponse, error)
 	// ListAlerts — тревоги организации постранично в порядке
 	// идентификаторов (UUIDv7 — порядок срабатывания). Тревоги других
 	// организаций не возвращаются (RLS схемы rules).
@@ -32,6 +55,8 @@ type (
 	AlertKind  = domainalerts.Kind
 	Severity   = domain.Severity
 	Metric     = domain.Metric
+	Operator   = domain.Operator
+	RuleScope  = domain.Scope
 )
 
 // Значения перечисления AlertState.
@@ -39,6 +64,35 @@ const (
 	AlertStateFiring       = domainalerts.StateFiring
 	AlertStateAcknowledged = domainalerts.StateAcknowledged
 	AlertStateResolved     = domainalerts.StateResolved
+)
+
+// Значения перечислений правила (alveola.common.v1.Metric,
+// ComparisonOperator, Severity, RuleScope).
+const (
+	RuleMetricCO2PPM       = domain.MetricCO2PPM
+	RuleMetricTemperatureC = domain.MetricTemperatureC
+	RuleMetricHumidityPct  = domain.MetricHumidityPct
+	RuleMetricAQI          = domain.MetricAQI
+
+	OperatorGT  = domain.OperatorGT
+	OperatorGTE = domain.OperatorGTE
+	OperatorLT  = domain.OperatorLT
+	OperatorLTE = domain.OperatorLTE
+
+	RuleSeverityInfo     = domain.SeverityInfo
+	RuleSeverityWarning  = domain.SeverityWarning
+	RuleSeverityCritical = domain.SeverityCritical
+
+	RuleScopeDevice = domain.ScopeDevice
+	RuleScopeSite   = domain.ScopeSite
+)
+
+// Значения по умолчанию необязательных полей правила (ThresholdRule):
+// выдержка 60 с и период напоминания 900 с. Gateway подставляет их,
+// когда клиент сбрасывает поле в null при частичном изменении.
+const (
+	DefaultForDurationSec    = int32(domain.DefaultForDuration / time.Second)
+	DefaultRepeatIntervalSec = int32(domain.DefaultRepeatInterval / time.Second)
 )
 
 // Пределы страницы ListAlerts (alveola.common.v1.PageRequest).
@@ -58,6 +112,144 @@ type PageRequest struct {
 // страница последняя.
 type PageResponse struct {
 	NextCursor string
+}
+
+// ThresholdRule — сообщение ThresholdRule. InheritedFromSite не
+// перенесено: правил площадки до R1.3 нет.
+type ThresholdRule struct {
+	RuleID   uuid.UUID
+	TenantID uuid.UUID
+	DeviceID uuid.UUID
+	Metric   Metric
+	Operator Operator
+	Value    float64
+	Scope    RuleScope
+	// SiteID — площадка правила площадки; uuid.Nil у правила устройства.
+	SiteID uuid.UUID
+	// HysteresisValue — порог возврата; nil — не задан (умолчание по
+	// оператору).
+	HysteresisValue   *float64
+	ForDurationSec    int32
+	RepeatIntervalSec int32
+	Severity          Severity
+	Enabled           bool
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+	// ETag — версия представления (заголовок ETag, If-Match).
+	ETag string
+}
+
+// CreateRuleRequest — сообщение CreateRuleRequest. Поле
+// idempotency_key не перенесено: повтор отсекает Gateway (R0.4.3).
+//
+// Необязательные поля — указатели: в .proto у CreateRuleRequest нет
+// признака присутствия (proto3 без optional), а «не задано» и «0»
+// различаются — выдержка 0 означает срабатывание на первом показании, не
+// задано — 60 с (FR-21a). Расхождение передано в R0.10.6.
+type CreateRuleRequest struct {
+	TenantID uuid.UUID
+	// Scope — уровень правила; пусто — DEVICE.
+	Scope    RuleScope
+	DeviceID uuid.UUID
+	SiteID   uuid.UUID
+	Metric   Metric
+	Operator Operator
+	Value    float64
+	// HysteresisValue — nil — умолчание по оператору.
+	HysteresisValue *float64
+	// ForDurationSec — nil — 60 с.
+	ForDurationSec *int32
+	// RepeatIntervalSec — nil — 900 с; 0 — без напоминаний.
+	RepeatIntervalSec *int32
+	// Severity — пусто — WARNING.
+	Severity Severity
+}
+
+// CreateRuleResponse — сообщение CreateRuleResponse.
+type CreateRuleResponse struct {
+	Rule ThresholdRule
+}
+
+// Пути UpdateRuleRequest.UpdateMask — имена полей ThresholdRule в .proto.
+const (
+	FieldOperator          = "operator"
+	FieldValue             = "value"
+	FieldHysteresisValue   = "hysteresis_value"
+	FieldForDurationSec    = "for_duration_sec"
+	FieldRepeatIntervalSec = "repeat_interval_sec"
+	FieldSeverity          = "severity"
+	FieldEnabled           = "enabled"
+)
+
+// UpdateRuleRequest — сообщение UpdateRuleRequest: новые значения в Rule,
+// изменяемые поля — в UpdateMask (обязательна: без неё «изменить только
+// порог» выключило бы правило). HysteresisValue = nil при пути
+// hysteresis_value в маске — сброс к умолчанию.
+type UpdateRuleRequest struct {
+	RuleID     uuid.UUID
+	TenantID   uuid.UUID
+	Rule       ThresholdRule
+	UpdateMask []string
+	// IfMatch — ожидаемая версия (ThresholdRule.ETag); пусто — без
+	// проверки.
+	IfMatch string
+}
+
+// UpdateRuleResponse — сообщение UpdateRuleResponse.
+type UpdateRuleResponse struct {
+	Rule ThresholdRule
+}
+
+// GetRuleRequest — сообщение GetRuleRequest.
+type GetRuleRequest struct {
+	RuleID   uuid.UUID
+	TenantID uuid.UUID
+}
+
+// GetRuleResponse — сообщение GetRuleResponse.
+type GetRuleResponse struct {
+	Rule ThresholdRule
+}
+
+// ListRulesRequest — сообщение ListRulesRequest. Поле include_inherited
+// не перенесено: правил площадки до R1.3 нет.
+type ListRulesRequest struct {
+	TenantID uuid.UUID
+	// DeviceID — uuid.Nil — правила всех устройств.
+	DeviceID uuid.UUID
+	Page     PageRequest
+	// SiteIDs — площадки; пусто — без отбора. Правило попадает в
+	// выборку по своей площадке (правило площадки); площадку устройства
+	// для правила устройства добавит R1.3.
+	SiteIDs []uuid.UUID
+}
+
+// ListRulesResponse — сообщение ListRulesResponse (ThresholdRuleList).
+type ListRulesResponse struct {
+	Rules []ThresholdRule
+	Page  PageResponse
+}
+
+// DeleteRuleRequest — сообщение DeleteRuleRequest.
+type DeleteRuleRequest struct {
+	RuleID   uuid.UUID
+	TenantID uuid.UUID
+}
+
+// DeleteRuleResponse — сообщение DeleteRuleResponse.
+type DeleteRuleResponse struct {
+	Deleted bool
+}
+
+// CountRulesRequest — сообщение CountRulesRequest.
+type CountRulesRequest struct {
+	TenantID uuid.UUID
+}
+
+// CountRulesResponse — сообщение CountRulesResponse.
+type CountRulesResponse struct {
+	TotalRuleCount         int32
+	MaxRulesOnSingleDevice int32
 }
 
 // ListAlertsRequest — сообщение ListAlertsRequest. Поля range,

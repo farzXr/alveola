@@ -22,6 +22,234 @@ func (_m *MonitoringRules) EXPECT() *MonitoringRules_Expecter {
 	return &MonitoringRules_Expecter{mock: &_m.Mock}
 }
 
+// CountRules provides a mock function with given fields: ctx, req
+func (_m *MonitoringRules) CountRules(ctx context.Context, req port.CountRulesRequest) (port.CountRulesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CountRules")
+	}
+
+	var r0 port.CountRulesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.CountRulesRequest) (port.CountRulesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.CountRulesRequest) port.CountRulesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.CountRulesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.CountRulesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MonitoringRules_CountRules_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CountRules'
+type MonitoringRules_CountRules_Call struct {
+	*mock.Call
+}
+
+// CountRules is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.CountRulesRequest
+func (_e *MonitoringRules_Expecter) CountRules(ctx interface{}, req interface{}) *MonitoringRules_CountRules_Call {
+	return &MonitoringRules_CountRules_Call{Call: _e.mock.On("CountRules", ctx, req)}
+}
+
+func (_c *MonitoringRules_CountRules_Call) Run(run func(ctx context.Context, req port.CountRulesRequest)) *MonitoringRules_CountRules_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.CountRulesRequest))
+	})
+	return _c
+}
+
+func (_c *MonitoringRules_CountRules_Call) Return(_a0 port.CountRulesResponse, _a1 error) *MonitoringRules_CountRules_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MonitoringRules_CountRules_Call) RunAndReturn(run func(context.Context, port.CountRulesRequest) (port.CountRulesResponse, error)) *MonitoringRules_CountRules_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// CreateRule provides a mock function with given fields: ctx, req
+func (_m *MonitoringRules) CreateRule(ctx context.Context, req port.CreateRuleRequest) (port.CreateRuleResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateRule")
+	}
+
+	var r0 port.CreateRuleResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.CreateRuleRequest) (port.CreateRuleResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.CreateRuleRequest) port.CreateRuleResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.CreateRuleResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.CreateRuleRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MonitoringRules_CreateRule_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateRule'
+type MonitoringRules_CreateRule_Call struct {
+	*mock.Call
+}
+
+// CreateRule is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.CreateRuleRequest
+func (_e *MonitoringRules_Expecter) CreateRule(ctx interface{}, req interface{}) *MonitoringRules_CreateRule_Call {
+	return &MonitoringRules_CreateRule_Call{Call: _e.mock.On("CreateRule", ctx, req)}
+}
+
+func (_c *MonitoringRules_CreateRule_Call) Run(run func(ctx context.Context, req port.CreateRuleRequest)) *MonitoringRules_CreateRule_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.CreateRuleRequest))
+	})
+	return _c
+}
+
+func (_c *MonitoringRules_CreateRule_Call) Return(_a0 port.CreateRuleResponse, _a1 error) *MonitoringRules_CreateRule_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MonitoringRules_CreateRule_Call) RunAndReturn(run func(context.Context, port.CreateRuleRequest) (port.CreateRuleResponse, error)) *MonitoringRules_CreateRule_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteRule provides a mock function with given fields: ctx, req
+func (_m *MonitoringRules) DeleteRule(ctx context.Context, req port.DeleteRuleRequest) (port.DeleteRuleResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteRule")
+	}
+
+	var r0 port.DeleteRuleResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.DeleteRuleRequest) (port.DeleteRuleResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.DeleteRuleRequest) port.DeleteRuleResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.DeleteRuleResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.DeleteRuleRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MonitoringRules_DeleteRule_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteRule'
+type MonitoringRules_DeleteRule_Call struct {
+	*mock.Call
+}
+
+// DeleteRule is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.DeleteRuleRequest
+func (_e *MonitoringRules_Expecter) DeleteRule(ctx interface{}, req interface{}) *MonitoringRules_DeleteRule_Call {
+	return &MonitoringRules_DeleteRule_Call{Call: _e.mock.On("DeleteRule", ctx, req)}
+}
+
+func (_c *MonitoringRules_DeleteRule_Call) Run(run func(ctx context.Context, req port.DeleteRuleRequest)) *MonitoringRules_DeleteRule_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.DeleteRuleRequest))
+	})
+	return _c
+}
+
+func (_c *MonitoringRules_DeleteRule_Call) Return(_a0 port.DeleteRuleResponse, _a1 error) *MonitoringRules_DeleteRule_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MonitoringRules_DeleteRule_Call) RunAndReturn(run func(context.Context, port.DeleteRuleRequest) (port.DeleteRuleResponse, error)) *MonitoringRules_DeleteRule_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetRule provides a mock function with given fields: ctx, req
+func (_m *MonitoringRules) GetRule(ctx context.Context, req port.GetRuleRequest) (port.GetRuleResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetRule")
+	}
+
+	var r0 port.GetRuleResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetRuleRequest) (port.GetRuleResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetRuleRequest) port.GetRuleResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetRuleResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetRuleRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MonitoringRules_GetRule_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetRule'
+type MonitoringRules_GetRule_Call struct {
+	*mock.Call
+}
+
+// GetRule is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetRuleRequest
+func (_e *MonitoringRules_Expecter) GetRule(ctx interface{}, req interface{}) *MonitoringRules_GetRule_Call {
+	return &MonitoringRules_GetRule_Call{Call: _e.mock.On("GetRule", ctx, req)}
+}
+
+func (_c *MonitoringRules_GetRule_Call) Run(run func(ctx context.Context, req port.GetRuleRequest)) *MonitoringRules_GetRule_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetRuleRequest))
+	})
+	return _c
+}
+
+func (_c *MonitoringRules_GetRule_Call) Return(_a0 port.GetRuleResponse, _a1 error) *MonitoringRules_GetRule_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MonitoringRules_GetRule_Call) RunAndReturn(run func(context.Context, port.GetRuleRequest) (port.GetRuleResponse, error)) *MonitoringRules_GetRule_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListAlerts provides a mock function with given fields: ctx, req
 func (_m *MonitoringRules) ListAlerts(ctx context.Context, req port.ListAlertsRequest) (port.ListAlertsResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -75,6 +303,120 @@ func (_c *MonitoringRules_ListAlerts_Call) Return(_a0 port.ListAlertsResponse, _
 }
 
 func (_c *MonitoringRules_ListAlerts_Call) RunAndReturn(run func(context.Context, port.ListAlertsRequest) (port.ListAlertsResponse, error)) *MonitoringRules_ListAlerts_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListRules provides a mock function with given fields: ctx, req
+func (_m *MonitoringRules) ListRules(ctx context.Context, req port.ListRulesRequest) (port.ListRulesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListRules")
+	}
+
+	var r0 port.ListRulesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListRulesRequest) (port.ListRulesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListRulesRequest) port.ListRulesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ListRulesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ListRulesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MonitoringRules_ListRules_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListRules'
+type MonitoringRules_ListRules_Call struct {
+	*mock.Call
+}
+
+// ListRules is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ListRulesRequest
+func (_e *MonitoringRules_Expecter) ListRules(ctx interface{}, req interface{}) *MonitoringRules_ListRules_Call {
+	return &MonitoringRules_ListRules_Call{Call: _e.mock.On("ListRules", ctx, req)}
+}
+
+func (_c *MonitoringRules_ListRules_Call) Run(run func(ctx context.Context, req port.ListRulesRequest)) *MonitoringRules_ListRules_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ListRulesRequest))
+	})
+	return _c
+}
+
+func (_c *MonitoringRules_ListRules_Call) Return(_a0 port.ListRulesResponse, _a1 error) *MonitoringRules_ListRules_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MonitoringRules_ListRules_Call) RunAndReturn(run func(context.Context, port.ListRulesRequest) (port.ListRulesResponse, error)) *MonitoringRules_ListRules_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateRule provides a mock function with given fields: ctx, req
+func (_m *MonitoringRules) UpdateRule(ctx context.Context, req port.UpdateRuleRequest) (port.UpdateRuleResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateRule")
+	}
+
+	var r0 port.UpdateRuleResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.UpdateRuleRequest) (port.UpdateRuleResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.UpdateRuleRequest) port.UpdateRuleResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.UpdateRuleResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.UpdateRuleRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MonitoringRules_UpdateRule_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateRule'
+type MonitoringRules_UpdateRule_Call struct {
+	*mock.Call
+}
+
+// UpdateRule is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.UpdateRuleRequest
+func (_e *MonitoringRules_Expecter) UpdateRule(ctx interface{}, req interface{}) *MonitoringRules_UpdateRule_Call {
+	return &MonitoringRules_UpdateRule_Call{Call: _e.mock.On("UpdateRule", ctx, req)}
+}
+
+func (_c *MonitoringRules_UpdateRule_Call) Run(run func(ctx context.Context, req port.UpdateRuleRequest)) *MonitoringRules_UpdateRule_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.UpdateRuleRequest))
+	})
+	return _c
+}
+
+func (_c *MonitoringRules_UpdateRule_Call) Return(_a0 port.UpdateRuleResponse, _a1 error) *MonitoringRules_UpdateRule_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MonitoringRules_UpdateRule_Call) RunAndReturn(run func(context.Context, port.UpdateRuleRequest) (port.UpdateRuleResponse, error)) *MonitoringRules_UpdateRule_Call {
 	_c.Call.Return(run)
 	return _c
 }

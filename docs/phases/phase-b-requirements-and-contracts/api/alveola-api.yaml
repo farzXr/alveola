@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.11"
+  version: "1.3.12"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -1043,7 +1043,11 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Превышен лимит правил на устройство по тарифу
+          description: >
+            Тот же Idempotency-Key с другим запросом либо повтор, пока
+            первая попытка выполняется (05-api-contracts-overview.md,
+            раздел 2.5). Исчерпанный лимит правил на устройство — не
+            конфликт, а 429 quota-exceeded с ресурсом rules (FR-24, FR-11a).
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -1093,11 +1097,22 @@ paths:
       responses:
         '200':
           description: OK
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ThresholdRule' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >
+            Тот же Idempotency-Key с другим запросом либо повтор, пока
+            первая попытка выполняется (05-api-contracts-overview.md,
+            раздел 2.5).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '422': { $ref: '#/components/responses/ValidationProblem' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -1116,6 +1131,14 @@ paths:
         '204': { description: Правило удалено }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >
+            Тот же Idempotency-Key с другим запросом либо повтор, пока
+            первая попытка выполняется (05-api-contracts-overview.md,
+            раздел 2.5).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -3194,11 +3217,13 @@ components:
               properties:
                 resource:
                   type: string
-                  enum: [devices, users, sites]
+                  enum: [devices, users, sites, rules]
                   description: >
                     Ресурс с исчерпанным пределом. users — участники и
                     действующие приглашения: приглашение занимает место до
-                    принятия, отзыва или истечения.
+                    принятия, отзыва или истечения. rules — правила на
+                    устройство (FR-24): current и limit относятся к
+                    устройству запроса.
                 current: { type: integer, description: Занято сейчас }
                 limit:
                   type: integer
@@ -3785,9 +3810,13 @@ components:
         repeatIntervalSec:
           type: [integer, 'null']
           minimum: 0
+          maximum: 2147483647
           description: >
             Период напоминания о неподтверждённой тревоге. null —
-            значение по умолчанию 900; 0 отключает напоминания.
+            значение по умолчанию 900; 0 отключает напоминания. Ненулевой
+            период — не меньше 300 секунд (10c/11-repeat-scheduler.puml,
+            intervalRule): меньшие значения не добавляют сведений, но
+            умножают расход квоты оповещений; меньшее значение — 422.
         severity: { type: [string, 'null'], enum: [info, warning, critical, null] }
 
     DeviceScopedRule:
@@ -3825,8 +3854,8 @@ components:
         operator: { type: string, enum: [gt, gte, lt, lte] }
         value: { type: number }
         hysteresisValue: { type: [number, 'null'] }
-        forDurationSec: { type: [integer, 'null'], minimum: 0 }
-        repeatIntervalSec: { type: [integer, 'null'], minimum: 0 }
+        forDurationSec: { type: [integer, 'null'], minimum: 0, maximum: 86400 }
+        repeatIntervalSec: { type: [integer, 'null'], minimum: 0, maximum: 2147483647 }
         severity: { type: string, enum: [info, warning, critical] }
         enabled: { type: boolean }
 
@@ -4342,3 +4371,20 @@ components:
 #       v1.3.6). TelemetryHistory.aqiFormulaVersions: снято minItems: 1 —
 #       версий методики в пустом окне нет, а пустой ответ с availableFrom
 #       обязателен (FR-25, TC-FR25-02) (R0.6.6).
+#
+# v1.3.12 createRule: ответ 409 — конфликт ключа идемпотентности, а не
+#       исчерпанный лимит правил: исчерпанный предел тарифа — 429
+#       quota-exceeded с полем quota (ресурс rules, занято и предел на
+#       устройстве запроса; FR-24, FR-11a, решение Р-11), как у
+#       пользователей в v1.3.4 и устройств в v1.3.8. QuotaProblem: ресурс
+#       rules. updateRule: ответ 412 PreconditionFailed — If-Match
+#       обязателен, а ответа на несовпадение версии не было (описание
+#       PreconditionFailed прямо называет изменение правил); ответ 200 с
+#       заголовком ETag — новая версия для следующего изменения; ответ
+#       409 у updateRule и deleteRule — конфликт ключа идемпотентности,
+#       как у revokeInvitation в v1.3.4. ThresholdRuleUpdate.forDurationSec:
+#       maximum 86400, как при создании; repeatIntervalSec: maximum —
+#       предел int32 поля repeat_interval_sec контракта gRPC (без него
+#       допустимое по схеме значение не помещалось в поле); описание
+#       repeatIntervalSec — ненулевой период не меньше 300 с (найдено
+#       Schemathesis, R0.7.1).
