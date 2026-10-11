@@ -16,8 +16,8 @@ import (
 // процесса, на R2 — gRPC-клиент того же сервиса.
 //
 // Объявлены только реализованные методы: правила (R0.7.1), чтение
-// тревог (R0.6.7, фильтры журнала — R0.7.2), подтверждение (R0.7.5).
-// Ручное закрытие (ResolveAlert) и правила площадки — R1.
+// тревог (R0.6.7, фильтры журнала — R0.7.2), подтверждение (R0.7.5),
+// ручное закрытие (R1.6.1).
 type MonitoringRules interface {
 	// CreateRule создаёт пороговое правило устройства (FR-21, FR-21a).
 	// Устройство чужой организации и несуществующее — apperr.NotFound
@@ -50,6 +50,14 @@ type MonitoringRules interface {
 	// (идемпотентно); закрытая — apperr.Conflict; чужая и
 	// несуществующая — apperr.NotFound.
 	AcknowledgeAlert(ctx context.Context, req AcknowledgeAlertRequest) (AcknowledgeAlertResponse, error)
+	// ResolveAlert закрывает тревогу вручную с обязательным комментарием
+	// (FR-22d): FIRING или ACKNOWLEDGED → RESOLVED с основанием MANUAL,
+	// состояние оценки правила сбрасывается (продолжающееся нарушение
+	// создаёт новую тревогу), напоминания отменяются, AlertStateChanged
+	// уходит в Notifications. Закрытая — apperr.Conflict; комментарий вне
+	// 3–500 символов — apperr.Invalid; чужая и несуществующая —
+	// apperr.NotFound.
+	ResolveAlert(ctx context.Context, req ResolveAlertRequest) (ResolveAlertResponse, error)
 	// PurgeTenantData — удаление данных организации (FR-47; R1.5.3):
 	// правила, тревоги, состояние оценки, проекция площадок устройств.
 	// Идемпотентно. Вызывает планировщик (шаг саги).
@@ -327,6 +335,21 @@ type AcknowledgeAlertRequest struct {
 
 // AcknowledgeAlertResponse — сообщение AcknowledgeAlertResponse.
 type AcknowledgeAlertResponse struct {
+	Alert Alert
+}
+
+// ResolveAlertRequest — сообщение ResolveAlertRequest. Поле
+// idempotency_key не перенесено: повтор отсекает Gateway (R0.4.3).
+type ResolveAlertRequest struct {
+	AlertID          uuid.UUID
+	TenantID         uuid.UUID
+	ResolvedByUserID uuid.UUID
+	// Comment — комментарий закрывшего, 3–500 символов (FR-22d).
+	Comment string
+}
+
+// ResolveAlertResponse — сообщение ResolveAlertResponse.
+type ResolveAlertResponse struct {
 	Alert Alert
 }
 

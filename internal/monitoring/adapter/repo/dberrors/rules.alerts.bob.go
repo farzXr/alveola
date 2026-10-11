@@ -25,6 +25,13 @@ var AlertErrors = &alertErrors{
 		s:       "alerts_kind_check",
 	},
 
+	ErrCheckAlertsManualResolutionCheck: &CheckConstraintError{
+		schema:  "rules",
+		table:   "alerts",
+		columns: []string{"resolved_by_user_id", "resolution_comment", "resolution"},
+		s:       "alerts_manual_resolution_check",
+	},
+
 	ErrCheckAlertsMetricCheck: &CheckConstraintError{
 		schema:  "rules",
 		table:   "alerts",
@@ -102,6 +109,8 @@ type alertErrors struct {
 	ErrCheckAlertsAcknowledgedCheck *CheckConstraintError
 
 	ErrCheckAlertsKindCheck *CheckConstraintError
+
+	ErrCheckAlertsManualResolutionCheck *CheckConstraintError
 
 	ErrCheckAlertsMetricCheck *CheckConstraintError
 

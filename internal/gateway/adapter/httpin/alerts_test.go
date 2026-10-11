@@ -174,3 +174,72 @@ func TestAcknowledgeAlert(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, ms)
 	assert.Equal(t, problemOf(t, mbody), problemOf(t, fbody))
 }
+
+// US-506 (Gateway): ручное закрытие — право device.acknowledge на
+// устройстве тревоги; закрывающий — пользователь токена, комментарий —
+// из тела; ответ — тревога в resolved с основанием manual, закрывшим и
+// комментарием. Комментарий вне 3–500 символов — 422 модуля; закрытая
+// тревога — 409; запрос без тела — 400 без вызова порта;
+// наблюдателю — 403; тревога чужой организации — 404, как
+// несуществующая.
+func TestResolveAlert(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.role(authz.OrgOperator)
+	tenant, user, device := uuid.New(), uuid.New(), uuid.New()
+	a := thresholdAlert(tenant, device)
+	e.rules.EXPECT().GetAlert(mock.Anything, monitoringport.GetAlertRequest{AlertID: a.ID, TenantID: tenant}).
+		Return(monitoringport.GetAlertResponse{Alert: a}, nil)
+	e.located.EXPECT().Locate(mock.Anything, tenant, authz.Device(device)).Return(authz.Placement{}, true, nil)
+	resolved := a
+	resolved.State, resolved.Resolution, resolved.ResolvedAt = monitoringport.AlertStateResolved,
+		monitoringport.ResolutionManual, a.TriggeredAt.Add(time.Hour)
+	resolved.ResolvedBy, resolved.ResolutionComment = user, "Датчик снят"
+	e.rules.EXPECT().ResolveAlert(mock.Anything, monitoringport.ResolveAlertRequest{AlertID: a.ID, TenantID: tenant,
+		ResolvedByUserID: user, Comment: "Датчик снят"}).Return(monitoringport.ResolveAlertResponse{Alert: resolved}, nil).Once()
+
+	path := "/api/v1/organizations/" + tenant.String() + "/alerts/" + a.ID.String() + "/resolve"
+	token := e.idp.Token(t, user, tenant)
+	status, _, body := e.do(t, http.MethodPost, path, token, `{"comment":"Датчик снят"}`)
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), `"state":"resolved"`)
+	assert.Contains(t, string(body), `"resolution":"manual"`)
+	assert.Contains(t, string(body), `"resolvedByUserId":"`+user.String()+`"`)
+	assert.Contains(t, string(body), `"resolutionComment":"Датчик снят"`)
+	assert.Contains(t, string(body), `"resolvedAt":"2026-10-04T10:00:00Z"`)
+
+	e.rules.EXPECT().ResolveAlert(mock.Anything, mock.Anything).Return(monitoringport.ResolveAlertResponse{},
+		apperr.InvalidInput(apperr.Violation{Pointer: "/comment", Detail: "комментарий — от 3 до 500 символов",
+			Code: "length"})).Once()
+	status, _, body = e.do(t, http.MethodPost, path, token, `{"comment":"ок"}`)
+	require.Equal(t, http.StatusUnprocessableEntity, status, string(body))
+
+	e.rules.EXPECT().ResolveAlert(mock.Anything, mock.Anything).Return(monitoringport.ResolveAlertResponse{},
+		apperr.Explained(apperr.Conflict, errors.New("x"), "Тревога уже закрыта.")).Once()
+	status, _, body = e.do(t, http.MethodPost, path, token, `{"comment":"Датчик снят"}`)
+	require.Equal(t, http.StatusConflict, status, string(body))
+	assert.Equal(t, "Тревога уже закрыта.", problemOf(t, body)["detail"])
+
+	status, _, body = e.do(t, http.MethodPost, path, token, "")
+	require.Equal(t, http.StatusBadRequest, status, "тело обязательно: %s", body)
+
+	viewer := newEnv(t)
+	viewer.role(authz.OrgViewer)
+	viewer.rules.EXPECT().GetAlert(mock.Anything, mock.Anything).Return(monitoringport.GetAlertResponse{Alert: a}, nil).Once()
+	viewer.located.EXPECT().Locate(mock.Anything, tenant, authz.Device(device)).Return(authz.Placement{}, true, nil).Times(2)
+	status, _, body = viewer.do(t, http.MethodPost, path, viewer.idp.Token(t, user, tenant), `{"comment":"Датчик снят"}`)
+	require.Equal(t, http.StatusForbidden, status, "наблюдатель не закрывает: %s", body)
+
+	foreign, missing := uuid.New(), uuid.New()
+	for _, id := range []uuid.UUID{foreign, missing} {
+		e.rules.EXPECT().GetAlert(mock.Anything, monitoringport.GetAlertRequest{AlertID: id, TenantID: tenant}).
+			Return(monitoringport.GetAlertResponse{}, apperr.Wrap(apperr.NotFound, errors.New("тревога не найдена"))).Once()
+	}
+	fs, _, fbody := e.do(t, http.MethodPost, "/api/v1/organizations/"+tenant.String()+"/alerts/"+foreign.String()+"/resolve",
+		token, `{"comment":"Датчик снят"}`)
+	ms, _, mbody := e.do(t, http.MethodPost, "/api/v1/organizations/"+tenant.String()+"/alerts/"+missing.String()+"/resolve",
+		token, `{"comment":"Датчик снят"}`)
+	require.Equal(t, http.StatusNotFound, fs)
+	require.Equal(t, http.StatusNotFound, ms)
+	assert.Equal(t, problemOf(t, mbody), problemOf(t, fbody))
+}

@@ -28,7 +28,7 @@ type probe struct {
 
 // directProbes — все операции R0 над ресурсом организации по прямому
 // идентификатору: устройства (карточка, отвязка, состояние связи, история
-// телеметрии), правила, тревоги и их подтверждение, участники,
+// телеметрии), правила, тревоги, их подтверждение и ручное закрытие (R1.6.1), участники,
 // приглашения, контактные каналы, площадки и закрепление устройств за
 // площадками (R1.3.5), заявки на выгрузку данных (R1.5.2). Создание правила на чужом устройстве и
 // привязка чужого устройства по серийному номеру идентифицируют ресурс
@@ -65,6 +65,7 @@ func directProbes() []probe {
 		{"удаление правила", http.MethodDelete, under("/rules/", ""), "", rule},
 		{"карточка тревоги", http.MethodGet, under("/alerts/", ""), "", alert},
 		{"подтверждение тревоги", http.MethodPost, under("/alerts/", "/ack"), "", alert},
+		{"ручное закрытие тревоги", http.MethodPost, under("/alerts/", "/resolve"), `{"comment":"Чужая тревога"}`, alert},
 		{"смена роли участника", http.MethodPatch, under("/members/", ""), `{"role":"viewer"}`, member},
 		{"исключение участника", http.MethodDelete, under("/members/", ""), "", member},
 		{"отзыв приглашения", http.MethodDelete, under("/invitations/", ""), "", invitation},
@@ -141,7 +142,7 @@ func TestStep2_ForeignResourcesAreIndistinguishable(t *testing.T) {
 	var ruleValue float64
 	require.NoError(t, s.admin.QueryRow(t.Context(),
 		`SELECT state FROM rules.alerts WHERE alert_id = $1`, s.tenants.B.AlertIDs[0]).Scan(&alertState))
-	assert.Equal(t, "FIRING", alertState, "тревога tenant-B не подтверждена")
+	assert.Equal(t, "FIRING", alertState, "тревога tenant-B не подтверждена и не закрыта")
 	require.NoError(t, s.admin.QueryRow(t.Context(),
 		`SELECT value FROM rules.rules WHERE rule_id = $1 AND deleted_at IS NULL`, s.tenants.B.RuleIDs[0]).Scan(&ruleValue))
 	assert.InDelta(t, 1000, ruleValue, 0, "правило tenant-B не изменено и не удалено")

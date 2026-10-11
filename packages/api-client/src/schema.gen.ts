@@ -1112,6 +1112,7 @@ export interface paths {
         /**
          * Закрыть тревогу вручную (FR-22d)
          * @description Применяется, когда нарушение устранено способом, не наблюдаемым по показаниям (устройство снято, помещение выведено из эксплуатации). Состояние оценки правила при этом сбрасывается: иначе продолжающееся нарушение не создаст новую тревогу, потому что автомат оценки по-прежнему считает её открытой.
+         *     Закрыть можно открытую тревогу (firing или acknowledged), в том числе о потере связи; закрытая — 409. Закрывший и комментарий — в Alert.resolvedByUserId и Alert.resolutionComment; запланированные напоминания отменяются (R1.6.1).
          */
         post: operations["resolveAlert"];
         delete?: never;
@@ -1965,8 +1966,13 @@ export interface components {
             acknowledgedByUserId?: string | null;
             /** Format: date-time */
             resolvedAt?: string | null;
-            /** Format: uuid */
+            /**
+             * Format: uuid
+             * @description Закрывший вручную (resolution = manual); null у закрытой автоматически и у открытой
+             */
             resolvedByUserId?: string | null;
+            /** @description Комментарий закрывшего вручную (FR-22d): почему тревога снята, если по показаниям этого не видно. null, если тревога не закрыта вручную (R1.6.1). */
+            resolutionComment?: string | null;
             /**
              * @description Причина тревоги о потере связи (kind = deviceOffline): heartbeatTimeout — устройство перестало отвечать; notReturnedAfterMaintenance — устройство отключилось штатно (перезагрузка, обновление прошивки) и не вернулось. null — у тревоги по правилу (R1.2.5).
              * @enum {string|null}

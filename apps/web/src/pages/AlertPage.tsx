@@ -1,4 +1,5 @@
-// Карточка тревоги (getAlert) с подтверждением (US-602).
+// Карточка тревоги (getAlert) с подтверждением (US-602) и ручным
+// закрытием с комментарием (US-506).
 //
 // Доступ к тревоге следует за устройством: тревогу устройства, которое
 // отвязано от организации, карточкой не открыть — сервер отвечает 404
@@ -6,11 +7,12 @@
 // ведёт в журнал, где такая тревога остаётся.
 import { ApiError } from '@alveola/api-client';
 import { Alert, Anchor, Button, Group, Loader, Paper, SimpleGrid, Stack, Text, Title } from '@mantine/core';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router';
 import { RESOLUTIONS, acknowledgeError, describeAlert, useAcknowledgeAlert, useAlert } from '../alerts.ts';
 import { AlertStateBadge, SeverityBadge } from '../components/AlertBadges.tsx';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
+import { ResolveAlertDialog } from '../components/ResolveAlertDialog.tsx';
 import { errorMessage } from '../errors.ts';
 import { formatDateTime } from '../format.ts';
 import { PATHS, deliveryLogPath, devicePath } from '../paths.ts';
@@ -34,6 +36,7 @@ export function AlertPage() {
   const access = useAccess();
   const alert = useAlert(orgId, alertId);
   const ack = useAcknowledgeAlert(orgId);
+  const [resolving, setResolving] = useState(false);
 
   const back = (
     <Anchor component={Link} to={PATHS.alerts} size="sm">
@@ -80,17 +83,38 @@ export function AlertPage() {
         </div>
         {/* Право — на устройство тревоги: площадка тревоги следует за
             устройством, пока тревога открыта (R1.3.7). */}
-        {a.state === 'firing' && can(access, 'acknowledgeAlert', a.siteId) && (
-          <Button
-            loading={ack.isPending}
-            onClick={() => {
-              ack.mutate(a.id);
-            }}
-          >
-            Подтвердить
-          </Button>
+        {a.state !== 'resolved' && can(access, 'acknowledgeAlert', a.siteId) && (
+          <Group gap="xs">
+            {a.state === 'firing' && (
+              <Button
+                loading={ack.isPending}
+                onClick={() => {
+                  ack.mutate(a.id);
+                }}
+              >
+                Подтвердить
+              </Button>
+            )}
+            {/* Ручное закрытие — то же право device.acknowledge (R1.6.1). */}
+            <Button
+              variant="default"
+              onClick={() => {
+                setResolving(true);
+              }}
+            >
+              Закрыть
+            </Button>
+          </Group>
         )}
       </Group>
+      <ResolveAlertDialog
+        orgId={orgId}
+        opened={resolving}
+        alert={a}
+        onClose={() => {
+          setResolving(false);
+        }}
+      />
       {ack.isError && (
         <Alert color="red" title="Тревога не подтверждена" role="alert">
           {acknowledgeError(ack.error) ?? errorMessage(ack.error)}
@@ -120,6 +144,7 @@ export function AlertPage() {
               ? `${formatDateTime(a.resolvedAt)}${a.resolution ? `: ${RESOLUTIONS[a.resolution]}` : ''}`
               : '—'}
           </Field>
+          {a.resolutionComment && <Field label="Комментарий закрывшего">{a.resolutionComment}</Field>}
         </SimpleGrid>
       </Paper>
     </Stack>

@@ -27,12 +27,12 @@ var _ port.MonitoringRules = (*Service)(nil)
 
 // New собирает сервис модуля. lifecycle — nil у экземпляра, который
 // только читает и считает (отчёт об использовании модуля tenant):
-// подтверждение у него — apperr.Unavailable.
+// подтверждение и ручное закрытие у него — apperr.Unavailable.
 func New(r *rules.Manager, query *alertquery.Service, lifecycle *alerts.Service) *Service {
 	return &Service{Manager: r, Service: query, lifecycle: lifecycle}
 }
 
-var errNoLifecycle = errors.New("monitoring: экземпляр без жизненного цикла тревог не подтверждает тревоги")
+var errNoLifecycle = errors.New("monitoring: экземпляр без жизненного цикла тревог не подтверждает и не закрывает тревоги")
 
 // AcknowledgeAlert — port.MonitoringRules (alerts.Service.AcknowledgeAlert).
 func (s *Service) AcknowledgeAlert(ctx context.Context, req port.AcknowledgeAlertRequest) (port.AcknowledgeAlertResponse, error) {
@@ -40,4 +40,12 @@ func (s *Service) AcknowledgeAlert(ctx context.Context, req port.AcknowledgeAler
 		return port.AcknowledgeAlertResponse{}, apperr.Wrap(apperr.Unavailable, errNoLifecycle)
 	}
 	return s.lifecycle.AcknowledgeAlert(ctx, req)
+}
+
+// ResolveAlert — port.MonitoringRules (alerts.Service.ResolveAlert).
+func (s *Service) ResolveAlert(ctx context.Context, req port.ResolveAlertRequest) (port.ResolveAlertResponse, error) {
+	if s.lifecycle == nil {
+		return port.ResolveAlertResponse{}, apperr.Wrap(apperr.Unavailable, errNoLifecycle)
+	}
+	return s.lifecycle.ResolveAlert(ctx, req)
 }

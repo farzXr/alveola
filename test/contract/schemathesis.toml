@@ -322,6 +322,17 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 include-operation-id = "acknowledgeAlert"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# Ручное закрытие тревоги (R1.6.1): resolveAlert — организация из токена
+# теста, пользователь — владелец (право device.acknowledge); порт — мок
+# (тревога в resolved с основанием manual и комментарием запроса). Длину
+# комментария (3–500 символов) мок не проверяет — её проверяет модуль
+# (422), повтор (409), сброс состояния оценки и отмену напоминаний —
+# тесты модуля, чужую тревогу — модульные тесты Gateway и изоляционный
+# тест шага 2.
+[[operations]]
+include-operation-id = "resolveAlert"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
 # Контактные каналы (R0.8.1): listContactChannels, createContactChannel,
 # verifyContactChannel, removeContactChannel — организация из токена
 # теста; порт Notifications — мок (перечень — адрес учётной записи и

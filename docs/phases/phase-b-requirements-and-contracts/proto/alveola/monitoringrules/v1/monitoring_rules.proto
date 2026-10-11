@@ -328,6 +328,10 @@ message Alert {
   // правилу. Строкой, а не перечнем: перечень принадлежит контракту Device
   // Runtime, и импорт его в этот пакет связал бы контракты двух сервисов.
   string offline_reason = 22;
+
+  // Комментарий закрывшего вручную (FR-22d, R1.6.1); пусто, если тревога
+  // не закрыта вручную. Закрывший — resolved_by_user_id.
+  string resolution_comment = 23;
 }
 
 message GetAlertRequest {

@@ -1,5 +1,5 @@
-// Журнал тревог (FR-31), карточка тревоги и подтверждение (US-602,
-// FR-22a, FR-29).
+// Журнал тревог (FR-31), карточка тревоги, подтверждение (US-602,
+// FR-22a, FR-29) и ручное закрытие (US-506, FR-22d).
 //
 // Правила контракта и сервера (R0.7.2, R0.7.5), на которые опирается
 // экран:
@@ -8,6 +8,10 @@
 //   - acknowledgeAlert: повторное подтверждение — 200 с той же тревогой,
 //     закрытая тревога — 409, роль без права device.acknowledge
 //     (наблюдатель) — 403;
+//   - resolveAlert (R1.6.1): комментарий обязателен (3–500 символов,
+//     иначе 422 с полем /comment), закрытая тревога — 409, право — то же
+//     device.acknowledge; закрывший и комментарий — resolvedByUserId и
+//     resolutionComment тревоги;
 //   - тревога о потере связи (kind deviceOffline) — без правила, метрики,
 //     значения и порога; offlineReason notReturnedAfterMaintenance —
 //     устройство отключилось штатно (перезагрузка, обновление прошивки) и
@@ -187,6 +191,48 @@ export function acknowledgeError(error: unknown): string | undefined {
   if (error.status === 403) {
     return (
       'Подтверждать тревоги могут владелец, администраторы и операторы организации, а также дежурные и ' +
+      'администраторы площадки тревоги.'
+    );
+  }
+  return undefined;
+}
+
+/** Пределы длины комментария ручного закрытия (resolveAlert: comment). */
+export const RESOLUTION_COMMENT_MIN = 3;
+export const RESOLUTION_COMMENT_MAX = 500;
+
+/**
+ * Ручное закрытие тревоги с комментарием. Как у подтверждения: закрытая
+ * тревога сразу попадает в карточку, журнал и дашборд перечитываются и
+ * после отказа.
+ */
+export function useResolveAlert(orgId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ alertId, comment }: { alertId: string; comment: string }) =>
+      unwrap(
+        api.POST('/organizations/{orgId}/alerts/{alertId}/resolve', {
+          params: { path: { orgId, alertId } },
+          body: { comment },
+        }),
+      ),
+    onSuccess: (alert) => {
+      queryClient.setQueryData(alertQueryKey(orgId, alert.id), alert);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: alertsQueryKey(orgId) });
+      void queryClient.invalidateQueries({ queryKey: dashboardQueryKey(orgId) });
+    },
+  });
+}
+
+/** Сообщение об отказе ручного закрытия: 409 и 403 — своими словами, прочее — detail. */
+export function resolveError(error: unknown): string | undefined {
+  if (!(error instanceof ApiError)) return undefined;
+  if (error.status === 409) return 'Тревога уже закрыта. Журнал обновлён.';
+  if (error.status === 403) {
+    return (
+      'Закрывать тревоги вручную могут владелец, администраторы и операторы организации, а также дежурные и ' +
       'администраторы площадки тревоги.'
     );
   }

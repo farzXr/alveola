@@ -77,6 +77,75 @@ describe('AlertPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Подтверждать тревоги могут владелец, администраторы и операторы');
   });
 
+  it('ручное закрытие: комментарий обязателен, после закрытия он в карточке', async () => {
+    const api = mockApi({
+      'GET /me': () => json(200, owner),
+      [`GET ${ALERT}`]: () => json(200, firing),
+    });
+    api.on(`POST ${ALERT}/resolve`, () => {
+      const resolved = {
+        ...firing,
+        state: 'resolved',
+        resolution: 'manual',
+        resolvedAt: '2026-10-04T11:00:00Z',
+        resolvedByUserId: owner.userId,
+        resolutionComment: 'Датчик снят',
+      };
+      api.on(`GET ${ALERT}`, () => json(200, resolved));
+      return json(200, resolved);
+    });
+    renderAt(`/alerts/${ALERT_ID}`);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Закрыть' }));
+    const submit = await screen.findByRole('button', { name: 'Закрыть тревогу' });
+    expect(submit).toBeDisabled();
+    await userEvent.type(screen.getByRole('textbox', { name: /Комментарий/ }), 'Датчик снят');
+    await userEvent.click(submit);
+
+    expect(await screen.findByText('Датчик снят')).toBeInTheDocument();
+    expect(screen.getByText('Закрыта')).toBeInTheDocument();
+    expect(screen.getByText('04.10.2026, 11:00:00: закрыта вручную')).toBeInTheDocument();
+    expect(api.calls(`POST ${ALERT}/resolve`)[0]?.body).toEqual({ comment: 'Датчик снят' });
+    expect(screen.queryByRole('button', { name: 'Закрыть' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument();
+  });
+
+  it('ручное закрытие: 422 — под полем комментария, 409 — своими словами', async () => {
+    const api = mockApi({ 'GET /me': () => json(200, owner), [`GET ${ALERT}`]: () => json(200, firing) });
+    api.on(`POST ${ALERT}/resolve`, () =>
+      problem(422, 'validation-failed', {
+        errors: [{ pointer: '/comment', detail: 'комментарий — от 3 до 500 символов', code: 'length' }],
+      }),
+    );
+    renderAt(`/alerts/${ALERT_ID}`);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Закрыть' }));
+    await userEvent.type(screen.getByRole('textbox', { name: /Комментарий/ }), 'abc');
+    await userEvent.click(screen.getByRole('button', { name: 'Закрыть тревогу' }));
+    expect(await screen.findByText('комментарий — от 3 до 500 символов')).toBeInTheDocument();
+
+    api.on(`POST ${ALERT}/resolve`, () => problem(409, 'conflict', { detail: 'Тревога уже закрыта.' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Закрыть тревогу' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Тревога уже закрыта. Журнал обновлён.');
+  });
+
+  it('наблюдателю кнопки «Закрыть» нет; подтверждённую можно закрыть', async () => {
+    mockApi({ 'GET /me': () => json(200, member('viewer')), [`GET ${ALERT}`]: () => json(200, firing) });
+    renderAt(`/alerts/${ALERT_ID}`);
+    expect(await screen.findByText('Активна')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Закрыть' })).not.toBeInTheDocument();
+  });
+
+  it('подтверждённую тревогу можно закрыть, подтвердить — нет', async () => {
+    mockApi({
+      'GET /me': () => json(200, owner),
+      [`GET ${ALERT}`]: () => json(200, { ...firing, state: 'acknowledged', acknowledgedAt: '2026-10-04T10:07:00Z' }),
+    });
+    renderAt(`/alerts/${ALERT_ID}`);
+    expect(await screen.findByRole('button', { name: 'Закрыть' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Подтвердить' })).not.toBeInTheDocument();
+  });
+
   it('404 — тревоги нет или устройство отвязано; ведёт в журнал', async () => {
     mockApi({
       'GET /me': () => json(200, owner),

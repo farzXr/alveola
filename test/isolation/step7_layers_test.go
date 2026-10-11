@@ -74,6 +74,7 @@ var orgOperations = []operation{
 	{"ListAlerts", http.MethodGet, "/alerts", ""},
 	{"GetAlert", http.MethodGet, "/alerts/{alertId}", ""},
 	{"AcknowledgeAlert", http.MethodPost, "/alerts/{alertId}/ack", ""},
+	{"ResolveAlert", http.MethodPost, "/alerts/{alertId}/resolve", `{"comment":"Датчик снят"}`},
 	{"ListNotificationDeliveries", http.MethodGet, "/notifications/log", ""},
 	{"ListContactChannels", http.MethodGet, "/notifications/channels", ""},
 	{"CreateContactChannel", http.MethodPost, "/notifications/channels",

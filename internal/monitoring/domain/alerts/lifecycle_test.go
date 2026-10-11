@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -38,6 +39,34 @@ func TestAlert_Transitions(t *testing.T) {
 	require.NoError(t, b.Resolve(ResolutionRuleDeleted, at))
 	assert.Equal(t, StateResolved, b.State)
 	assert.True(t, b.AcknowledgedAt.IsZero(), "закрыта без подтверждения")
+}
+
+// Ручное закрытие (FR-22d): открытая тревога — FIRING или ACKNOWLEDGED —
+// закрывается основанием MANUAL с закрывшим и комментарием; длина
+// комментария — в символах, 3–500, пробелы не обрезаются; закрытую
+// закрыть повторно нельзя. Отказ не меняет тревогу.
+func TestAlert_ResolveManually(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 10, 11, 9, 0, 0, 0, time.FixedZone("MSK", 3*3600))
+	user := uuid.New()
+
+	a := Alert{State: StateAcknowledged, AcknowledgedBy: uuid.New()}
+	assert.ErrorIs(t, a.ResolveManually(user, "ок", at), ErrResolutionComment, "два символа")
+	assert.ErrorIs(t, a.ResolveManually(user, strings.Repeat("я", 501), at), ErrResolutionComment)
+	assert.Equal(t, StateAcknowledged, a.State, "отказ не меняет тревогу")
+	comment := strings.Repeat("я", 500)
+	require.NoError(t, a.ResolveManually(user, comment, at), "500 символов кириллицы — 1000 байт, но в пределе")
+	assert.Equal(t, StateResolved, a.State)
+	assert.Equal(t, ResolutionManual, a.Resolution)
+	assert.Equal(t, at.UTC(), a.ResolvedAt)
+	assert.Equal(t, user, a.ResolvedBy)
+	assert.Equal(t, comment, a.ResolutionComment)
+	assert.ErrorIs(t, a.ResolveManually(uuid.New(), "ещё раз", at), ErrAlreadyResolved)
+	assert.Equal(t, user, a.ResolvedBy, "закрытая тревога не меняется")
+
+	b := Alert{State: StateFiring}
+	require.NoError(t, b.ResolveManually(user, "   ", at), "длина — у строки целиком, как в контракте")
+	assert.Equal(t, "   ", b.ResolutionComment)
 }
 
 // Таблица решений Deduplicator (10c/10, decisionTable) полна: нет

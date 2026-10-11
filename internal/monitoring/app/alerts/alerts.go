@@ -12,7 +12,8 @@
 // тревог удалённого правила (R0.7.3), напоминания (R0.7.4),
 // подтверждение (R0.7.5), закрытие по подтверждённому возврату (R0.7.6),
 // тревога о потере связи и закрытие тревог по возврату в сеть и отвязке
-// устройства (R0.7.7).
+// устройства (R0.7.7), ручное закрытие со сбросом состояния оценки
+// (R1.6.1).
 package alerts
 
 import (
@@ -600,4 +601,52 @@ func (s *Service) AcknowledgeAlert(ctx context.Context, req port.AcknowledgeAler
 		return port.AcknowledgeAlertResponse{}, fmt.Errorf("monitoring: подтверждение тревоги: %w", err)
 	}
 	return port.AcknowledgeAlertResponse{Alert: out}, nil
+}
+
+// ResolveAlert — port.MonitoringRules (FR-22d; US-506): ручное закрытие
+// тревоги пользователем req.ResolvedByUserID с обязательным комментарием
+// под блокировкой её строки. В одной транзакции: FIRING или ACKNOWLEDGED
+// → RESOLVED с основанием MANUAL, закрывшим и комментарием; сброс
+// состояния оценки правила тревоги на её устройстве (10c/08,
+// resetOnManualClose: иначе автомат остаётся в фазе Firing, и
+// продолжающееся нарушение не создало бы новой тревоги — TC-FR22d-01);
+// отмена запланированных напоминаний и AlertStateChanged (актор USER).
+// У тревоги о потере связи правила и состояния оценки нет — сбрасывать
+// нечего. Закрытая — apperr.Conflict; комментарий вне 3–500 символов —
+// apperr.Invalid; чужая и несуществующая — apperr.NotFound.
+func (s *Service) ResolveAlert(ctx context.Context, req port.ResolveAlertRequest) (port.ResolveAlertResponse, error) {
+	if req.TenantID == uuid.Nil || req.ResolvedByUserID == uuid.Nil {
+		return port.ResolveAlertResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/tenant_id", Detail: "организация и закрывающий обязательны", Code: "required"})
+	}
+	var out domainalerts.Alert
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		a, err := s.alerts.LockAlert(ctx, tx, req.AlertID)
+		if errors.Is(err, ErrAlertNotFound) {
+			return apperr.Wrap(apperr.NotFound, err)
+		}
+		if err != nil {
+			return err
+		}
+		switch err := a.ResolveManually(req.ResolvedByUserID, req.Comment, s.clock.Now()); {
+		case errors.Is(err, domainalerts.ErrResolutionComment):
+			return apperr.InvalidInput(apperr.Violation{
+				Pointer: "/comment", Detail: "комментарий — от 3 до 500 символов", Code: "length"})
+		case errors.Is(err, domainalerts.ErrAlreadyResolved):
+			return apperr.Explained(apperr.Conflict, err, "Тревога уже закрыта.")
+		case err != nil:
+			return err
+		}
+		if a.RuleID != uuid.Nil {
+			if err := s.states.Reset(ctx, tx, a.RuleID, a.DeviceID); err != nil {
+				return err
+			}
+		}
+		out, err = s.changeState(ctx, tx, a, domainalerts.Actor{Type: domainalerts.ActorUser, ID: req.ResolvedByUserID})
+		return err
+	})
+	if err != nil {
+		return port.ResolveAlertResponse{}, fmt.Errorf("monitoring: ручное закрытие тревоги: %w", err)
+	}
+	return port.ResolveAlertResponse{Alert: out}, nil
 }

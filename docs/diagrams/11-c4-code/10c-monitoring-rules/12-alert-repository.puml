@@ -108,7 +108,8 @@ package "internal/monitoring/adapter/repo" #E8F5E9 {
         triggered_at, acknowledged_at,
         acknowledged_by_user_id, resolved_at
         resolution
-        closed_by_user_id — с ручным
+        resolved_by_user_id,
+        resolution_comment — с ручным
         закрытием (R1.6.1)
         --
         RLS: ENABLE + FORCE, USING + WITH CHECK

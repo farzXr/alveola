@@ -16,7 +16,8 @@ import (
 
 // Тревоги и права (authorization-model.md, раздел 1.1): тревога — не
 // сущность схемы отношений; право проверяется на её устройстве
-// (device.view — просмотр, device.acknowledge — подтверждение). Тревога
+// (device.view — просмотр, device.acknowledge — подтверждение и ручное
+// закрытие). Тревога
 // читается в организации (RLS), затем проверяется право: тревога чужой
 // организации и тревога устройства вне области действия неотличимы от
 // несуществующей (404). Следствие правила «доступ следует за
@@ -55,6 +56,30 @@ func (s *Server) AcknowledgeAlert(ctx context.Context, req api.AcknowledgeAlertR
 		return nil, err
 	}
 	return api.AcknowledgeAlert200JSONResponse(alert(resp.Alert)), nil
+}
+
+// ResolveAlert — POST /organizations/{orgId}/alerts/{alertId}/resolve:
+// ручное закрытие тревоги с обязательным комментарием (FR-22d; US-506;
+// x-required-permission device.acknowledge на устройстве тревоги — Owner,
+// Admin и Operator; на площадке — Admin и Operator площадки). Тревога
+// переходит в resolved с основанием manual, состояние оценки правила
+// сбрасывается, напоминания отменяются. Закрытая — 409; комментарий вне
+// 3–500 символов (в том числе пустой) — 422; запрос без тела — 400.
+func (s *Server) ResolveAlert(ctx context.Context, req api.ResolveAlertRequestObject) (api.ResolveAlertResponseObject, error) {
+	tc, a, err := s.authorizeAlert(ctx, req.AlertId, authz.PermAcknowledge)
+	if err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, apperr.Wrap(apperr.BadRequest, errNoBody)
+	}
+	resp, err := s.rules.ResolveAlert(ctx, monitoringport.ResolveAlertRequest{
+		AlertID: a.ID, TenantID: tc.TenantID, ResolvedByUserID: tc.UserID, Comment: req.Body.Comment,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.ResolveAlert200JSONResponse(alert(resp.Alert)), nil
 }
 
 // ListAlerts — GET /organizations/{orgId}/alerts: журнал тревог
@@ -174,6 +199,10 @@ func alert(a monitoringport.Alert) api.Alert {
 		at := a.ResolvedAt
 		res := alertResolution[a.Resolution]
 		out.ResolvedAt, out.Resolution = &at, &res
+	}
+	if a.ResolvedBy != uuid.Nil {
+		by, comment := a.ResolvedBy, a.ResolutionComment
+		out.ResolvedByUserId, out.ResolutionComment = &by, &comment
 	}
 	if r, ok := alertOfflineReason[a.OfflineReason]; ok {
 		out.OfflineReason = &r

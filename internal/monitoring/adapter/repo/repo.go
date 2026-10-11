@@ -167,7 +167,7 @@ func (Repo) InsertOpen(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) (bo
 // alertColumns — колонки тревоги в порядке scanAlert.
 const alertColumns = `alert_id, tenant_id, device_id, site_id, rule_id, kind, state, dedup_key, severity, metric,
 	value, threshold, seq, repeat_index, triggered_at, acknowledged_at, acknowledged_by_user_id, resolved_at, resolution,
-	offline_reason`
+	offline_reason, resolved_by_user_id, resolution_comment`
 
 // ListAlerts — тревоги организации контекста по фильтру, новые первыми
 // (alertquery.Repository). SQL-строкой: условия необязательны, и
@@ -315,15 +315,16 @@ func lockAlerts(ctx context.Context, tx pgx.Tx, where string, args ...any) ([]do
 
 // SaveLifecycle записывает состояние тревоги после перехода
 // (alerts.AlertRepository): состояние, подтверждение, закрытие с
-// основанием, номер последнего события и номер повтора.
+// основанием (и закрывшим с комментарием у ручного, R1.6.1), номер
+// последнего события и номер повтора.
 func (Repo) SaveLifecycle(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) error {
 	tag, err := tx.Exec(ctx, `
 		UPDATE rules.alerts
 		SET state = $2, acknowledged_at = $3, acknowledged_by_user_id = $4, resolved_at = $5, resolution = $6,
-		    seq = $7, repeat_index = $8
+		    seq = $7, repeat_index = $8, resolved_by_user_id = $9, resolution_comment = $10
 		WHERE alert_id = $1`,
 		a.ID, string(a.State), nullTime(a.AcknowledgedAt), nullUUID(a.AcknowledgedBy), nullTime(a.ResolvedAt),
-		nullString(string(a.Resolution)), a.Seq, a.RepeatIndex)
+		nullString(string(a.Resolution)), a.Seq, a.RepeatIndex, nullUUID(a.ResolvedBy), nullString(a.ResolutionComment))
 	if err != nil {
 		return fmt.Errorf("rules.alerts: запись состояния: %w", err)
 	}
@@ -338,15 +339,16 @@ func scanAlert(row pgx.Row) (domainalerts.Alert, error) {
 	var (
 		a                      domainalerts.Alert
 		site, rule, ackBy      sql.Null[uuid.UUID]
+		resolvedBy             sql.Null[uuid.UUID]
 		kind, state, severity  string
 		metric, resolution     sql.Null[string]
-		offlineReason          sql.Null[string]
+		offlineReason, comment sql.Null[string]
 		value, threshold       sql.Null[float64]
 		acknowledged, resolved sql.Null[time.Time]
 	)
 	if err := row.Scan(&a.ID, &a.TenantID, &a.DeviceID, &site, &rule, &kind, &state, &a.DedupKey, &severity,
 		&metric, &value, &threshold, &a.Seq, &a.RepeatIndex, &a.TriggeredAt, &acknowledged, &ackBy, &resolved,
-		&resolution, &offlineReason); err != nil {
+		&resolution, &offlineReason, &resolvedBy, &comment); err != nil {
 		return domainalerts.Alert{}, err
 	}
 	a.SiteID, a.RuleID, a.AcknowledgedBy = site.V, rule.V, ackBy.V
@@ -354,6 +356,7 @@ func scanAlert(row pgx.Row) (domainalerts.Alert, error) {
 	a.Metric, a.Value, a.Threshold = domain.Metric(metric.V), value.V, threshold.V
 	a.Resolution = domainalerts.Resolution(resolution.V)
 	a.OfflineReason = domainalerts.OfflineReason(offlineReason.V)
+	a.ResolvedBy, a.ResolutionComment = resolvedBy.V, comment.V
 	a.TriggeredAt = a.TriggeredAt.UTC()
 	if acknowledged.Valid {
 		a.AcknowledgedAt = acknowledged.V.UTC()

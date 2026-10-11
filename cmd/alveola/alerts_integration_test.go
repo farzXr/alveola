@@ -190,6 +190,87 @@ func TestServe_US602_AcknowledgeAlert(t *testing.T) {
 	assert.Equal(t, problemBody(t, missing), problemBody(t, foreign))
 }
 
+// US-506: «Given тревога открыта, When Operator закрывает её с
+// комментарием, Then тревога переходит в закрытое состояние, а состояние
+// оценки правила сбрасывается — при продолжающемся нарушении создаётся
+// новая тревога». Сквозь процесс serve: тревога по правилу с
+// напоминанием через 300 с; закрытие без комментария — 400, с коротким —
+// 422; с комментарием — 200, resolved с основанием manual, закрывшим и
+// комментарием, задание напоминания отменено, состояния оценки нет,
+// AlertStateChanged доставлен Notifications; карточка отдаёт закрывшего и
+// комментарий; повторное закрытие — 409. Следующее показание выше порога
+// — новая тревога (TC-FR22d-01).
+func TestServe_US506_ManualResolve(t *testing.T) {
+	a, base := startApp(t)
+	require.NoError(t, run(context.Background(), []string{"migrate", "clickhouse", "up"}, io.Discard))
+	owner := uuid.New()
+	orgID, token := createOrgWithToken(t, a, base, owner)
+	org := base + "/api/v1/organizations/" + orgID
+	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	deviceID := registerDevice(t, orgID, "US506-1")
+	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
+		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0,"repeatIntervalSec":300}`, "")
+	require.Equal(t, http.StatusCreated, status, body)
+
+	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
+	publish := deviceClient(t, deviceID)
+	require.Equal(t, byte(0), publish(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
+	var alertID string
+	require.Eventually(t, func() bool {
+		return conn.QueryRow(t.Context(), `
+			SELECT a.alert_id::text FROM rules.alerts a
+			JOIN rules.river_job j ON j.args->>'alert_id' = a.alert_id::text
+			WHERE a.device_id = $1 AND j.kind = 'monitoring_alert_repeat'`, deviceID).Scan(&alertID) == nil
+	}, 20*time.Second, 200*time.Millisecond, "тревога и запланированное напоминание")
+
+	resolve := org + "/alerts/" + alertID + "/resolve"
+	status, _, body = apiCall(t, http.MethodPost, resolve, token, `{}`, "")
+	require.Equal(t, http.StatusUnprocessableEntity, status, "без комментария: %s", body)
+	status, _, body = apiCall(t, http.MethodPost, resolve, token, `{"comment":"ок"}`, "")
+	require.Equal(t, http.StatusUnprocessableEntity, status, "комментарий короче трёх символов: %s", body)
+	status, _, body = apiCall(t, http.MethodPost, resolve, token, `{"comment":"Помещение выведено из эксплуатации"}`, "")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"state":"resolved"`)
+	assert.Contains(t, body, `"resolution":"manual"`)
+	assert.Contains(t, body, `"resolvedByUserId":"`+owner.String()+`"`)
+	assert.Contains(t, body, `"resolutionComment":"Помещение выведено из эксплуатации"`)
+
+	var jobState string
+	var states int
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT state::text FROM rules.river_job WHERE kind = 'monitoring_alert_repeat' AND args->>'alert_id' = $1`,
+		alertID).Scan(&jobState))
+	assert.Equal(t, "cancelled", jobState, "запланированное напоминание отменено")
+	require.NoError(t, conn.QueryRow(t.Context(), `SELECT count(*) FROM rules.rule_eval_state WHERE device_id = $1`,
+		deviceID).Scan(&states))
+	assert.Zero(t, states, "состояние оценки правила сброшено")
+	require.Eventually(t, func() bool {
+		var n int
+		return conn.QueryRow(t.Context(), `
+			SELECT count(*) FROM platform.bus_deliveries d JOIN rules.outbox o ON o.id = d.event_id
+			WHERE d.consumer = 'notification.alerts' AND d.status = 'PROCESSED'
+			  AND o.event_type = 'alveola.alert.v1.AlertStateChanged' AND o.relation_key = $1`, alertID).Scan(&n) == nil && n == 1
+	}, 20*time.Second, 200*time.Millisecond, "AlertStateChanged доставлен потребителю Notifications")
+
+	status, _, body = apiCall(t, http.MethodGet, org+"/alerts/"+alertID, token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, `"resolutionComment":"Помещение выведено из эксплуатации"`)
+	status, _, body = apiCall(t, http.MethodPost, resolve, token, `{"comment":"Повторное закрытие"}`, "")
+	require.Equal(t, http.StatusConflict, status, body)
+
+	require.Equal(t, byte(0), publish(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
+	require.Eventually(t, func() bool {
+		var n int
+		return conn.QueryRow(t.Context(), `
+			SELECT count(*) FROM rules.alerts WHERE device_id = $1 AND state = 'FIRING' AND alert_id <> $2`,
+			deviceID, alertID).Scan(&n) == nil && n == 1
+	}, 20*time.Second, 200*time.Millisecond, "продолжающееся нарушение после ручного закрытия — новая тревога")
+}
+
 // R0.7.7 сквозь процесс serve: отвязка устройства через клиентский API
 // (R0.5.4) — Device Runtime публикует device.status.changed (OFFLINE,
 // DEVICE_UNBOUND), и Monitoring & Rules закрывает открытую тревогу

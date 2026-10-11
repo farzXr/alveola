@@ -2273,8 +2273,13 @@ type Alert struct {
 	RepeatIndex int `json:"repeatIndex"`
 
 	// Resolution Заполняется при переходе в resolved
-	Resolution       *AlertResolution    `json:"resolution,omitempty"`
-	ResolvedAt       *time.Time          `json:"resolvedAt,omitempty"`
+	Resolution *AlertResolution `json:"resolution,omitempty"`
+
+	// ResolutionComment Комментарий закрывшего вручную (FR-22d): почему тревога снята, если по показаниям этого не видно. null, если тревога не закрыта вручную (R1.6.1).
+	ResolutionComment *string    `json:"resolutionComment,omitempty"`
+	ResolvedAt        *time.Time `json:"resolvedAt,omitempty"`
+
+	// ResolvedByUserId Закрывший вручную (resolution = manual); null у закрытой автоматически и у открытой
 	ResolvedByUserId *openapi_types.UUID `json:"resolvedByUserId,omitempty"`
 
 	// RuleId null для тревог о потере связи

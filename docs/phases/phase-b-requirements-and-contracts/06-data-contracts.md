@@ -32,6 +32,7 @@
 | Номер напоминания | `Alert.repeatIndex` | `repeat_index` | `ALERTS.repeat_index` |
 | Причина тревоги о потере связи (R1.2.5) | `Alert.offlineReason` | `offline_reason` | `ALERTS.offline_reason` |
 | Кто подтвердил тревогу | `Alert.acknowledgedByUserId` | `acknowledged_by_user_id` | `ALERTS.acknowledged_by_user_id` |
+| Кто закрыл тревогу вручную и почему (R1.6.1) | `Alert.resolvedByUserId`, `Alert.resolutionComment` | `resolved_by_user_id`, `resolution_comment` | `ALERTS.resolved_by_user_id`, `ALERTS.resolution_comment` |
 | Кто выполнил действие (любое: административное, пользовательское, автоматическое) | `Actor` (`actor.type` + `actor.id`) | `actor` (`actor_type` + `actor_id`) | `AUDIT_LOG.actor_type`, `AUDIT_LOG.actor_id` |
 | Интервал передачи телеметрии, запрошенный | `Device.requestedTelemetryIntervalSec` | `requested_telemetry_interval_sec` | `DEVICES.requested_telemetry_interval_sec` |
 | Интервал передачи телеметрии, подтверждённый устройством | `Device.reportedTelemetryIntervalSec` | `reported_telemetry_interval_sec` | `DEVICES.reported_telemetry_interval_sec` |
@@ -1129,6 +1130,8 @@ erDiagram
         uuid acknowledged_by_user_id
         timestamp resolved_at
         string offline_reason
+        uuid resolved_by_user_id
+        string resolution_comment
     }
     CONTACT_CHANNELS {
         uuid channel_id PK

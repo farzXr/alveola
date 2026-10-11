@@ -85,6 +85,10 @@ type Alert struct {
 	// открыта.
 	ResolvedAt time.Time
 	Resolution Resolution
+	// ResolvedBy, ResolutionComment — закрывший вручную и его комментарий
+	// (FR-22d, R1.6.1); нулевые у открытой и у закрытой автоматикой.
+	ResolvedBy        uuid.UUID
+	ResolutionComment string
 	// OfflineReason — причина тревоги о потере связи (R1.2.5); пусто у
 	// тревоги по правилу и у тревог, созданных до R1.2.5.
 	OfflineReason OfflineReason

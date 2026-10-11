@@ -26,6 +26,7 @@ import (
 	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/domain"
 	"alveola/internal/monitoring/port"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -730,4 +731,80 @@ func TestMonitoring_DeviceUnboundClosesAllDeviceAlerts(t *testing.T) {
 		other), "другое устройство")
 	assert.Zero(t, e.count(t, tenant, `SELECT count(*) FROM rules.rule_eval_state WHERE device_id = $1`, device),
 		"состояние оценки сброшено")
+}
+
+// TC-FR22d-01 (US-506): ручное закрытие сбрасывает состояние оценки
+// правила, и продолжающееся нарушение создаёт новую тревогу. Тревога по
+// правилу закрывается основанием MANUAL с закрывшим и комментарием,
+// AlertStateChanged несёт актора USER; строки состояния оценки нет.
+// Следующее показание выше порога — новая тревога с новым
+// идентификатором (без сброса автомат остался бы в фазе Firing, и
+// перехода «нарушение подтверждено» не было бы). Тревогу о потере связи
+// тоже можно закрыть вручную; повторное закрытие — Conflict, короткий
+// комментарий — Invalid, тревога чужой организации — NotFound.
+func TestMonitoring_TC_FR22d_01_ManualResolveResetsEvaluation(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device, user := uuid.New(), uuid.New(), uuid.New()
+	e.rule(t, tenant, device)
+	e.reading(t, tenant, device, 1200, false)
+	e.waitReadings(t, 1)
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertTriggered)) == 1 },
+		10*time.Second, 100*time.Millisecond)
+	first, err := msgbus.Decode[port.AlertTriggeredEvent](e.eventsOf(port.EventTypeAlertTriggered)[0])
+	require.NoError(t, err)
+	require.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.rule_eval_state`), "автомат в фазе Firing")
+
+	_, err = e.svc.ResolveAlert(t.Context(), port.ResolveAlertRequest{AlertID: first.AlertID, TenantID: tenant,
+		ResolvedByUserID: user, Comment: "ок"})
+	require.True(t, apperr.Is(err, apperr.Invalid), "комментарий короче трёх символов: %v", err)
+	_, err = e.svc.ResolveAlert(t.Context(), port.ResolveAlertRequest{AlertID: first.AlertID, TenantID: uuid.New(),
+		ResolvedByUserID: user, Comment: "чужая организация"})
+	require.True(t, apperr.Is(err, apperr.NotFound), "%v", err)
+
+	resp, err := e.svc.ResolveAlert(t.Context(), port.ResolveAlertRequest{AlertID: first.AlertID, TenantID: tenant,
+		ResolvedByUserID: user, Comment: "Датчик перенесён, помещение проветрено"})
+	require.NoError(t, err)
+	assert.Equal(t, port.AlertStateResolved, resp.Alert.State)
+	assert.Equal(t, port.ResolutionManual, resp.Alert.Resolution)
+	assert.Equal(t, user, resp.Alert.ResolvedBy)
+	assert.Equal(t, "Датчик перенесён, помещение проветрено", resp.Alert.ResolutionComment)
+	assert.Equal(t, 1, e.count(t, tenant, `
+		SELECT count(*) FROM rules.alerts WHERE alert_id = $1 AND state = 'RESOLVED' AND resolution = 'MANUAL'
+		  AND resolved_by_user_id = $2 AND resolution_comment = 'Датчик перенесён, помещение проветрено'`,
+		first.AlertID, user))
+	assert.Zero(t, e.count(t, tenant, `SELECT count(*) FROM rules.rule_eval_state`), "состояние оценки сброшено")
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertStateChanged)) == 1 },
+		10*time.Second, 100*time.Millisecond)
+	closed, err := msgbus.Decode[port.AlertStateChangedEvent](e.eventsOf(port.EventTypeAlertStateChanged)[0])
+	require.NoError(t, err)
+	assert.Equal(t, "RESOLVED", closed.Payload.State)
+	require.NotNil(t, closed.Payload.Resolution)
+	assert.Equal(t, "MANUAL", *closed.Payload.Resolution)
+	assert.Equal(t, "USER", closed.Payload.ActorType)
+	require.NotNil(t, closed.Payload.ActorID)
+	assert.Equal(t, user, *closed.Payload.ActorID)
+
+	_, err = e.svc.ResolveAlert(t.Context(), port.ResolveAlertRequest{AlertID: first.AlertID, TenantID: tenant,
+		ResolvedByUserID: user, Comment: "повторное закрытие"})
+	require.True(t, apperr.Is(err, apperr.Conflict), "%v", err)
+
+	e.reading(t, tenant, device, 1200, false)
+	e.waitReadings(t, 2)
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertTriggered)) == 2 },
+		10*time.Second, 100*time.Millisecond, "продолжающееся нарушение после ручного закрытия — новая тревога")
+	second, err := msgbus.Decode[port.AlertTriggeredEvent](e.eventsOf(port.EventTypeAlertTriggered)[1])
+	require.NoError(t, err)
+	assert.NotEqual(t, first.AlertID, second.AlertID)
+
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonHeartbeatTimeout)
+	e.waitStatuses(t, 1)
+	var offline uuid.UUID
+	require.NoError(t, e.pool.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT alert_id FROM rules.alerts WHERE kind = 'DEVICE_OFFLINE'`).Scan(&offline)
+	}))
+	resp, err = e.svc.ResolveAlert(t.Context(), port.ResolveAlertRequest{AlertID: offline, TenantID: tenant,
+		ResolvedByUserID: user, Comment: "Устройство снято с объекта"})
+	require.NoError(t, err)
+	assert.Equal(t, port.ResolutionManual, resp.Alert.Resolution, "тревога о потере связи закрывается вручную")
 }

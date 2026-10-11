@@ -89,6 +89,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
 	"createDeviceCommand", "listDeviceCommands", "getDeviceCommand",
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
+	"resolveAlert",
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
 	"listNotificationDeliveries", "getPushConfig",
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
@@ -545,6 +546,16 @@ func TestSchemathesis(t *testing.T) {
 			a.State, a.AcknowledgedBy, a.AcknowledgedAt = monitoringport.AlertStateAcknowledged, req.AcknowledgedByUserID,
 				alertAt.Add(time.Minute)
 			return monitoringport.AcknowledgeAlertResponse{Alert: a}, nil
+		}).Maybe()
+	// Ручное закрытие (R1.6.1): тревога пути в resolved с основанием
+	// manual, закрывшим — пользователем токена — и комментарием запроса.
+	monitoring.EXPECT().ResolveAlert(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.ResolveAlertRequest) (monitoringport.ResolveAlertResponse, error) {
+			a := thresholdAlert(req.AlertID)
+			a.State, a.Resolution, a.ResolvedAt = monitoringport.AlertStateResolved, monitoringport.ResolutionManual,
+				alertAt.Add(time.Minute)
+			a.ResolvedBy, a.ResolutionComment = req.ResolvedByUserID, req.Comment
+			return monitoringport.ResolveAlertResponse{Alert: a}, nil
 		}).Maybe()
 	monitoring.EXPECT().ListAlerts(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req monitoringport.ListAlertsRequest) (monitoringport.ListAlertsResponse, error) {

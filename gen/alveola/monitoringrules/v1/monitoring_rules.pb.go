@@ -1056,8 +1056,11 @@ type Alert struct {
 	// правилу. Строкой, а не перечнем: перечень принадлежит контракту Device
 	// Runtime, и импорт его в этот пакет связал бы контракты двух сервисов.
 	OfflineReason string `protobuf:"bytes,22,opt,name=offline_reason,json=offlineReason,proto3" json:"offline_reason,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Комментарий закрывшего вручную (FR-22d, R1.6.1); пусто, если тревога
+	// не закрыта вручную. Закрывший — resolved_by_user_id.
+	ResolutionComment string `protobuf:"bytes,23,opt,name=resolution_comment,json=resolutionComment,proto3" json:"resolution_comment,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *Alert) Reset() {
@@ -1233,6 +1236,13 @@ func (x *Alert) GetResolvedByUserId() string {
 func (x *Alert) GetOfflineReason() string {
 	if x != nil {
 		return x.OfflineReason
+	}
+	return ""
+}
+
+func (x *Alert) GetResolutionComment() string {
+	if x != nil {
+		return x.ResolutionComment
 	}
 	return ""
 }
@@ -2175,7 +2185,7 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"z\n" +
 	"\x12CountRulesResponse\x12(\n" +
 	"\x10total_rule_count\x18\x01 \x01(\x05R\x0etotalRuleCount\x12:\n" +
-	"\x1amax_rules_on_single_device\x18\x02 \x01(\x05R\x16maxRulesOnSingleDevice\"\x9c\a\n" +
+	"\x1amax_rules_on_single_device\x18\x02 \x01(\x05R\x16maxRulesOnSingleDevice\"\xcb\a\n" +
 	"\x05Alert\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
@@ -2201,7 +2211,8 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\vresolved_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"resolvedAt\x12-\n" +
 	"\x13resolved_by_user_id\x18\x14 \x01(\tR\x10resolvedByUserId\x12%\n" +
-	"\x0eoffline_reason\x18\x16 \x01(\tR\rofflineReasonJ\x04\b\x15\x10\x16R\rtrigger_valueR\frepeat_count\"I\n" +
+	"\x0eoffline_reason\x18\x16 \x01(\tR\rofflineReason\x12-\n" +
+	"\x12resolution_comment\x18\x17 \x01(\tR\x11resolutionCommentJ\x04\b\x15\x10\x16R\rtrigger_valueR\frepeat_count\"I\n" +
 	"\x0fGetAlertRequest\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"\x85\x03\n" +
