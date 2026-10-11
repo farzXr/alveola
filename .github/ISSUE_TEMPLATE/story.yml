@@ -1,0 +1,98 @@
+name: История
+description: Пользовательская история (16-roadmap-backlog.md, раздел 1)
+title: "US-XXX — <краткое название>"
+labels: ["type:story"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        История берётся в работу только с критерием приёмки и трассировкой
+        к FR/BR (16-roadmap-backlog.md, раздел 5, «Готовность к разработке»).
+        Оценка, релиз и приоритет дублируются в полях проекта Alveola.
+        Шкала и эталоны оценки — задачи R0.0.1 и R1.0.1.
+  - type: input
+    id: story-id
+    attributes:
+      label: Идентификатор
+      description: Как в 16-roadmap-backlog.md, раздел 3
+      placeholder: US-303
+    validations:
+      required: true
+  - type: textarea
+    id: statement
+    attributes:
+      label: История
+      description: «Как <роль>, я хочу <цель>, чтобы <ценность>»
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Критерий приёмки
+      description: Given / When / Then — дословно из roadmap
+    validations:
+      required: true
+  - type: input
+    id: trace
+    attributes:
+      label: Трассировка
+      description: FR-N, NFR-N, BR-N через запятую
+      placeholder: FR-17, FR-17a, FR-17b, NFR-SEC-5
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Приоритет
+      description: Не ниже наивысшего приоритета покрываемых требований
+      options:
+        - Must
+        - Should
+        - Could
+    validations:
+      required: true
+  - type: dropdown
+    id: release
+    attributes:
+      label: Релиз
+      options:
+        - R0
+        - R1
+        - R2
+        - R3
+    validations:
+      required: true
+  - type: dropdown
+    id: estimate
+    attributes:
+      label: Оценка, очки
+      description: Шкала R0.0.1 (эталоны R1 — R1.0.1); больше 13 — история делится
+      options:
+        - "1"
+        - "2"
+        - "3"
+        - "5"
+        - "8"
+        - "13"
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Задачи implementation/
+      description: Подзадачи-issues по файлам задач; здесь — перечень идентификаторов
+      placeholder: R1.1.5, R1.6.2
+    validations:
+      required: true
+  - type: checkboxes
+    id: dod
+    attributes:
+      label: Завершённость (16-roadmap-backlog.md, раздел 4.1)
+      options:
+        - label: Модульные и интеграционные тесты
+        - label: Критерий приёмки подтверждён автоматизированным тест-кейсом
+        - label: Изменение контракта прошло проверку совместимости
+        - label: Трассировка обновлена в матрице «требование → тест-кейс»
+        - label: Изменение отражено в журнале изменений
+        - label: Для разграничения доступа — пройден набор изоляционных тестов
+        - label: Для оповещения по показателю — запись в реестре оповещений и плейбук

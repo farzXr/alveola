@@ -1,0 +1,51 @@
+name: Технический элемент
+description: Работа без собственной истории — свойства системы и платформа (16-roadmap-backlog.md, раздел 2.2)
+title: "EN-R<релиз>.<этап> — <краткое название>"
+labels: ["type:enabler"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Технический элемент оценивается так же, как история (шкала R0.0.1),
+        и не больше 13 очков: больший делится по этапам. Задачи элемента —
+        подзадачи-issues по файлам implementation/.
+  - type: textarea
+    id: why
+    attributes:
+      label: Почему без истории
+      description: Какое свойство системы или решение обеспечивает элемент (NFR, Р-N, R-N)
+      placeholder: NFR-SEC-7, R-13 — движок авторизации отдельным экземпляром
+    validations:
+      required: true
+  - type: dropdown
+    id: release
+    attributes:
+      label: Релиз
+      options:
+        - R0
+        - R1
+        - R2
+        - R3
+    validations:
+      required: true
+  - type: dropdown
+    id: estimate
+    attributes:
+      label: Оценка, очки
+      description: Шкала R0.0.1 (эталоны R1 — R1.0.1); больше 13 — элемент делится
+      options:
+        - "1"
+        - "2"
+        - "3"
+        - "5"
+        - "8"
+        - "13"
+    validations:
+      required: true
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Задачи implementation/
+      placeholder: R1.3.1, R1.3.2, R1.3.3
+    validations:
+      required: true

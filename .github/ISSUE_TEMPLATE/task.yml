@@ -1,0 +1,36 @@
+name: Задача
+description: Задача из дерева implementation/ (один issue на файл задачи)
+title: "R<релиз>.<этап>.<номер> — <название из заголовка файла>"
+labels: ["type:task"]
+body:
+  - type: input
+    id: task-file
+    attributes:
+      label: Файл задачи
+      description: Путь от корня репозитория
+      placeholder: docs/phases/phase-f-project-management/implementation/R1-tech-pilot/R1.1-pki-mtls/R1.1.5-revocation-crl.md
+    validations:
+      required: true
+  - type: input
+    id: parent
+    attributes:
+      label: История или технический элемент
+      description: Родитель задачи; пусто для организационных задач этапов .0 и потока П
+      placeholder: US-303
+  - type: textarea
+    id: carried-over
+    attributes:
+      label: Перенесено из сверки документации
+      description: >
+        Записи сверки R0.10.6 (раздел 4.5, идентификаторы G…), которые
+        закрывает задача: что остаётся и почему не было сделано раньше.
+        Пусто, если таких записей нет.
+      placeholder: G7-18 — 428 PreconditionRequired у updateRule и updateSite
+  - type: checkboxes
+    id: done
+    attributes:
+      label: Готовность
+      options:
+        - label: Выполнены все пункты раздела 7 файла задачи
+        - label: Выполнены применимые пункты определения готовности (implementation/README.md)
+        - label: Перенесённые записи сверки закрыты или повторно перенесены с причиной
