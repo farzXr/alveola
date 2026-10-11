@@ -33,6 +33,10 @@ type SystemTemplate string
 const (
 	// TemplateInvitation — приглашение в организацию (FR-7, R0.4.7).
 	TemplateInvitation SystemTemplate = "INVITATION"
+	// TemplateQuotaWarning — 80 % предела тарифа (R1.6.5): шаблон есть в
+	// перечне SystemTemplate; письмо отправляет подписчик
+	// usage.threshold.reached модуля, а не запрос notifications.requested.
+	TemplateQuotaWarning SystemTemplate = "QUOTA_WARNING"
 )
 
 // ChannelKind — канал адресата, заданного адресом (RecipientAddress).

@@ -21,6 +21,9 @@ type SystemTemplate string
 const (
 	// TemplateInvitation — приглашение в организацию (FR-7, R0.4.7).
 	TemplateInvitation SystemTemplate = "INVITATION"
+	// TemplateQuotaWarning — занятое ресурса достигло 80 % предела тарифа
+	// (FR-12; 14-pricing-model.md, раздел 4; R1.6.5).
+	TemplateQuotaWarning SystemTemplate = "QUOTA_WARNING"
 )
 
 // SystemNotification — системное уведомление адресату, заданному
@@ -44,6 +47,13 @@ type SystemNotification struct {
 	// Только в памяти и в письме: ни в журнал доставки, ни в журнал
 	// процесса не попадает.
 	Secret string
+	// Resource, Current, Limit, DeviceID — подстановки шаблона
+	// QUOTA_WARNING: ресурс (devices, rules, users), занятое, предел и
+	// устройство предела правил (uuid.Nil у остальных ресурсов).
+	Resource string
+	Current  int32
+	Limit    int32
+	DeviceID uuid.UUID
 }
 
 // NewSystemDelivery — новая запись журнала: системное уведомление n на

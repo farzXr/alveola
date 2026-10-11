@@ -14,6 +14,7 @@ package rules
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
@@ -28,6 +29,7 @@ import (
 	"alveola/internal/monitoring/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
+	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
 	tenantport "alveola/internal/tenant/port"
 )
@@ -106,7 +108,15 @@ type Manager struct {
 	limits  Limits
 	alerts  AlertCloser
 	clock   clock.Clock
+	events  msgbus.Publisher
 }
+
+// SetEvents подключает публикатор rules.outbox для события
+// usage.threshold.reached (R1.6.5): создание правила, переведшее занятое
+// на устройстве через порог предупреждения, сообщает о нём владельцам.
+// Без публикатора (экземпляр только для чтения, тесты правил) событие не
+// пишется.
+func (m *Manager) SetEvents(p msgbus.Publisher) { m.events = p }
 
 // New собирает менеджер. devices, limits и alerts могут быть nil у
 // экземпляра, который только читает и считает правила (отчёт об
@@ -207,13 +217,38 @@ func (m *Manager) CreateRule(ctx context.Context, req port.CreateRuleRequest) (p
 		if err := m.repo.InsertRule(ctx, tx, rule); err != nil {
 			return err
 		}
-		_, err = m.repo.SetDeviceSite(ctx, tx, req.TenantID, req.DeviceID, dev.Device.SiteID, readAt)
-		return err
+		if _, err = m.repo.SetDeviceSite(ctx, tx, req.TenantID, req.DeviceID, dev.Device.SiteID, readAt); err != nil {
+			return err
+		}
+		return m.publishThreshold(ctx, tx, req.TenantID, req.DeviceID, used, limits.RulesPerDeviceLimit)
 	})
 	if err != nil {
 		return port.CreateRuleResponse{}, fmt.Errorf("monitoring: создание правила: %w", err)
 	}
 	return port.CreateRuleResponse{Rule: ToPort(rule)}, nil
+}
+
+// publishThreshold публикует usage.threshold.reached ресурса rules в
+// транзакции tx, если правило перевело занятое на устройстве deviceID
+// (used — до создания) через порог предупреждения предела limit (FR-12,
+// R1.6.5). Без публикатора и без пересечения ничего не делает.
+func (m *Manager) publishThreshold(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID, used int, limit int32) error {
+	before := int32(min(used, 1<<31-2)) // #nosec G115 -- ограничено сверху
+	if m.events == nil || !tenantport.WarningCrossed(before, limit) {
+		return nil
+	}
+	at := m.clock.Now()
+	device := deviceID
+	payload, err := json.Marshal(tenantport.UsageThresholdReached{TenantID: tenantID,
+		Resource: tenantport.UsageResourceRules, Current: before + 1, Limit: limit, DeviceID: &device,
+		ReachedAt: msgbus.At(at)})
+	if err != nil {
+		return fmt.Errorf("monitoring: тело события порога: %w", err)
+	}
+	return m.events.Publish(ctx, tx, msgbus.Event{
+		Topic: tenantport.TopicUsageThresholdReached, Type: tenantport.EventTypeUsageThresholdReached,
+		TenantID: tenantID, Key: msgbus.PartitionKey(tenantID, uuid.Nil), Payload: payload, OccurredAt: at,
+	})
 }
 
 // UpdateRule — port.MonitoringRules: под блокировкой строки правила

@@ -121,7 +121,7 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (domain.Dev
 		// Предел устройств тарифа (FR-15; пробный период — 5, FR-42) — та же
 		// проверка под той же блокировкой, что у привязки по коду (R0.5.2):
 		// регистрация и привязка исключают друг друга.
-		if err := devicequota.Check(ctx, tx, s.repo, d.TenantID, limits.DeviceLimit); err != nil {
+		if _, err := devicequota.Check(ctx, tx, s.repo, d.TenantID, limits.DeviceLimit); err != nil {
 			return err
 		}
 		if err := s.repo.Insert(ctx, tx, d); err != nil {

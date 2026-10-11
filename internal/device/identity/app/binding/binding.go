@@ -254,7 +254,8 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 			return err
 		}
 		verified = c.DeviceID
-		if err := devicequota.Check(ctx, tx, m.repo, req.TenantID, limits.DeviceLimit); err != nil {
+		used, err := devicequota.Check(ctx, tx, m.repo, req.TenantID, limits.DeviceLimit)
+		if err != nil {
 			return err
 		}
 		b, err := domain.NewBinding(c.DeviceID, req.TenantID, status, limits.HistoryRetentionDays, room, m.clock.Now())
@@ -298,7 +299,10 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 			}
 			ev.CurrentSiteID = &req.SiteID
 		}
-		return publish(ctx, tx, m.events, ev, b.TenantID, b.BoundAt)
+		if err := publish(ctx, tx, m.events, ev, b.TenantID, b.BoundAt); err != nil {
+			return err
+		}
+		return publishThreshold(ctx, tx, m.events, b.TenantID, used, limits.DeviceLimit, b.BoundAt)
 	})
 	if verified != uuid.Nil {
 		// Код верен — и при успехе, и при отказе по пределу тарифа: счёт
@@ -627,7 +631,8 @@ func (m *Manager) ForceRebind(ctx context.Context, req port.ForceRebindDeviceReq
 	// И-1, И-2 tenant-isolation.md: предел устройств целевой организации и
 	// перепривязка функцией devices.rebind в контексте целевой организации.
 	err = m.pool.InSystemTenantTx(ctx, pg.RoleBinder, req.ToTenantID, func(tx pgx.Tx) error {
-		if err := devicequota.Check(ctx, tx, m.repo, req.ToTenantID, limits.DeviceLimit); err != nil {
+		used, err := devicequota.Check(ctx, tx, m.repo, req.ToTenantID, limits.DeviceLimit)
+		if err != nil {
 			return err
 		}
 		if err := pg.EnterSystemRole(ctx, tx, pg.RolePlatformAdmin); err != nil {
@@ -661,7 +666,10 @@ func (m *Manager) ForceRebind(ctx context.Context, req port.ForceRebindDeviceReq
 		if old.SiteID != uuid.Nil {
 			ev.PreviousSiteID = &old.SiteID
 		}
-		return publish(ctx, tx, m.events, ev, req.ToTenantID, now)
+		if err := publish(ctx, tx, m.events, ev, req.ToTenantID, now); err != nil {
+			return err
+		}
+		return publishThreshold(ctx, tx, m.events, req.ToTenantID, used, limits.DeviceLimit, now)
 	})
 	switch {
 	case errors.Is(err, domain.ErrDeviceNotFound):
@@ -768,5 +776,25 @@ func publish(ctx context.Context, tx pgx.Tx, events msgbus.Publisher, ev port.De
 		Key:        ev.DeviceID.String(),
 		Payload:    payload,
 		OccurredAt: at,
+	})
+}
+
+// publishThreshold публикует usage.threshold.reached ресурса devices в
+// транзакции tx, если привязка перевела занятое used (до привязки) через
+// порог предупреждения предела limit (FR-12, R1.6.5): письмо владельцам
+// отправит Notifications. Иначе ничего не делает.
+func publishThreshold(ctx context.Context, tx pgx.Tx, events msgbus.Publisher, tenantID uuid.UUID, used, limit int32,
+	at time.Time) error {
+	if !tenantport.WarningCrossed(used, limit) {
+		return nil
+	}
+	payload, err := json.Marshal(tenantport.UsageThresholdReached{TenantID: tenantID,
+		Resource: tenantport.UsageResourceDevices, Current: used + 1, Limit: limit, ReachedAt: msgbus.At(at)})
+	if err != nil {
+		return fmt.Errorf("device: тело события порога: %w", err)
+	}
+	return events.Publish(ctx, tx, msgbus.Event{
+		Topic: tenantport.TopicUsageThresholdReached, Type: tenantport.EventTypeUsageThresholdReached,
+		TenantID: tenantID, Key: msgbus.PartitionKey(tenantID, uuid.Nil), Payload: payload, OccurredAt: at,
 	})
 }

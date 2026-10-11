@@ -86,6 +86,8 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	e.m = rules.New(pool, r, devices, limits, alerts.New(alerts.Deps{Pool: pool, Rules: r, States: r, Alerts: r, Events: events,
 		Clock: e.clock}), e.clock)
+	// Событие порога предупреждения (R1.6.5) — в rules.outbox.
+	e.m.SetEvents(events)
 	return e
 }
 
@@ -447,4 +449,39 @@ func TestDeleteRule_ClosesOpenAlerts(t *testing.T) {
 	assert.Equal(t, "RULE_DELETED", *ev.Payload.Resolution)
 	assert.Equal(t, "SYSTEM", ev.Payload.ActorType)
 	assert.Nil(t, ev.Payload.ActorID)
+}
+
+// FR-12, R1.6.5: правило, переведшее занятое на устройстве через порог
+// 80 % предела, пишет usage.threshold.reached в rules.outbox в той же
+// транзакции — с ресурсом rules, занятым, пределом и устройством. При
+// пределе 5 порог пересекает четвёртое правило (80 %); третье и пятое
+// события не дают; на другом устройстве счёт свой.
+func TestCreateRule_WarningThresholdEvent(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.mu.Lock()
+	e.limit = 5
+	e.mu.Unlock()
+	device, other := e.device(), e.device()
+	for range 5 {
+		_, err := e.create(t, device)
+		require.NoError(t, err)
+	}
+	for range 3 {
+		_, err := e.create(t, other)
+		require.NoError(t, err)
+	}
+	rows, err := e.admin.Query(t.Context(), `
+		SELECT payload FROM rules.outbox WHERE topic = 'usage.threshold.reached.v1' AND tenant_id = $1`, e.tenant)
+	require.NoError(t, err)
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	require.NoError(t, err)
+	require.Len(t, payloads, 1, "одно пересечение порога")
+	var ev tenantport.UsageThresholdReached
+	require.NoError(t, json.Unmarshal(payloads[0], &ev))
+	assert.Equal(t, tenantport.UsageResourceRules, ev.Resource)
+	assert.Equal(t, int32(4), ev.Current)
+	assert.Equal(t, int32(5), ev.Limit)
+	require.NotNil(t, ev.DeviceID)
+	assert.Equal(t, device, *ev.DeviceID)
 }

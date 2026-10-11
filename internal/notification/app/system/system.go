@@ -3,8 +3,9 @@
 // (06-data-contracts.md, раздел 3.7; notifications.proto,
 // SendSystemNotification; C4 L4 10d/01 — второй вход Event Consumer).
 //
-// Объём R0.4.7 — письмо-приглашение (FR-7) по электронной почте. Путь
-// тот же, что у оповещения о тревоге в скелете (delivery): запись
+// Объём R0.4.7 — письмо-приглашение (FR-7) по электронной почте; R1.6.5
+// — письмо владельцам о достижении 80 % предела тарифа (QUOTA_WARNING).
+// Путь тот же, что у оповещения о тревоге в скелете (delivery): запись
 // журнала, отправка, отметка; очередь с повторами — R0.8.
 package system
 
@@ -21,6 +22,7 @@ import (
 	"alveola/internal/notification/domain"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/pg"
+	tenantport "alveola/internal/tenant/port"
 )
 
 // Deliveries — журнал доставки (реализация —
@@ -47,6 +49,13 @@ type Sender interface {
 	SendSystem(ctx context.Context, t Task) (delivery.Receipt, error)
 }
 
+// Tenants — участники и карточка организации (порт модуля tenant):
+// адресаты уведомлений владельцам (R1.6.5).
+type Tenants interface {
+	ListMembers(ctx context.Context, req tenantport.ListMembersRequest) (tenantport.ListMembersResponse, error)
+	GetTenant(ctx context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error)
+}
+
 // Service — доставка системных уведомлений.
 type Service struct {
 	pool       *pg.Pool
@@ -54,11 +63,75 @@ type Service struct {
 	email      Sender
 	clock      clock.Clock
 	logger     *slog.Logger
+	tenants    Tenants
 }
 
 // New собирает сервис.
 func New(pool *pg.Pool, deliveries Deliveries, email Sender, clk clock.Clock, logger *slog.Logger) *Service {
 	return &Service{pool: pool, deliveries: deliveries, email: email, clock: clk, logger: logger}
+}
+
+// SetTenants подключает порт модуля tenant: без него уведомления
+// владельцам (QUOTA_WARNING) отправлять некому (R1.6.5).
+func (s *Service) SetTenants(t Tenants) { s.tenants = t }
+
+// errNoTenants — порт модуля tenant не подключён (SetTenants).
+var errNoTenants = errors.New("notification: порт модуля tenant не подключён")
+
+// quotaNamespace — пространство имён ключей идемпотентности писем о
+// пороге: ключ — UUIDv5 от события и владельца, одинаковый при повторе
+// события (одно письмо каждому владельцу на одно пересечение порога).
+var quotaNamespace = uuid.MustParse("0192f0c8-6a1e-7c65-9b00-516b0a1c6510")
+
+// SendQuotaWarning — письмо каждому активному владельцу организации о
+// достижении 80 % предела тарифа (FR-12; 14-pricing-model.md, раздел 4;
+// событие usage.threshold.reached eventID, R1.6.5). Адрес — адрес учётной
+// записи владельца из перечня участников (гарантированный канал, Р-6);
+// предпочтения каналов и окно «Не беспокоить» к системным уведомлениям
+// не применяются (06, раздел 3.7). Ключ идемпотентности письма — от
+// события и владельца: повтор события второго письма не даёт. Ошибка
+// (перечень участников, релей) — шина повторит событие; уже отправленные
+// письма при повторе не повторяются.
+func (s *Service) SendQuotaWarning(ctx context.Context, eventID uuid.UUID, ev tenantport.UsageThresholdReached) error {
+	if s.tenants == nil {
+		return errNoTenants
+	}
+	t, err := s.tenants.GetTenant(ctx, tenantport.GetTenantRequest{TenantID: ev.TenantID})
+	if err != nil {
+		return fmt.Errorf("notification: организация письма о пороге: %w", err)
+	}
+	var owners []tenantport.MembershipInfo
+	for cursor := ""; ; {
+		resp, err := s.tenants.ListMembers(ctx, tenantport.ListMembersRequest{TenantID: ev.TenantID, Cursor: cursor, Limit: 200})
+		if err != nil {
+			return fmt.Errorf("notification: владельцы организации: %w", err)
+		}
+		for _, m := range resp.Members {
+			if m.Role == tenantport.RoleOwner && m.Status == tenantport.MemberStatusActive && m.Email != "" {
+				owners = append(owners, m)
+			}
+		}
+		if resp.NextCursor == "" {
+			break
+		}
+		cursor = resp.NextCursor
+	}
+	device := uuid.Nil
+	if ev.DeviceID != nil {
+		device = *ev.DeviceID
+	}
+	var errs []error
+	for _, o := range owners {
+		n := domain.SystemNotification{
+			RequestID: uuid.NewSHA1(quotaNamespace, append(eventID[:], o.UserID[:]...)), TenantID: ev.TenantID,
+			Template: domain.TemplateQuotaWarning, Channel: domain.ChannelEmail, Address: o.Email,
+			OrganizationName: t.Tenant.Name, Resource: ev.Resource, Current: ev.Current, Limit: ev.Limit, DeviceID: device,
+		}
+		if err := s.SendSystem(ctx, n); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ErrUnsupportedChannel — канал адресата, которым служба доставки

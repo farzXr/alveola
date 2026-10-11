@@ -297,6 +297,9 @@ const (
 	// Отправляется за N дней до остановки: остановка мониторинга без
 	// предупреждения в школе или стационаре недопустима.
 	SystemTemplate_SYSTEM_TEMPLATE_SUSPENSION_WARNING SystemTemplate = 7
+	// Занятое ресурса достигло 80 % предела тарифа (FR-12; R1.6.5): письмо
+	// владельцам по событию usage.threshold.reached.
+	SystemTemplate_SYSTEM_TEMPLATE_QUOTA_WARNING SystemTemplate = 8
 )
 
 // Enum value maps for SystemTemplate.
@@ -310,6 +313,7 @@ var (
 		5: "SYSTEM_TEMPLATE_DATA_EXPORT_READY",
 		6: "SYSTEM_TEMPLATE_RETENTION_DOWNGRADE_WARNING",
 		7: "SYSTEM_TEMPLATE_SUSPENSION_WARNING",
+		8: "SYSTEM_TEMPLATE_QUOTA_WARNING",
 	}
 	SystemTemplate_value = map[string]int32{
 		"SYSTEM_TEMPLATE_UNSPECIFIED":                 0,
@@ -320,6 +324,7 @@ var (
 		"SYSTEM_TEMPLATE_DATA_EXPORT_READY":           5,
 		"SYSTEM_TEMPLATE_RETENTION_DOWNGRADE_WARNING": 6,
 		"SYSTEM_TEMPLATE_SUSPENSION_WARNING":          7,
+		"SYSTEM_TEMPLATE_QUOTA_WARNING":               8,
 	}
 )
 
@@ -2780,7 +2785,7 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"!SUPPRESSION_REASON_QUOTA_EXCEEDED\x10\x05\x12#\n" +
 	"\x1fSUPPRESSION_REASON_OUT_OF_SCOPE\x10\x06\x12)\n" +
 	"%SUPPRESSION_REASON_ALERT_ACKNOWLEDGED\x10\a\x12%\n" +
-	"!SUPPRESSION_REASON_ALERT_RESOLVED\x10\b*\xcb\x02\n" +
+	"!SUPPRESSION_REASON_ALERT_RESOLVED\x10\b*\xee\x02\n" +
 	"\x0eSystemTemplate\x12\x1f\n" +
 	"\x1bSYSTEM_TEMPLATE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSYSTEM_TEMPLATE_INVITATION\x10\x01\x12\"\n" +
@@ -2789,7 +2794,8 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"$SYSTEM_TEMPLATE_CHANNEL_VERIFICATION\x10\x04\x12%\n" +
 	"!SYSTEM_TEMPLATE_DATA_EXPORT_READY\x10\x05\x12/\n" +
 	"+SYSTEM_TEMPLATE_RETENTION_DOWNGRADE_WARNING\x10\x06\x12&\n" +
-	"\"SYSTEM_TEMPLATE_SUSPENSION_WARNING\x10\a2\xb8\n" +
+	"\"SYSTEM_TEMPLATE_SUSPENSION_WARNING\x10\a\x12!\n" +
+	"\x1dSYSTEM_TEMPLATE_QUOTA_WARNING\x10\b2\xb8\n" +
 	"\n" +
 	"\x14NotificationsService\x12\x8b\x01\n" +
 	"\x16SendSystemNotification\x127.alveola.notifications.v1.SendSystemNotificationRequest\x1a8.alveola.notifications.v1.SendSystemNotificationResponse\x12\x7f\n" +

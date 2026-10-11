@@ -4,6 +4,7 @@ import (
 	"github.com/google/uuid"
 
 	"alveola/internal/platform/msgbus"
+	"alveola/internal/tenant/domain"
 )
 
 // События модуля (00-conventions.md, раздел 11.1): топики —
@@ -79,4 +80,51 @@ type TenantStatusChanged struct {
 	PreviousStatus Status        `json:"previous_status"`
 	Plan           Plan          `json:"plan"`
 	ChangedAt      msgbus.Millis `json:"changed_at"`
+}
+
+// Топик и тип события «занятое ресурса достигло порога предупреждения»
+// (06-data-contracts.md, раздел 3.7d; FR-12, 14-pricing-model.md, раздел
+// 4; R1.6.5). Производители — модули, которые считают своё занятое в
+// транзакции создания объекта под блокировкой предела: Device Identity
+// (устройства — привязка и перепривязка), Monitoring & Rules (правила на
+// устройство), Tenant Management (пользователи — приглашение). Каждый
+// пишет событие в свою исходящую таблицу в той же транзакции; потребитель
+// — Notifications (письмо владельцам, шаблон QUOTA_WARNING). Ключ —
+// tenant_id.
+const (
+	TopicUsageThresholdReached     = "usage.threshold.reached.v1"
+	EventTypeUsageThresholdReached = "alveola.usage.v1.UsageThresholdReached"
+)
+
+// Ресурсы события порога (значения resource; перечень схемы QuotaProblem
+// контракта и rules — предел правил на устройство).
+const (
+	UsageResourceDevices = "devices"
+	UsageResourceRules   = "rules"
+	UsageResourceUsers   = "users"
+)
+
+// UsageThresholdReached — тело события usage.threshold.reached: создание
+// объекта перевело занятое ресурса через порог предупреждения (80 %
+// предела, FR-12) — до создания порог не был достигнут, после — достигнут.
+// Повторное создание выше порога события не даёт; опустившись ниже и
+// пересёкши порог снова — даёт.
+type UsageThresholdReached struct {
+	TenantID uuid.UUID `json:"tenant_id"`
+	// Resource — devices, rules или users.
+	Resource string `json:"resource"`
+	// Current, Limit — занятое после создания и предел.
+	Current int32 `json:"current"`
+	Limit   int32 `json:"limit"`
+	// DeviceID — устройство предела правил (rules); nil у остальных.
+	DeviceID  *uuid.UUID    `json:"device_id"`
+	ReachedAt msgbus.Millis `json:"reached_at"`
+}
+
+// WarningCrossed — создание одного объекта перевело занятое ресурса с
+// пределом limit из before в before+1 через порог предупреждения
+// (domain.Usage.NearLimit: целочисленно, 8 из 10 — ровно 80 %).
+func WarningCrossed(before, limit int32) bool {
+	near := func(n int32) bool { return domain.Usage{Current: n, Limit: limit}.NearLimit() }
+	return !near(before) && near(before+1)
 }

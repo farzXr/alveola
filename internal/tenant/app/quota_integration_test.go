@@ -4,6 +4,7 @@ package app_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -191,4 +192,33 @@ func TestUserLimit_PerTenant(t *testing.T) {
 	}
 	_, err := e.svc.InviteUser(t.Context(), port.InviteUserRequest{TenantID: a.TenantID, Email: "a3@example.test", InvitedByUserID: ownerA})
 	quotaExceeded(t, err, 3, 3)
+}
+
+// FR-12, R1.6.5: приглашение, переведшее занятое пользователей через
+// порог 80 % предела, пишет usage.threshold.reached в tenants.outbox в
+// той же транзакции. Тариф Basic (5 мест): владелец и два приглашения —
+// 3 из 5 (60 %), третье приглашение — 4 из 5 (80 %): одно событие с
+// ресурсом users; пятое место события не даёт.
+func TestInviteUser_WarningThresholdEvent(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	owner := uuid.New()
+	tn := register(t, e, owner)
+	adminExec(t, e, `UPDATE tenants.tenants SET plan = 'BASIC', status = 'ACTIVE', trial_ends_at = NULL WHERE tenant_id = $1`, tn.TenantID)
+	for i := range 4 {
+		invite(t, e, tn.TenantID, owner, fmt.Sprintf("u%d@example.test", i), port.RoleViewer)
+	}
+	admin, err := pgx.Connect(t.Context(), e.db.AdminDSN)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, admin.Close(context.Background())) }()
+	rows, err := admin.Query(t.Context(),
+		`SELECT payload FROM tenants.outbox WHERE tenant_id = $1 AND topic = 'usage.threshold.reached.v1'`, tn.TenantID)
+	require.NoError(t, err)
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	require.NoError(t, err)
+	require.Len(t, payloads, 1, "одно пересечение порога")
+	var ev port.UsageThresholdReached
+	require.NoError(t, json.Unmarshal(payloads[0], &ev))
+	assert.Equal(t, port.UsageThresholdReached{TenantID: tn.TenantID, Resource: port.UsageResourceUsers, Current: 4, Limit: 5,
+		ReachedAt: ev.ReachedAt}, ev)
 }

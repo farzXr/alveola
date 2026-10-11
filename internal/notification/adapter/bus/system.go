@@ -85,6 +85,12 @@ func (c *System) HandleNotificationRequested(ctx context.Context, e msgbus.Event
 			return msgbus.Defect(msgbus.FailureSchemaInvalid, err)
 		}
 		return c.dispatch.SendSystem(ctx, n)
+	case notificationport.TemplateQuotaWarning:
+		// Письмо о пороге отправляет подписчик usage.threshold.reached
+		// (Quota, R1.6.5): адресаты — владельцы, которых производитель
+		// события не знает; запросом notifications.requested оно не
+		// приходит.
+		return nil
 	default:
 		return nil
 	}

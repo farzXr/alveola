@@ -426,6 +426,9 @@ enum SystemTemplate {
   // Отправляется за N дней до остановки: остановка мониторинга без
   // предупреждения в школе или стационаре недопустима.
   SYSTEM_TEMPLATE_SUSPENSION_WARNING = 7;
+  // Занятое ресурса достигло 80 % предела тарифа (FR-12; R1.6.5): письмо
+  // владельцам по событию usage.threshold.reached.
+  SYSTEM_TEMPLATE_QUOTA_WARNING = 8;
 }
 
 message SendSystemNotificationRequest {

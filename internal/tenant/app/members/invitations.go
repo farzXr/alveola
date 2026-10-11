@@ -148,11 +148,20 @@ func (s *Service) InviteUser(ctx context.Context, req port.InviteUserRequest) (p
 		if err := s.invitations.ExpireStale(ctx, tx, inv.SealedEmail.MAC, now); err != nil {
 			return err
 		}
-		if _, err := s.quota.CheckUser(ctx, tx); err != nil {
+		usage, err := s.quota.CheckUser(ctx, tx)
+		if err != nil {
 			return err
 		}
 		if err := s.invitations.Insert(ctx, tx, inv); err != nil {
 			return err
+		}
+		// Приглашение занимает место пользователя (CheckUser): перевело
+		// занятое через порог предупреждения — письмо владельцам (FR-12,
+		// R1.6.5), событием в той же транзакции.
+		if port.WarningCrossed(usage.Current, usage.Limit) {
+			if err := s.publishThreshold(ctx, tx, inv.TenantID, usage, now); err != nil {
+				return err
+			}
 		}
 		return s.requestInvitationEmail(ctx, tx, t, inv, sealed, now)
 	})
@@ -187,6 +196,22 @@ func (s *Service) requestInvitationEmail(ctx context.Context, tx pgx.Tx, t domai
 	return s.events.Publish(ctx, tx, msgbus.Event{
 		Topic: notificationport.TopicNotificationRequested, Type: notificationport.EventTypeNotificationRequested,
 		TenantID: inv.TenantID, Key: msgbus.PartitionKey(inv.TenantID, uuid.Nil), Payload: payload, OccurredAt: now,
+	})
+}
+
+// publishThreshold публикует usage.threshold.reached ресурса users в
+// транзакции tx: занятое после приглашения — usage.Current + 1.
+func (s *Service) publishThreshold(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, usage domain.Usage, now time.Time) error {
+	payload, err := json.Marshal(port.UsageThresholdReached{
+		TenantID: tenantID, Resource: port.UsageResourceUsers, Current: usage.Current + 1, Limit: usage.Limit,
+		ReachedAt: msgbus.At(now),
+	})
+	if err != nil {
+		return fmt.Errorf("tenant: тело события порога: %w", err)
+	}
+	return s.events.Publish(ctx, tx, msgbus.Event{
+		Topic: port.TopicUsageThresholdReached, Type: port.EventTypeUsageThresholdReached,
+		TenantID: tenantID, Key: msgbus.PartitionKey(tenantID, uuid.Nil), Payload: payload, OccurredAt: now,
 	})
 }
 

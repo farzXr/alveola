@@ -43,17 +43,19 @@ type Transport interface {
 // имён блоков шаблона: <вид>.subject и <вид>.text.
 type TemplateKind string
 
-// Виды писем. Остальные из 10d/08 (DeviceOffline, QuotaWarning,
-// ChannelVerification) добавляют задачи, которые их отправляют.
+// Виды писем. Остальные из 10d/08 (DeviceOffline, ChannelVerification)
+// добавляют задачи, которые их отправляют.
 const (
 	KindAlertTriggered TemplateKind = "alert_triggered"
 	KindAlertRepeat    TemplateKind = "alert_repeat"
 	// KindInvitation — письмо-приглашение (10d/08, InvitationSent; R0.4.7).
 	KindInvitation TemplateKind = "invitation"
+	// KindQuotaWarning — 80 % предела тарифа (10d/08, QuotaWarning; R1.6.5).
+	KindQuotaWarning TemplateKind = "quota_warning"
 )
 
 // kinds — виды, шаблоны которых обязаны присутствовать в наборе.
-var kinds = []TemplateKind{KindAlertTriggered, KindAlertRepeat, KindInvitation}
+var kinds = []TemplateKind{KindAlertTriggered, KindAlertRepeat, KindInvitation, KindQuotaWarning}
 
 //go:embed templates/*.tmpl
 var templatesFS embed.FS
@@ -149,6 +151,8 @@ func (a *Adapter) SendSystem(ctx context.Context, task system.Task) (delivery.Re
 	switch n.Template {
 	case domain.TemplateInvitation:
 		kind, data = KindInvitation, newInvitationData(n, a.cfg.BaseURL)
+	case domain.TemplateQuotaWarning:
+		kind, data = KindQuotaWarning, newQuotaData(n, a.cfg.BaseURL)
 	default:
 		return delivery.Receipt{}, &delivery.SendError{Reason: "шаблон письма", Permanent: true,
 			Err: fmt.Errorf("email: нет шаблона системного уведомления %q", n.Template)}
@@ -248,6 +252,49 @@ func newInvitationData(n domain.SystemNotification, baseURL string) invitationDa
 		Role:         roleLabel(n.Role),
 		ExpiresAt:    n.ExpiresAt.UTC().Format("02.01.2006 15:04") + " UTC",
 		Link:         strings.TrimSuffix(baseURL, "/") + InvitationPath + n.Secret,
+	}
+}
+
+// quotaData — данные шаблона QUOTA_WARNING.
+type quotaData struct {
+	Organization string
+	Resource     string
+	Current      int32
+	Limit        int32
+	Percent      int64
+	Device       string
+	Link         string
+}
+
+// UsagePath — экран использования пределов тарифа и подписки
+// веб-клиента (apps/web/src/paths.ts, PATHS.organization).
+const UsagePath = "/organization"
+
+func newQuotaData(n domain.SystemNotification, baseURL string) quotaData {
+	d := quotaData{
+		Organization: n.OrganizationName, Resource: quotaResourceLabel(n.Resource), Current: n.Current, Limit: n.Limit,
+		Link: strings.TrimSuffix(baseURL, "/") + UsagePath,
+	}
+	if n.Limit > 0 {
+		d.Percent = int64(n.Current) * 100 / int64(n.Limit)
+	}
+	if n.DeviceID != uuid.Nil {
+		d.Device = n.DeviceID.String()
+	}
+	return d
+}
+
+// quotaResourceLabel — ресурс предела по-русски.
+func quotaResourceLabel(r string) string {
+	switch r {
+	case "devices":
+		return "устройства"
+	case "rules":
+		return "правила на устройство"
+	case "users":
+		return "пользователи"
+	default:
+		return r
 	}
 }
 

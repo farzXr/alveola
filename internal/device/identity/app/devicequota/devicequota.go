@@ -40,19 +40,21 @@ func lockKey(tenantID uuid.UUID) int64 {
 // транзакции tx и сверяет занятое с пределом limit. Консультативная
 // блокировка делает «посчитать и привязать» атомарным: две параллельные
 // привязки в пределах квоты каждая вместе её не превышают
-// (device_identity.proto, BindDevice). Исчерпан — Exceeded.
-func Check(ctx context.Context, tx pgx.Tx, c Counter, tenantID uuid.UUID, limit int32) error {
+// (device_identity.proto, BindDevice). Исчерпан — Exceeded. Возвращает
+// занятое до привязки: по нему вызывающий решает, перевела ли привязка
+// занятое через порог предупреждения (R1.6.5).
+func Check(ctx context.Context, tx pgx.Tx, c Counter, tenantID uuid.UUID, limit int32) (int32, error) {
 	if err := pg.AdvisoryXactLock(ctx, tx, lockKey(tenantID)); err != nil {
-		return err
+		return 0, err
 	}
 	n, err := c.CountBound(ctx, tx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if n >= int(limit) {
-		return Exceeded(n, limit)
+		return 0, Exceeded(n, limit)
 	}
-	return nil
+	return int32(n), nil // #nosec G115 -- меньше предела int32
 }
 
 // Exceeded — отказ по исчерпанному пределу: 429 quota-exceeded с полем

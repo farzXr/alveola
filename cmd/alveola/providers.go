@@ -219,11 +219,19 @@ func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, device
 // правил на устройство — из порта модуля tenant, принадлежность
 // устройства — из реестра устройств, закрытие тревог удалённого правила —
 // жизненный цикл тревог, R0.7.3), чтение тревог (R0.6.7, R0.7.2) и
-// подтверждение (R0.7.5).
-func newMonitoringRules(pool *pg.Pool, tenants tenantport.Tenant, devices *deviceapp.Service,
-	alerts *monitoringalerts.Service, clk clock.Clock) monitoringport.MonitoringRules {
+// подтверждение (R0.7.5). Создание правила, переведшее занятое на
+// устройстве через порог предупреждения, пишет usage.threshold.reached в
+// rules.outbox (R1.6.5).
+func newMonitoringRules(pool *pg.Pool, bus *inproc.Bus, tenants tenantport.Tenant, devices *deviceapp.Service,
+	alerts *monitoringalerts.Service, clk clock.Clock) (monitoringport.MonitoringRules, error) {
 	repo := monitoringrepo.New()
-	return monitoringapp.New(monitoringrules.New(pool, repo, devices, tenants, alerts, clk), alertquery.New(pool, repo), alerts)
+	events, err := bus.Publisher(rulesOutbox)
+	if err != nil {
+		return nil, err
+	}
+	rules := monitoringrules.New(pool, repo, devices, tenants, alerts, clk)
+	rules.SetEvents(events)
+	return monitoringapp.New(rules, alertquery.New(pool, repo), alerts), nil
 }
 
 // newRuleRegistry — модуль monitoring без порта пределов и реестра
@@ -1001,11 +1009,18 @@ func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sende
 // newNotificationSystem — второй вход модуля Notifications (R0.4.7):
 // подписка на notifications.requested — письмо-приглашение. Токен
 // приглашения приходит запечатанным ключом платформы и распечатывается
-// тем же ключом. Подписка регистрируется до запуска шины.
+// тем же ключом. Подписка регистрируется до запуска шины. Здесь же —
+// подписка notification.quota на usage.threshold.reached: письмо
+// владельцам о достижении 80 % предела тарифа (R1.6.5).
 func newNotificationSystem(pool *pg.Pool, bus *inproc.Bus, sender *notificationemail.Adapter, cipher *crypto.Cipher,
-	clk clock.Clock, logger *slog.Logger) (*notificationbus.System, error) {
-	consumer := notificationbus.NewSystem(notificationsystem.New(pool, notificationrepo.New(), sender, clk, logger), cipher)
+	tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) (*notificationbus.System, error) {
+	svc := notificationsystem.New(pool, notificationrepo.New(), sender, clk, logger)
+	svc.SetTenants(tenants)
+	consumer := notificationbus.NewSystem(svc, cipher)
 	if err := bus.Subscribe(consumer.Subscription()); err != nil {
+		return nil, err
+	}
+	if err := bus.Subscribe(notificationbus.NewQuota(svc).Subscription()); err != nil {
 		return nil, err
 	}
 	return consumer, nil

@@ -210,6 +210,7 @@ Connect**, квоты Kafka `per-client` не способны различит�
 | `tenant.member.changed.v1` | `tenant_id` | Tenant Management | Identity & Access (привязка учётной записи к организации и письмо подтверждения адреса при добавлении; отключение учётной записи и обезличивание профиля при исключении), Notifications (отзыв контактных каналов исключённого участника — шифротекст адреса стирается, строка остаётся целью ссылки журнала доставки — и удаление его настроек), Gateway (завершение сессий BFF участника при смене роли и исключении; с движком авторизации — и инвалидация кэша решений) |
 | `notifications.requested.v1` | `tenant_id` | Tenant Management, Identity & Access | Notifications |
 | `tenant.data-request.created.v1` | `tenant_id` | Tenant Management | Scheduler (постановка задания исполнения заявки в свою очередь; R1.5.2) |
+| `usage.threshold.reached.v1` | `tenant_id` | Device Identity (устройства), Monitoring & Rules (правила на устройство), Tenant Management (пользователи) | Notifications (письмо владельцам, шаблон `QUOTA_WARNING`; R1.6.5) |
 
 Соглашение об именовании: `<домен>.<сущность>.<событие>.v<N>`. Номер
 версии в имени топика меняется только при несовместимой смене схемы,
@@ -767,7 +768,7 @@ Device Runtime переводит устройство в `OFFLINE` с прич�
   "fields": [
     { "name": "request_id", "type": "string", "doc": "Ключ идемпотентности доставки" },
     { "name": "tenant_id", "type": "string" },
-    { "name": "template", "type": { "type": "enum", "name": "SystemTemplate", "symbols": ["UNKNOWN", "INVITATION", "PAYMENT_FAILED", "SUBSCRIPTION_SUSPENDED", "CHANNEL_VERIFICATION", "DATA_EXPORT_READY", "RETENTION_DOWNGRADE_WARNING", "SUSPENSION_WARNING"], "default": "UNKNOWN" } },
+    { "name": "template", "type": { "type": "enum", "name": "SystemTemplate", "symbols": ["UNKNOWN", "INVITATION", "PAYMENT_FAILED", "SUBSCRIPTION_SUSPENDED", "CHANNEL_VERIFICATION", "DATA_EXPORT_READY", "RETENTION_DOWNGRADE_WARNING", "SUSPENSION_WARNING", "QUOTA_WARNING"], "default": "UNKNOWN" } },
     { "name": "recipient", "type": [
         { "type": "record", "name": "RecipientUser", "fields": [ { "name": "user_id", "type": "string" } ] },
         { "type": "record", "name": "RecipientAddress", "fields": [
@@ -890,6 +891,39 @@ attempts, completed_at, failure_reason}` по владельцам данных)
 REMOVED, раздел 3.8), её шаги — `identity`, `notifications`, `exports`,
 `copies` (ожидание истечения копий адреса вне таблиц — 7 суток).
 
+### 3.7d `usage.threshold.reached` — UsageThresholdReached (R1.6.5)
+
+Создание объекта перевело занятое ресурса через порог предупреждения —
+80 % предела тарифа (FR-12; `14-pricing-model.md`, раздел 4): до
+создания порог не был достигнут, после — достигнут (целочисленно, как
+`warnings` ответа `getUsage`: 8 из 10 — ровно 80 %). Событие пишет модуль,
+который считает своё занятое, в свою исходящую таблицу в транзакции
+создания под блокировкой предела: Device Identity — привязка и
+перепривязка устройства (`devices.outbox`), Monitoring & Rules — правило
+устройства, предел правил на устройство (`rules.outbox`), Tenant
+Management — приглашение, место пользователя (`tenants.outbox`).
+Повторное создание выше порога события не даёт. Notifications отправляет
+письмо каждому активному владельцу организации на адрес учётной записи
+(шаблон `QUOTA_WARNING`); ключ идемпотентности письма — событие и
+владелец. Площадки (предел `sites`) события не порождают: FR-12 называет
+устройства, правила и пользователей.
+
+```json
+{
+  "type": "record",
+  "name": "UsageThresholdReached",
+  "namespace": "alveola.usage.v1",
+  "fields": [
+    { "name": "tenant_id", "type": "string" },
+    { "name": "resource", "type": { "type": "enum", "name": "UsageResource", "symbols": ["UNKNOWN", "DEVICES", "RULES", "USERS"], "default": "UNKNOWN" }, "doc": "На R0–R1 (JSON) — строкой в нижнем регистре, как ресурс QuotaProblem: devices, rules, users" },
+    { "name": "current", "type": "int", "doc": "Занятое после создания" },
+    { "name": "limit", "type": "int", "doc": "Эффективный предел (тариф с неистёкшим расширением)" },
+    { "name": "device_id", "type": ["null", "string"], "default": null, "doc": "Устройство предела правил (resource = rules)" },
+    { "name": "reached_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}
+```
+
 ### 3.8 Dead Letter Queue
 
 **DLQ есть у каждого топика, который потребляется**, то есть у семи из
@@ -912,6 +946,7 @@ REMOVED, раздел 3.8), её шаги — `identity`, `notifications`, `expo
 | `tenant.member.changed.v1` | `tenant.member.changed.dlq.v1` | Identity & Access, Notifications, Gateway |
 | `notifications.requested.v1` | `notifications.requested.dlq.v1` | Notifications |
 | `tenant.data-request.created.v1` | `tenant.data-request.created.dlq.v1` | Scheduler. Заявка с событием в очереди неразобранных не теряется: задание планировщика `data-request-scan` раз в 15 минут ставит задания заявок, ждущих в `PENDING` дольше 10 минут (R1.5.2) |
+| `usage.threshold.reached.v1` | `usage.threshold.reached.dlq.v1` | Notifications (R1.6.5) |
 
 Прежний перечень («каждый топик имеет DLQ», но названы четыре из шести) и
 использование несуществующего `alerts.dlq` в диаграммах уровня 3
