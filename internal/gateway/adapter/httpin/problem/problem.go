@@ -50,6 +50,15 @@ type Problem struct {
 	// R0.6.6) — клиент перезапрашивает, а не угадывает.
 	AllowedResolution string `json:"allowedResolution,omitempty"`
 	MaxWindowSeconds  int64  `json:"maxWindowSeconds,omitempty"`
+	// BlockingReferences — что удерживает удаляемую площадку (схема
+	// SiteDeleteConflict): только у site-not-empty (FR-59, R1.3.5).
+	BlockingReferences []BlockingReference `json:"blockingReferences,omitempty"`
+}
+
+// BlockingReference — элемент blockingReferences схемы SiteDeleteConflict.
+type BlockingReference struct {
+	ResourceType string `json:"resourceType"`
+	ResourceID   string `json:"resourceId"`
 }
 
 // Quota — поле quota схемы QuotaProblem: ресурс, занятое и предел.
@@ -96,7 +105,14 @@ var templates = map[apperr.Kind]template{
 	apperr.TenantBlocked:   {"tenant-blocked", "Организация заблокирована", "Обслуживание организации заблокировано."},
 	apperr.PreconditionFailed: {"precondition-failed", "Ресурс изменён",
 		"Ресурс изменён другим запросом: перечитайте его и повторите изменение."},
+	apperr.PreconditionRequired: {"precondition-required", "Требуется версия ресурса",
+		"Изменение требует заголовка If-Match со значением ETag последнего чтения ресурса."},
 }
+
+// siteNotEmpty — тип конфликта с перечнем удерживающих ресурсов (схема
+// SiteDeleteConflict): в каталоге Problem это единственный такой
+// конфликт — удаление площадки со ссылками (FR-59).
+const siteNotEmpty = "site-not-empty"
 
 // Mapper формирует ответ об ошибке.
 type Mapper struct {
@@ -140,6 +156,13 @@ func (m *Mapper) Build(r *http.Request, err error) Problem {
 	if w, ok := apperr.WindowOf(err); ok && kind == apperr.BadRequest {
 		p.AllowedResolution = w.AllowedResolution
 		p.MaxWindowSeconds = int64(w.MaxWindow.Seconds())
+	}
+	if refs, ok := apperr.ReferencesOf(err); ok && kind == apperr.Conflict {
+		p.Type = TypeBase + siteNotEmpty
+		p.Title = "Площадка используется"
+		for _, ref := range refs {
+			p.BlockingReferences = append(p.BlockingReferences, BlockingReference{ResourceType: ref.Type, ResourceID: ref.ID})
+		}
 	}
 	for _, v := range apperr.ViolationsOf(err) {
 		p.Errors = append(p.Errors, FieldError{Pointer: v.Pointer, Detail: v.Detail, Code: v.Code})

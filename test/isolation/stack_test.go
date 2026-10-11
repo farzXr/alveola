@@ -153,7 +153,7 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	emails := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
 	tenants := tenantapp.New(tenantapp.Deps{
 		Pool: e.pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
-		Invitations: tenantrepo.NewInvitationRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
+		Invitations: tenantrepo.NewInvitationRepo(), Sites: tenantrepo.NewSiteRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
 		Devices: registry, Rules: ruleCounter, Events: publisher("tenants"), Relations: relations("tenants"),
 		Sealer: cipher, Emails: emails,
 		Clock: clk, Logger: logger,
@@ -175,7 +175,7 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		Members: tenants, Clock: clk}), deliverylog.New(e.pool, notificationrepo.New()))
 
 	var decider authz.Authorizer
-	locators := authz.Locators{Device: registry.Locator()}
+	locators := authz.Locators{Device: registry.Locator(), Site: tenants.SiteLocator()}
 	switch mode {
 	case rolesReal:
 		decider = authz.NewEmbedded(tenants.RoleSource(), locators)

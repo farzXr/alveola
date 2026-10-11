@@ -56,6 +56,11 @@ const (
 	// FailedPrecondition — тот означает состояние, которое повтор не
 	// исправит.
 	PreconditionFailed
+	// PreconditionRequired — изменение ресурса с обязательным If-Match
+	// пришло без него (ответ PreconditionRequired контракта, 428;
+	// 05-api-contracts-overview.md, раздел 2.10; R1.3.5). В gRPC —
+	// FailedPrecondition: повтор того же запроса не поможет, нужна версия.
+	PreconditionRequired
 )
 
 // kinds — единственная таблица отображения (00-conventions.md, раздел 8).
@@ -78,6 +83,8 @@ var kinds = [...]struct {
 	TenantSuspended:    {"TenantSuspended", http.StatusForbidden, codes.PermissionDenied},
 	TenantBlocked:      {"TenantBlocked", http.StatusForbidden, codes.PermissionDenied},
 	PreconditionFailed: {"PreconditionFailed", http.StatusPreconditionFailed, codes.Aborted},
+	PreconditionRequired: {"PreconditionRequired", http.StatusPreconditionRequired,
+		codes.FailedPrecondition},
 }
 
 func (k Kind) valid() bool { return int(k) < len(kinds) }
@@ -143,6 +150,19 @@ type Error struct {
 	// (FR-25, R0.6.6). Gateway выводит его в поля allowedResolution и
 	// maxWindowSeconds ответа 400 (схема HistoryRangeProblem).
 	Window *Window
+	// References — ресурсы, которые удерживают удаляемый объект; только
+	// для Conflict (FR-59: удаление площадки с закреплёнными устройствами
+	// или правилами площадки, R1.3.5). Gateway выводит их в поле
+	// blockingReferences ответа 409 site-not-empty: перечень, а не
+	// счётчик, — иначе пользователь не знает, что открепить.
+	References []Reference
+}
+
+// Reference — ресурс, удерживающий объект: тип (значение перечня
+// контракта: device, rule) и идентификатор.
+type Reference struct {
+	Type string
+	ID   string
 }
 
 // Window — отказ по ширине окна истории: наиболее подробное разрешение,
@@ -279,6 +299,25 @@ func RateLimitOf(err error) (RateLimit, bool) {
 		return *e.RateLimit, true
 	}
 	return RateLimit{}, false
+}
+
+// Blocked — ошибка вида Conflict: объект удерживают ресурсы refs (FR-59),
+// причина err — для журнала, detail — для клиента.
+func Blocked(refs []Reference, err error, detail string) error {
+	if err == nil {
+		err = errors.New("объект удерживают ссылки")
+	}
+	return &Error{Kind: Conflict, Err: err, Detail: detail, References: refs}
+}
+
+// ReferencesOf возвращает удерживающие ресурсы из ближайшего *Error;
+// false — их нет.
+func ReferencesOf(err error) ([]Reference, bool) {
+	var e *Error
+	if errors.As(err, &e) && len(e.References) > 0 {
+		return e.References, true
+	}
+	return nil, false
 }
 
 // KindOf возвращает вид ошибки: ближайший *Error в цепочке. Ошибка без

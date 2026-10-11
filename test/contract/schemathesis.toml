@@ -222,12 +222,62 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 include-operation-id = "getRule"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# Без If-Match — 428 PreconditionRequired (05-api-contracts-overview.md,
+# раздел 2.10; R1.3.5), а не 4xx из перечня проверки «отсутствующий
+# заголовок отвергнут» по умолчанию; без Idempotency-Key — 400.
 [[operations]]
 include-operation-id = "updateRule"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.missing_required_header.expected-statuses = [400, 428]
 
 [[operations]]
 include-operation-id = "deleteRule"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Площадки (R1.3.5): listSites, createSite, getSite, updateSite,
+# deleteSite — организация из токена теста; порт модуля tenant — мок
+# (создание и изменение — площадка тела, карточка — площадка пути с
+# ETag, перечень — одна страница, удаление — 204). Удалённая площадка
+# больше не находится (404 на любую операцию с ней). If-Match updateSite
+# обязателен (без него — 428); устаревшую версию (412), конфликт имени,
+# предел площадок (429) и ссылки при удалении (409 site-not-empty)
+# проверяют модульные тесты Gateway, тесты модуля tenant и сквозной тест
+# US-206 (cmd/alveola). siteId пути — строка схемы: всё, что не UUID, — 404.
+[[operations]]
+include-operation-id = "listSites"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "createSite"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "getSite"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "updateSite"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.missing_required_header.expected-statuses = [400, 428]
+
+[[operations]]
+include-operation-id = "deleteSite"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Закрепление за площадкой (R1.3.5): assignDeviceToSite,
+# detachDeviceFromSite — организация из токена теста; порт реестра — мок.
+# siteId тела — строка схемы (не format: uuid): площадки с порождённым
+# значением нет, и ответ — 422 /siteId «площадка не найдена», как у
+# привязки с площадкой. Проверка «допустимые данные принимаются» к
+# закреплению поэтому неприменима; код ответа, тип и схема тела
+# проверяются. Закрепление существующей площадки — сквозной тест US-206.
+[[operations]]
+include-operation-id = "assignDeviceToSite"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.positive_data_acceptance.enabled = false
+
+[[operations]]
+include-operation-id = "detachDeviceFromSite"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
 # Тревоги (R0.7.2): getAlert, listAlerts — организация из токена теста;

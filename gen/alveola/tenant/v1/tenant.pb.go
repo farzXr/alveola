@@ -2367,13 +2367,16 @@ func (x *AssignRoleRequest) GetChangedByUserId() string {
 }
 
 type Site struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SiteId        string                 `protobuf:"bytes,1,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
-	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"` // уникально в пределах организации
-	Description   string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	DeviceCount   int32                  `protobuf:"varint,5,opt,name=device_count,json=deviceCount,proto3" json:"device_count,omitempty"` // справочно; блокирует удаление (FR-59)
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	SiteId      string                 `protobuf:"bytes,1,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
+	TenantId    string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	Name        string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"` // уникально в пределах организации
+	Description string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	DeviceCount int32                  `protobuf:"varint,5,opt,name=device_count,json=deviceCount,proto3" json:"device_count,omitempty"` // справочно; блокирует удаление (FR-59)
+	CreatedAt   *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// Версия представления — заголовок ETag ответа и значение If-Match
+	// изменения (RenameSiteRequest.if_match): хеш изменяемых полей (R1.3.5).
+	Etag          string `protobuf:"bytes,7,opt,name=etag,proto3" json:"etag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2450,6 +2453,13 @@ func (x *Site) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Site) GetEtag() string {
+	if x != nil {
+		return x.Etag
+	}
+	return ""
+}
+
 type CreateSiteRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	TenantId        string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -2524,8 +2534,14 @@ type RenameSiteRequest struct {
 	SiteId          string                 `protobuf:"bytes,2,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
 	Name            string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	ChangedByUserId string                 `protobuf:"bytes,4,opt,name=changed_by_user_id,json=changedByUserId,proto3" json:"changed_by_user_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Описание площадки (SiteRequest.description контракта REST): не задано
+	// — не меняется, пустая строка — очищается (R1.3.5).
+	Description *string `protobuf:"bytes,5,opt,name=description,proto3,oneof" json:"description,omitempty"`
+	// Ожидаемая версия (If-Match): не совпала с Site.etag — ABORTED
+	// (ресурс изменён другим запросом), как у UpdateRuleRequest.if_match.
+	IfMatch       string `protobuf:"bytes,6,opt,name=if_match,json=ifMatch,proto3" json:"if_match,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RenameSiteRequest) Reset() {
@@ -2582,6 +2598,20 @@ func (x *RenameSiteRequest) GetName() string {
 func (x *RenameSiteRequest) GetChangedByUserId() string {
 	if x != nil {
 		return x.ChangedByUserId
+	}
+	return ""
+}
+
+func (x *RenameSiteRequest) GetDescription() string {
+	if x != nil && x.Description != nil {
+		return *x.Description
+	}
+	return ""
+}
+
+func (x *RenameSiteRequest) GetIfMatch() string {
+	if x != nil {
+		return x.IfMatch
 	}
 	return ""
 }
@@ -7796,7 +7826,7 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12.\n" +
 	"\x04role\x18\x03 \x01(\x0e2\x1a.alveola.common.v1.OrgRoleR\x04role\x12+\n" +
-	"\x12changed_by_user_id\x18\x04 \x01(\tR\x0fchangedByUserId\"\xd0\x01\n" +
+	"\x12changed_by_user_id\x18\x04 \x01(\tR\x0fchangedByUserId\"\xe4\x01\n" +
 	"\x04Site\x12\x17\n" +
 	"\asite_id\x18\x01 \x01(\tR\x06siteId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x12\n" +
@@ -7804,17 +7834,21 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\vdescription\x18\x04 \x01(\tR\vdescription\x12!\n" +
 	"\fdevice_count\x18\x05 \x01(\x05R\vdeviceCount\x129\n" +
 	"\n" +
-	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\x93\x01\n" +
+	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\x12\n" +
+	"\x04etag\x18\a \x01(\tR\x04etag\"\x93\x01\n" +
 	"\x11CreateSiteRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12+\n" +
-	"\x12created_by_user_id\x18\x04 \x01(\tR\x0fcreatedByUserId\"\x8a\x01\n" +
+	"\x12created_by_user_id\x18\x04 \x01(\tR\x0fcreatedByUserId\"\xdc\x01\n" +
 	"\x11RenameSiteRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\asite_id\x18\x02 \x01(\tR\x06siteId\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x12+\n" +
-	"\x12changed_by_user_id\x18\x04 \x01(\tR\x0fchangedByUserId\"F\n" +
+	"\x12changed_by_user_id\x18\x04 \x01(\tR\x0fchangedByUserId\x12%\n" +
+	"\vdescription\x18\x05 \x01(\tH\x00R\vdescription\x88\x01\x01\x12\x19\n" +
+	"\bif_match\x18\x06 \x01(\tR\aifMatchB\x0e\n" +
+	"\f_description\"F\n" +
 	"\x0eGetSiteRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\asite_id\x18\x02 \x01(\tR\x06siteId\"}\n" +
@@ -8657,6 +8691,7 @@ func file_alveola_tenant_v1_tenant_proto_init() {
 	if File_alveola_tenant_v1_tenant_proto != nil {
 		return
 	}
+	file_alveola_tenant_v1_tenant_proto_msgTypes[24].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

@@ -33,7 +33,7 @@ type operation struct {
 	name, method, path, body string
 }
 
-// orgOperations — все реализованные операции R0 с {orgId}
+// orgOperations — все реализованные операции R0 и R1 с {orgId}
 // (httpin.Server). TestStep7_OperationListIsComplete сверяет перечень с
 // исходным кодом Gateway: новая операция без строки здесь роняет набор.
 var orgOperations = []operation{
@@ -48,6 +48,13 @@ var orgOperations = []operation{
 	{"BindDevice", http.MethodPost, "/devices", `{"serialNumber":"tenant-X-device-1","claimCode":"ABCDEFGHJK"}`},
 	{"GetDevice", http.MethodGet, "/devices/{deviceId}", ""},
 	{"UnbindDevice", http.MethodDelete, "/devices/{deviceId}", ""},
+	{"AssignDeviceToSite", http.MethodPut, "/devices/{deviceId}/site", `{"siteId":"{siteId}"}`},
+	{"DetachDeviceFromSite", http.MethodDelete, "/devices/{deviceId}/site", ""},
+	{"ListSites", http.MethodGet, "/sites", ""},
+	{"CreateSite", http.MethodPost, "/sites", `{"name":"Новая площадка"}`},
+	{"GetSite", http.MethodGet, "/sites/{siteId}", ""},
+	{"UpdateSite", http.MethodPatch, "/sites/{siteId}", `{"name":"Переименованная площадка"}`},
+	{"DeleteSite", http.MethodDelete, "/sites/{siteId}", ""},
 	{"GetDeviceStatus", http.MethodGet, "/devices/{deviceId}/status", ""},
 	{"GetDevicesStatus", http.MethodGet, "/devices/status", ""},
 	{"CreateDeviceCommand", http.MethodPost, "/devices/{deviceId}/commands", `{"kind":"setTelemetryInterval","telemetryIntervalSec":60}`},
@@ -91,7 +98,7 @@ func (op operation) target(org uuid.UUID, t testkit.Tenant) (string, string) {
 	r := strings.NewReplacer("{deviceId}", t.DeviceIDs[0].String(), "{ruleId}", t.RuleIDs[0].String(),
 		"{alertId}", t.AlertIDs[0].String(), "{userId}", t.UserIDs[0].String(),
 		"{invitationId}", t.InvitationIDs[0].String(), "{channelId}", t.ChannelIDs[0].String(),
-		"{commandId}", t.CommandIDs[0].String(),
+		"{commandId}", t.CommandIDs[0].String(), "{siteId}", t.SiteIDs[0].String(),
 		"{from}", to.Add(-6*time.Hour).Format(time.RFC3339), "{to}", to.Format(time.RFC3339))
 	return "/api/v1/organizations/" + org.String() + r.Replace(op.path), r.Replace(op.body)
 }
@@ -151,7 +158,7 @@ func TestStep7_GatewayLayer_ForeignOrganizationPath(t *testing.T) {
 	s := newStack(t, rolesPermissive)
 	ghost := testkit.Tenant{ID: uuid.New(), DeviceIDs: []uuid.UUID{uuid.New()}, RuleIDs: []uuid.UUID{uuid.New()},
 		AlertIDs: []uuid.UUID{uuid.New()}, UserIDs: []uuid.UUID{uuid.New()}, InvitationIDs: []uuid.UUID{uuid.New()},
-		ChannelIDs: []uuid.UUID{uuid.New()}, CommandIDs: []uuid.UUID{uuid.New()}}
+		ChannelIDs: []uuid.UUID{uuid.New()}, CommandIDs: []uuid.UUID{uuid.New()}, SiteIDs: []uuid.UUID{uuid.New()}}
 	a := s.tenants.A
 	for _, op := range orgOperations {
 		fpath, fbody := op.target(s.tenants.B.ID, s.tenants.B)

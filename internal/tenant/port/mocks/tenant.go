@@ -193,6 +193,63 @@ func (_c *Tenant_ConfirmOwnerEmail_Call) RunAndReturn(run func(context.Context, 
 	return _c
 }
 
+// CreateSite provides a mock function with given fields: ctx, req
+func (_m *Tenant) CreateSite(ctx context.Context, req port.CreateSiteRequest) (port.CreateSiteResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CreateSite")
+	}
+
+	var r0 port.CreateSiteResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.CreateSiteRequest) (port.CreateSiteResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.CreateSiteRequest) port.CreateSiteResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.CreateSiteResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.CreateSiteRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_CreateSite_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CreateSite'
+type Tenant_CreateSite_Call struct {
+	*mock.Call
+}
+
+// CreateSite is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.CreateSiteRequest
+func (_e *Tenant_Expecter) CreateSite(ctx interface{}, req interface{}) *Tenant_CreateSite_Call {
+	return &Tenant_CreateSite_Call{Call: _e.mock.On("CreateSite", ctx, req)}
+}
+
+func (_c *Tenant_CreateSite_Call) Run(run func(ctx context.Context, req port.CreateSiteRequest)) *Tenant_CreateSite_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.CreateSiteRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_CreateSite_Call) Return(_a0 port.CreateSiteResponse, _a1 error) *Tenant_CreateSite_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_CreateSite_Call) RunAndReturn(run func(context.Context, port.CreateSiteRequest) (port.CreateSiteResponse, error)) *Tenant_CreateSite_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CreateTenant provides a mock function with given fields: ctx, req
 func (_m *Tenant) CreateTenant(ctx context.Context, req port.CreateTenantRequest) (port.CreateTenantResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -246,6 +303,63 @@ func (_c *Tenant_CreateTenant_Call) Return(_a0 port.CreateTenantResponse, _a1 er
 }
 
 func (_c *Tenant_CreateTenant_Call) RunAndReturn(run func(context.Context, port.CreateTenantRequest) (port.CreateTenantResponse, error)) *Tenant_CreateTenant_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DeleteSite provides a mock function with given fields: ctx, req
+func (_m *Tenant) DeleteSite(ctx context.Context, req port.DeleteSiteRequest) (port.DeleteSiteResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteSite")
+	}
+
+	var r0 port.DeleteSiteResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.DeleteSiteRequest) (port.DeleteSiteResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.DeleteSiteRequest) port.DeleteSiteResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.DeleteSiteResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.DeleteSiteRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_DeleteSite_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteSite'
+type Tenant_DeleteSite_Call struct {
+	*mock.Call
+}
+
+// DeleteSite is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.DeleteSiteRequest
+func (_e *Tenant_Expecter) DeleteSite(ctx interface{}, req interface{}) *Tenant_DeleteSite_Call {
+	return &Tenant_DeleteSite_Call{Call: _e.mock.On("DeleteSite", ctx, req)}
+}
+
+func (_c *Tenant_DeleteSite_Call) Run(run func(ctx context.Context, req port.DeleteSiteRequest)) *Tenant_DeleteSite_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.DeleteSiteRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_DeleteSite_Call) Return(_a0 port.DeleteSiteResponse, _a1 error) *Tenant_DeleteSite_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_DeleteSite_Call) RunAndReturn(run func(context.Context, port.DeleteSiteRequest) (port.DeleteSiteResponse, error)) *Tenant_DeleteSite_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -360,6 +474,63 @@ func (_c *Tenant_GetPlanLimits_Call) Return(_a0 port.GetPlanLimitsResponse, _a1 
 }
 
 func (_c *Tenant_GetPlanLimits_Call) RunAndReturn(run func(context.Context, port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error)) *Tenant_GetPlanLimits_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetSite provides a mock function with given fields: ctx, req
+func (_m *Tenant) GetSite(ctx context.Context, req port.GetSiteRequest) (port.GetSiteResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetSite")
+	}
+
+	var r0 port.GetSiteResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetSiteRequest) (port.GetSiteResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetSiteRequest) port.GetSiteResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetSiteResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetSiteRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_GetSite_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetSite'
+type Tenant_GetSite_Call struct {
+	*mock.Call
+}
+
+// GetSite is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetSiteRequest
+func (_e *Tenant_Expecter) GetSite(ctx interface{}, req interface{}) *Tenant_GetSite_Call {
+	return &Tenant_GetSite_Call{Call: _e.mock.On("GetSite", ctx, req)}
+}
+
+func (_c *Tenant_GetSite_Call) Run(run func(ctx context.Context, req port.GetSiteRequest)) *Tenant_GetSite_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetSiteRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_GetSite_Call) Return(_a0 port.GetSiteResponse, _a1 error) *Tenant_GetSite_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_GetSite_Call) RunAndReturn(run func(context.Context, port.GetSiteRequest) (port.GetSiteResponse, error)) *Tenant_GetSite_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -706,6 +877,63 @@ func (_c *Tenant_ListMembers_Call) RunAndReturn(run func(context.Context, port.L
 	return _c
 }
 
+// ListSites provides a mock function with given fields: ctx, req
+func (_m *Tenant) ListSites(ctx context.Context, req port.ListSitesRequest) (port.ListSitesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListSites")
+	}
+
+	var r0 port.ListSitesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListSitesRequest) (port.ListSitesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListSitesRequest) port.ListSitesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ListSitesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ListSitesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_ListSites_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListSites'
+type Tenant_ListSites_Call struct {
+	*mock.Call
+}
+
+// ListSites is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ListSitesRequest
+func (_e *Tenant_Expecter) ListSites(ctx interface{}, req interface{}) *Tenant_ListSites_Call {
+	return &Tenant_ListSites_Call{Call: _e.mock.On("ListSites", ctx, req)}
+}
+
+func (_c *Tenant_ListSites_Call) Run(run func(ctx context.Context, req port.ListSitesRequest)) *Tenant_ListSites_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ListSitesRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_ListSites_Call) Return(_a0 port.ListSitesResponse, _a1 error) *Tenant_ListSites_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_ListSites_Call) RunAndReturn(run func(context.Context, port.ListSitesRequest) (port.ListSitesResponse, error)) *Tenant_ListSites_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RemoveMember provides a mock function with given fields: ctx, req
 func (_m *Tenant) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -759,6 +987,63 @@ func (_c *Tenant_RemoveMember_Call) Return(_a0 port.RemoveMemberResponse, _a1 er
 }
 
 func (_c *Tenant_RemoveMember_Call) RunAndReturn(run func(context.Context, port.RemoveMemberRequest) (port.RemoveMemberResponse, error)) *Tenant_RemoveMember_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RenameSite provides a mock function with given fields: ctx, req
+func (_m *Tenant) RenameSite(ctx context.Context, req port.RenameSiteRequest) (port.RenameSiteResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RenameSite")
+	}
+
+	var r0 port.RenameSiteResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RenameSiteRequest) (port.RenameSiteResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RenameSiteRequest) port.RenameSiteResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RenameSiteResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RenameSiteRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_RenameSite_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RenameSite'
+type Tenant_RenameSite_Call struct {
+	*mock.Call
+}
+
+// RenameSite is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RenameSiteRequest
+func (_e *Tenant_Expecter) RenameSite(ctx interface{}, req interface{}) *Tenant_RenameSite_Call {
+	return &Tenant_RenameSite_Call{Call: _e.mock.On("RenameSite", ctx, req)}
+}
+
+func (_c *Tenant_RenameSite_Call) Run(run func(ctx context.Context, req port.RenameSiteRequest)) *Tenant_RenameSite_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RenameSiteRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_RenameSite_Call) Return(_a0 port.RenameSiteResponse, _a1 error) *Tenant_RenameSite_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_RenameSite_Call) RunAndReturn(run func(context.Context, port.RenameSiteRequest) (port.RenameSiteResponse, error)) *Tenant_RenameSite_Call {
 	_c.Call.Return(run)
 	return _c
 }

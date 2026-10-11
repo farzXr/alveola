@@ -15,9 +15,8 @@ import (
 // реализует internal/device/identity/app.Service внутри процесса, на R2 —
 // gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы. Закрепление за площадкой,
-// изменение метаданных и прочие добавляются задачами, которые их
-// реализуют (R1).
+// Объявлены только реализованные методы. Изменение метаданных и прочие
+// добавляются задачами, которые их реализуют (R1).
 type DeviceRegistry interface {
 	// BindDevice привязывает непривязанное устройство к организации по
 	// серийному номеру и коду привязки с корпуса (FR-14; R0.5.2). Предел
@@ -51,8 +50,23 @@ type DeviceRegistry interface {
 	// CountDevices — число устройств, привязанных к организации (FR-11,
 	// R0.4.12): занятое для отчёта об использовании, который собирает
 	// Tenant Management (решение Р-11: занятое считает владелец
-	// устройств). Чужая и несуществующая организация — ноль.
+	// устройств). Чужая и несуществующая организация — ноль. С SiteIDs —
+	// ещё и число закреплённых устройств по площадкам (Site.device_count,
+	// R1.3.5).
 	CountDevices(ctx context.Context, req CountDevicesRequest) (CountDevicesResponse, error)
+	// AssignDeviceToSite закрепляет привязанное устройство организации за
+	// площадкой (FR-54; R1.3.5) — не более чем за одной: прежняя площадка
+	// заменяется. Площадка проверяется вызовом Tenant Management (GetSite
+	// — замена внешнему ключу между схемами); её нет, она чужая или
+	// удаляется — apperr.Invalid с полем /siteId. Устройства нет —
+	// apperr.NotFound (FR-51). В той же транзакции — отношение
+	// device:D#site вместо прежнего и device.binding.changed
+	// (SITE_ASSIGNED либо SITE_CHANGED).
+	AssignDeviceToSite(ctx context.Context, req AssignDeviceToSiteRequest) (AssignDeviceToSiteResponse, error)
+	// DetachDeviceFromSite открепляет устройство (FR-54): нераспределённое
+	// доступно только ролям уровня организации (FR-10a). Уже
+	// нераспределённое — без изменений и без события.
+	DetachDeviceFromSite(ctx context.Context, req DetachDeviceFromSiteRequest) (DetachDeviceFromSiteResponse, error)
 }
 
 // FailureClass — причина отказа разрешения; значения совпадают с
@@ -104,12 +118,45 @@ type ResolveDeviceResponse struct {
 // CountDevicesRequest — alveola.deviceidentity.v1.CountDevicesRequest.
 type CountDevicesRequest struct {
 	TenantID uuid.UUID
+	// SiteIDs — площадки, по которым нужно число закреплённых устройств
+	// (SiteCounts); пусто — не нужно.
+	SiteIDs []uuid.UUID
 }
 
 // CountDevicesResponse — alveola.deviceidentity.v1.CountDevicesResponse.
 type CountDevicesResponse struct {
 	// BoundCount — устройства в состоянии BOUND.
 	BoundCount int32
+	// SiteCounts — закреплённые устройства по площадкам запроса; площадки
+	// без устройств — 0.
+	SiteCounts map[uuid.UUID]int32
+}
+
+// AssignDeviceToSiteRequest — alveola.deviceidentity.v1.AssignDeviceToSiteRequest.
+// Поле idempotency_key не перенесено: повтор отсекает Gateway (R0.4.3);
+// changed_by — пользователь (Actor USER).
+type AssignDeviceToSiteRequest struct {
+	TenantID        uuid.UUID
+	DeviceID        uuid.UUID
+	SiteID          uuid.UUID
+	ChangedByUserID uuid.UUID
+}
+
+// AssignDeviceToSiteResponse — alveola.deviceidentity.v1.AssignDeviceToSiteResponse.
+type AssignDeviceToSiteResponse struct {
+	Device Device
+}
+
+// DetachDeviceFromSiteRequest — alveola.deviceidentity.v1.DetachDeviceFromSiteRequest.
+type DetachDeviceFromSiteRequest struct {
+	TenantID        uuid.UUID
+	DeviceID        uuid.UUID
+	ChangedByUserID uuid.UUID
+}
+
+// DetachDeviceFromSiteResponse — alveola.deviceidentity.v1.DetachDeviceFromSiteResponse.
+type DetachDeviceFromSiteResponse struct {
+	Device Device
 }
 
 // DeviceStatus — состояние устройства; значения —

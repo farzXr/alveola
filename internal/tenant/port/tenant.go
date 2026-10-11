@@ -87,6 +87,30 @@ type Tenant interface {
 	// предупреждения (FR-12) — Usage.NearLimit. Организации нет —
 	// apperr.NotFound.
 	GetUsageReport(ctx context.Context, req GetUsageReportRequest) (GetUsageReportResponse, error)
+	// CreateSite создаёт площадку (FR-53, R1.3.5) и отношение
+	// site:S#organization@organization:T движка авторизации. Имя занято —
+	// apperr.Conflict; исчерпан предел площадок тарифа —
+	// apperr.QuotaExceeded с ресурсом sites (FR-11a).
+	CreateSite(ctx context.Context, req CreateSiteRequest) (CreateSiteResponse, error)
+	// RenameSite меняет имя и описание площадки (FR-53). Версия не
+	// совпала с IfMatch — apperr.PreconditionFailed; площадки нет —
+	// apperr.NotFound; имя занято — apperr.Conflict.
+	RenameSite(ctx context.Context, req RenameSiteRequest) (RenameSiteResponse, error)
+	// ListSites — площадки организации постранично по имени; с SiteIDs —
+	// только эти (область действия роли площадки, FR-10a).
+	ListSites(ctx context.Context, req ListSitesRequest) (ListSitesResponse, error)
+	// GetSite — действующая площадка организации. Чужая, несуществующая и
+	// архивированная неразличимы: apperr.NotFound (FR-51). Вызывается
+	// Device Identity перед сохранением ссылки на площадку — замена
+	// внешнему ключу между схемами (06-data-contracts.md, раздел 4.1.1).
+	GetSite(ctx context.Context, req GetSiteRequest) (GetSiteResponse, error)
+	// DeleteSite удаляет площадку без ссылок (FR-59): сначала архивирует
+	// (новые ссылки запрещены), затем опрашивает Device Identity и
+	// Monitoring & Rules; есть ссылки — архивация снимается и
+	// apperr.Conflict с перечнем удерживающих ресурсов
+	// (apperr.ReferencesOf), нет — строка и все отношения площадки в
+	// движке удаляются.
+	DeleteSite(ctx context.Context, req DeleteSiteRequest) (DeleteSiteResponse, error)
 }
 
 // Перечисления контракта. Объявлены в domain (00-conventions.md,
@@ -455,7 +479,7 @@ type UsageReport struct {
 	Users Usage
 	// PendingInvitations — действующие приглашения среди Users.Current.
 	PendingInvitations int32
-	// Sites — площадки; до R1.3 их нет, занятое — 0.
+	// Sites — действующие площадки (R1.3.5).
 	Sites               Usage
 	RulesPerDeviceLimit int32
 	// MaxRulesOnSingleDevice — наибольшее число правил на одном

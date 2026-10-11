@@ -34,6 +34,7 @@ func TestKind_Mapping(t *testing.T) {
 		{TenantSuspended, http.StatusForbidden, codes.PermissionDenied},
 		{TenantBlocked, http.StatusForbidden, codes.PermissionDenied},
 		{PreconditionFailed, http.StatusPreconditionFailed, codes.Aborted},
+		{PreconditionRequired, http.StatusPreconditionRequired, codes.FailedPrecondition},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.http, tc.kind.HTTPStatus(), tc.kind.String())
@@ -146,4 +147,18 @@ func TestLimited(t *testing.T) {
 	assert.False(t, ok)
 	_, ok = QuotaOf(err)
 	assert.False(t, ok, "у ограничения частоты нет предела тарифа")
+}
+
+// Blocked — Conflict с удерживающими ресурсами (R1.3.5).
+func TestBlocked(t *testing.T) {
+	t.Parallel()
+	refs := []Reference{{Type: "device", ID: "d1"}}
+	err := fmt.Errorf("обёртка: %w", Blocked(refs, errors.New("x"), "пояснение"))
+	assert.True(t, Is(err, Conflict))
+	got, ok := ReferencesOf(err)
+	assert.True(t, ok)
+	assert.Equal(t, refs, got)
+	assert.Equal(t, "пояснение", DetailOf(err))
+	_, ok = ReferencesOf(Wrap(Conflict, errors.New("x")))
+	assert.False(t, ok)
 }

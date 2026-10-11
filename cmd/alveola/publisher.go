@@ -46,7 +46,8 @@ type relationPublisher struct {
 var relationPublishers = map[string]relationPublisher{
 	"tenant": {table: tenantsOutbox, entities: []string{permify.TypeOrganization, permify.TypeSite},
 		check: func(pool *pg.Pool, g *graph.Reader, w *relation.Writer, logger *slog.Logger) outbox.Check {
-			c := tenantrelations.New(pool, tenantrepo.NewTenantRepo(), tenantrepo.NewMemberRepo(), g, w, logger)
+			c := tenantrelations.New(pool, tenantrepo.NewTenantRepo(), tenantrepo.NewMemberRepo(), tenantrepo.NewSiteRepo(), g, w,
+				logger)
 			return outbox.Check{Name: tenantrelations.CheckName, Run: c.Run}
 		}},
 	"device": {table: devicesOutbox, entities: []string{permify.TypeDevice},

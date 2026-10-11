@@ -72,5 +72,13 @@ func TestTwoTenants(t *testing.T) {
 			tenant.ID, tenant.ChannelIDs[0], tenant.UserIDs[0]).Scan(&sealed))
 		assert.Equal(t, byte(2), sealed[0], "%s: формат шифротекста ключом организации", tenant.Name)
 		assert.NotContains(t, string(sealed), "owner@example.test", tenant.Name)
+		// Площадка (R1.3.5): действующая, без устройств.
+		require.Len(t, tenant.SiteIDs, 1)
+		require.NoError(t, admin.QueryRow(t.Context(), `
+			SELECT count(*) FROM tenants.sites s
+			WHERE s.tenant_id = $1 AND s.site_id = $2 AND s.archived_at IS NULL
+			  AND NOT EXISTS (SELECT 1 FROM devices.devices d WHERE d.site_id = s.site_id)`,
+			tenant.ID, tenant.SiteIDs[0]).Scan(&n))
+		assert.Equal(t, 1, n, "%s: пустая площадка", tenant.Name)
 	}
 }

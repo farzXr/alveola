@@ -162,6 +162,12 @@ func DeviceSiteKey(deviceID uuid.UUID) string {
 	return string(authz.ResourceDevice) + ":" + deviceID.String() + "#" + RelSite
 }
 
+// SiteOrganizationKey — организация площадки и все отношения площадки
+// при её удалении (R1.3.5).
+func SiteOrganizationKey(siteID uuid.UUID) string {
+	return string(authz.ResourceSite) + ":" + siteID.String() + "#" + RelOrganization
+}
+
 // OrgRelation — отношение роли организации в схеме: OWNER → owner.
 func OrgRelation(r authz.OrgRole) string { return strings.ToLower(string(r)) }
 
@@ -249,5 +255,47 @@ func (w *Writer) UnbindDevice(ctx context.Context, tx pgx.Tx, tenantID, deviceID
 	}
 	return w.Enqueue(ctx, tx, tenantID, DeviceSiteKey(deviceID), PriorityRevoke, Change{
 		Delete: &Filter{EntityType: string(authz.ResourceDevice), EntityIDs: []string{dev}, Relation: RelSite},
+	})
+}
+
+// AddSite — площадка создана (FR-53; authorization-model.md, раздел 4):
+// site:S#organization@organization:T. Без этого отношения права уровня
+// организации на площадку и её устройства не вычисляются.
+func (w *Writer) AddSite(ctx context.Context, tx pgx.Tx, tenantID, siteID uuid.UUID) error {
+	return w.Enqueue(ctx, tx, tenantID, SiteOrganizationKey(siteID), PriorityGrant, Change{
+		Write: &Tuple{Entity: Entity{Type: string(authz.ResourceSite), ID: siteID.String()}, Relation: RelOrganization,
+			Subject: Subject{Type: string(authz.ResourceOrganization), ID: tenantID.String()}},
+	})
+}
+
+// RemoveSite — площадка удалена (FR-59): все отношения площадки —
+// организация и роли на ней (authorization-model.md, раздел 4: «удаление
+// site:S#organization и всех site:S#*@user:*»).
+func (w *Writer) RemoveSite(ctx context.Context, tx pgx.Tx, tenantID, siteID uuid.UUID) error {
+	return w.Enqueue(ctx, tx, tenantID, SiteOrganizationKey(siteID), PriorityRevoke, Change{
+		Delete: &Filter{EntityType: string(authz.ResourceSite), EntityIDs: []string{siteID.String()}},
+	})
+}
+
+// SetDeviceSite — устройство закреплено за площадкой либо перенесено на
+// другую (FR-54; AssignDeviceToSite): прежняя площадка удаляется и новая
+// записывается одной записью ключа площадки устройства — устройство не
+// бывает на двух площадках (BR-28). Приоритет — как у отзыва: перенос
+// отнимает доступ у сотрудников прежней площадки.
+func (w *Writer) SetDeviceSite(ctx context.Context, tx pgx.Tx, tenantID, deviceID, siteID uuid.UUID) error {
+	dev := deviceID.String()
+	return w.Enqueue(ctx, tx, tenantID, DeviceSiteKey(deviceID), PriorityRevoke, Change{
+		Delete: &Filter{EntityType: string(authz.ResourceDevice), EntityIDs: []string{dev}, Relation: RelSite},
+		Write: &Tuple{Entity: Entity{Type: string(authz.ResourceDevice), ID: dev}, Relation: RelSite,
+			Subject: Subject{Type: string(authz.ResourceSite), ID: siteID.String()}},
+	})
+}
+
+// DetachDeviceSite — устройство откреплено (DetachDeviceFromSite):
+// нераспределённое устройство доступно только ролям уровня организации
+// (FR-10a).
+func (w *Writer) DetachDeviceSite(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID) error {
+	return w.Enqueue(ctx, tx, tenantID, DeviceSiteKey(deviceID), PriorityRevoke, Change{
+		Delete: &Filter{EntityType: string(authz.ResourceDevice), EntityIDs: []string{deviceID.String()}, Relation: RelSite},
 	})
 }

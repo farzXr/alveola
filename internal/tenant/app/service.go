@@ -12,6 +12,7 @@ import (
 	"alveola/internal/tenant/app/billing"
 	"alveola/internal/tenant/app/members"
 	"alveola/internal/tenant/app/quota"
+	"alveola/internal/tenant/app/sites"
 	"alveola/internal/tenant/app/tenants"
 	"alveola/internal/tenant/app/trial"
 	"alveola/internal/tenant/domain"
@@ -25,6 +26,21 @@ type Repository interface {
 	quota.TenantReader
 	billing.TenantReader
 	trial.Scanner
+}
+
+// Devices — порт Device Identity: занятое устройствами для отчёта об
+// использовании (R0.4.12) и закреплённые за площадками устройства —
+// число и перечень (R1.3.5).
+type Devices interface {
+	quota.Devices
+	sites.Devices
+}
+
+// Rules — порт Monitoring & Rules: занятое правилами (R0.7.1) и правила
+// площадки, блокирующие её удаление (R1.3.5).
+type Rules interface {
+	quota.Rules
+	sites.Rules
 }
 
 // MemberRepository — хранилище участников. Реализация —
@@ -47,16 +63,20 @@ type Deps struct {
 	Invitations members.Invitations
 	Plans       domain.PlanCatalog
 	// Devices — занятое устройствами для отчёта об использовании
-	// (GetUsageReport, R0.4.12): порт Device Identity
-	// (deviceport.DeviceRegistry).
-	Devices quota.Devices
-	// Rules — занятое правилами для отчёта об использовании (R0.7.1):
-	// порт Monitoring & Rules (monitoringport.MonitoringRules).
-	Rules  quota.Rules
+	// (GetUsageReport, R0.4.12) и устройства площадок (R1.3.5): порт
+	// Device Identity (deviceport.DeviceRegistry).
+	Devices Devices
+	// Rules — занятое правилами для отчёта об использовании (R0.7.1) и
+	// правила площадок (R1.3.5): порт Monitoring & Rules
+	// (monitoringport.MonitoringRules).
+	Rules Rules
+	// Sites — хранилище площадок (R1.3.5). Реализация —
+	// internal/tenant/adapter/repo.SiteRepo.
+	Sites  sites.Repository
 	Events msgbus.Publisher
 	// Relations — запись отношений движка авторизации в tenants.outbox
 	// (relation.Writer, R1.3.2): роли участников, с R1.3.5 — площадки.
-	Relations members.Relations
+	Relations Relations
 	// Sealer — запечатывание токенов приглашений ключом платформы
 	// (*crypto.Cipher); nil — приглашения недоступны (служебные
 	// подкоманды).
@@ -73,6 +93,13 @@ type Deps struct {
 	Logger *slog.Logger
 }
 
+// Relations — отношения движка авторизации модуля: роли участников и
+// площадки (relation.Writer).
+type Relations interface {
+	members.Relations
+	sites.Relations
+}
+
 // Service реализует входящий порт port.Tenant внутри процесса (R0–R1;
 // go-module-structure.md, раздел 2.1): методы порта распределены по
 // прикладным сервисам, как компоненты на диаграммах 10e, а Service
@@ -83,11 +110,27 @@ type Service struct {
 	members *members.Service
 	trial   *trial.Service
 	billing *billing.Service
+	sites   *sites.Service
 }
 
 // New собирает сервис модуля.
 func New(d Deps) *Service {
-	q := quota.New(d.Pool, d.Tenants, d.Members, d.Devices, d.Rules, d.Plans, d.Clock)
+	// Порты устройств и правил необязательны (служебные подкоманды): nil
+	// интерфейса Deps передаётся дальше как nil, а не как интерфейс с
+	// пустым значением.
+	var (
+		qd quota.Devices
+		qr quota.Rules
+		sd sites.Devices
+		sr sites.Rules
+	)
+	if d.Devices != nil {
+		qd, sd = d.Devices, d.Devices
+	}
+	if d.Rules != nil {
+		qr, sr = d.Rules, d.Rules
+	}
+	q := quota.New(d.Pool, d.Tenants, d.Members, qd, qr, d.Plans, d.Clock)
 	return &Service{
 		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Relations, d.Emails, d.Clock),
 		quota:   q,
@@ -97,6 +140,8 @@ func New(d Deps) *Service {
 		}),
 		trial:   trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
 		billing: billing.New(d.Pool, d.Tenants),
+		sites: sites.New(sites.Deps{Pool: d.Pool, Repo: d.Sites, Quota: q, Relations: d.Relations,
+			Devices: sd, Rules: sr, Clock: d.Clock}),
 	}
 }
 
@@ -104,6 +149,10 @@ func New(d Deps) *Service {
 // задания (internal/tenant/adapter/jobs) подключается в cmd/. Метода в
 // port.Tenant у него нет — RPC сервиса это не вызов.
 func (s *Service) Trials() *trial.Service { return s.trial }
+
+// SiteLocator — принадлежность площадок для встроенной реализации порта
+// авторизации (authz.Locators.Site, R1.3.5): подключается в cmd/.
+func (s *Service) SiteLocator() authz.ResourceLocator { return s.sites }
 
 // RoleSource — источник ролей движка авторизации: подключается в cmd/ к
 // authz.NewEmbedded. Метода в port.Tenant у него нет — это порт
@@ -178,6 +227,31 @@ func (s *Service) GetUsageReport(ctx context.Context, req port.GetUsageReportReq
 // GetSubscription — port.Tenant.
 func (s *Service) GetSubscription(ctx context.Context, req port.GetSubscriptionRequest) (port.GetSubscriptionResponse, error) {
 	return s.billing.GetSubscription(ctx, req)
+}
+
+// CreateSite — port.Tenant.
+func (s *Service) CreateSite(ctx context.Context, req port.CreateSiteRequest) (port.CreateSiteResponse, error) {
+	return s.sites.CreateSite(ctx, req)
+}
+
+// RenameSite — port.Tenant.
+func (s *Service) RenameSite(ctx context.Context, req port.RenameSiteRequest) (port.RenameSiteResponse, error) {
+	return s.sites.RenameSite(ctx, req)
+}
+
+// ListSites — port.Tenant.
+func (s *Service) ListSites(ctx context.Context, req port.ListSitesRequest) (port.ListSitesResponse, error) {
+	return s.sites.ListSites(ctx, req)
+}
+
+// GetSite — port.Tenant.
+func (s *Service) GetSite(ctx context.Context, req port.GetSiteRequest) (port.GetSiteResponse, error) {
+	return s.sites.GetSite(ctx, req)
+}
+
+// DeleteSite — port.Tenant.
+func (s *Service) DeleteSite(ctx context.Context, req port.DeleteSiteRequest) (port.DeleteSiteResponse, error) {
+	return s.sites.DeleteSite(ctx, req)
 }
 
 // Проверка на этапе компиляции.

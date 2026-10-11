@@ -481,12 +481,19 @@ message ResolveDeviceResponse {
 
 message CountDevicesRequest {
   string tenant_id = 1;
+  // Если заданы — ещё и число закреплённых устройств по каждой из этих
+  // площадок (site_counts): Site.device_count карточки и перечня площадок
+  // (R1.3.5).
+  repeated string site_ids = 2;
 }
 
 message CountDevicesResponse {
   // Устройства в состоянии BOUND: то же занятое, что сверяется с пределом
   // устройств тарифа при привязке (FR-15).
   int32 bound_count = 1;
+  // Число устройств по площадкам запроса (site_id → число); площадки без
+  // устройств — 0.
+  map<string, int32> site_counts = 2;
 }
 
 // ============================================================

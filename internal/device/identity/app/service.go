@@ -29,6 +29,8 @@ type Repository interface {
 	Get(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Device, error)
 	// List — устройства организации контекста по фильтру.
 	List(ctx context.Context, tx pgx.Tx, f ListFilter) ([]domain.Device, error)
+	// CountBySite — закреплённые устройства по площадкам (R1.3.5).
+	CountBySite(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]int32, error)
 }
 
 // ListFilter — страница перечня устройств: идентификаторы больше After,
@@ -45,6 +47,8 @@ type ListFilter struct {
 type Binder interface {
 	Bind(ctx context.Context, req port.BindDeviceRequest) (domain.Device, error)
 	Unbind(ctx context.Context, req port.UnbindDeviceRequest) (domain.Device, domain.ClaimCode, error)
+	AssignSite(ctx context.Context, req port.AssignDeviceToSiteRequest) (domain.Device, error)
+	DetachSite(ctx context.Context, req port.DetachDeviceFromSiteRequest) (domain.Device, error)
 }
 
 // Service реализует входящий порт port.DeviceRegistry внутри процесса
@@ -78,15 +82,53 @@ func (s *Service) CountDevices(ctx context.Context, req port.CountDevicesRequest
 	if req.TenantID == uuid.Nil {
 		return port.CountDevicesResponse{}, errNoTenant
 	}
-	var n int
+	var (
+		n     int
+		sites map[uuid.UUID]int32
+	)
 	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
-		n, err = s.repo.CountBound(ctx, tx)
+		if n, err = s.repo.CountBound(ctx, tx); err != nil {
+			return err
+		}
+		if len(req.SiteIDs) > 0 {
+			sites, err = s.repo.CountBySite(ctx, tx, req.SiteIDs)
+		}
 		return err
 	})
 	if err != nil {
 		return port.CountDevicesResponse{}, fmt.Errorf("device: число устройств: %w", err)
 	}
-	return port.CountDevicesResponse{BoundCount: int32(min(n, 1<<31-1))}, nil // #nosec G115 -- ограничено сверху
+	return port.CountDevicesResponse{BoundCount: int32(min(n, 1<<31-1)), SiteCounts: sites}, nil // #nosec G115 -- ограничено сверху
+}
+
+// AssignDeviceToSite — port.DeviceRegistry (FR-54; R1.3.5).
+func (s *Service) AssignDeviceToSite(ctx context.Context, req port.AssignDeviceToSiteRequest) (port.AssignDeviceToSiteResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.AssignDeviceToSiteResponse{}, errNoTenant
+	}
+	if s.binder == nil {
+		return port.AssignDeviceToSiteResponse{}, errNoBinder
+	}
+	d, err := s.binder.AssignSite(ctx, req)
+	if err != nil {
+		return port.AssignDeviceToSiteResponse{}, err
+	}
+	return port.AssignDeviceToSiteResponse{Device: deviceInfo(d)}, nil
+}
+
+// DetachDeviceFromSite — port.DeviceRegistry (FR-54; R1.3.5).
+func (s *Service) DetachDeviceFromSite(ctx context.Context, req port.DetachDeviceFromSiteRequest) (port.DetachDeviceFromSiteResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.DetachDeviceFromSiteResponse{}, errNoTenant
+	}
+	if s.binder == nil {
+		return port.DetachDeviceFromSiteResponse{}, errNoBinder
+	}
+	d, err := s.binder.DetachSite(ctx, req)
+	if err != nil {
+		return port.DetachDeviceFromSiteResponse{}, err
+	}
+	return port.DetachDeviceFromSiteResponse{Device: deviceInfo(d)}, nil
 }
 
 var errNoTenant = apperr.InvalidInput(apperr.Violation{

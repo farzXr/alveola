@@ -648,6 +648,7 @@ const (
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsnotFound               HistoryRangeProblemType = "https://api.alveola.ru/problems/not-found"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable HistoryRangeProblemType = "https://api.alveola.ru/problems/plan-feature-unavailable"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed     HistoryRangeProblemType = "https://api.alveola.ru/problems/precondition-failed"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemspreconditionRequired   HistoryRangeProblemType = "https://api.alveola.ru/problems/precondition-required"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded          HistoryRangeProblemType = "https://api.alveola.ru/problems/quota-exceeded"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsrateLimited            HistoryRangeProblemType = "https://api.alveola.ru/problems/rate-limited"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemssiteNotEmpty           HistoryRangeProblemType = "https://api.alveola.ru/problems/site-not-empty"
@@ -677,6 +678,8 @@ func (e HistoryRangeProblemType) Valid() bool {
 	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable:
 		return true
 	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemspreconditionRequired:
 		return true
 	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded:
 		return true
@@ -1044,6 +1047,7 @@ const (
 	ProblemTypeHttpsapiAlveolaRuproblemsnotFound               ProblemType = "https://api.alveola.ru/problems/not-found"
 	ProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable ProblemType = "https://api.alveola.ru/problems/plan-feature-unavailable"
 	ProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed     ProblemType = "https://api.alveola.ru/problems/precondition-failed"
+	ProblemTypeHttpsapiAlveolaRuproblemspreconditionRequired   ProblemType = "https://api.alveola.ru/problems/precondition-required"
 	ProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded          ProblemType = "https://api.alveola.ru/problems/quota-exceeded"
 	ProblemTypeHttpsapiAlveolaRuproblemsrateLimited            ProblemType = "https://api.alveola.ru/problems/rate-limited"
 	ProblemTypeHttpsapiAlveolaRuproblemssiteNotEmpty           ProblemType = "https://api.alveola.ru/problems/site-not-empty"
@@ -1073,6 +1077,8 @@ func (e ProblemType) Valid() bool {
 	case ProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable:
 		return true
 	case ProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed:
+		return true
+	case ProblemTypeHttpsapiAlveolaRuproblemspreconditionRequired:
 		return true
 	case ProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded:
 		return true
@@ -1128,6 +1134,7 @@ const (
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsnotFound               QuotaProblemType = "https://api.alveola.ru/problems/not-found"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable QuotaProblemType = "https://api.alveola.ru/problems/plan-feature-unavailable"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed     QuotaProblemType = "https://api.alveola.ru/problems/precondition-failed"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemspreconditionRequired   QuotaProblemType = "https://api.alveola.ru/problems/precondition-required"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded          QuotaProblemType = "https://api.alveola.ru/problems/quota-exceeded"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsrateLimited            QuotaProblemType = "https://api.alveola.ru/problems/rate-limited"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemssiteNotEmpty           QuotaProblemType = "https://api.alveola.ru/problems/site-not-empty"
@@ -1157,6 +1164,8 @@ func (e QuotaProblemType) Valid() bool {
 	case QuotaProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable:
 		return true
 	case QuotaProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemspreconditionRequired:
 		return true
 	case QuotaProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded:
 		return true
@@ -1251,6 +1260,7 @@ const (
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsnotFound               SiteDeleteConflictType = "https://api.alveola.ru/problems/not-found"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable SiteDeleteConflictType = "https://api.alveola.ru/problems/plan-feature-unavailable"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemspreconditionFailed     SiteDeleteConflictType = "https://api.alveola.ru/problems/precondition-failed"
+	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemspreconditionRequired   SiteDeleteConflictType = "https://api.alveola.ru/problems/precondition-required"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsquotaExceeded          SiteDeleteConflictType = "https://api.alveola.ru/problems/quota-exceeded"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsrateLimited            SiteDeleteConflictType = "https://api.alveola.ru/problems/rate-limited"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemssiteNotEmpty           SiteDeleteConflictType = "https://api.alveola.ru/problems/site-not-empty"
@@ -1280,6 +1290,8 @@ func (e SiteDeleteConflictType) Valid() bool {
 	case SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable:
 		return true
 	case SiteDeleteConflictTypeHttpsapiAlveolaRuproblemspreconditionFailed:
+		return true
+	case SiteDeleteConflictTypeHttpsapiAlveolaRuproblemspreconditionRequired:
 		return true
 	case SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsquotaExceeded:
 		return true
@@ -1842,6 +1854,7 @@ const (
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsnotFound               ValidationProblemType = "https://api.alveola.ru/problems/not-found"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable ValidationProblemType = "https://api.alveola.ru/problems/plan-feature-unavailable"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed     ValidationProblemType = "https://api.alveola.ru/problems/precondition-failed"
+	ValidationProblemTypeHttpsapiAlveolaRuproblemspreconditionRequired   ValidationProblemType = "https://api.alveola.ru/problems/precondition-required"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded          ValidationProblemType = "https://api.alveola.ru/problems/quota-exceeded"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsrateLimited            ValidationProblemType = "https://api.alveola.ru/problems/rate-limited"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemssiteNotEmpty           ValidationProblemType = "https://api.alveola.ru/problems/site-not-empty"
@@ -1871,6 +1884,8 @@ func (e ValidationProblemType) Valid() bool {
 	case ValidationProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable:
 		return true
 	case ValidationProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed:
+		return true
+	case ValidationProblemTypeHttpsapiAlveolaRuproblemspreconditionRequired:
 		return true
 	case ValidationProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded:
 		return true
@@ -17425,6 +17440,22 @@ func (response UpdateRule422ApplicationProblemPlusJSONResponse) VisitUpdateRuleR
 	return err
 }
 
+type UpdateRule428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateRule428ApplicationProblemPlusJSONResponse) VisitUpdateRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateRule429ApplicationProblemPlusJSONResponse struct {
 	TooManyRequestsApplicationProblemPlusJSONResponse
 }
@@ -18063,15 +18094,25 @@ type UpdateSiteResponseObject interface {
 	VisitUpdateSiteResponse(w http.ResponseWriter) error
 }
 
-type UpdateSite200JSONResponse Site
+type UpdateSite200ResponseHeaders struct {
+	ETag *string
+}
+
+type UpdateSite200JSONResponse struct {
+	Body    Site
+	Headers UpdateSite200ResponseHeaders
+}
 
 func (response UpdateSite200JSONResponse) VisitUpdateSiteResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -18141,9 +18182,7 @@ func (response UpdateSite404ApplicationProblemPlusJSONResponse) VisitUpdateSiteR
 	return err
 }
 
-type UpdateSite409ApplicationProblemPlusJSONResponse struct {
-	IdempotencyConflictApplicationProblemPlusJSONResponse
-}
+type UpdateSite409ApplicationProblemPlusJSONResponse Problem
 
 func (response UpdateSite409ApplicationProblemPlusJSONResponse) VisitUpdateSiteResponse(w http.ResponseWriter) error {
 
@@ -18153,6 +18192,22 @@ func (response UpdateSite409ApplicationProblemPlusJSONResponse) VisitUpdateSiteR
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSite412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateSite412ApplicationProblemPlusJSONResponse) VisitUpdateSiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -18169,6 +18224,22 @@ func (response UpdateSite422ApplicationProblemPlusJSONResponse) VisitUpdateSiteR
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSite428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateSite428ApplicationProblemPlusJSONResponse) VisitUpdateSiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
 	_, err := buf.WriteTo(w)
 	return err
 }

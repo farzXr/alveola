@@ -91,6 +91,10 @@ type Repository interface {
 	// сброшен (роль alveola_binder); domain.ErrDeviceNotFound — устройства
 	// нет либо оно привязано.
 	ReissueClaim(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, codeMAC []byte, at time.Time) error
+	// SetSite — площадка привязанного устройства организации контекста
+	// (uuid.Nil — открепить) под рабочей ролью; возвращает устройство ДО
+	// изменения; domain.ErrDeviceNotFound — нет или не привязано (R1.3.5).
+	SetSite(ctx context.Context, tx pgx.Tx, deviceID, siteID uuid.UUID) (domain.Device, error)
 }
 
 // AttemptLimiter — ограничение неуспешных попыток привязки
@@ -109,6 +113,8 @@ type AttemptLimiter interface {
 type Relations interface {
 	BindDevice(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID) error
 	UnbindDevice(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID) error
+	SetDeviceSite(ctx context.Context, tx pgx.Tx, tenantID, deviceID, siteID uuid.UUID) error
+	DetachDeviceSite(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID) error
 }
 
 // Manager — привязка устройств.
@@ -190,10 +196,12 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 		}}}
 	}
 	if req.SiteID != uuid.Nil {
-		// Площадок до R1.3.5 нет: любая указанная площадка — несуществующая.
-		return domain.Device{}, &apperr.Error{Kind: apperr.Invalid, Err: errNoSites, Violations: []apperr.Violation{{
-			Pointer: "/siteId", Detail: "площадка не найдена", Code: "not-found",
-		}}}
+		// Площадка для закрепления сразу при привязке (FR-54) проверяется
+		// до попытки: её отсутствие — ошибка ввода, а не неудачная попытка
+		// подбора кода.
+		if err := m.checkSite(ctx, req.TenantID, req.SiteID); err != nil {
+			return domain.Device{}, err
+		}
 	}
 	tenant, err := m.tenants.GetTenant(ctx, tenantport.GetTenantRequest{TenantID: req.TenantID})
 	if err != nil {
@@ -248,10 +256,16 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 		if err := m.repo.ConsumeClaim(ctx, tx, b.DeviceID); err != nil {
 			return err
 		}
-		// Служебная часть выполнена: событие и чтение карточки — общей
-		// политикой рабочей роли с контекстом организации.
+		// Служебная часть выполнена: площадка, событие и чтение карточки —
+		// общей политикой рабочей роли с контекстом организации (роли
+		// alveola_binder колонка site_id не выдана, И-1).
 		if err := pg.LeaveSystemRole(ctx, tx); err != nil {
 			return err
+		}
+		if req.SiteID != uuid.Nil {
+			if _, err := m.repo.SetSite(ctx, tx, b.DeviceID, req.SiteID); err != nil {
+				return err
+			}
 		}
 		if d, err = m.repo.Get(ctx, tx, b.DeviceID); err != nil {
 			return err
@@ -259,13 +273,20 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 		if err := m.relations.BindDevice(ctx, tx, b.TenantID, b.DeviceID); err != nil {
 			return err
 		}
-		return publish(ctx, tx, m.events, port.DeviceBindingChanged{
+		ev := port.DeviceBindingChanged{
 			DeviceID:          b.DeviceID,
 			ChangeKind:        port.BindingBound,
 			CurrentTenantID:   &b.TenantID,
 			BindingGeneration: generation,
 			ChangedAt:         msgbus.At(b.BoundAt),
-		}, b.TenantID, b.BoundAt)
+		}
+		if req.SiteID != uuid.Nil {
+			if err := m.relations.SetDeviceSite(ctx, tx, b.TenantID, b.DeviceID, req.SiteID); err != nil {
+				return err
+			}
+			ev.CurrentSiteID = &req.SiteID
+		}
+		return publish(ctx, tx, m.events, ev, b.TenantID, b.BoundAt)
 	})
 	if verified != uuid.Nil {
 		// Код верен — и при успехе, и при отказе по пределу тарифа: счёт
@@ -286,7 +307,102 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 	return d, nil
 }
 
-var errNoSites = errors.New("device: площадок до R1.3.5 нет")
+// checkSite — площадка siteID действующая и принадлежит организации
+// tenantID: вызов Tenant Management (GetSite) — замена внешнему ключу
+// между схемами (06-data-contracts.md, раздел 4.1.1, п. 1). Её нет, она
+// чужая или удаляется — apperr.Invalid с полем /siteId: это ошибка
+// значения в теле запроса, а не отсутствие ресурса пути.
+func (m *Manager) checkSite(ctx context.Context, tenantID, siteID uuid.UUID) error {
+	_, err := m.tenants.GetSite(ctx, tenantport.GetSiteRequest{TenantID: tenantID, SiteID: siteID})
+	if apperr.Is(err, apperr.NotFound) {
+		return &apperr.Error{Kind: apperr.Invalid, Err: err, Violations: []apperr.Violation{{
+			Pointer: "/siteId", Detail: "площадка не найдена", Code: "not-found",
+		}}}
+	}
+	return err
+}
+
+// AssignSite закрепляет устройство за площадкой
+// (port.DeviceRegistry.AssignDeviceToSite; FR-54; R1.3.5) — одна
+// транзакция с контекстом организации: площадка устройства (не более
+// одной — прежняя заменяется), отношение device:D#site вместо прежнего
+// одной записью outbox (устройство не бывает на двух площадках, BR-28) и
+// device.binding.changed — SITE_ASSIGNED у нераспределённого, SITE_CHANGED
+// при переносе. Та же площадка — без изменений и без события.
+//
+// Площадка проверяется до транзакции (GetSite): между проверкой и
+// записью её могли начать удалять — тогда ссылка указывает на удалённую
+// площадку, и устройство трактуется как нераспределённое (06, раздел
+// 4.1.1, п. 3: потеря ссылки сужает доступ, а не расширяет).
+func (m *Manager) AssignSite(ctx context.Context, req port.AssignDeviceToSiteRequest) (domain.Device, error) {
+	if req.TenantID == uuid.Nil || req.DeviceID == uuid.Nil {
+		return domain.Device{}, apperr.Wrap(apperr.NotFound, domain.ErrDeviceNotFound)
+	}
+	if err := m.checkSite(ctx, req.TenantID, req.SiteID); err != nil {
+		return domain.Device{}, err
+	}
+	return m.setSite(ctx, req.TenantID, req.DeviceID, req.SiteID)
+}
+
+// DetachSite открепляет устройство (port.DeviceRegistry.DetachDeviceFromSite;
+// FR-54): событие SITE_DETACHED и удаление отношения device:D#site;
+// нераспределённое — без изменений.
+func (m *Manager) DetachSite(ctx context.Context, req port.DetachDeviceFromSiteRequest) (domain.Device, error) {
+	if req.TenantID == uuid.Nil || req.DeviceID == uuid.Nil {
+		return domain.Device{}, apperr.Wrap(apperr.NotFound, domain.ErrDeviceNotFound)
+	}
+	return m.setSite(ctx, req.TenantID, req.DeviceID, uuid.Nil)
+}
+
+// setSite — общая часть закрепления и открепления.
+func (m *Manager) setSite(ctx context.Context, tenantID, deviceID, siteID uuid.UUID) (domain.Device, error) {
+	now := m.clock.Now()
+	var d domain.Device
+	err := m.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		before, err := m.repo.SetSite(ctx, tx, deviceID, siteID)
+		if err != nil {
+			return err
+		}
+		d = before
+		d.SiteID = siteID
+		if before.SiteID == siteID {
+			return nil
+		}
+		kind := port.BindingSiteAssigned
+		if siteID == uuid.Nil {
+			kind = port.BindingSiteDetached
+			err = m.relations.DetachDeviceSite(ctx, tx, tenantID, deviceID)
+		} else {
+			if before.SiteID != uuid.Nil {
+				kind = port.BindingSiteChanged
+			}
+			err = m.relations.SetDeviceSite(ctx, tx, tenantID, deviceID, siteID)
+		}
+		if err != nil {
+			return err
+		}
+		ev := port.DeviceBindingChanged{
+			DeviceID: deviceID, ChangeKind: kind, PreviousTenantID: &tenantID, CurrentTenantID: &tenantID,
+			BindingGeneration: before.BindingGeneration, ChangedAt: msgbus.At(now),
+		}
+		if before.SiteID != uuid.Nil {
+			prev := before.SiteID
+			ev.PreviousSiteID = &prev
+		}
+		if siteID != uuid.Nil {
+			cur := siteID
+			ev.CurrentSiteID = &cur
+		}
+		return publish(ctx, tx, m.events, ev, tenantID, now)
+	})
+	if errors.Is(err, domain.ErrDeviceNotFound) {
+		return domain.Device{}, apperr.Wrap(apperr.NotFound, err)
+	}
+	if err != nil {
+		return domain.Device{}, fmt.Errorf("device: площадка устройства: %w", err)
+	}
+	return d, nil
+}
 
 // Unbind отвязывает устройство (port.DeviceRegistry.UnbindDevice; C4 L4
 // 10f/08, unbindFlow; FR-14b, US-306) — одна транзакция:

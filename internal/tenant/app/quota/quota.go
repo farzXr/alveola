@@ -38,12 +38,13 @@ type TenantReader interface {
 
 // Counter — занятое по ресурсам схемы tenants в организации контекста
 // транзакции (исходящий порт; реализация —
-// internal/tenant/adapter/repo.MemberRepo). Подсчёт площадок добавит
-// R1.3.5 вместе с таблицей tenants.sites.
+// internal/tenant/adapter/repo.MemberRepo).
 type Counter interface {
 	// CountUsers — активные участники и действующие (не истёкшие к now)
 	// приглашения.
 	CountUsers(ctx context.Context, tx pgx.Tx, now time.Time) (members, pending int, err error)
+	// CountSites — действующие (неархивированные) площадки (R1.3.5).
+	CountSites(ctx context.Context, tx pgx.Tx) (int, error)
 }
 
 // Devices — занятое устройствами: порт Device Identity
@@ -126,7 +127,7 @@ func (s *Service) GetPlanLimits(ctx context.Context, req port.GetPlanLimitsReque
 // Устройства считает Device Identity в своей транзакции: отчёт —
 // справочный, без блокировок, и не обязан быть одним снимком.
 // Правила считает Monitoring & Rules (CountRules) — так же справочно.
-// Площадок до R1.3 нет — занятое 0. Порог предупреждения (FR-12)
+// Площадки — действующие, как в CheckSite (R1.3.5). Порог предупреждения (FR-12)
 // вычисляет вызывающий по Usage.NearLimit: предупреждение не блокирует
 // работу.
 func (s *Service) GetUsageReport(ctx context.Context, req port.GetUsageReportRequest) (port.GetUsageReportResponse, error) {
@@ -136,14 +137,17 @@ func (s *Service) GetUsageReport(ctx context.Context, req port.GetUsageReportReq
 		})
 	}
 	var (
-		t                domain.Tenant
-		members, pending int
+		t                       domain.Tenant
+		members, pending, sites int
 	)
 	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
 		if t, err = s.repo.Current(ctx, tx); err != nil {
 			return err
 		}
-		members, pending, err = s.counter.CountUsers(ctx, tx, s.clock.Now())
+		if members, pending, err = s.counter.CountUsers(ctx, tx, s.clock.Now()); err != nil {
+			return err
+		}
+		sites, err = s.counter.CountSites(ctx, tx)
 		return err
 	})
 	if err != nil {
@@ -184,7 +188,7 @@ func (s *Service) GetUsageReport(ctx context.Context, req port.GetUsageReportReq
 	}{
 		{&report.Devices, domain.QuotaDevices, int(devices.BoundCount)},
 		{&report.Users, domain.QuotaUsers, members + pending},
-		{&report.Sites, domain.QuotaSites, 0},
+		{&report.Sites, domain.QuotaSites, sites},
 	} {
 		u, err := s.usage(t, r.resource, func(time.Time) (int, error) { return r.current, nil })
 		if err != nil {
@@ -219,6 +223,15 @@ func (s *Service) CheckUserAccept(ctx context.Context, tx pgx.Tx) (domain.Usage,
 	return s.check(ctx, tx, domain.QuotaUsers, func(now time.Time) (int, error) {
 		members, _, err := s.counter.CountUsers(ctx, tx, now)
 		return members, err
+	})
+}
+
+// CheckSite — место для новой площадки (FR-11a, FR-53; R1.3.5) в
+// транзакции её создания: занятое — действующие площадки. Отказ —
+// apperr.QuotaExceeded с ресурсом sites (429 quota-exceeded).
+func (s *Service) CheckSite(ctx context.Context, tx pgx.Tx) (domain.Usage, error) {
+	return s.check(ctx, tx, domain.QuotaSites, func(time.Time) (int, error) {
+		return s.counter.CountSites(ctx, tx)
 	})
 }
 

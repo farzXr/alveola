@@ -41,10 +41,29 @@ func TestServe_PermifyEngineDecides(t *testing.T) {
 		return status == http.StatusOK
 	}, 15*time.Second, 100*time.Millisecond, "владелец не получил доступ к устройству через движок")
 
+	// Площадка (R1.3.5): отношение site:S#organization публикует
+	// публикатор tenant, закрепление — device:D#site — публикатор device;
+	// карточка площадки и закрепление проверяются движком.
+	status, body = bearer(t, http.MethodPost, base+"/api/v1/organizations/"+orgID+"/sites", token, `{"name":"Корпус А"}`)
+	require.Equal(t, http.StatusCreated, status, body)
+	var site struct {
+		SiteID string `json:"siteId"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &site))
+	siteURL := base + "/api/v1/organizations/" + orgID + "/sites/" + site.SiteID
+	require.Eventually(t, func() bool {
+		status, _ := bearer(t, http.MethodGet, siteURL, token, "")
+		return status == http.StatusOK
+	}, 15*time.Second, 100*time.Millisecond, "площадка не стала видна через движок")
+	status, body = bearer(t, http.MethodPut, device+"/site", token, `{"siteId":"`+site.SiteID+`"}`)
+	require.Equal(t, http.StatusOK, status, body)
+
 	other := uuid.New()
 	otherOrg, otherToken := createOrgWithToken(t, a, base, other)
 	status, body = bearer(t, http.MethodGet, base+"/api/v1/organizations/"+otherOrg+"/devices/"+deviceID, otherToken, "")
 	assert.Equal(t, http.StatusNotFound, status, "устройство чужой организации — 404: %s", body)
+	status, _ = bearer(t, http.MethodGet, base+"/api/v1/organizations/"+otherOrg+"/sites/"+site.SiteID, otherToken, "")
+	assert.Equal(t, http.StatusNotFound, status, "площадка чужой организации — 404")
 }
 
 // Fail-closed (R-7; authorization-model.md, раздел 6): движок недоступен —

@@ -309,12 +309,12 @@ func newTenants(svc *tenantapp.Service) tenantport.Tenant { return svc }
 // (R0.5.2); permify — движок Permify (отношения переносят публикаторы
 // outbox, R1.3.2) с кэшем положительных решений Gateway в Redis (25 с,
 // 10a/07). Вызывающий код (httpin, authz.Require) один для обеих.
-// Источник площадок встроенной реализации подключит задача площадок
+// Принадлежность площадок встроенной реализации — модуль tenant
 // (R1.3.5).
 func newAuthorizer(cfg config.Config, svc *tenantapp.Service, devices *deviceapp.Service, cache *gatewaycache.RedisCache,
 	tel *otel.Telemetry) (authz.Authorizer, error) {
 	if cfg.Authz.Engine != "permify" {
-		return authz.NewEmbedded(svc.RoleSource(), authz.Locators{Device: devices.Locator()}), nil
+		return authz.NewEmbedded(svc.RoleSource(), authz.Locators{Device: devices.Locator(), Site: svc.SiteLocator()}), nil
 	}
 	client, err := permify.New(cfg.Permify, nil)
 	if err != nil {

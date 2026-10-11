@@ -72,7 +72,8 @@ func newDriftStand(t *testing.T) *driftStand {
 	require.NoError(t, err)
 	dw, err := relation.NewWriter(devicerelations.Outbox, clock.System{})
 	require.NoError(t, err)
-	tc := tenantrelations.New(e.pool, tenantrepo.NewTenantRepo(), tenantrepo.NewMemberRepo(), g, tw, logger)
+	tc := tenantrelations.New(e.pool, tenantrepo.NewTenantRepo(), tenantrepo.NewMemberRepo(), tenantrepo.NewSiteRepo(), g,
+		tw, logger)
 	dc := devicerelations.New(e.pool, devicerepo.NewDeviceRepo(), g, dw, logger)
 	checks = append(checks, outbox.Check{Name: tenantrelations.CheckName, Run: tc.Run},
 		outbox.Check{Name: devicerelations.CheckName, Run: dc.Run})
@@ -135,11 +136,11 @@ func TestStep12_DomainEngineDriftNarrowsAccess(t *testing.T) {
 	deviceA := a.DeviceIDs[0]
 
 	// Первая сверка переносит в пустой движок отношения, созданные мимо
-	// outbox (фикстура пишет таблицы напрямую): владельцы и устройства
-	// обеих организаций.
+	// outbox (фикстура пишет таблицы напрямую): владельцы, площадки и
+	// устройства обеих организаций.
 	assert.True(t, apperr.Is(s.access(t, a.ID, ownerA, authz.Organization(a.ID)), apperr.NotFound),
 		"пустой движок — отказ, а не доступ")
-	assert.Equal(t, 4, s.reconcile(t), "две роли владельцев и две организации устройств")
+	assert.Equal(t, 6, s.reconcile(t), "две роли владельцев, две организации площадок и две организации устройств")
 	require.NoError(t, s.access(t, a.ID, ownerA, authz.Organization(a.ID)))
 	require.NoError(t, s.access(t, a.ID, ownerA, authz.Device(deviceA)))
 	assert.Zero(t, s.reconcile(t), "после исправления расхождений нет")
@@ -168,7 +169,7 @@ func TestStep12_DomainEngineDriftNarrowsAccess(t *testing.T) {
 	require.NoError(t, s.access(t, b.ID, ownerB, authz.Device(b.DeviceIDs[0])), "сверка восстановила отношение")
 
 	// Каждое расхождение — в метрике сверки (оповещение AL-AUTHZ-DRIFT).
-	assert.Equal(t, int64(6), driftTotal(t, s.reader))
+	assert.Equal(t, int64(8), driftTotal(t, s.reader))
 }
 
 // driftTotal — сумма счётчика alveola_outbox_drift с check="authz_relation".

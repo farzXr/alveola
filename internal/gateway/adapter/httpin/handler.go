@@ -79,9 +79,11 @@ func IsDevice(pattern string) bool {
 //
 // Ошибки — единственным ProblemWriter (00-conventions.md, раздел 8):
 // неразбираемый параметр или тело — apperr.BadRequest (400 bad-request:
-// «синтаксически некорректен», ответ BadRequest контракта), ошибка
-// обработчика — по её виду; нереализованная операция — NotFound с
-// предупреждением в журнале.
+// «синтаксически некорректен», ответ BadRequest контракта), кроме
+// отсутствующего If-Match — apperr.PreconditionRequired (428,
+// 05-api-contracts-overview.md, раздел 2.10; R1.3.5); ошибка обработчика —
+// по её виду; нереализованная операция — NotFound с предупреждением в
+// журнале.
 func Register(mux *http.ServeMux, si api.StrictServerInterface, pw httpx.ProblemWriter, logger *slog.Logger, opts Options) {
 	strict := api.NewStrictHandlerWithOptions(si, nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -99,7 +101,7 @@ func Register(mux *http.ServeMux, si api.StrictServerInterface, pw httpx.Problem
 		BaseURL:    BaseURL,
 		BaseRouter: authMux{mux: mux, opts: opts},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			pw.Write(w, r, apperr.Wrap(apperr.BadRequest, err))
+			pw.Write(w, r, paramError(err))
 		},
 	})
 	for path, allow := range shadowedPaths {
@@ -199,3 +201,14 @@ func dropEmptyQuery(next http.Handler) http.Handler {
 }
 
 func (m authMux) ServeHTTP(w http.ResponseWriter, r *http.Request) { m.mux.ServeHTTP(w, r) }
+
+// paramError — вид ошибки разбора параметров: отсутствующий обязательный
+// заголовок If-Match — 428 PreconditionRequired (изменение без версии
+// ресурса), всё прочее — 400 BadRequest.
+func paramError(err error) error {
+	var missing *api.RequiredHeaderError
+	if errors.As(err, &missing) && missing.ParamName == "If-Match" {
+		return apperr.Wrap(apperr.PreconditionRequired, err)
+	}
+	return apperr.Wrap(apperr.BadRequest, err)
+}

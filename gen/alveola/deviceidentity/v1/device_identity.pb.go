@@ -2005,8 +2005,12 @@ func (x *ResolveDeviceResponse) GetCacheTtlSeconds() int32 {
 }
 
 type CountDevicesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Если заданы — ещё и число закреплённых устройств по каждой из этих
+	// площадок (site_counts): Site.device_count карточки и перечня площадок
+	// (R1.3.5).
+	SiteIds       []string `protobuf:"bytes,2,rep,name=site_ids,json=siteIds,proto3" json:"site_ids,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2048,11 +2052,21 @@ func (x *CountDevicesRequest) GetTenantId() string {
 	return ""
 }
 
+func (x *CountDevicesRequest) GetSiteIds() []string {
+	if x != nil {
+		return x.SiteIds
+	}
+	return nil
+}
+
 type CountDevicesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Устройства в состоянии BOUND: то же занятое, что сверяется с пределом
 	// устройств тарифа при привязке (FR-15).
-	BoundCount    int32 `protobuf:"varint,1,opt,name=bound_count,json=boundCount,proto3" json:"bound_count,omitempty"`
+	BoundCount int32 `protobuf:"varint,1,opt,name=bound_count,json=boundCount,proto3" json:"bound_count,omitempty"`
+	// Число устройств по площадкам запроса (site_id → число); площадки без
+	// устройств — 0.
+	SiteCounts    map[string]int32 `protobuf:"bytes,2,rep,name=site_counts,json=siteCounts,proto3" json:"site_counts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2092,6 +2106,13 @@ func (x *CountDevicesResponse) GetBoundCount() int32 {
 		return x.BoundCount
 	}
 	return 0
+}
+
+func (x *CountDevicesResponse) GetSiteCounts() map[string]int32 {
+	if x != nil {
+		return x.SiteCounts
+	}
+	return nil
 }
 
 type ForceRebindDeviceRequest struct {
@@ -2703,12 +2724,18 @@ const file_alveola_deviceidentity_v1_device_identity_proto_rawDesc = "" +
 	"\x12binding_generation\x18\x06 \x01(\x03R\x11bindingGeneration\x129\n" +
 	"\afailure\x18\a \x01(\x0e2\x1f.alveola.common.v1.FailureClassR\afailure\x12*\n" +
 	"\x11cache_ttl_seconds\x18\b \x01(\x05R\x0fcacheTtlSecondsJ\x04\b\t\x10\n" +
-	"R\x12validation_failure\"2\n" +
+	"R\x12validation_failure\"M\n" +
 	"\x13CountDevicesRequest\x12\x1b\n" +
-	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"7\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x19\n" +
+	"\bsite_ids\x18\x02 \x03(\tR\asiteIds\"\xd8\x01\n" +
 	"\x14CountDevicesResponse\x12\x1f\n" +
 	"\vbound_count\x18\x01 \x01(\x05R\n" +
-	"boundCount\"\x8e\x02\n" +
+	"boundCount\x12`\n" +
+	"\vsite_counts\x18\x02 \x03(\v2?.alveola.deviceidentity.v1.CountDevicesResponse.SiteCountsEntryR\n" +
+	"siteCounts\x1a=\n" +
+	"\x0fSiteCountsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\x8e\x02\n" +
 	"\x18ForceRebindDeviceRequest\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12$\n" +
 	"\x0efrom_tenant_id\x18\x02 \x01(\tR\ffromTenantId\x12 \n" +
@@ -2803,7 +2830,7 @@ func file_alveola_deviceidentity_v1_device_identity_proto_rawDescGZIP() []byte {
 }
 
 var file_alveola_deviceidentity_v1_device_identity_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_alveola_deviceidentity_v1_device_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
+var file_alveola_deviceidentity_v1_device_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_alveola_deviceidentity_v1_device_identity_proto_goTypes = []any{
 	(DeviceStatus)(0),                    // 0: alveola.deviceidentity.v1.DeviceStatus
 	(RevocationReason)(0),                // 1: alveola.deviceidentity.v1.RevocationReason
@@ -2842,96 +2869,98 @@ var file_alveola_deviceidentity_v1_device_identity_proto_goTypes = []any{
 	(*FindDeviceBySerialRequest)(nil),    // 34: alveola.deviceidentity.v1.FindDeviceBySerialRequest
 	(*FindDeviceBySerialResponse)(nil),   // 35: alveola.deviceidentity.v1.FindDeviceBySerialResponse
 	(*RecentFailure)(nil),                // 36: alveola.deviceidentity.v1.RecentFailure
-	(*timestamppb.Timestamp)(nil),        // 37: google.protobuf.Timestamp
-	(*v1.Actor)(nil),                     // 38: alveola.common.v1.Actor
-	(*v1.SiteFilter)(nil),                // 39: alveola.common.v1.SiteFilter
-	(*v1.PageRequest)(nil),               // 40: alveola.common.v1.PageRequest
-	(*v1.PageResponse)(nil),              // 41: alveola.common.v1.PageResponse
-	(*fieldmaskpb.FieldMask)(nil),        // 42: google.protobuf.FieldMask
-	(v1.FailureClass)(0),                 // 43: alveola.common.v1.FailureClass
+	nil,                                  // 37: alveola.deviceidentity.v1.CountDevicesResponse.SiteCountsEntry
+	(*timestamppb.Timestamp)(nil),        // 38: google.protobuf.Timestamp
+	(*v1.Actor)(nil),                     // 39: alveola.common.v1.Actor
+	(*v1.SiteFilter)(nil),                // 40: alveola.common.v1.SiteFilter
+	(*v1.PageRequest)(nil),               // 41: alveola.common.v1.PageRequest
+	(*v1.PageResponse)(nil),              // 42: alveola.common.v1.PageResponse
+	(*fieldmaskpb.FieldMask)(nil),        // 43: google.protobuf.FieldMask
+	(v1.FailureClass)(0),                 // 44: alveola.common.v1.FailureClass
 }
 var file_alveola_deviceidentity_v1_device_identity_proto_depIdxs = []int32{
 	0,  // 0: alveola.deviceidentity.v1.Device.status:type_name -> alveola.deviceidentity.v1.DeviceStatus
-	37, // 1: alveola.deviceidentity.v1.Device.provisioned_at:type_name -> google.protobuf.Timestamp
-	37, // 2: alveola.deviceidentity.v1.Device.bound_at:type_name -> google.protobuf.Timestamp
-	37, // 3: alveola.deviceidentity.v1.Device.unbound_at:type_name -> google.protobuf.Timestamp
-	37, // 4: alveola.deviceidentity.v1.IssueCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
+	38, // 1: alveola.deviceidentity.v1.Device.provisioned_at:type_name -> google.protobuf.Timestamp
+	38, // 2: alveola.deviceidentity.v1.Device.bound_at:type_name -> google.protobuf.Timestamp
+	38, // 3: alveola.deviceidentity.v1.Device.unbound_at:type_name -> google.protobuf.Timestamp
+	38, // 4: alveola.deviceidentity.v1.IssueCertificateResponse.expires_at:type_name -> google.protobuf.Timestamp
 	5,  // 5: alveola.deviceidentity.v1.RotateCertificateResponse.certificate:type_name -> alveola.deviceidentity.v1.IssueCertificateResponse
 	2,  // 6: alveola.deviceidentity.v1.RotateCertificateResponse.superseded_state:type_name -> alveola.deviceidentity.v1.CertificateState
 	1,  // 7: alveola.deviceidentity.v1.RevokeCertificateRequest.reason:type_name -> alveola.deviceidentity.v1.RevocationReason
-	38, // 8: alveola.deviceidentity.v1.RevokeCertificateRequest.requested_by:type_name -> alveola.common.v1.Actor
-	37, // 9: alveola.deviceidentity.v1.RevokeCertificateResponse.revoked_at:type_name -> google.protobuf.Timestamp
-	37, // 10: alveola.deviceidentity.v1.RevokeCertificateResponse.effective_at:type_name -> google.protobuf.Timestamp
+	39, // 8: alveola.deviceidentity.v1.RevokeCertificateRequest.requested_by:type_name -> alveola.common.v1.Actor
+	38, // 9: alveola.deviceidentity.v1.RevokeCertificateResponse.revoked_at:type_name -> google.protobuf.Timestamp
+	38, // 10: alveola.deviceidentity.v1.RevokeCertificateResponse.effective_at:type_name -> google.protobuf.Timestamp
 	2,  // 11: alveola.deviceidentity.v1.GetCertificateStatusResponse.state:type_name -> alveola.deviceidentity.v1.CertificateState
 	1,  // 12: alveola.deviceidentity.v1.GetCertificateStatusResponse.revocation_reason:type_name -> alveola.deviceidentity.v1.RevocationReason
-	37, // 13: alveola.deviceidentity.v1.GetCertificateStatusResponse.issued_at:type_name -> google.protobuf.Timestamp
-	37, // 14: alveola.deviceidentity.v1.GetCertificateStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
-	37, // 15: alveola.deviceidentity.v1.GetCertificateStatusResponse.revoked_at:type_name -> google.protobuf.Timestamp
-	38, // 16: alveola.deviceidentity.v1.BindDeviceRequest.requested_by:type_name -> alveola.common.v1.Actor
+	38, // 13: alveola.deviceidentity.v1.GetCertificateStatusResponse.issued_at:type_name -> google.protobuf.Timestamp
+	38, // 14: alveola.deviceidentity.v1.GetCertificateStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
+	38, // 15: alveola.deviceidentity.v1.GetCertificateStatusResponse.revoked_at:type_name -> google.protobuf.Timestamp
+	39, // 16: alveola.deviceidentity.v1.BindDeviceRequest.requested_by:type_name -> alveola.common.v1.Actor
 	3,  // 17: alveola.deviceidentity.v1.BindDeviceResponse.device:type_name -> alveola.deviceidentity.v1.Device
-	38, // 18: alveola.deviceidentity.v1.UnbindDeviceRequest.requested_by:type_name -> alveola.common.v1.Actor
+	39, // 18: alveola.deviceidentity.v1.UnbindDeviceRequest.requested_by:type_name -> alveola.common.v1.Actor
 	3,  // 19: alveola.deviceidentity.v1.UnbindDeviceResponse.device:type_name -> alveola.deviceidentity.v1.Device
 	3,  // 20: alveola.deviceidentity.v1.GetDeviceResponse.device:type_name -> alveola.deviceidentity.v1.Device
-	39, // 21: alveola.deviceidentity.v1.ListDevicesRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
+	40, // 21: alveola.deviceidentity.v1.ListDevicesRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
 	0,  // 22: alveola.deviceidentity.v1.ListDevicesRequest.statuses:type_name -> alveola.deviceidentity.v1.DeviceStatus
-	40, // 23: alveola.deviceidentity.v1.ListDevicesRequest.page:type_name -> alveola.common.v1.PageRequest
+	41, // 23: alveola.deviceidentity.v1.ListDevicesRequest.page:type_name -> alveola.common.v1.PageRequest
 	3,  // 24: alveola.deviceidentity.v1.ListDevicesResponse.devices:type_name -> alveola.deviceidentity.v1.Device
-	41, // 25: alveola.deviceidentity.v1.ListDevicesResponse.page:type_name -> alveola.common.v1.PageResponse
+	42, // 25: alveola.deviceidentity.v1.ListDevicesResponse.page:type_name -> alveola.common.v1.PageResponse
 	3,  // 26: alveola.deviceidentity.v1.UpdateDeviceMetadataRequest.device:type_name -> alveola.deviceidentity.v1.Device
-	42, // 27: alveola.deviceidentity.v1.UpdateDeviceMetadataRequest.update_mask:type_name -> google.protobuf.FieldMask
+	43, // 27: alveola.deviceidentity.v1.UpdateDeviceMetadataRequest.update_mask:type_name -> google.protobuf.FieldMask
 	3,  // 28: alveola.deviceidentity.v1.UpdateDeviceMetadataResponse.device:type_name -> alveola.deviceidentity.v1.Device
-	38, // 29: alveola.deviceidentity.v1.AssignDeviceToSiteRequest.changed_by:type_name -> alveola.common.v1.Actor
+	39, // 29: alveola.deviceidentity.v1.AssignDeviceToSiteRequest.changed_by:type_name -> alveola.common.v1.Actor
 	3,  // 30: alveola.deviceidentity.v1.AssignDeviceToSiteResponse.device:type_name -> alveola.deviceidentity.v1.Device
-	38, // 31: alveola.deviceidentity.v1.DetachDeviceFromSiteRequest.changed_by:type_name -> alveola.common.v1.Actor
+	39, // 31: alveola.deviceidentity.v1.DetachDeviceFromSiteRequest.changed_by:type_name -> alveola.common.v1.Actor
 	3,  // 32: alveola.deviceidentity.v1.DetachDeviceFromSiteResponse.device:type_name -> alveola.deviceidentity.v1.Device
-	43, // 33: alveola.deviceidentity.v1.ResolveDeviceResponse.failure:type_name -> alveola.common.v1.FailureClass
-	38, // 34: alveola.deviceidentity.v1.ForceRebindDeviceRequest.support_operator:type_name -> alveola.common.v1.Actor
-	3,  // 35: alveola.deviceidentity.v1.ForceRebindDeviceResponse.device:type_name -> alveola.deviceidentity.v1.Device
-	38, // 36: alveola.deviceidentity.v1.ResetClaimCodeRequest.support_operator:type_name -> alveola.common.v1.Actor
-	38, // 37: alveola.deviceidentity.v1.FindDeviceBySerialRequest.support_operator:type_name -> alveola.common.v1.Actor
-	3,  // 38: alveola.deviceidentity.v1.FindDeviceBySerialResponse.device:type_name -> alveola.deviceidentity.v1.Device
-	11, // 39: alveola.deviceidentity.v1.FindDeviceBySerialResponse.certificate:type_name -> alveola.deviceidentity.v1.GetCertificateStatusResponse
-	37, // 40: alveola.deviceidentity.v1.FindDeviceBySerialResponse.claim_locked_until:type_name -> google.protobuf.Timestamp
-	36, // 41: alveola.deviceidentity.v1.FindDeviceBySerialResponse.recent_failures:type_name -> alveola.deviceidentity.v1.RecentFailure
-	43, // 42: alveola.deviceidentity.v1.RecentFailure.failure_class:type_name -> alveola.common.v1.FailureClass
-	37, // 43: alveola.deviceidentity.v1.RecentFailure.occurred_at:type_name -> google.protobuf.Timestamp
-	4,  // 44: alveola.deviceidentity.v1.DeviceProvisioningService.IssueCertificate:input_type -> alveola.deviceidentity.v1.IssueCertificateRequest
-	6,  // 45: alveola.deviceidentity.v1.DeviceProvisioningService.RotateCertificate:input_type -> alveola.deviceidentity.v1.RotateCertificateRequest
-	8,  // 46: alveola.deviceidentity.v1.DeviceProvisioningService.RevokeCertificate:input_type -> alveola.deviceidentity.v1.RevokeCertificateRequest
-	10, // 47: alveola.deviceidentity.v1.DeviceProvisioningService.GetCertificateStatus:input_type -> alveola.deviceidentity.v1.GetCertificateStatusRequest
-	32, // 48: alveola.deviceidentity.v1.DeviceProvisioningService.ResetClaimCode:input_type -> alveola.deviceidentity.v1.ResetClaimCodeRequest
-	12, // 49: alveola.deviceidentity.v1.DeviceRegistryService.BindDevice:input_type -> alveola.deviceidentity.v1.BindDeviceRequest
-	14, // 50: alveola.deviceidentity.v1.DeviceRegistryService.UnbindDevice:input_type -> alveola.deviceidentity.v1.UnbindDeviceRequest
-	16, // 51: alveola.deviceidentity.v1.DeviceRegistryService.GetDevice:input_type -> alveola.deviceidentity.v1.GetDeviceRequest
-	18, // 52: alveola.deviceidentity.v1.DeviceRegistryService.ListDevices:input_type -> alveola.deviceidentity.v1.ListDevicesRequest
-	20, // 53: alveola.deviceidentity.v1.DeviceRegistryService.UpdateDeviceMetadata:input_type -> alveola.deviceidentity.v1.UpdateDeviceMetadataRequest
-	22, // 54: alveola.deviceidentity.v1.DeviceRegistryService.AssignDeviceToSite:input_type -> alveola.deviceidentity.v1.AssignDeviceToSiteRequest
-	24, // 55: alveola.deviceidentity.v1.DeviceRegistryService.DetachDeviceFromSite:input_type -> alveola.deviceidentity.v1.DetachDeviceFromSiteRequest
-	26, // 56: alveola.deviceidentity.v1.DeviceRegistryService.ResolveDevice:input_type -> alveola.deviceidentity.v1.ResolveDeviceRequest
-	28, // 57: alveola.deviceidentity.v1.DeviceRegistryService.CountDevices:input_type -> alveola.deviceidentity.v1.CountDevicesRequest
-	30, // 58: alveola.deviceidentity.v1.DeviceRegistryService.ForceRebindDevice:input_type -> alveola.deviceidentity.v1.ForceRebindDeviceRequest
-	34, // 59: alveola.deviceidentity.v1.DeviceRegistryService.FindDeviceBySerial:input_type -> alveola.deviceidentity.v1.FindDeviceBySerialRequest
-	5,  // 60: alveola.deviceidentity.v1.DeviceProvisioningService.IssueCertificate:output_type -> alveola.deviceidentity.v1.IssueCertificateResponse
-	7,  // 61: alveola.deviceidentity.v1.DeviceProvisioningService.RotateCertificate:output_type -> alveola.deviceidentity.v1.RotateCertificateResponse
-	9,  // 62: alveola.deviceidentity.v1.DeviceProvisioningService.RevokeCertificate:output_type -> alveola.deviceidentity.v1.RevokeCertificateResponse
-	11, // 63: alveola.deviceidentity.v1.DeviceProvisioningService.GetCertificateStatus:output_type -> alveola.deviceidentity.v1.GetCertificateStatusResponse
-	33, // 64: alveola.deviceidentity.v1.DeviceProvisioningService.ResetClaimCode:output_type -> alveola.deviceidentity.v1.ResetClaimCodeResponse
-	13, // 65: alveola.deviceidentity.v1.DeviceRegistryService.BindDevice:output_type -> alveola.deviceidentity.v1.BindDeviceResponse
-	15, // 66: alveola.deviceidentity.v1.DeviceRegistryService.UnbindDevice:output_type -> alveola.deviceidentity.v1.UnbindDeviceResponse
-	17, // 67: alveola.deviceidentity.v1.DeviceRegistryService.GetDevice:output_type -> alveola.deviceidentity.v1.GetDeviceResponse
-	19, // 68: alveola.deviceidentity.v1.DeviceRegistryService.ListDevices:output_type -> alveola.deviceidentity.v1.ListDevicesResponse
-	21, // 69: alveola.deviceidentity.v1.DeviceRegistryService.UpdateDeviceMetadata:output_type -> alveola.deviceidentity.v1.UpdateDeviceMetadataResponse
-	23, // 70: alveola.deviceidentity.v1.DeviceRegistryService.AssignDeviceToSite:output_type -> alveola.deviceidentity.v1.AssignDeviceToSiteResponse
-	25, // 71: alveola.deviceidentity.v1.DeviceRegistryService.DetachDeviceFromSite:output_type -> alveola.deviceidentity.v1.DetachDeviceFromSiteResponse
-	27, // 72: alveola.deviceidentity.v1.DeviceRegistryService.ResolveDevice:output_type -> alveola.deviceidentity.v1.ResolveDeviceResponse
-	29, // 73: alveola.deviceidentity.v1.DeviceRegistryService.CountDevices:output_type -> alveola.deviceidentity.v1.CountDevicesResponse
-	31, // 74: alveola.deviceidentity.v1.DeviceRegistryService.ForceRebindDevice:output_type -> alveola.deviceidentity.v1.ForceRebindDeviceResponse
-	35, // 75: alveola.deviceidentity.v1.DeviceRegistryService.FindDeviceBySerial:output_type -> alveola.deviceidentity.v1.FindDeviceBySerialResponse
-	60, // [60:76] is the sub-list for method output_type
-	44, // [44:60] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	44, // 33: alveola.deviceidentity.v1.ResolveDeviceResponse.failure:type_name -> alveola.common.v1.FailureClass
+	37, // 34: alveola.deviceidentity.v1.CountDevicesResponse.site_counts:type_name -> alveola.deviceidentity.v1.CountDevicesResponse.SiteCountsEntry
+	39, // 35: alveola.deviceidentity.v1.ForceRebindDeviceRequest.support_operator:type_name -> alveola.common.v1.Actor
+	3,  // 36: alveola.deviceidentity.v1.ForceRebindDeviceResponse.device:type_name -> alveola.deviceidentity.v1.Device
+	39, // 37: alveola.deviceidentity.v1.ResetClaimCodeRequest.support_operator:type_name -> alveola.common.v1.Actor
+	39, // 38: alveola.deviceidentity.v1.FindDeviceBySerialRequest.support_operator:type_name -> alveola.common.v1.Actor
+	3,  // 39: alveola.deviceidentity.v1.FindDeviceBySerialResponse.device:type_name -> alveola.deviceidentity.v1.Device
+	11, // 40: alveola.deviceidentity.v1.FindDeviceBySerialResponse.certificate:type_name -> alveola.deviceidentity.v1.GetCertificateStatusResponse
+	38, // 41: alveola.deviceidentity.v1.FindDeviceBySerialResponse.claim_locked_until:type_name -> google.protobuf.Timestamp
+	36, // 42: alveola.deviceidentity.v1.FindDeviceBySerialResponse.recent_failures:type_name -> alveola.deviceidentity.v1.RecentFailure
+	44, // 43: alveola.deviceidentity.v1.RecentFailure.failure_class:type_name -> alveola.common.v1.FailureClass
+	38, // 44: alveola.deviceidentity.v1.RecentFailure.occurred_at:type_name -> google.protobuf.Timestamp
+	4,  // 45: alveola.deviceidentity.v1.DeviceProvisioningService.IssueCertificate:input_type -> alveola.deviceidentity.v1.IssueCertificateRequest
+	6,  // 46: alveola.deviceidentity.v1.DeviceProvisioningService.RotateCertificate:input_type -> alveola.deviceidentity.v1.RotateCertificateRequest
+	8,  // 47: alveola.deviceidentity.v1.DeviceProvisioningService.RevokeCertificate:input_type -> alveola.deviceidentity.v1.RevokeCertificateRequest
+	10, // 48: alveola.deviceidentity.v1.DeviceProvisioningService.GetCertificateStatus:input_type -> alveola.deviceidentity.v1.GetCertificateStatusRequest
+	32, // 49: alveola.deviceidentity.v1.DeviceProvisioningService.ResetClaimCode:input_type -> alveola.deviceidentity.v1.ResetClaimCodeRequest
+	12, // 50: alveola.deviceidentity.v1.DeviceRegistryService.BindDevice:input_type -> alveola.deviceidentity.v1.BindDeviceRequest
+	14, // 51: alveola.deviceidentity.v1.DeviceRegistryService.UnbindDevice:input_type -> alveola.deviceidentity.v1.UnbindDeviceRequest
+	16, // 52: alveola.deviceidentity.v1.DeviceRegistryService.GetDevice:input_type -> alveola.deviceidentity.v1.GetDeviceRequest
+	18, // 53: alveola.deviceidentity.v1.DeviceRegistryService.ListDevices:input_type -> alveola.deviceidentity.v1.ListDevicesRequest
+	20, // 54: alveola.deviceidentity.v1.DeviceRegistryService.UpdateDeviceMetadata:input_type -> alveola.deviceidentity.v1.UpdateDeviceMetadataRequest
+	22, // 55: alveola.deviceidentity.v1.DeviceRegistryService.AssignDeviceToSite:input_type -> alveola.deviceidentity.v1.AssignDeviceToSiteRequest
+	24, // 56: alveola.deviceidentity.v1.DeviceRegistryService.DetachDeviceFromSite:input_type -> alveola.deviceidentity.v1.DetachDeviceFromSiteRequest
+	26, // 57: alveola.deviceidentity.v1.DeviceRegistryService.ResolveDevice:input_type -> alveola.deviceidentity.v1.ResolveDeviceRequest
+	28, // 58: alveola.deviceidentity.v1.DeviceRegistryService.CountDevices:input_type -> alveola.deviceidentity.v1.CountDevicesRequest
+	30, // 59: alveola.deviceidentity.v1.DeviceRegistryService.ForceRebindDevice:input_type -> alveola.deviceidentity.v1.ForceRebindDeviceRequest
+	34, // 60: alveola.deviceidentity.v1.DeviceRegistryService.FindDeviceBySerial:input_type -> alveola.deviceidentity.v1.FindDeviceBySerialRequest
+	5,  // 61: alveola.deviceidentity.v1.DeviceProvisioningService.IssueCertificate:output_type -> alveola.deviceidentity.v1.IssueCertificateResponse
+	7,  // 62: alveola.deviceidentity.v1.DeviceProvisioningService.RotateCertificate:output_type -> alveola.deviceidentity.v1.RotateCertificateResponse
+	9,  // 63: alveola.deviceidentity.v1.DeviceProvisioningService.RevokeCertificate:output_type -> alveola.deviceidentity.v1.RevokeCertificateResponse
+	11, // 64: alveola.deviceidentity.v1.DeviceProvisioningService.GetCertificateStatus:output_type -> alveola.deviceidentity.v1.GetCertificateStatusResponse
+	33, // 65: alveola.deviceidentity.v1.DeviceProvisioningService.ResetClaimCode:output_type -> alveola.deviceidentity.v1.ResetClaimCodeResponse
+	13, // 66: alveola.deviceidentity.v1.DeviceRegistryService.BindDevice:output_type -> alveola.deviceidentity.v1.BindDeviceResponse
+	15, // 67: alveola.deviceidentity.v1.DeviceRegistryService.UnbindDevice:output_type -> alveola.deviceidentity.v1.UnbindDeviceResponse
+	17, // 68: alveola.deviceidentity.v1.DeviceRegistryService.GetDevice:output_type -> alveola.deviceidentity.v1.GetDeviceResponse
+	19, // 69: alveola.deviceidentity.v1.DeviceRegistryService.ListDevices:output_type -> alveola.deviceidentity.v1.ListDevicesResponse
+	21, // 70: alveola.deviceidentity.v1.DeviceRegistryService.UpdateDeviceMetadata:output_type -> alveola.deviceidentity.v1.UpdateDeviceMetadataResponse
+	23, // 71: alveola.deviceidentity.v1.DeviceRegistryService.AssignDeviceToSite:output_type -> alveola.deviceidentity.v1.AssignDeviceToSiteResponse
+	25, // 72: alveola.deviceidentity.v1.DeviceRegistryService.DetachDeviceFromSite:output_type -> alveola.deviceidentity.v1.DetachDeviceFromSiteResponse
+	27, // 73: alveola.deviceidentity.v1.DeviceRegistryService.ResolveDevice:output_type -> alveola.deviceidentity.v1.ResolveDeviceResponse
+	29, // 74: alveola.deviceidentity.v1.DeviceRegistryService.CountDevices:output_type -> alveola.deviceidentity.v1.CountDevicesResponse
+	31, // 75: alveola.deviceidentity.v1.DeviceRegistryService.ForceRebindDevice:output_type -> alveola.deviceidentity.v1.ForceRebindDeviceResponse
+	35, // 76: alveola.deviceidentity.v1.DeviceRegistryService.FindDeviceBySerial:output_type -> alveola.deviceidentity.v1.FindDeviceBySerialResponse
+	61, // [61:77] is the sub-list for method output_type
+	45, // [45:61] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_alveola_deviceidentity_v1_device_identity_proto_init() }
@@ -2947,7 +2976,7 @@ func file_alveola_deviceidentity_v1_device_identity_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_deviceidentity_v1_device_identity_proto_rawDesc), len(file_alveola_deviceidentity_v1_device_identity_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   34,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

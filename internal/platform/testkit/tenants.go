@@ -66,6 +66,9 @@ type Tenant struct {
 	// CommandIDs — принятая команда смены интервала устройства в
 	// runtime.device_commands (R1.2.3).
 	CommandIDs []uuid.UUID
+	// SiteIDs — площадка организации в tenants.sites (R1.3.5): без
+	// закреплённых устройств — устройство фикстуры нераспределено.
+	SiteIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -80,7 +83,7 @@ type Tenants struct {
 // состояние оценки схемы rules (R0.3.5), запись журнала доставки
 // notifications.notification_deliveries (R0.3.6), владелец tenants.users
 // с профилем profiles.profiles (R0.4.3), действующее приглашение
-// tenants.invitations (R0.4.7), ключ организации platform.tenant_keys и
+// tenants.invitations (R0.4.7), площадка tenants.sites (R1.3.5), ключ организации platform.tenant_keys и
 // контактный канал владельца notifications.contact_channels (R0.8.1),
 // номер события тревоги notifications.alert_progress (R0.8.4), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
@@ -152,6 +155,16 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.DeviceIDs = append(tenant.DeviceIDs, deviceID)
+
+	// Площадка (R1.3.5) — пустая: устройство фикстуры остаётся
+	// нераспределённым, как после служебной регистрации.
+	siteID := uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO tenants.sites (site_id, tenant_id, name, created_at) VALUES ($1, $2, $3, now())`,
+		siteID, tenant.ID, tenant.Name+"-site-1"); err != nil {
+		return err
+	}
+	tenant.SiteIDs = append(tenant.SiteIDs, siteID)
 
 	// Правило устройства, сработавшая по нему тревога и состояние оценки
 	// (R0.3.5): правило «CO₂ > 1000 ppm» со срабатыванием на первом

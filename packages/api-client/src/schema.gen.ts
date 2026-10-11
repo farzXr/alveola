@@ -1429,7 +1429,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://api.alveola.ru/problems/not-found" | "https://api.alveola.ru/problems/forbidden" | "https://api.alveola.ru/problems/unauthorized" | "https://api.alveola.ru/problems/validation-failed" | "https://api.alveola.ru/problems/bad-request" | "https://api.alveola.ru/problems/conflict" | "https://api.alveola.ru/problems/quota-exceeded" | "https://api.alveola.ru/problems/plan-feature-unavailable" | "https://api.alveola.ru/problems/rate-limited" | "https://api.alveola.ru/problems/authz-unavailable" | "https://api.alveola.ru/problems/tenant-suspended" | "https://api.alveola.ru/problems/tenant-blocked" | "https://api.alveola.ru/problems/precondition-failed" | "https://api.alveola.ru/problems/site-not-empty" | "https://api.alveola.ru/problems/downgrade-blocked" | "https://api.alveola.ru/problems/internal";
+            type: "https://api.alveola.ru/problems/not-found" | "https://api.alveola.ru/problems/forbidden" | "https://api.alveola.ru/problems/unauthorized" | "https://api.alveola.ru/problems/validation-failed" | "https://api.alveola.ru/problems/bad-request" | "https://api.alveola.ru/problems/conflict" | "https://api.alveola.ru/problems/quota-exceeded" | "https://api.alveola.ru/problems/plan-feature-unavailable" | "https://api.alveola.ru/problems/rate-limited" | "https://api.alveola.ru/problems/authz-unavailable" | "https://api.alveola.ru/problems/tenant-suspended" | "https://api.alveola.ru/problems/tenant-blocked" | "https://api.alveola.ru/problems/precondition-failed" | "https://api.alveola.ru/problems/precondition-required" | "https://api.alveola.ru/problems/site-not-empty" | "https://api.alveola.ru/problems/downgrade-blocked" | "https://api.alveola.ru/problems/internal";
             title: string;
             status: number;
             /** @description Пояснение для человека. Для ответа 404 текст одинаков во всех неразличимых случаях (FR-51). */
@@ -2698,7 +2698,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Площадка с таким именем уже есть в организации либо превышен лимит площадок тарифа (14-pricing-model.md, раздел 2) */
+            /** @description Площадка с таким именем уже есть в организации либо тот же Idempotency-Key с другим запросом. Исчерпанный предел площадок тарифа (14-pricing-model.md, раздел 2) — 429 quota-exceeded с полем quota (FR-11a), как у устройств и пользователей */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2810,6 +2810,7 @@ export interface operations {
             /** @description Площадка обновлена */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -2820,8 +2821,18 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["IdempotencyConflict"];
+            /** @description Площадка с таким именем уже есть в организации либо тот же Idempotency-Key с другим запросом или повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.9). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["ValidationProblem"];
+            428: components["responses"]["PreconditionRequired"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -3726,6 +3737,7 @@ export interface operations {
             };
             412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["ValidationProblem"];
+            428: components["responses"]["PreconditionRequired"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

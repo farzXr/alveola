@@ -29,7 +29,8 @@ type probe struct {
 // directProbes — все операции R0 над ресурсом организации по прямому
 // идентификатору: устройства (карточка, отвязка, состояние связи, история
 // телеметрии), правила, тревоги и их подтверждение, участники,
-// приглашения, контактные каналы. Создание правила на чужом устройстве и
+// приглашения, контактные каналы, площадки и закрепление устройств за
+// площадками (R1.3.5). Создание правила на чужом устройстве и
 // привязка чужого устройства по серийному номеру идентифицируют ресурс
 // телом запроса и проверяются отдельно (TestStep2_ForeignRulesAreIndistinguishable,
 // TestStep2_BindForeignDeviceBySerial).
@@ -46,6 +47,7 @@ func directProbes() []probe {
 	member := func(s *stack) uuid.UUID { return s.tenants.B.UserIDs[0] }
 	invitation := func(s *stack) uuid.UUID { return s.tenants.B.InvitationIDs[0] }
 	channel := func(s *stack) uuid.UUID { return s.tenants.B.ChannelIDs[0] }
+	site := func(s *stack) uuid.UUID { return s.tenants.B.SiteIDs[0] }
 	under := func(prefix, suffix string) func(string) string {
 		return func(id string) string { return prefix + id + suffix }
 	}
@@ -67,6 +69,11 @@ func directProbes() []probe {
 		{"отзыв приглашения", http.MethodDelete, under("/invitations/", ""), "", invitation},
 		{"подтверждение канала", http.MethodPost, under("/notifications/channels/", "/verify"), `{"code":"123456"}`, channel},
 		{"удаление канала", http.MethodDelete, under("/notifications/channels/", ""), "", channel},
+		{"карточка площадки", http.MethodGet, under("/sites/", ""), "", site},
+		{"изменение площадки", http.MethodPatch, under("/sites/", ""), `{"name":"Чужая"}`, site},
+		{"удаление площадки", http.MethodDelete, under("/sites/", ""), "", site},
+		{"закрепление устройства за площадкой", http.MethodPut, under("/devices/", "/site"), `{"siteId":"` + uuid.NewString() + `"}`, device},
+		{"открепление устройства от площадки", http.MethodDelete, under("/devices/", "/site"), "", device},
 	}
 }
 
@@ -122,6 +129,12 @@ func TestStep2_ForeignResourcesAreIndistinguishable(t *testing.T) {
 		`SELECT verification_status FROM notifications.contact_channels WHERE channel_id = $1`,
 		s.tenants.B.ChannelIDs[0]).Scan(&channel))
 	assert.Equal(t, "VERIFIED", channel, "канал tenant-B не удалён")
+	var siteName string
+	var siteArchived bool
+	require.NoError(t, s.admin.QueryRow(t.Context(),
+		`SELECT name, archived_at IS NOT NULL FROM tenants.sites WHERE site_id = $1`, s.tenants.B.SiteIDs[0]).Scan(&siteName, &siteArchived))
+	assert.Equal(t, "tenant-B-site-1", siteName, "площадка tenant-B не переименована")
+	assert.False(t, siteArchived, "площадка tenant-B не удаляется")
 	var alertState string
 	var ruleValue float64
 	require.NoError(t, s.admin.QueryRow(t.Context(),

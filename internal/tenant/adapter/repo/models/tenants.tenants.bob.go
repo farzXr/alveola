@@ -52,6 +52,7 @@ type TenantsQuery = *psql.ViewQuery[*Tenant, TenantSlice]
 // tenantR is where relationships are stored.
 type tenantR struct {
 	Invitations InvitationSlice // tenants.invitations.invitations_tenant_id_fkey
+	Sites       SiteSlice       // tenants.sites.sites_tenant_id_fkey
 	Users       UserSlice       // tenants.users.users_tenant_id_fkey
 	// Loaded reports whether each relationship has been loaded.
 	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
@@ -62,6 +63,7 @@ type tenantR struct {
 // tenantRLoaded tracks which relationships on Tenant have been loaded.
 type tenantRLoaded struct {
 	Invitations bool // tenants.invitations.invitations_tenant_id_fkey
+	Sites       bool // tenants.sites.sites_tenant_id_fkey
 	Users       bool // tenants.users.users_tenant_id_fkey
 }
 
@@ -735,6 +737,29 @@ func (os TenantSlice) Invitations(mods ...bob.Mod[*dialect.SelectQuery]) Invitat
 	)...)
 }
 
+// Sites starts a query for related objects on tenants.sites
+func (o *Tenant) Sites(mods ...bob.Mod[*dialect.SelectQuery]) SitesQuery {
+	return Sites.Query(append(mods,
+		sm.Where(Sites.Columns.TenantID.EQ(psql.Arg(o.TenantID))),
+	)...)
+}
+
+func (os TenantSlice) Sites(mods ...bob.Mod[*dialect.SelectQuery]) SitesQuery {
+	pkTenantID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		pkTenantID = append(pkTenantID, o.TenantID)
+	}
+	PKArgExpr := psql.Any(psql.Cast(psql.Arg(pkTenantID), "uuid[]"))
+
+	return Sites.Query(append(mods,
+		sm.Where(Sites.Columns.TenantID.EQ(PKArgExpr)),
+	)...)
+}
+
 // Users starts a query for related objects on tenants.users
 func (o *Tenant) Users(mods ...bob.Mod[*dialect.SelectQuery]) UsersQuery {
 	return Users.Query(append(mods,
@@ -819,6 +844,76 @@ func (tenant0 *Tenant) AttachInvitations(ctx context.Context, exec bob.Executor,
 	}
 
 	tenant0.R.Invitations = append(tenant0.R.Invitations, invitations1...)
+
+	for _, rel := range related {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+
+	return nil
+}
+
+func insertTenantSites0(ctx context.Context, exec bob.Executor, sites1 []*SiteSetter, tenant0 *Tenant) (SiteSlice, error) {
+	for i := range sites1 {
+		sites1[i].TenantID = func() *uuid.UUID { return &tenant0.TenantID }()
+	}
+
+	ret, err := Sites.Insert(bob.ToMods(sites1...)).All(ctx, exec)
+	if err != nil {
+		return ret, fmt.Errorf("insertTenantSites0: %w", err)
+	}
+
+	return ret, nil
+}
+
+func attachTenantSites0(ctx context.Context, exec bob.Executor, count int, sites1 SiteSlice, tenant0 *Tenant) (SiteSlice, error) {
+	setter := &SiteSetter{
+		TenantID: func() *uuid.UUID { return &tenant0.TenantID }(),
+	}
+
+	err := sites1.UpdateAll(ctx, exec, *setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachTenantSites0: %w", err)
+	}
+
+	return sites1, nil
+}
+
+func (tenant0 *Tenant) InsertSites(ctx context.Context, exec bob.Executor, related ...*SiteSetter) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+
+	sites1, err := insertTenantSites0(ctx, exec, related, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.Sites = append(tenant0.R.Sites, sites1...)
+
+	for _, rel := range sites1 {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+	return nil
+}
+
+func (tenant0 *Tenant) AttachSites(ctx context.Context, exec bob.Executor, related ...*Site) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+	sites1 := SiteSlice(related)
+
+	_, err = attachTenantSites0(ctx, exec, len(related), sites1, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.Sites = append(tenant0.R.Sites, sites1...)
 
 	for _, rel := range related {
 		rel.R.Tenant = tenant0
@@ -946,6 +1041,20 @@ func (w tenantWhereR[Q]) HasInvitations(filters ...bob.Mod[*dialect.SelectQuery]
 		sm.Columns(psql.Raw("1")),
 		sm.From(Invitations.NameExpr()),
 		sm.Where(Invitations.Columns.TenantID.EQ(w.cols.TenantID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
+}
+
+// HasSites filters parents that have a matching Sites using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to Sites).
+func (w tenantWhereR[Q]) HasSites(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(Sites.NameExpr()),
+		sm.Where(Sites.Columns.TenantID.EQ(w.cols.TenantID)),
 	)
 	q.Apply(filters...)
 	return mods.Where[Q]{E: psql.Exists(q)}

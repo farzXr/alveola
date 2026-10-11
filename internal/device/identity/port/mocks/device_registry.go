@@ -22,6 +22,63 @@ func (_m *DeviceRegistry) EXPECT() *DeviceRegistry_Expecter {
 	return &DeviceRegistry_Expecter{mock: &_m.Mock}
 }
 
+// AssignDeviceToSite provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) AssignDeviceToSite(ctx context.Context, req port.AssignDeviceToSiteRequest) (port.AssignDeviceToSiteResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for AssignDeviceToSite")
+	}
+
+	var r0 port.AssignDeviceToSiteResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.AssignDeviceToSiteRequest) (port.AssignDeviceToSiteResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.AssignDeviceToSiteRequest) port.AssignDeviceToSiteResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.AssignDeviceToSiteResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.AssignDeviceToSiteRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_AssignDeviceToSite_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'AssignDeviceToSite'
+type DeviceRegistry_AssignDeviceToSite_Call struct {
+	*mock.Call
+}
+
+// AssignDeviceToSite is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.AssignDeviceToSiteRequest
+func (_e *DeviceRegistry_Expecter) AssignDeviceToSite(ctx interface{}, req interface{}) *DeviceRegistry_AssignDeviceToSite_Call {
+	return &DeviceRegistry_AssignDeviceToSite_Call{Call: _e.mock.On("AssignDeviceToSite", ctx, req)}
+}
+
+func (_c *DeviceRegistry_AssignDeviceToSite_Call) Run(run func(ctx context.Context, req port.AssignDeviceToSiteRequest)) *DeviceRegistry_AssignDeviceToSite_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.AssignDeviceToSiteRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_AssignDeviceToSite_Call) Return(_a0 port.AssignDeviceToSiteResponse, _a1 error) *DeviceRegistry_AssignDeviceToSite_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_AssignDeviceToSite_Call) RunAndReturn(run func(context.Context, port.AssignDeviceToSiteRequest) (port.AssignDeviceToSiteResponse, error)) *DeviceRegistry_AssignDeviceToSite_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // BindDevice provides a mock function with given fields: ctx, req
 func (_m *DeviceRegistry) BindDevice(ctx context.Context, req port.BindDeviceRequest) (port.BindDeviceResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -132,6 +189,63 @@ func (_c *DeviceRegistry_CountDevices_Call) Return(_a0 port.CountDevicesResponse
 }
 
 func (_c *DeviceRegistry_CountDevices_Call) RunAndReturn(run func(context.Context, port.CountDevicesRequest) (port.CountDevicesResponse, error)) *DeviceRegistry_CountDevices_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// DetachDeviceFromSite provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) DetachDeviceFromSite(ctx context.Context, req port.DetachDeviceFromSiteRequest) (port.DetachDeviceFromSiteResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DetachDeviceFromSite")
+	}
+
+	var r0 port.DetachDeviceFromSiteResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.DetachDeviceFromSiteRequest) (port.DetachDeviceFromSiteResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.DetachDeviceFromSiteRequest) port.DetachDeviceFromSiteResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.DetachDeviceFromSiteResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.DetachDeviceFromSiteRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_DetachDeviceFromSite_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DetachDeviceFromSite'
+type DeviceRegistry_DetachDeviceFromSite_Call struct {
+	*mock.Call
+}
+
+// DetachDeviceFromSite is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.DetachDeviceFromSiteRequest
+func (_e *DeviceRegistry_Expecter) DetachDeviceFromSite(ctx interface{}, req interface{}) *DeviceRegistry_DetachDeviceFromSite_Call {
+	return &DeviceRegistry_DetachDeviceFromSite_Call{Call: _e.mock.On("DetachDeviceFromSite", ctx, req)}
+}
+
+func (_c *DeviceRegistry_DetachDeviceFromSite_Call) Run(run func(ctx context.Context, req port.DetachDeviceFromSiteRequest)) *DeviceRegistry_DetachDeviceFromSite_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.DetachDeviceFromSiteRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_DetachDeviceFromSite_Call) Return(_a0 port.DetachDeviceFromSiteResponse, _a1 error) *DeviceRegistry_DetachDeviceFromSite_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_DetachDeviceFromSite_Call) RunAndReturn(run func(context.Context, port.DetachDeviceFromSiteRequest) (port.DetachDeviceFromSiteResponse, error)) *DeviceRegistry_DetachDeviceFromSite_Call {
 	_c.Call.Return(run)
 	return _c
 }

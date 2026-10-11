@@ -37,7 +37,7 @@ func newRequest(t *testing.T) *http.Request {
 func TestMapper_EveryKind(t *testing.T) {
 	t.Parallel()
 	m := New(slog.New(slog.DiscardHandler))
-	for kind := apperr.Internal; kind <= apperr.PreconditionFailed; kind++ {
+	for kind := apperr.Internal; kind <= apperr.PreconditionRequired; kind++ {
 		rec, p := write(t, m, newRequest(t), apperr.New(kind, "x"))
 		assert.Equal(t, kind.HTTPStatus(), rec.Code, kind.String())
 		assert.Equal(t, kind.HTTPStatus(), p.Status, kind.String())
@@ -181,4 +181,21 @@ func TestMapper_UnavailableRetryAfter(t *testing.T) {
 
 	rec, _ = write(t, m, newRequest(t), apperr.Wrap(apperr.NotFound, errors.New("x")))
 	assert.Empty(t, rec.Header().Get("Retry-After"), "у 404 Retry-After нет: он выдал бы отличие ответа")
+}
+
+// Конфликт с удерживающими ресурсами (FR-59, R1.3.5): тип site-not-empty
+// схемы SiteDeleteConflict, перечень blockingReferences и пояснение.
+func TestMapper_SiteNotEmpty(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	rec, p := write(t, m, newRequest(t), apperr.Blocked([]apperr.Reference{{Type: "device", ID: "d1"}, {Type: "rule", ID: "r1"}},
+		errors.New("x"), "Открепите устройства."))
+	assert.Equal(t, 409, rec.Code)
+	assert.Equal(t, TypeBase+"site-not-empty", p.Type)
+	assert.Equal(t, "Открепите устройства.", p.Detail)
+	assert.Equal(t, []BlockingReference{{ResourceType: "device", ResourceID: "d1"}, {ResourceType: "rule", ResourceID: "r1"}},
+		p.BlockingReferences)
+	_, plain := write(t, m, newRequest(t), apperr.Wrap(apperr.Conflict, errors.New("x")))
+	assert.Equal(t, TypeBase+"conflict", plain.Type, "конфликт без ссылок — общий тип")
+	assert.Empty(t, plain.BlockingReferences)
 }

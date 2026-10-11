@@ -403,6 +403,9 @@ message Site {
   string description = 4;
   int32 device_count = 5;  // справочно; блокирует удаление (FR-59)
   google.protobuf.Timestamp created_at = 6;
+  // Версия представления — заголовок ETag ответа и значение If-Match
+  // изменения (RenameSiteRequest.if_match): хеш изменяемых полей (R1.3.5).
+  string etag = 7;
 }
 
 message CreateSiteRequest {
@@ -417,6 +420,12 @@ message RenameSiteRequest {
   string site_id = 2;
   string name = 3;
   string changed_by_user_id = 4;
+  // Описание площадки (SiteRequest.description контракта REST): не задано
+  // — не меняется, пустая строка — очищается (R1.3.5).
+  optional string description = 5;
+  // Ожидаемая версия (If-Match): не совпала с Site.etag — ABORTED
+  // (ресурс изменён другим запросом), как у UpdateRuleRequest.if_match.
+  string if_match = 6;
 }
 
 message GetSiteRequest {

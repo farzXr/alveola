@@ -86,7 +86,8 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"createDeviceCommand", "listDeviceCommands", "getDeviceCommand",
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
-	"listNotificationDeliveries", "getPushConfig"}
+	"listNotificationDeliveries", "getPushConfig",
+	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -250,6 +251,41 @@ func TestSchemathesis(t *testing.T) {
 				Sites:               tenantport.Usage{Resource: tenantport.QuotaSites, Limit: 1},
 				RulesPerDeviceLimit: 3, HistoryRetentionDays: 14,
 			}}, nil
+		}).Maybe()
+	// Площадки (R1.3.5): создание и изменение — площадка тела, карточка —
+	// площадка пути с версией, перечень — одна страница с продолжением у
+	// первой, удаление — успех. Удалённая площадка организации больше не
+	// принадлежит (источник принадлежности её не находит): проверка «use
+	// after free» ждёт 404 на любую операцию с ней.
+	var deletedSites sync.Map
+	siteInfo := func(id, tenantID uuid.UUID, name string) tenantport.SiteInfo {
+		return tenantport.SiteInfo{SiteID: id, TenantID: tenantID, Name: name, DeviceCount: 1,
+			CreatedAt: time.Now().UTC().Truncate(time.Second), ETag: `"v1"`}
+	}
+	tenants.EXPECT().CreateSite(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.CreateSiteRequest) (tenantport.CreateSiteResponse, error) {
+			return tenantport.CreateSiteResponse{Site: siteInfo(uuid.New(), req.TenantID, req.Name)}, nil
+		}).Maybe()
+	tenants.EXPECT().GetSite(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetSiteRequest) (tenantport.GetSiteResponse, error) {
+			return tenantport.GetSiteResponse{Site: siteInfo(req.SiteID, req.TenantID, "Корпус А")}, nil
+		}).Maybe()
+	tenants.EXPECT().RenameSite(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.RenameSiteRequest) (tenantport.RenameSiteResponse, error) {
+			return tenantport.RenameSiteResponse{Site: siteInfo(req.SiteID, req.TenantID, req.Name)}, nil
+		}).Maybe()
+	tenants.EXPECT().ListSites(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.ListSitesRequest) (tenantport.ListSitesResponse, error) {
+			resp := tenantport.ListSitesResponse{Sites: []tenantport.SiteInfo{siteInfo(uuid.New(), req.TenantID, "Корпус Б")}}
+			if req.Page.Cursor == "" {
+				resp.Page.NextCursor = "next"
+			}
+			return resp, nil
+		}).Maybe()
+	tenants.EXPECT().DeleteSite(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.DeleteSiteRequest) (tenantport.DeleteSiteResponse, error) {
+			deletedSites.Store(req.SiteID.String(), true)
+			return tenantport.DeleteSiteResponse{Deleted: true}, nil
 		}).Maybe()
 	// Пользователь токена — владелец организации теста.
 	roles := authzmocks.NewRoleSource(t)
@@ -497,6 +533,26 @@ func TestSchemathesis(t *testing.T) {
 			}
 			return resp, nil
 		}).Maybe()
+	// Закрепление и открепление (R1.3.5): устройство пути с площадкой тела
+	// либо без площадки.
+	devices.EXPECT().AssignDeviceToSite(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.AssignDeviceToSiteRequest) (deviceport.AssignDeviceToSiteResponse, error) {
+			return deviceport.AssignDeviceToSiteResponse{Device: deviceport.Device{DeviceID: req.DeviceID, TenantID: req.TenantID,
+				SerialNumber: "ALV-0001", SiteID: req.SiteID, Status: deviceport.DeviceStatusBound, BindingGeneration: 2,
+				RequestedTelemetryIntervalSec: 30}}, nil
+		}).Maybe()
+	devices.EXPECT().DetachDeviceFromSite(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.DetachDeviceFromSiteRequest) (deviceport.DetachDeviceFromSiteResponse, error) {
+			return deviceport.DetachDeviceFromSiteResponse{Device: deviceport.Device{DeviceID: req.DeviceID, TenantID: req.TenantID,
+				SerialNumber: "ALV-0001", Status: deviceport.DeviceStatusBound, BindingGeneration: 2,
+				RequestedTelemetryIntervalSec: 30}}, nil
+		}).Maybe()
+	sitesLocated := authzmocks.NewResourceLocator(t)
+	sitesLocated.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, _ uuid.UUID, r authz.Resource) (authz.Placement, bool, error) {
+			_, gone := deletedSites.Load(r.ID)
+			return authz.Placement{SiteID: uuid.MustParse(r.ID)}, !gone, nil
+		}).Maybe()
 	located := authzmocks.NewResourceLocator(t)
 	located.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, _ uuid.UUID, r authz.Resource) (authz.Placement, bool, error) {
@@ -542,7 +598,7 @@ func TestSchemathesis(t *testing.T) {
 		Notifications: notifications,
 		// Публичный ключ VAPID (R0.8.6): getPushConfig отдаёт его клиенту.
 		WebPushPublicKey: "BIYSftUzj-gIs4oh75VMgXczX-HqmBqa01CSDeN8_2bU3HV02hC1QNhxSQWmH42nNTcmqeYB1cGDmoQl_dqsk-8",
-		Authz:            authz.NewEmbedded(roles, authz.Locators{Device: located}),
+		Authz:            authz.NewEmbedded(roles, authz.Locators{Device: located, Site: sitesLocated}),
 		Sessions:         sessions, Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),

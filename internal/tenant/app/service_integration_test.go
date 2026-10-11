@@ -54,6 +54,27 @@ type env struct {
 type fakeDevices struct {
 	mu    sync.Mutex
 	count map[uuid.UUID]int32
+	// onSite — устройства, закреплённые за площадкой (R1.3.5).
+	onSite map[uuid.UUID][]uuid.UUID
+}
+
+// place закрепляет устройства за площадкой site.
+func (f *fakeDevices) place(site uuid.UUID, devices ...uuid.UUID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onSite[site] = devices
+}
+
+func (f *fakeDevices) ListDevices(_ context.Context, req deviceport.ListDevicesRequest) (deviceport.ListDevicesResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out deviceport.ListDevicesResponse
+	for _, site := range req.SiteFilter.SiteIDs {
+		for _, d := range f.onSite[site] {
+			out.Devices = append(out.Devices, deviceport.Device{DeviceID: d, TenantID: req.TenantID, SiteID: site})
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeDevices) set(tenant uuid.UUID, n int32) {
@@ -65,7 +86,11 @@ func (f *fakeDevices) set(tenant uuid.UUID, n int32) {
 func (f *fakeDevices) CountDevices(_ context.Context, req deviceport.CountDevicesRequest) (deviceport.CountDevicesResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return deviceport.CountDevicesResponse{BoundCount: f.count[req.TenantID]}, nil
+	resp := deviceport.CountDevicesResponse{BoundCount: f.count[req.TenantID], SiteCounts: map[uuid.UUID]int32{}}
+	for _, site := range req.SiteIDs {
+		resp.SiteCounts[site] = int32(len(f.onSite[site])) // #nosec G115 -- тест: единицы устройств
+	}
+	return resp, nil
 }
 
 // fakeRules — quota.Rules: занятое правилами, заданное тестом (правила —
@@ -73,6 +98,21 @@ func (f *fakeDevices) CountDevices(_ context.Context, req deviceport.CountDevice
 type fakeRules struct {
 	mu    sync.Mutex
 	count map[uuid.UUID]monitoringport.CountRulesResponse
+	// onSite — правила площадки (R1.3.5).
+	onSite map[uuid.UUID][]uuid.UUID
+}
+
+func (f *fakeRules) ListRules(_ context.Context, req monitoringport.ListRulesRequest) (monitoringport.ListRulesResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out monitoringport.ListRulesResponse
+	for _, site := range req.SiteIDs {
+		for _, r := range f.onSite[site] {
+			out.Rules = append(out.Rules, monitoringport.ThresholdRule{RuleID: r, TenantID: req.TenantID, SiteID: site,
+				Scope: monitoringport.RuleScopeSite})
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeRules) set(tenant uuid.UUID, total, maxPerDevice int32) {
@@ -114,8 +154,8 @@ func newEnv(t *testing.T) *env {
 	mac, err := crypto.NewMAC(testkit.TestHMACKey)
 	require.NoError(t, err)
 	emails := crypto.NewField(keys, mac, domain.AccountEmailField)
-	devices := &fakeDevices{count: map[uuid.UUID]int32{}}
-	rules := &fakeRules{count: map[uuid.UUID]monitoringport.CountRulesResponse{}}
+	devices := &fakeDevices{count: map[uuid.UUID]int32{}, onSite: map[uuid.UUID][]uuid.UUID{}}
+	rules := &fakeRules{count: map[uuid.UUID]monitoringport.CountRulesResponse{}, onSite: map[uuid.UUID][]uuid.UUID{}}
 	return &env{
 		db:      db,
 		pool:    pool,
@@ -126,7 +166,8 @@ func newEnv(t *testing.T) *env {
 		rules:   rules,
 		svc: app.New(app.Deps{
 			Pool: pool, Tenants: repo.NewTenantRepo(), Members: repo.NewMemberRepo(),
-			Invitations: repo.NewInvitationRepo(), Plans: domain.DefaultPlanCatalog(), Devices: devices, Rules: rules,
+			Invitations: repo.NewInvitationRepo(), Sites: repo.NewSiteRepo(), Plans: domain.DefaultPlanCatalog(),
+			Devices: devices, Rules: rules,
 			Events: events, Relations: relations,
 			Sealer: cipher, Emails: emails, Clock: clk, Logger: slog.New(slog.DiscardHandler),
 		}),

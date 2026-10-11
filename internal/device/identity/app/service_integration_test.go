@@ -5,6 +5,7 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -64,6 +65,9 @@ type env struct {
 	// binding — привязка и отвязка напрямую: перевыпуск кода
 	// (ResetClaimCode, R0.5.4) — служебная операция без метода порта.
 	binding *binding.Manager
+	// sites — площадки в моке порта tenant: площадка → организация
+	// (GetSite, R1.3.5); нет в карте — apperr.NotFound.
+	sites *sync.Map
 }
 
 // waitLog — ожидания, которые привязка выполнила бы при отказе.
@@ -111,6 +115,14 @@ func newEnv(t *testing.T) *env {
 				TenantID: req.TenantID, Status: status,
 			}}, nil
 		}).Maybe()
+	sites := &sync.Map{}
+	tenantPort.EXPECT().GetSite(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetSiteRequest) (tenantport.GetSiteResponse, error) {
+			if owner, ok := sites.Load(req.SiteID); ok && owner == req.TenantID {
+				return tenantport.GetSiteResponse{Site: tenantport.SiteInfo{SiteID: req.SiteID, TenantID: req.TenantID}}, nil
+			}
+			return tenantport.GetSiteResponse{}, apperr.Wrap(apperr.NotFound, errors.New("площадки нет"))
+		}).Maybe()
 	tenantPort.EXPECT().GetPlanLimits(mock.Anything, mock.Anything).
 		Return(tenantport.GetPlanLimitsResponse{Plan: tenantport.PlanTrial, DeviceLimit: 5, HistoryRetentionDays: 14}, nil).Maybe()
 
@@ -141,6 +153,7 @@ func newEnv(t *testing.T) *env {
 		statuses: statuses,
 		rdb:      rdb,
 		binding:  binder,
+		sites:    sites,
 	}
 }
 

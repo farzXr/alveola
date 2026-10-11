@@ -88,7 +88,8 @@ func newEnv(t *testing.T) *env {
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: rules,
-		Notifications: notifications, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located}), Confirmer: binder,
+		Notifications: notifications, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located, Site: located}),
+		Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:   authn.Middleware(a, pw, authn.RealmClient),
 		Tenant: binder.Middleware(pw),
