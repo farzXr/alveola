@@ -57,6 +57,19 @@ func TestMapper_NotFoundIsIndistinguishable(t *testing.T) {
 	assert.NotContains(t, missing.Detail, "42")
 }
 
+// Пояснение причины (R0.4.9) заменяет общий detail вида — но не у
+// NotFound: пояснение не должно отличать чужой ресурс от несуществующего.
+func TestMapper_ExplainedDetail(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	_, p := write(t, m, newRequest(t), apperr.Explained(apperr.Conflict, errors.New("x"), "Нельзя понизить последнего владельца."))
+	assert.Equal(t, "Нельзя понизить последнего владельца.", p.Detail)
+	assert.Equal(t, TypeBase+"conflict", p.Type)
+	_, nf := write(t, m, newRequest(t), apperr.Explained(apperr.NotFound, errors.New("x"), "приглашение истекло"))
+	_, plain := write(t, m, newRequest(t), apperr.Wrap(apperr.NotFound, errors.New("x")))
+	assert.Equal(t, plain, nf, "пояснение у NotFound не показывается")
+}
+
 // Текст внутренней ошибки остаётся в журнале и не уходит клиенту;
 // ошибка без вида — 500.
 func TestMapper_InternalIsLoggedNotExposed(t *testing.T) {

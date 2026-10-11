@@ -150,3 +150,27 @@ func (MemberRepo) List(ctx context.Context, tx pgx.Tx, after members.MemberCurso
 	}
 	return out, nil
 }
+
+// LockOwners блокирует до конца транзакции строки действующих владельцев
+// организации контекста и возвращает их идентификаторы (правило
+// последнего владельца, 10e/08, lastOwnerRule; индекс
+// users_tenant_role_idx). Порядок блокировки — по user_id: две
+// транзакции берут блокировки в одном порядке и не взаимоблокируются.
+// Транзакция, дождавшаяся блокировки, получает строки в состоянии после
+// фиксации конкурента: понижённый им владелец под условие уже не
+// подпадает (READ COMMITTED перепроверяет условие у изменённой строки).
+func (MemberRepo) LockOwners(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT user_id FROM tenants.users
+		WHERE org_role = 'OWNER' AND status = 'ACTIVE'
+		ORDER BY user_id
+		FOR UPDATE`)
+	if err != nil {
+		return nil, fmt.Errorf("tenants.users: блокировка владельцев: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, fmt.Errorf("tenants.users: блокировка владельцев: %w", err)
+	}
+	return ids, nil
+}

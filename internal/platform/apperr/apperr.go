@@ -115,6 +115,13 @@ type Error struct {
 	Err error
 	// Violations — нарушения валидации; только для Invalid.
 	Violations []Violation
+	// Detail — пояснение для клиента вместо общего текста вида: причина
+	// отказа, которую клиент показывает пользователю («нельзя понизить
+	// последнего владельца», R0.4.9). Для NotFound не используется:
+	// ответ для чужого и несуществующего ресурса обязан совпадать
+	// (00-conventions.md, раздел 8). Персональных данных и
+	// идентификаторов в нём нет.
+	Detail string
 }
 
 func (e *Error) Error() string {
@@ -146,6 +153,24 @@ func New(kind Kind, msg string) error {
 // InvalidInput — ошибка вида Invalid с перечнем нарушений.
 func InvalidInput(violations ...Violation) error {
 	return &Error{Kind: Invalid, Err: errors.New("нарушена валидация входа"), Violations: violations}
+}
+
+// Explained — ошибка вида kind с причиной err и пояснением для клиента
+// detail (Error.Detail).
+func Explained(kind Kind, err error, detail string) error {
+	if err == nil {
+		return nil
+	}
+	return &Error{Kind: kind, Err: err, Detail: detail}
+}
+
+// DetailOf возвращает пояснение для клиента из ближайшего *Error.
+func DetailOf(err error) string {
+	var e *Error
+	if errors.As(err, &e) {
+		return e.Detail
+	}
+	return ""
 }
 
 // KindOf возвращает вид ошибки: ближайший *Error в цепочке. Ошибка без

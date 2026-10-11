@@ -103,6 +103,13 @@ func (m *Mapper) Build(r *http.Request, err error) Problem {
 		Status: kind.HTTPStatus(),
 		Detail: tpl.detail,
 	}
+	// Пояснение причины (apperr.Explained) заменяет общий текст вида —
+	// кроме NotFound: ответ для чужого и несуществующего ресурса обязан
+	// совпадать по detail (FR-51), и пояснение там не показывается
+	// никогда.
+	if d := apperr.DetailOf(err); d != "" && kind != apperr.NotFound {
+		p.Detail = d
+	}
 	if sc := trace.SpanContextFromContext(r.Context()); sc.IsValid() {
 		p.TraceID = sc.TraceID().String()
 	}

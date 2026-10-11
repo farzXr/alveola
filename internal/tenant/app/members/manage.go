@@ -63,10 +63,18 @@ func (s *Service) ListMembers(ctx context.Context, req port.ListMembersRequest) 
 // AssignRole — port.Tenant (FR-8, FR-49; US-211). В одной транзакции с
 // контекстом организации: меняющий и участник — активные участники; роль
 // OWNER назначает и отзывает только владелец (domain.CanGrant); та же
-// роль — без изменений и без события; иначе роль сохраняется, и в
+// роль — без изменений и без события; понижение последнего владельца —
+// apperr.Conflict с пояснением (FR-50, R0.4.9); иначе роль сохраняется, и в
 // исходящую таблицу — tenant.member.changed (ROLE_CHANGED) с прежней
 // ролью: по нему Gateway завершает сессии участника (10a/03,
 // invalidationRule).
+//
+// Правило последнего владельца (FR-50; 10e/08, lastOwnerRule, R0.4.9)
+// проверяется в ТОЙ ЖЕ транзакции под блокировкой строк владельцев
+// (LockOwners), взятой ДО чтения участников: два одновременных понижения
+// двух последних владельцев иначе видели бы второго владельца и прошли
+// бы оба. Блокировка берётся первой, чтобы участник читался уже после
+// фиксации конкурента.
 //
 // Решения о доступе читают роль из tenants.users на каждый запрос
 // (RoleSource без кэша), поэтому новая роль действует со следующего же
@@ -84,6 +92,10 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 	now := s.clock.Now()
 	var target domain.Member
 	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		owners, err := s.repo.LockOwners(ctx, tx)
+		if err != nil {
+			return err
+		}
 		actor, err := s.active(ctx, tx, req.ChangedByUserID)
 		if err != nil {
 			return err
@@ -96,6 +108,9 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 		}
 		if target.Role == req.Role {
 			return nil
+		}
+		if err := domain.KeepsOwner(target.Role, req.Role, len(owners)); err != nil {
+			return err
 		}
 		previous := target.Role
 		target.Role = req.Role
@@ -112,7 +127,8 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 
 // RemoveMember — port.Tenant (FR-49; US-211). Одна транзакция (10e/08,
 // removeFlow): исключающий и участник — активные участники; исключить
-// владельца может только владелец; участник — REMOVED с затёртыми почтой
+// владельца может только владелец, а последнего — никто (FR-50, R0.4.9:
+// apperr.Conflict с пояснением); участник — REMOVED с затёртыми почтой
 // и именем; в исходящую таблицу — tenant.member.changed (REMOVED) с ролью
 // на момент исключения. По событию Identity & Access отключает учётную
 // запись у провайдера и обезличивает профиль, Gateway завершает сессии
@@ -127,6 +143,10 @@ func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest
 	}
 	now := s.clock.Now()
 	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		owners, err := s.repo.LockOwners(ctx, tx)
+		if err != nil {
+			return err
+		}
 		actor, err := s.active(ctx, tx, req.RemovedByUserID)
 		if err != nil {
 			return err
@@ -136,6 +156,9 @@ func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest
 			return err
 		}
 		if err := domain.CanGrant(actor.Role, target.Role, ""); err != nil {
+			return err
+		}
+		if err := domain.KeepsOwner(target.Role, "", len(owners)); err != nil {
 			return err
 		}
 		if err := s.repo.Remove(ctx, tx, target.UserID); err != nil {
@@ -151,8 +174,15 @@ func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest
 	return port.RemoveMemberResponse{Removed: true}, nil
 }
 
+// Пояснения отказов для клиента (apperr.Explained): причину показывает
+// интерфейс (US-210: «операция отклоняется с указанием причины»).
+const lastOwnerDetail = "В организации должен остаться хотя бы один владелец: " +
+	"последнего владельца нельзя исключить или понизить. Сначала назначьте владельцем другого участника."
+
 func manageError(err error, op string) error {
 	switch {
+	case errors.Is(err, domain.ErrLastOwner):
+		return apperr.Explained(apperr.Conflict, err, lastOwnerDetail)
 	case errors.Is(err, domain.ErrMemberNotFound):
 		return apperr.Wrap(apperr.NotFound, err)
 	case errors.Is(err, domain.ErrOwnerRoleRequiresOwner):

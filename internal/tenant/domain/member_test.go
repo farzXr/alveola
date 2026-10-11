@@ -69,3 +69,16 @@ func TestExpireTrial(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, pending.ExpireTrial(now.Add(30*24*time.Hour)), "пробный период не начат")
 }
+
+// Правило последнего владельца (FR-50): владелец не перестаёт им быть,
+// если других владельцев нет; при втором владельце — может; правило не
+// касается остальных ролей и смены «владелец → владелец».
+func TestKeepsOwner(t *testing.T) {
+	t.Parallel()
+	assert.ErrorIs(t, KeepsOwner(RoleOwner, RoleAdmin, 1), ErrLastOwner)
+	assert.ErrorIs(t, KeepsOwner(RoleOwner, "", 1), ErrLastOwner, "исключение")
+	assert.ErrorIs(t, KeepsOwner(RoleOwner, RoleViewer, 0), ErrLastOwner)
+	assert.NoError(t, KeepsOwner(RoleOwner, RoleAdmin, 2))
+	assert.NoError(t, KeepsOwner(RoleOwner, RoleOwner, 1))
+	assert.NoError(t, KeepsOwner(RoleAdmin, "", 1))
+}

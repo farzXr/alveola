@@ -2,8 +2,8 @@
 // 10e/08-membership-manager.puml): источник ролей движка авторизации
 // (authz.RoleSource) и область действия для отображения
 // (GetEffectiveScope, R0.4.3), приглашения (invitations.go, R0.4.7),
-// перечень, смена роли и исключение участника (manage.go, R0.4.8).
-// Защита последнего Owner — R0.4.9.
+// перечень, смена роли и исключение участника с защитой последнего
+// владельца (manage.go, R0.4.8–R0.4.9).
 package members
 
 import (
@@ -42,6 +42,9 @@ type Repository interface {
 	Remove(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error
 	// List — страница активных участников после курсора.
 	List(ctx context.Context, tx pgx.Tx, after MemberCursor, limit int32) ([]domain.Member, error)
+	// LockOwners блокирует строки действующих владельцев до конца
+	// транзакции и возвращает их идентификаторы.
+	LockOwners(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
 }
 
 // TenantReader — организация контекста транзакции (название в письме

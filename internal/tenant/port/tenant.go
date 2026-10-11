@@ -63,13 +63,15 @@ type Tenant interface {
 	// AssignRole меняет роль активного участника (FR-8, FR-49): событие
 	// tenant.member.changed (ROLE_CHANGED); новая роль действует со
 	// следующего запроса участника. Участника нет — apperr.NotFound; роль
-	// OWNER назначает и отзывает только владелец — иначе apperr.Forbidden.
+	// OWNER назначает и отзывает только владелец — иначе apperr.Forbidden;
+	// понижение последнего владельца — apperr.Conflict (FR-50).
 	AssignRole(ctx context.Context, req AssignRoleRequest) (AssignRoleResponse, error)
 	// RemoveMember исключает участника (FR-49): состояние REMOVED,
 	// персональные данные затёрты, событие tenant.member.changed
 	// (REMOVED) — по нему учётная запись отключается у провайдера и
 	// сессии завершаются. Участника нет — apperr.NotFound; исключить
-	// владельца может только владелец — иначе apperr.Forbidden.
+	// владельца может только владелец — иначе apperr.Forbidden;
+	// последнего владельца — никто: apperr.Conflict (FR-50).
 	RemoveMember(ctx context.Context, req RemoveMemberRequest) (RemoveMemberResponse, error)
 }
 

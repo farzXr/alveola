@@ -85,3 +85,15 @@ func TestNew(t *testing.T) {
 	assert.Equal(t, Unavailable, KindOf(err))
 	assert.Equal(t, "Unavailable: движок авторизации не отвечает", err.Error())
 }
+
+// Explained хранит пояснение для клиента; nil-причина — nil.
+func TestExplained(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("последний владелец")
+	err := Explained(Conflict, cause, "пояснение")
+	assert.Equal(t, Conflict, KindOf(err))
+	assert.Equal(t, "пояснение", DetailOf(fmt.Errorf("обёртка: %w", err)))
+	assert.ErrorIs(t, err, cause)
+	assert.Empty(t, DetailOf(Wrap(Conflict, cause)))
+	assert.NoError(t, Explained(Conflict, nil, "x"))
+}

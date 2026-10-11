@@ -25,6 +25,9 @@ var (
 	ErrMemberNotFound = errors.New("tenant: участник не найден")
 	// ErrInvalidRole — роль не из перечня alveola.common.v1.OrgRole.
 	ErrInvalidRole = errors.New("tenant: неизвестная роль организации")
+	// ErrLastOwner — операция оставила бы организацию без владельца
+	// (FR-50, US-210): последнего Owner нельзя исключить или понизить.
+	ErrLastOwner = errors.New("tenant: последнего владельца нельзя исключить или понизить")
 )
 
 // OrgRole — роль уровня организации; значения —
@@ -139,4 +142,15 @@ func (m *Member) Remove() {
 	m.Status = MemberRemoved
 	m.Email = ""
 	m.DisplayName = ""
+}
+
+// KeepsOwner проверяет правило последнего владельца (FR-50; 10e/08,
+// lastOwnerRule): участник с ролью current получает роль next (пусто —
+// исключается) при owners действующих владельцах организации. Отказ —
+// если это владелец, он перестаёт им быть, а других владельцев нет.
+func KeepsOwner(current, next OrgRole, owners int) error {
+	if current == RoleOwner && next != RoleOwner && owners <= 1 {
+		return ErrLastOwner
+	}
+	return nil
 }
