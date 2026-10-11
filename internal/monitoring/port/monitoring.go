@@ -167,6 +167,10 @@ type ThresholdRule struct {
 	Scope    RuleScope
 	// SiteID — площадка правила площадки; uuid.Nil у правила устройства.
 	SiteID uuid.UUID
+	// EffectiveSiteID — площадка в области действия (поле 18, R1.3.7):
+	// у правила площадки — она сама, у правила устройства — текущая
+	// площадка устройства; uuid.Nil — устройство нераспределено.
+	EffectiveSiteID uuid.UUID
 	// HysteresisValue — порог возврата; nil — не задан (умолчание по
 	// оператору).
 	HysteresisValue   *float64
@@ -260,9 +264,13 @@ type ListRulesRequest struct {
 	DeviceID uuid.UUID
 	Page     PageRequest
 	// SiteIDs — площадки; пусто — без отбора. Правило попадает в
-	// выборку по своей площадке (правило площадки); площадку устройства
-	// для правила устройства добавит R1.3.
+	// выборку по площадке в области действия (EffectiveSiteID, R1.3.7):
+	// у правила площадки — своей, у правила устройства — текущей площадке
+	// устройства.
 	SiteIDs []uuid.UUID
+	// IncludeUnassigned — при непустом SiteIDs ещё и правила
+	// нераспределённых устройств (R1.3.7).
+	IncludeUnassigned bool
 }
 
 // ListRulesResponse — сообщение ListRulesResponse (ThresholdRuleList).

@@ -3,6 +3,7 @@ package httpin
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -29,6 +30,52 @@ func (s *Server) authorize(ctx context.Context, p authz.Permission) (tenantctx.C
 		return tenantctx.Context{}, err
 	}
 	return tc, nil
+}
+
+// errNoScope — у субъекта нет ни роли уровня организации, ни ролей на
+// площадках: организация вне его области действия.
+var errNoScope = errors.New("httpin: организация вне области действия субъекта")
+
+// scoped — контекст организации и область действия субъекта по праву
+// view для перечней (FR-10a, FR-57; authorization-model.md, раздел 3:
+// для list-эндпоинтов — AccessibleSites, а не Check на каждый элемент).
+// Роль уровня организации — OrgWide; только роли на площадках — их
+// перечень (R1.3.6); ни того ни другого — 404, как у authorize: перечень
+// организации — операция с x-required-permission organization.view, а
+// носителю роли площадки виден его срез.
+func (s *Server) scoped(ctx context.Context) (tenantctx.Context, authz.SiteScope, error) {
+	tc, err := tenantctx.Require(ctx)
+	if err != nil {
+		return tenantctx.Context{}, authz.SiteScope{}, err
+	}
+	sc, err := s.authz.AccessibleSites(ctx, authz.Subject{TenantID: tc.TenantID, UserID: tc.UserID}, authz.PermView)
+	if err != nil {
+		return tenantctx.Context{}, authz.SiteScope{}, err
+	}
+	if !sc.OrgWide && len(sc.SiteIDs) == 0 {
+		return tenantctx.Context{}, authz.SiteScope{}, apperr.Wrap(apperr.NotFound, errNoScope)
+	}
+	return tc, sc, nil
+}
+
+// siteFilter — отбор по площадкам запроса в пределах области sc
+// (принудительное сужение на сервере, FR-10a, FR-57): у роли организации —
+// как в запросе; у роли площадки — запрошенные площадки, пересечённые с
+// доступными (без отбора — все доступные), а нераспределённые — никогда.
+// ok = false — пересечение пусто: перечень пуст без обращения к модулю.
+func siteFilter(sc authz.SiteScope, requested []uuid.UUID, unassigned bool) (ids []uuid.UUID, includeUnassigned, ok bool) {
+	if sc.OrgWide {
+		return requested, unassigned, true
+	}
+	if len(requested) == 0 {
+		return slices.Clone(sc.SiteIDs), false, true
+	}
+	for _, id := range requested {
+		if slices.Contains(sc.SiteIDs, id) && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, false, len(ids) > 0
 }
 
 var errBadLimit = errors.New("httpin: limit вне диапазона 1…200")

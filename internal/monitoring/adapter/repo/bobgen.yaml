@@ -36,6 +36,11 @@ aliases:
     up_plural: RuleEvalStates
     down_singular: ruleEvalState
     down_plural: ruleEvalStates
+  rules.device_sites:
+    up_singular: DeviceSite
+    up_plural: DeviceSites
+    down_singular: deviceSite
+    down_plural: deviceSites
 
 type_system: database/sql
 

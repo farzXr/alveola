@@ -18,15 +18,18 @@ var (
 
 func Where[Q psql.Filterable]() struct {
 	Alerts         alertWhere[Q]
+	DeviceSites    deviceSiteWhere[Q]
 	RuleEvalStates ruleEvalStateWhere[Q]
 	Rules          ruleWhere[Q]
 } {
 	return struct {
 		Alerts         alertWhere[Q]
+		DeviceSites    deviceSiteWhere[Q]
 		RuleEvalStates ruleEvalStateWhere[Q]
 		Rules          ruleWhere[Q]
 	}{
 		Alerts:         buildAlertWhere[Q](Alerts.Columns),
+		DeviceSites:    buildDeviceSiteWhere[Q](DeviceSites.Columns),
 		RuleEvalStates: buildRuleEvalStateWhere[Q](RuleEvalStates.Columns),
 		Rules:          buildRuleWhere[Q](Rules.Columns),
 	}

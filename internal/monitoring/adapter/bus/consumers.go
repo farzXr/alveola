@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/metric"
 
+	deviceport "alveola/internal/device/identity/port"
 	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/domain"
@@ -26,6 +27,9 @@ const (
 	// StatusesConsumer — смена состояния связи (device.status.changed,
 	// R0.7.7).
 	StatusesConsumer = "monitoring.statuses"
+	// BindingsConsumer — смена привязки и площадки устройства
+	// (device.binding.changed, R1.3.7).
+	BindingsConsumer = "monitoring.bindings"
 )
 
 // Consumers — подписки модуля.
@@ -63,17 +67,73 @@ func New(a *alerts.Service, clk clock.Clock, mp metric.MeterProvider) (*Consumer
 
 // Subscriptions — подписки модуля для регистрации в шине до её запуска.
 //
-// Подписки на device.binding.changed нет (R0.7.1): засев правила по
-// привязке удалён — правила создаёт пользователь (CreateRule). Закрытие
-// тревог отвязанного устройства приходит событием Device Runtime
-// (device.status.changed, DEVICE_UNBOUND — R0.7.7), площадка открытых
-// тревог при переносе устройства — с площадками (R1.3).
+// device.binding.changed (R1.3.7, сверка R0.10.6, G2-32) ведёт площадку
+// устройства: проекцию для effectiveSiteId правил и площадку открытых
+// тревог. Засева правил по привязке нет (R0.7.1): правила создаёт
+// пользователь; закрытие тревог отвязанного устройства приходит событием
+// Device Runtime (device.status.changed, DEVICE_UNBOUND — R0.7.7).
 func (c *Consumers) Subscriptions() []msgbus.Subscription {
 	return []msgbus.Subscription{
 		{Topic: ingestionport.TopicTelemetryValidated, Consumer: ReadingsConsumer, Handler: c.HandleReading},
 		{Topic: runtimeport.TopicDeviceStatusChanged, Consumer: StatusesConsumer, Handler: c.HandleStatus},
+		{Topic: deviceport.TopicDeviceBindingChanged, Consumer: BindingsConsumer, Handler: c.HandleBinding},
 	}
 }
+
+// errBindingTenant — организация конверта не совпадает ни с прежней, ни
+// с текущей организацией тела события.
+var errBindingTenant = errors.New("организация конверта не совпадает с организациями тела события")
+
+// HandleBinding — смена привязки и площадки устройства
+// (device.binding.changed; FR-57, R1.3.7):
+//
+//   - BOUND, SITE_ASSIGNED, SITE_CHANGED, SITE_DETACHED — площадка
+//     устройства в текущей организации (current_site_id; нет —
+//     нераспределено): проекция и площадка открытых тревог;
+//   - UNBOUND — проекция в прежней организации удаляется;
+//   - FORCE_REBOUND — удаление в прежней и запись в текущей;
+//   - прочее (UNKNOWN, вид более новой схемы) — без изменений.
+//
+// Порядок — по changed_at события: старое не откатывает новое.
+func (c *Consumers) HandleBinding(ctx context.Context, e msgbus.Event) error {
+	v, err := msgbus.Decode[deviceport.DeviceBindingChanged](e)
+	if err != nil {
+		return err
+	}
+	if !matches(v.CurrentTenantID, e.TenantID) && !matches(v.PreviousTenantID, e.TenantID) {
+		return msgbus.Defect(msgbus.FailureSchemaInvalid, errBindingTenant)
+	}
+	at := v.ChangedAt.Time
+	if at.IsZero() {
+		at = c.clock.Now()
+	}
+	site := uuid.Nil
+	if v.CurrentSiteID != nil {
+		site = *v.CurrentSiteID
+	}
+	switch v.ChangeKind {
+	case deviceport.BindingBound, deviceport.BindingSiteAssigned, deviceport.BindingSiteChanged,
+		deviceport.BindingSiteDetached:
+		if v.CurrentTenantID == nil {
+			return msgbus.Defect(msgbus.FailureSchemaInvalid, errBindingTenant)
+		}
+		_, err = c.alerts.OnDeviceSiteChanged(ctx, *v.CurrentTenantID, v.DeviceID, site, at)
+	case deviceport.BindingUnbound, deviceport.BindingForceRebound:
+		if v.PreviousTenantID != nil {
+			if err := c.alerts.OnDeviceUnplaced(ctx, *v.PreviousTenantID, v.DeviceID); err != nil {
+				return err
+			}
+		}
+		if v.ChangeKind == deviceport.BindingForceRebound && v.CurrentTenantID != nil {
+			_, err = c.alerts.OnDeviceSiteChanged(ctx, *v.CurrentTenantID, v.DeviceID, site, at)
+		}
+	case deviceport.BindingUnknown:
+	}
+	return err
+}
+
+// matches — организация тела id совпадает с организацией конверта.
+func matches(id *uuid.UUID, tenant uuid.UUID) bool { return id != nil && *id == tenant }
 
 // errTenantMismatch — организация тела события не совпадает с заголовком
 // конверта: событие испорчено, и оценивать его в контексте любой из двух

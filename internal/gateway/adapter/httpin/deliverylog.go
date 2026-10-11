@@ -8,7 +8,6 @@ import (
 
 	"alveola/api"
 	notificationport "alveola/internal/notification/port"
-	"alveola/internal/platform/authz"
 )
 
 // ListNotificationDeliveries — GET /organizations/{orgId}/notifications/log:
@@ -17,8 +16,11 @@ import (
 // по адресу), канал, адрес по маске, время, результат и причина
 // подавления. Фильтр тревоги, не являющийся идентификатором, — пустой
 // журнал: ответа 422 у операции нет.
+//
+// Носителю роли площадки — только записи доступных ему площадок по
+// площадке записи (FR-57, принудительное сужение на сервере; R1.3.7).
 func (s *Server) ListNotificationDeliveries(ctx context.Context, req api.ListNotificationDeliveriesRequestObject) (api.ListNotificationDeliveriesResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, sc, err := s.scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -35,11 +37,15 @@ func (s *Server) ListNotificationDeliveries(ctx context.Context, req api.ListNot
 		}
 		in.AlertID = id
 	}
+	var requested []uuid.UUID
 	if req.Params.SiteIds != nil {
-		in.SiteFilter.SiteIDs = *req.Params.SiteIds
+		requested = *req.Params.SiteIds
 	}
-	if req.Params.IncludeUnassigned != nil {
-		in.SiteFilter.IncludeUnassigned = *req.Params.IncludeUnassigned
+	var ok bool
+	in.SiteFilter.SiteIDs, in.SiteFilter.IncludeUnassigned, ok = siteFilter(sc, requested,
+		req.Params.IncludeUnassigned != nil && *req.Params.IncludeUnassigned)
+	if !ok {
+		return api.ListNotificationDeliveries200JSONResponse(api.NotificationLog{Items: []api.NotificationDelivery{}}), nil
 	}
 	resp, err := s.notifications.GetNotificationLog(ctx, in)
 	if err != nil {

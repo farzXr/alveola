@@ -103,6 +103,12 @@ type Rule struct {
 	Enabled        bool
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	// EffectiveSiteID — площадка, в области действия которой правило видно
+	// (FR-57, R1.3.7): у правила площадки — она сама, у правила устройства
+	// — текущая площадка устройства (проекция rules.device_sites);
+	// uuid.Nil — устройство нераспределено. Не хранится в правиле, а
+	// вычисляется при чтении.
+	EffectiveSiteID uuid.UUID
 }
 
 // Breach сообщает, нарушает ли значение v порог правила

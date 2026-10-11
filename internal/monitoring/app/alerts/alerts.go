@@ -92,6 +92,13 @@ type AlertRepository interface {
 	// LockAlert — тревога с блокировкой строки до конца транзакции; нет
 	// — ErrAlertNotFound.
 	LockAlert(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domainalerts.Alert, error)
+	// SetDeviceSite — проекция текущей площадки устройства (R1.3.7);
+	// false — событие старее записанного.
+	SetDeviceSite(ctx context.Context, tx pgx.Tx, tenantID, deviceID, siteID uuid.UUID, at time.Time) (bool, error)
+	// DeleteDeviceSite — устройство отвязано от организации контекста.
+	DeleteDeviceSite(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) error
+	// MoveOpenAlerts — площадка открытых тревог устройства.
+	MoveOpenAlerts(ctx context.Context, tx pgx.Tx, deviceID, siteID uuid.UUID) (int, error)
 }
 
 // Reminders — планирование и отмена напоминаний (app/repeat.Scheduler;
@@ -417,6 +424,45 @@ func (s *Service) OnDeviceOfflineReason(ctx context.Context, tenantID, deviceID,
 		return domainalerts.Alert{}, false, fmt.Errorf("monitoring: тревога о потере связи: %w", err)
 	}
 	return created, ok, nil
+}
+
+// OnDeviceSiteChanged — устройство закреплено, перенесено или откреплено
+// (device.binding.changed: SITE_ASSIGNED, SITE_CHANGED, SITE_DETACHED,
+// BOUND; FR-57, R1.3.7; сверка R0.10.6, G2-32). В одной транзакции:
+// проекция площадки устройства (effectiveSiteId его правил) и площадка
+// его открытых тревог (10c, lifecycle: «площадка открытых тревог
+// обновляется») — открытая тревога видна тем, кому видно устройство
+// сейчас (authorization-model.md, раздел 1.1: «доступ следует за
+// устройством»); закрытые сохраняют снимок. Событие старее записанного —
+// без изменений (повтор, переигранная история). Возвращает число
+// перенесённых тревог.
+func (s *Service) OnDeviceSiteChanged(ctx context.Context, tenantID, deviceID, siteID uuid.UUID, at time.Time) (int, error) {
+	moved := 0
+	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		applied, err := s.alerts.SetDeviceSite(ctx, tx, tenantID, deviceID, siteID, at)
+		if err != nil || !applied {
+			return err
+		}
+		moved, err = s.alerts.MoveOpenAlerts(ctx, tx, deviceID, siteID)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("monitoring: площадка устройства: %w", err)
+	}
+	return moved, nil
+}
+
+// OnDeviceUnplaced — устройство отвязано от организации tenantID
+// (UNBOUND, FORCE_REBOUND): проекция его площадки в ней удаляется.
+// Открытые тревоги закрывает событие Device Runtime (DEVICE_UNBOUND).
+func (s *Service) OnDeviceUnplaced(ctx context.Context, tenantID, deviceID uuid.UUID) error {
+	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		return s.alerts.DeleteDeviceSite(ctx, tx, deviceID)
+	})
+	if err != nil {
+		return fmt.Errorf("monitoring: проекция площадки устройства: %w", err)
+	}
+	return nil
 }
 
 // OnDeviceOnline — устройство вернулось в сеть (ONLINE, RECONNECT):

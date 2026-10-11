@@ -131,8 +131,12 @@ func (s *Server) GetRule(ctx context.Context, req api.GetRuleRequestObject) (api
 // являющийся идентификатором, — пустой перечень: правил такого
 // устройства нет (параметр — строка схемы, и отказ 400 на допустимое
 // схемой значение контракт не описывает).
+//
+// Отбор по площадке — по effectiveSiteId (R1.3.7); носителю роли площадки
+// — только правила доступных ему площадок (FR-57, принудительное сужение
+// на сервере), правила нераспределённых устройств — нет (FR-10a).
 func (s *Server) ListRules(ctx context.Context, req api.ListRulesRequestObject) (api.ListRulesResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, sc, err := s.scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -148,8 +152,13 @@ func (s *Server) ListRules(ctx context.Context, req api.ListRulesRequestObject) 
 		}
 		in.DeviceID = id
 	}
+	var requested []uuid.UUID
 	if req.Params.SiteIds != nil {
-		in.SiteIDs = *req.Params.SiteIds
+		requested = *req.Params.SiteIds
+	}
+	var ok bool
+	if in.SiteIDs, in.IncludeUnassigned, ok = siteFilter(sc, requested, false); !ok {
+		return api.ListRules200JSONResponse(api.ThresholdRuleList{Items: []api.ThresholdRule{}}), nil
 	}
 	resp, err := s.rules.ListRules(ctx, in)
 	if err != nil {
@@ -394,13 +403,17 @@ var (
 
 // thresholdRule — правило в типах контракта: поля уровня — вариант
 // DeviceScopedRule, общие — ThresholdRule. effectiveSiteId правила
-// устройства — текущая площадка устройства; площадок до R1.3 нет, и
-// значение — null.
+// устройства — текущая площадка устройства (R1.3.7); нераспределённое —
+// null.
 func thresholdRule(r monitoringport.ThresholdRule) (api.ThresholdRule, error) {
 	forDuration, repeat := float64(r.ForDurationSec), float64(r.RepeatIntervalSec)
 	severity := api.DeviceScopedRuleSeverity(ruleSeverity[r.Severity])
 	updated := r.UpdatedAt
 	out := api.ThresholdRule{Id: r.RuleID, Enabled: r.Enabled, CreatedAt: r.CreatedAt, UpdatedAt: &updated}
+	if r.EffectiveSiteID != uuid.Nil {
+		site := r.EffectiveSiteID
+		out.EffectiveSiteId = &site
+	}
 	if err := out.FromDeviceScopedRule(api.DeviceScopedRule{
 		Scope: api.DeviceScopedRuleScopeDevice, DeviceId: r.DeviceID,
 		Metric:          api.DeviceScopedRuleMetric(ruleMetric[r.Metric]),

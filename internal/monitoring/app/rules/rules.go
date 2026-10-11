@@ -37,9 +37,14 @@ import (
 // Before (uuid.Nil — с начала), не больше Limit, новые первыми.
 type ListFilter struct {
 	DeviceID uuid.UUID
-	SiteIDs  []uuid.UUID
-	Before   uuid.UUID
-	Limit    int
+	// SiteIDs — отбор по площадке в области действия (effectiveSiteId,
+	// R1.3.7); пусто — без отбора.
+	SiteIDs []uuid.UUID
+	// IncludeUnassigned — при непустом SiteIDs ещё и правила
+	// нераспределённых устройств.
+	IncludeUnassigned bool
+	Before            uuid.UUID
+	Limit             int
 }
 
 // Repository — правила в транзакции с контекстом организации (исходящий
@@ -48,6 +53,10 @@ type ListFilter struct {
 type Repository interface {
 	// InsertRule добавляет правило.
 	InsertRule(ctx context.Context, tx pgx.Tx, r domain.Rule) error
+	// SetDeviceSite — проекция площадки устройства (R1.3.7): площадка,
+	// прочитанная у Device Identity в момент at; более позднее событие
+	// device.binding.changed её не уступит.
+	SetDeviceSite(ctx context.Context, tx pgx.Tx, tenantID, deviceID, siteID uuid.UUID, at time.Time) (bool, error)
 	// GetRule — не удалённое правило; forUpdate — с блокировкой строки до
 	// конца транзакции. Нет — domain.ErrRuleNotFound.
 	GetRule(ctx context.Context, tx pgx.Tx, id uuid.UUID, forUpdate bool) (domain.Rule, error)
@@ -162,10 +171,18 @@ func (m *Manager) CreateRule(ctx context.Context, req port.CreateRuleRequest) (p
 		return port.CreateRuleResponse{}, err
 	}
 	// Принадлежность устройства — вызовом владельца реестра: внешнего
-	// ключа между схемами нет. Чужое и несуществующее — один ответ.
-	if _, err := m.devices.GetDevice(ctx, deviceport.GetDeviceRequest{DeviceID: req.DeviceID, TenantID: req.TenantID}); err != nil {
+	// ключа между схемами нет. Чужое и несуществующее — один ответ. Его
+	// площадка — площадка правила в области действия (FR-57, R1.3.7) и
+	// засев проекции rules.device_sites: устройство, закреплённое до
+	// выката проекции, иначе оставалось бы «нераспределённым» для
+	// перечня правил до следующего события смены площадки. Момент — до
+	// чтения: событие, зафиксированное после него, проекцию перепишет.
+	readAt := m.clock.Now()
+	dev, err := m.devices.GetDevice(ctx, deviceport.GetDeviceRequest{DeviceID: req.DeviceID, TenantID: req.TenantID})
+	if err != nil {
 		return port.CreateRuleResponse{}, err
 	}
+	rule.EffectiveSiteID = dev.Device.SiteID
 	limits, err := m.limits.GetPlanLimits(ctx, tenantport.GetPlanLimitsRequest{TenantID: req.TenantID})
 	if err != nil {
 		// Отказ источника пределов — отказ операции (503), а не «разрешить
@@ -187,7 +204,11 @@ func (m *Manager) CreateRule(ctx context.Context, req port.CreateRuleRequest) (p
 		if used+1 > int(limits.RulesPerDeviceLimit) {
 			return Exceeded(int32(min(used, 1<<31-1)), limits.RulesPerDeviceLimit) // #nosec G115 -- ограничено сверху
 		}
-		return m.repo.InsertRule(ctx, tx, rule)
+		if err := m.repo.InsertRule(ctx, tx, rule); err != nil {
+			return err
+		}
+		_, err = m.repo.SetDeviceSite(ctx, tx, req.TenantID, req.DeviceID, dev.Device.SiteID, readAt)
+		return err
 	})
 	if err != nil {
 		return port.CreateRuleResponse{}, fmt.Errorf("monitoring: создание правила: %w", err)
@@ -297,7 +318,8 @@ func (m *Manager) ListRules(ctx context.Context, req port.ListRulesRequest) (por
 	if err != nil {
 		return port.ListRulesResponse{}, err
 	}
-	f := ListFilter{DeviceID: req.DeviceID, SiteIDs: slices.Clone(req.SiteIDs), Limit: limit + 1}
+	f := ListFilter{DeviceID: req.DeviceID, SiteIDs: slices.Clone(req.SiteIDs), IncludeUnassigned: req.IncludeUnassigned,
+		Limit: limit + 1}
 	if req.Page.Cursor != "" {
 		if f.Before, err = uuid.Parse(req.Page.Cursor); err != nil {
 			return port.ListRulesResponse{}, apperr.Wrap(apperr.BadRequest, errBadCursor)
@@ -380,7 +402,7 @@ func (m *Manager) CountRules(ctx context.Context, req port.CountRulesRequest) (p
 func ToPort(r domain.Rule) port.ThresholdRule {
 	out := port.ThresholdRule{
 		RuleID: r.ID, TenantID: r.TenantID, DeviceID: r.DeviceID, Metric: r.Metric, Operator: r.Operator,
-		Value: r.Value, Scope: r.Scope, SiteID: r.SiteID,
+		Value: r.Value, Scope: r.Scope, SiteID: r.SiteID, EffectiveSiteID: r.EffectiveSiteID,
 		ForDurationSec:    int32(r.ForDuration / time.Second),    // #nosec G115 -- не больше 86400 (Validate)
 		RepeatIntervalSec: int32(r.RepeatInterval / time.Second), // #nosec G115 -- не больше MaxInt32 (Validate)
 		Severity:          r.Severity, Enabled: r.Enabled, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,

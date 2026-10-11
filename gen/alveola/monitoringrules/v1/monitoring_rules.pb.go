@@ -129,9 +129,15 @@ type ThresholdRule struct {
 	// Версия представления правила (ETag REST): изменение с устаревшей
 	// версией отклоняется (UpdateRuleRequest.if_match), и чужое
 	// изменение не теряется молча.
-	Etag          string `protobuf:"bytes,17,opt,name=etag,proto3" json:"etag,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Etag string `protobuf:"bytes,17,opt,name=etag,proto3" json:"etag,omitempty"`
+	// Площадка, в области действия которой правило видно (effectiveSiteId
+	// REST; FR-57, R1.3.7): у правила площадки — site_id, у правила
+	// устройства — текущая площадка устройства; пусто — устройство
+	// нераспределено. Не хранится в правиле: вычисляется при чтении из
+	// проекции площадок устройств модуля.
+	EffectiveSiteId string `protobuf:"bytes,18,opt,name=effective_site_id,json=effectiveSiteId,proto3" json:"effective_site_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ThresholdRule) Reset() {
@@ -279,6 +285,13 @@ func (x *ThresholdRule) GetUpdatedAt() *timestamppb.Timestamp {
 func (x *ThresholdRule) GetEtag() string {
 	if x != nil {
 		return x.Etag
+	}
+	return ""
+}
+
+func (x *ThresholdRule) GetEffectiveSiteId() string {
+	if x != nil {
+		return x.EffectiveSiteId
 	}
 	return ""
 }
@@ -1985,7 +1998,7 @@ var File_alveola_monitoringrules_v1_monitoring_rules_proto protoreflect.FileDesc
 
 const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\n" +
-	"1alveola/monitoringrules/v1/monitoring_rules.proto\x12\x1aalveola.monitoringrules.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a google/protobuf/field_mask.proto\x1a\x1ealveola/common/v1/common.proto\"\xa7\x06\n" +
+	"1alveola/monitoringrules/v1/monitoring_rules.proto\x12\x1aalveola.monitoringrules.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a google/protobuf/field_mask.proto\x1a\x1ealveola/common/v1/common.proto\"\xd3\x06\n" +
 	"\rThresholdRule\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
@@ -2006,7 +2019,8 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"created_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
 	"updated_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12\x12\n" +
-	"\x04etag\x18\x11 \x01(\tR\x04etagB\x13\n" +
+	"\x04etag\x18\x11 \x01(\tR\x04etag\x12*\n" +
+	"\x11effective_site_id\x18\x12 \x01(\tR\x0feffectiveSiteIdB\x13\n" +
 	"\x11_hysteresis_valueB\x13\n" +
 	"\x11_for_duration_secB\x16\n" +
 	"\x14_repeat_interval_sec\"\x96\x04\n" +

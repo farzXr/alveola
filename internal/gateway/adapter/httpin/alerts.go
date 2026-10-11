@@ -63,8 +63,11 @@ func (s *Server) AcknowledgeAlert(ctx context.Context, req api.AcknowledgeAlertR
 // срабатывания [from, to), площадки. Фильтр устройства, не являющийся
 // идентификатором, и пустой интервал (from ≥ to) — пустой журнал: оба —
 // допустимые схемой значения, ответ 422 контракт у операции не описывает.
+// Носителю роли площадки — только тревоги доступных ему площадок по
+// площадке тревоги (FR-57; R1.3.7): отбор сужается на сервере, а
+// нераспределённые не попадают.
 func (s *Server) ListAlerts(ctx context.Context, req api.ListAlertsRequestObject) (api.ListAlertsResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, sc, err := s.scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -99,11 +102,15 @@ func (s *Server) ListAlerts(ctx context.Context, req api.ListAlertsRequestObject
 	if !in.Range.From.IsZero() && !in.Range.To.IsZero() && !in.Range.From.Before(in.Range.To) {
 		return empty, nil
 	}
+	var requested []uuid.UUID
 	if req.Params.SiteIds != nil {
-		in.SiteFilter.SiteIDs = *req.Params.SiteIds
+		requested = *req.Params.SiteIds
 	}
-	if req.Params.IncludeUnassigned != nil {
-		in.SiteFilter.IncludeUnassigned = *req.Params.IncludeUnassigned
+	var ok bool
+	in.SiteFilter.SiteIDs, in.SiteFilter.IncludeUnassigned, ok = siteFilter(sc, requested,
+		req.Params.IncludeUnassigned != nil && *req.Params.IncludeUnassigned)
+	if !ok {
+		return empty, nil
 	}
 	resp, err := s.rules.ListAlerts(ctx, in)
 	if err != nil {
