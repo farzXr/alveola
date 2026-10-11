@@ -1,9 +1,11 @@
 // Макет защищённой части: шапка, боковая навигация, область экрана.
-import { AppShell, Burger, Group, NavLink, Text, Title } from '@mantine/core';
+import { AppShell, Burger, Button, Group, NavLink, Text, Title } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { Link, Outlet, useMatch } from 'react-router';
 import { PATHS } from '../paths.ts';
-import { useCurrentUser } from '../session.ts';
+import { useInstallPrompt } from '../pwa/install.ts';
+import { useServiceWorkerMessages } from '../pwa/messages.ts';
+import { useCurrentUser, useOrganizationId } from '../session.ts';
 import { EmailVerificationBanner } from './EmailVerificationBanner.tsx';
 import { LogoutButton } from './LogoutButton.tsx';
 
@@ -42,6 +44,10 @@ function NavItemLink({ item, onNavigate }: { item: NavItem; onNavigate: () => vo
 export function AppLayout() {
   const [opened, { toggle, close }] = useDisclosure();
   const user = useCurrentUser();
+  // Сообщения сервис-воркера (R0.9.7): код подтверждения push и переход
+  // по щелчку на оповещении — на любом экране организации.
+  useServiceWorkerMessages(useOrganizationId());
+  const install = useInstallPrompt();
 
   return (
     <AppShell
@@ -56,6 +62,11 @@ export function AppLayout() {
             <Title order={3}>Alveola</Title>
           </Group>
           <Group gap="sm" wrap="nowrap">
+            {install && (
+              <Button size="xs" variant="light" onClick={() => void install()}>
+                Установить
+              </Button>
+            )}
             <Text size="sm" c="dimmed" visibleFrom="xs">
               {user.organizationName ?? user.email}
             </Text>

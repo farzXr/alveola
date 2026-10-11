@@ -1,9 +1,11 @@
 // Сборка и dev-сервер веб-клиента; здесь же конфигурация тестов vitest.
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { serviceWorker } from './pwa.ts';
 
 export default defineConfig({
-  plugins: [react()],
+  // serviceWorker — dist/sw.js со списком предзагрузки этой сборки (R0.9.7).
+  plugins: [react(), serviceWorker()],
   server: {
     // Порт закреплён (00-conventions.md, раздел 3.4): занятый порт —
     // ошибка запуска, а не молчаливый переход на 5174.

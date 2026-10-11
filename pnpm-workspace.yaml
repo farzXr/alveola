@@ -29,6 +29,9 @@ catalog:
   # Ввод в тестах экранов (R0.9.2): клик и набор текста с теми же
   # событиями, что в браузере (focus, keydown, input, submit формы).
   "@testing-library/user-event": 14.6.7
+  # Типы Node.js для плагина сборки сервис-воркера (apps/web/pwa.ts,
+  # R0.9.7): ветка 22 — наименьшая поддерживаемая версия Node.js.
+  "@types/node": 22.20.5
   # Клиент API
   openapi-typescript: 7.13.0
   openapi-fetch: 0.17.0

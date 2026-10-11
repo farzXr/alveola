@@ -104,3 +104,33 @@ describe('подтверждение адреса владельца', () => {
     expect(screen.queryByText('Подтвердите адрес электронной почты')).not.toBeInTheDocument();
   });
 });
+
+describe('установка на домашний экран (R0.9.7)', () => {
+  it('браузер предлагает установку — кнопка «Установить» вызывает системный запрос и исчезает', async () => {
+    mockApi({
+      'GET /me': () => json(200, owner),
+      [`GET /organizations/${owner.organizationId}/devices`]: () => json(200, { items: [], nextCursor: null }),
+      [`GET /organizations/${owner.organizationId}/devices/status`]: () => json(200, { items: [] }),
+    });
+    renderAt('/devices');
+    expect(await screen.findByRole('navigation', { name: 'Разделы' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Установить' })).not.toBeInTheDocument();
+
+    const prompt = vi.fn(() => Promise.resolve());
+    const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+      prompt,
+      userChoice: Promise.resolve({ outcome: 'accepted' as const }),
+    });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+    // Своя мини-панель браузера подавлена: установка — по кнопке.
+    expect(event.defaultPrevented).toBe(true);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Установить' }));
+    expect(prompt).toHaveBeenCalledOnce();
+    await vi.waitFor(() => {
+      expect(screen.queryByRole('button', { name: 'Установить' })).not.toBeInTheDocument();
+    });
+  });
+});
