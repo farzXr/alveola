@@ -227,3 +227,27 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "acknowledgeAlert"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Контактные каналы (R0.8.1): listContactChannels, createContactChannel,
+# verifyContactChannel, removeContactChannel — организация из токена
+# теста; порт Notifications — мок (перечень — адрес учётной записи и
+# неподтверждённый push, добавление — канал запроса в pending,
+# подтверждение — verified, повторное удаление — 404). Шифрование адреса,
+# код подтверждения, предел попыток и отказы добавления проверяют тесты
+# модуля, чужой канал — модульные тесты Gateway и изоляционный тест шага 2.
+# channelId — строка схемы: всё, что не UUID, — 404.
+[[operations]]
+include-operation-id = "listContactChannels"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "createContactChannel"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "verifyContactChannel"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "removeContactChannel"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

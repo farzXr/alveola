@@ -60,5 +60,17 @@ func TestTwoTenants(t *testing.T) {
 			  AND token_hash = encode(sha256(convert_to($3, 'UTF8')), 'hex')`,
 			tenant.ID, tenant.InvitationIDs, tenant.InvitationTokens[0]).Scan(&n))
 		assert.Equal(t, 1, n, "%s: действующее приглашение с хешем токена", tenant.Name)
+		// Ключ организации и канал владельца (R0.8.1): адрес — шифротекстом
+		// ключом организации версии 1, открытого текста в строке нет.
+		require.Len(t, tenant.ChannelIDs, 1)
+		require.Equal(t, []int32{1}, tenant.KeyVersions)
+		var sealed []byte
+		require.NoError(t, admin.QueryRow(t.Context(), `
+			SELECT c.address_ciphertext FROM notifications.contact_channels c
+			JOIN platform.tenant_keys k ON k.tenant_id = c.tenant_id AND k.version = 1
+			WHERE c.tenant_id = $1 AND c.channel_id = $2 AND c.user_id = $3 AND c.verification_status = 'VERIFIED'`,
+			tenant.ID, tenant.ChannelIDs[0], tenant.UserIDs[0]).Scan(&sealed))
+		assert.Equal(t, byte(2), sealed[0], "%s: формат шифротекста ключом организации", tenant.Name)
+		assert.NotContains(t, string(sealed), "owner@example.test", tenant.Name)
 	}
 }

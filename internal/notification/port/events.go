@@ -3,6 +3,7 @@ package port
 import (
 	"github.com/google/uuid"
 
+	"alveola/internal/notification/domain"
 	"alveola/internal/platform/msgbus"
 )
 
@@ -35,13 +36,15 @@ const (
 )
 
 // ChannelKind — канал адресата, заданного адресом (RecipientAddress).
-type ChannelKind string
+// Значения — те же, что у канала доставки (domain.Channel): с R0.8.1
+// перечисление одно на порт (Channel, notifications.go).
+type ChannelKind = domain.Channel
 
-// Каналы адресата.
+// Каналы адресата и контактных каналов.
 const (
-	ChannelEmail ChannelKind = "EMAIL"
-	ChannelSMS   ChannelKind = "SMS"
-	ChannelPush  ChannelKind = "PUSH"
+	ChannelEmail = domain.ChannelEmail
+	ChannelSMS   = domain.ChannelSMS
+	ChannelPush  = domain.ChannelPush
 )
 
 // Recipient — адресат: объединение RecipientUser | RecipientAddress

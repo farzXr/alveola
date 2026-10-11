@@ -17,11 +17,14 @@ var (
 )
 
 func Where[Q psql.Filterable]() struct {
+	ContactChannels        contactChannelWhere[Q]
 	NotificationDeliveries notificationDeliveryWhere[Q]
 } {
 	return struct {
+		ContactChannels        contactChannelWhere[Q]
 		NotificationDeliveries notificationDeliveryWhere[Q]
 	}{
+		ContactChannels:        buildContactChannelWhere[Q](ContactChannels.Columns),
 		NotificationDeliveries: buildNotificationDeliveryWhere[Q](NotificationDeliveries.Columns),
 	}
 }

@@ -105,7 +105,9 @@ func TestRun_UnknownCommand(t *testing.T) {
 
 // Таблицы river создаёт Go-миграция: status называет её по имени, у
 // рабочей роли есть права на таблицы, последовательности и функции river
-// и нет прав на остальные таблицы схемы platform, кроме журнала доставок.
+// и нет прав на остальные таблицы схемы platform, кроме журнала доставок
+// и ключей организаций (R0.8.1: под RLS по tenant_id, только чтение и
+// вставка).
 func TestRiverMigration(t *testing.T) {
 	t.Parallel()
 	db := testkit.PostgresDatabase(t)
@@ -145,7 +147,7 @@ func TestRiverMigration(t *testing.T) {
 	readable, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	for _, name := range readable {
-		assert.True(t, strings.HasPrefix(name, "river_") || name == "bus_deliveries",
+		assert.True(t, strings.HasPrefix(name, "river_") || name == "bus_deliveries" || name == "tenant_keys",
 			"рабочая роль читает platform.%s", name)
 	}
 }

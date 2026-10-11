@@ -6,6 +6,7 @@ package models
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/stephenafamo/bob/dialect/psql/sm"
 	"github.com/stephenafamo/bob/dialect/psql/um"
 	"github.com/stephenafamo/bob/expr"
+	"github.com/stephenafamo/bob/mods"
+	"github.com/stephenafamo/bob/types/pgtypes"
 	"github.com/stephenafamo/scan"
 )
 
@@ -38,6 +41,8 @@ type NotificationDelivery struct {
 	RepeatIndex       int32               `db:"repeat_index" `
 	SentAt            sql.Null[time.Time] `db:"sent_at" `
 	DeliveredAt       sql.Null[time.Time] `db:"delivered_at" `
+
+	R notificationDeliveryR `db:"-" `
 }
 
 // NotificationDeliverySlice is an alias for a slice of pointers to NotificationDelivery.
@@ -49,6 +54,20 @@ var NotificationDeliveries = psql.NewTablex[*NotificationDelivery, NotificationD
 
 // NotificationDeliveriesQuery is a query on the notification_deliveries table
 type NotificationDeliveriesQuery = *psql.ViewQuery[*NotificationDelivery, NotificationDeliverySlice]
+
+// notificationDeliveryR is where relationships are stored.
+type notificationDeliveryR struct {
+	ChannelContactChannel *ContactChannel // notifications.notification_deliveries.notification_deliveries_channel_id_fkey
+	// Loaded reports whether each relationship has been loaded.
+	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
+	// and to-one Attach/Insert operations. To-many Attach/Insert operations leave it unchanged.
+	Loaded notificationDeliveryRLoaded `db:"-" `
+}
+
+// notificationDeliveryRLoaded tracks which relationships on NotificationDelivery have been loaded.
+type notificationDeliveryRLoaded struct {
+	ChannelContactChannel bool // notifications.notification_deliveries.notification_deliveries_channel_id_fkey
+}
 
 func buildNotificationDeliveryColumns(tableName string) notificationDeliveryColumns {
 	columnsExpr := expr.NewColumnsExpr(
@@ -772,6 +791,7 @@ func (o *NotificationDelivery) Update(ctx context.Context, exec bob.Executor, s 
 		return err
 	}
 
+	o.R = v.R
 	*o = *v
 
 	return nil
@@ -791,7 +811,7 @@ func (o *NotificationDelivery) Reload(ctx context.Context, exec bob.Executor) er
 	if err != nil {
 		return err
 	}
-
+	o2.R = o.R
 	*o = *o2
 
 	return nil
@@ -848,7 +868,7 @@ func (o NotificationDeliverySlice) copyMatchingRows(from ...*NotificationDeliver
 		if !ok {
 			continue
 		}
-
+		new.R = old.R
 		o[i] = new
 	}
 }
@@ -972,6 +992,89 @@ func (o NotificationDeliverySlice) ReloadAll(ctx context.Context, exec bob.Execu
 	return nil
 }
 
+// ChannelContactChannel starts a query for related objects on notifications.contact_channels
+func (o *NotificationDelivery) ChannelContactChannel(mods ...bob.Mod[*dialect.SelectQuery]) ContactChannelsQuery {
+	return ContactChannels.Query(append(mods,
+		sm.Where(ContactChannels.Columns.ChannelID.EQ(psql.Arg(o.ChannelID))),
+	)...)
+}
+
+func (os NotificationDeliverySlice) ChannelContactChannel(mods ...bob.Mod[*dialect.SelectQuery]) ContactChannelsQuery {
+	pkChannelID := make(pgtypes.Array[sql.Null[uuid.UUID]], 0, len(os))
+
+	// the array is only a filter (semi-join), so duplicate keys can be
+	// dropped before they are sent over the wire
+	seenChannelID := make(map[sql.Null[uuid.UUID]]struct{}, len(os))
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		if _, ok := seenChannelID[o.ChannelID]; ok {
+			continue
+		}
+		seenChannelID[o.ChannelID] = struct{}{}
+		pkChannelID = append(pkChannelID, o.ChannelID)
+	}
+	PKArgExpr := psql.Any(psql.Cast(psql.Arg(pkChannelID), "uuid[]"))
+
+	return ContactChannels.Query(append(mods,
+		sm.Where(ContactChannels.Columns.ChannelID.EQ(PKArgExpr)),
+	)...)
+}
+
+func attachNotificationDeliveryChannelContactChannel0(ctx context.Context, exec bob.Executor, count int, notificationDelivery0 *NotificationDelivery, contactChannel1 *ContactChannel) (*NotificationDelivery, error) {
+	setter := &NotificationDeliverySetter{
+		ChannelID: func() *sql.Null[uuid.UUID] {
+			v := sql.Null[uuid.UUID]{V: contactChannel1.ChannelID, Valid: true}
+			return &v
+		}(),
+	}
+
+	err := notificationDelivery0.Update(ctx, exec, setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachNotificationDeliveryChannelContactChannel0: %w", err)
+	}
+
+	return notificationDelivery0, nil
+}
+
+func (notificationDelivery0 *NotificationDelivery) InsertChannelContactChannel(ctx context.Context, exec bob.Executor, related *ContactChannelSetter) error {
+	var err error
+
+	contactChannel1, err := ContactChannels.Insert(related).One(ctx, exec)
+	if err != nil {
+		return fmt.Errorf("inserting related objects: %w", err)
+	}
+
+	_, err = attachNotificationDeliveryChannelContactChannel0(ctx, exec, 1, notificationDelivery0, contactChannel1)
+	if err != nil {
+		return err
+	}
+
+	notificationDelivery0.R.ChannelContactChannel = contactChannel1
+	notificationDelivery0.R.Loaded.ChannelContactChannel = true
+
+	contactChannel1.R.ChannelNotificationDeliveries = append(contactChannel1.R.ChannelNotificationDeliveries, notificationDelivery0)
+
+	return nil
+}
+
+func (notificationDelivery0 *NotificationDelivery) AttachChannelContactChannel(ctx context.Context, exec bob.Executor, contactChannel1 *ContactChannel) error {
+	var err error
+
+	_, err = attachNotificationDeliveryChannelContactChannel0(ctx, exec, 1, notificationDelivery0, contactChannel1)
+	if err != nil {
+		return err
+	}
+
+	notificationDelivery0.R.ChannelContactChannel = contactChannel1
+	notificationDelivery0.R.Loaded.ChannelContactChannel = true
+
+	contactChannel1.R.ChannelNotificationDeliveries = append(contactChannel1.R.ChannelNotificationDeliveries, notificationDelivery0)
+
+	return nil
+}
+
 type notificationDeliveryWhere[Q psql.Filterable] struct {
 	cols              notificationDeliveryColumns
 	DeliveryID        psql.WhereMod[Q, uuid.UUID]
@@ -990,6 +1093,7 @@ type notificationDeliveryWhere[Q psql.Filterable] struct {
 	RepeatIndex       psql.WhereMod[Q, int32]
 	SentAt            psql.WhereNullMod[Q, time.Time]
 	DeliveredAt       psql.WhereNullMod[Q, time.Time]
+	R                 notificationDeliveryWhereR[Q]
 }
 
 func (notificationDeliveryWhere[Q]) AliasedAs(alias string) notificationDeliveryWhere[Q] {
@@ -1015,5 +1119,27 @@ func buildNotificationDeliveryWhere[Q psql.Filterable](cols notificationDelivery
 		RepeatIndex:       psql.Where[Q, int32](cols.RepeatIndex.Expression),
 		SentAt:            psql.WhereNull[Q, time.Time](cols.SentAt.Expression),
 		DeliveredAt:       psql.WhereNull[Q, time.Time](cols.DeliveredAt.Expression),
+		R:                 notificationDeliveryWhereR[Q]{cols: cols},
 	}
+}
+
+// notificationDeliveryWhereR holds the relationship-based filters of
+// notificationDeliveryWhere under the R namespace — mirroring the model's
+// R struct — so they cannot collide with column-based filter fields.
+type notificationDeliveryWhereR[Q psql.Filterable] struct {
+	cols notificationDeliveryColumns
+}
+
+// HasChannelContactChannel filters parents that have a matching ChannelContactChannel using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to ContactChannels).
+func (w notificationDeliveryWhereR[Q]) HasChannelContactChannel(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(ContactChannels.NameExpr()),
+		sm.Where(ContactChannels.Columns.ChannelID.EQ(w.cols.ChannelID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
 }

@@ -1,0 +1,155 @@
+package httpin_test
+
+import (
+	"errors"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
+	"github.com/stretchr/testify/require"
+
+	notificationport "alveola/internal/notification/port"
+	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz"
+)
+
+// US-611 (Gateway): перечень своих каналов — пользователь и организация
+// из токена, адрес только по маске, провайдер и момент подтверждения —
+// у тех, у кого есть; курсор следующей страницы. Наблюдатель видит свои
+// каналы (x-required-permission self).
+func TestListContactChannels(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.role(authz.OrgViewer)
+	tenant, user := uuid.New(), uuid.New()
+	email, push := uuid.New(), uuid.New()
+	at := time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)
+	e.notifications.EXPECT().ListContactChannels(mock.Anything, notificationport.ListContactChannelsRequest{
+		TenantID: tenant, UserID: user, Page: notificationport.PageRequest{Limit: 20},
+	}).Return(notificationport.ListContactChannelsResponse{Channels: []notificationport.ContactChannel{
+		{ChannelID: email, TenantID: tenant, UserID: user, Channel: notificationport.ChannelEmail,
+			MaskedAddress: "o***@example.test", VerificationStatus: notificationport.VerificationVerified, VerifiedAt: at},
+		{ChannelID: push, TenantID: tenant, UserID: user, Channel: notificationport.ChannelPush,
+			PushProvider: notificationport.PushWebPush, MaskedAddress: "fcm.googleapis.com/…a1b2",
+			VerificationStatus: notificationport.VerificationPending},
+	}, Page: notificationport.PageResponse{NextCursor: push.String()}}, nil).Once()
+
+	status, _, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/notifications/channels?limit=20",
+		e.idp.Token(t, user, tenant))
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.JSONEq(t, `{"items":[
+		{"id":"`+email.String()+`","channel":"email","maskedAddress":"o***@example.test","verificationStatus":"verified",
+		 "verifiedAt":"2026-10-04T09:00:00Z"},
+		{"id":"`+push.String()+`","channel":"push","pushProvider":"webpush","maskedAddress":"fcm.googleapis.com/…a1b2",
+		 "verificationStatus":"pending"}],"nextCursor":"`+push.String()+`"}`, string(body))
+}
+
+// FR-28a (Gateway): добавление — 201 с Location канала; канал и провайдер
+// контракта (нижний регистр) — перечнем порта; адрес передаётся модулю,
+// в ответе — только маска. Неизвестный канал — 422 до порта; ошибки
+// модуля — его видом (422 с пояснением, 429).
+func TestCreateContactChannel(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.role(authz.OrgViewer)
+	tenant, user, id := uuid.New(), uuid.New(), uuid.New()
+	e.notifications.EXPECT().AddContactChannel(mock.Anything, notificationport.AddContactChannelRequest{
+		TenantID: tenant, UserID: user, Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush,
+		Address: `{"endpoint":"https://fcm.googleapis.com/fcm/send/a1b2"}`,
+	}).Return(notificationport.AddContactChannelResponse{Channel: notificationport.ContactChannel{ChannelID: id,
+		Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush,
+		MaskedAddress: "fcm.googleapis.com/…a1b2", VerificationStatus: notificationport.VerificationPending}}, nil).Once()
+	token := e.idp.Token(t, user, tenant)
+	path := "/api/v1/organizations/" + tenant.String() + "/notifications/channels"
+
+	status, header, body := e.do(t, http.MethodPost, path, token,
+		`{"channel":"push","pushProvider":"webpush","address":"{\"endpoint\":\"https://fcm.googleapis.com/fcm/send/a1b2\"}"}`)
+	require.Equal(t, http.StatusCreated, status, string(body))
+	assert.Equal(t, path+"/"+id.String(), header.Get("Location"))
+	assert.JSONEq(t, `{"id":"`+id.String()+`","channel":"push","pushProvider":"webpush",
+		"maskedAddress":"fcm.googleapis.com/…a1b2","verificationStatus":"pending"}`, string(body))
+	assert.NotContains(t, string(body), "a1b2\"}", "адрес целиком не возвращается")
+
+	status, _, body = e.do(t, http.MethodPost, path, token, `{"channel":"pigeon","address":"x"}`)
+	require.Equal(t, http.StatusUnprocessableEntity, status, string(body))
+	status, _, body = e.do(t, http.MethodPost, path, token, `{"channel":"push","pushProvider":"carrier","address":"x"}`)
+	require.Equal(t, http.StatusUnprocessableEntity, status, string(body))
+
+	e.notifications.EXPECT().AddContactChannel(mock.Anything, mock.Anything).Return(notificationport.AddContactChannelResponse{},
+		apperr.Explained(apperr.Invalid, errors.New("нет провайдера"), "Этот канал оповещений пока недоступен.")).Once()
+	status, _, body = e.do(t, http.MethodPost, path, token, `{"channel":"sms","address":"+79990000000"}`)
+	require.Equal(t, http.StatusUnprocessableEntity, status, string(body))
+	assert.Equal(t, "Этот канал оповещений пока недоступен.", problemOf(t, body)["detail"])
+}
+
+// FR-28a (Gateway): подтверждение — код из тела, канал из пути,
+// пользователь из токена; неразбираемый идентификатор — 404 до порта;
+// исчерпанные попытки — 429 с Retry-After.
+func TestVerifyContactChannel(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.role(authz.OrgViewer)
+	tenant, user, id := uuid.New(), uuid.New(), uuid.New()
+	at := time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)
+	e.notifications.EXPECT().VerifyContactChannel(mock.Anything, notificationport.VerifyContactChannelRequest{
+		ChannelID: id, TenantID: tenant, UserID: user, VerificationCode: "123456",
+	}).Return(notificationport.VerifyContactChannelResponse{Channel: notificationport.ContactChannel{ChannelID: id,
+		Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush, MaskedAddress: "m",
+		VerificationStatus: notificationport.VerificationVerified, VerifiedAt: at}}, nil).Once()
+	token := e.idp.Token(t, user, tenant)
+	base := "/api/v1/organizations/" + tenant.String() + "/notifications/channels/"
+
+	status, _, body := e.do(t, http.MethodPost, base+id.String()+"/verify", token, `{"code":"123456"}`)
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.JSONEq(t, `{"id":"`+id.String()+`","channel":"push","pushProvider":"webpush","maskedAddress":"m",
+		"verificationStatus":"verified","verifiedAt":"2026-10-04T09:00:00Z"}`, string(body))
+
+	status, _, body = e.do(t, http.MethodPost, base+"not-a-uuid/verify", token, `{"code":"123456"}`)
+	require.Equal(t, http.StatusNotFound, status, string(body))
+
+	e.notifications.EXPECT().VerifyContactChannel(mock.Anything, mock.Anything).Return(
+		notificationport.VerifyContactChannelResponse{}, apperr.Limited(apperr.RateLimit{Limit: 5,
+			ResetAt: time.Now().Add(10 * time.Minute), RetryAfter: 10 * time.Minute}, errors.New("попытки"))).Once()
+	status, header, body := e.do(t, http.MethodPost, base+id.String()+"/verify", token, `{"code":"000000"}`)
+	require.Equal(t, http.StatusTooManyRequests, status, string(body))
+	assert.Equal(t, "600", header.Get("Retry-After"))
+}
+
+// FR-28a (Gateway): удаление — 204; канал другого пользователя или
+// несуществующий — 404 из модуля, неразбираемый идентификатор — 404 до
+// порта; адрес учётной записи — 409 с пояснением.
+func TestRemoveContactChannel(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.role(authz.OrgViewer)
+	tenant, user, id, account := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	e.notifications.EXPECT().RemoveContactChannel(mock.Anything, notificationport.RemoveContactChannelRequest{
+		ChannelID: id, TenantID: tenant, UserID: user}).Return(notificationport.RemoveContactChannelResponse{Removed: true}, nil).Once()
+	e.notifications.EXPECT().RemoveContactChannel(mock.Anything, notificationport.RemoveContactChannelRequest{
+		ChannelID: account, TenantID: tenant, UserID: user}).Return(notificationport.RemoveContactChannelResponse{},
+		apperr.Explained(apperr.Conflict, errors.New("адрес учётной записи"), "Гарантированный канал.")).Once()
+	token := e.idp.Token(t, user, tenant)
+	base := "/api/v1/organizations/" + tenant.String() + "/notifications/channels/"
+
+	status, _, body := e.do(t, http.MethodDelete, base+id.String(), token, "")
+	require.Equal(t, http.StatusNoContent, status, string(body))
+	status, _, body = e.do(t, http.MethodDelete, base+account.String(), token, "")
+	require.Equal(t, http.StatusConflict, status, string(body))
+	assert.Equal(t, "Гарантированный канал.", problemOf(t, body)["detail"])
+	status, _, body = e.do(t, http.MethodDelete, base+"not-a-uuid", token, "")
+	require.Equal(t, http.StatusNotFound, status, "неразбираемый идентификатор — как несуществующий: %s", body)
+}
+
+// Чужая организация в пути — 404 до порта (tenantctx): каналы
+// пользователя доступны только в организации его токена.
+func TestContactChannels_ForeignOrganization(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.role(authz.OrgOwner)
+	token := e.idp.Token(t, uuid.New(), uuid.New())
+	status, _, body := e.get(t, "/api/v1/organizations/"+uuid.NewString()+"/notifications/channels", token)
+	require.Equal(t, http.StatusNotFound, status, string(body))
+}

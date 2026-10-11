@@ -53,6 +53,8 @@ import (
 	identitymocks "alveola/internal/identity/port/mocks"
 	monitoringport "alveola/internal/monitoring/port"
 	monitoringmocks "alveola/internal/monitoring/port/mocks"
+	notificationport "alveola/internal/notification/port"
+	notificationmocks "alveola/internal/notification/port/mocks"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
@@ -81,7 +83,8 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
 	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
-	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert"}
+	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
+	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -392,6 +395,45 @@ func TestSchemathesis(t *testing.T) {
 			}
 			return resp, nil
 		}).Maybe()
+	// Контактные каналы (R0.8.1): перечень — адрес учётной записи и
+	// неподтверждённый push на одной странице, добавление — канал запроса
+	// в pending, подтверждение — канал пути в verified, удаление — успех,
+	// повторное — 404, как в модуле.
+	notifications := notificationmocks.NewNotifications(t)
+	channelAt := time.Now().UTC().Truncate(time.Second)
+	notifications.EXPECT().ListContactChannels(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.ListContactChannelsRequest) (notificationport.ListContactChannelsResponse, error) {
+			resp := notificationport.ListContactChannelsResponse{Channels: []notificationport.ContactChannel{
+				{ChannelID: uuid.New(), Channel: notificationport.ChannelEmail, MaskedAddress: "o***@example.test",
+					VerificationStatus: notificationport.VerificationVerified, VerifiedAt: channelAt},
+				{ChannelID: uuid.New(), Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush,
+					MaskedAddress: "fcm.googleapis.com/…a1b2", VerificationStatus: notificationport.VerificationPending},
+			}}
+			if req.Page.Cursor == "" {
+				resp.Page.NextCursor = uuid.NewString()
+			}
+			return resp, nil
+		}).Maybe()
+	notifications.EXPECT().AddContactChannel(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.AddContactChannelRequest) (notificationport.AddContactChannelResponse, error) {
+			return notificationport.AddContactChannelResponse{Channel: notificationport.ContactChannel{ChannelID: uuid.New(),
+				Channel: req.Channel, PushProvider: req.PushProvider, MaskedAddress: "***",
+				VerificationStatus: notificationport.VerificationPending}}, nil
+		}).Maybe()
+	notifications.EXPECT().VerifyContactChannel(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.VerifyContactChannelRequest) (notificationport.VerifyContactChannelResponse, error) {
+			return notificationport.VerifyContactChannelResponse{Channel: notificationport.ContactChannel{ChannelID: req.ChannelID,
+				Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush, MaskedAddress: "***",
+				VerificationStatus: notificationport.VerificationVerified, VerifiedAt: channelAt}}, nil
+		}).Maybe()
+	var removedChannels sync.Map
+	notifications.EXPECT().RemoveContactChannel(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.RemoveContactChannelRequest) (notificationport.RemoveContactChannelResponse, error) {
+			if _, gone := removedChannels.LoadOrStore(req.ChannelID, true); gone {
+				return notificationport.RemoveContactChannelResponse{}, apperr.Wrap(apperr.NotFound, errors.New("канал удалён"))
+			}
+			return notificationport.RemoveContactChannelResponse{Removed: true}, nil
+		}).Maybe()
 	located := authzmocks.NewResourceLocator(t)
 	located.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, _ uuid.UUID, r authz.Resource) (authz.Placement, bool, error) {
@@ -434,8 +476,9 @@ func TestSchemathesis(t *testing.T) {
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
-		Authz:    authz.NewEmbedded(roles, authz.Locators{Device: located}),
-		Sessions: sessions, Confirmer: binder,
+		Notifications: notifications,
+		Authz:         authz.NewEmbedded(roles, authz.Locators{Device: located}),
+		Sessions:      sessions, Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
 		Tenant:      binder.Middleware(pw),
@@ -476,9 +519,19 @@ func TestSchemathesis(t *testing.T) {
 	// '400' появится у операции, второй проход станет таким же, как
 	// первый. Остальные проверки негативного прохода (отказ 4xx, а не
 	// 2xx/5xx; тип содержимого; схема тела ответа) действуют.
+	//
+	// В негативном проходе выключена и positive_data_acceptance
+	// («допустимые данные принимаются»): Schemathesis отбрасывает
+	// порождённый заголовок, который не может передать (недопустимые в
+	// заголовке байты), и считает запрос без обязательного
+	// Idempotency-Key допустимым по схеме; отказ 400 на такой запрос он
+	// засчитывал бы как «отвергнут корректный запрос» — то у одной, то у
+	// другой изменяющей операции в зависимости от порядка примеров
+	// (acceptInvitation, removeContactChannel, R0.8.1). Приём допустимых
+	// данных проверяет позитивный проход.
 	passes := map[string][]string{
 		"positive": {"--mode", "positive"},
-		"negative": {"--mode", "negative", "--exclude-checks", "status_code_conformance"},
+		"negative": {"--mode", "negative", "--exclude-checks", "status_code_conformance,positive_data_acceptance"},
 	}
 	for _, name := range []string{"positive", "negative"} {
 		cmd := []string{

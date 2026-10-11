@@ -40,8 +40,12 @@ fail=0
 
 if [[ -n "${MIGRATIONS_BASE:-}" ]]; then
     # --diff-filter=MDR: изменённые, удалённые и переименованные файлы.
-    # Добавленные (A) допустимы — это и есть новая миграция.
-    changed="$(git diff --name-only --diff-filter=MDR "$MIGRATIONS_BASE"...HEAD -- "$DIR" "migrations/clickhouse" || true)"
+    # Добавленные (A) допустимы — это и есть новая миграция. Миграции — SQL-
+    # файлы и реестр Go-миграций river.go; код запуска и тесты каталога
+    # (migrations.go, *_test.go) миграциями не являются и меняются как
+    # обычный код (R0.8.1).
+    changed="$(git diff --name-only --diff-filter=MDR "$MIGRATIONS_BASE"...HEAD -- \
+        "$DIR/*.sql" "$DIR/river.go" "migrations/clickhouse/*.sql" || true)"
     # Реестр Go-миграций river (00-conventions.md, раздел 10.2): новая
     # Go-миграция — новая строка riverMigration(...) в этом файле, то есть
     # только добавленные строки. Удалённая или изменённая строка реестра —

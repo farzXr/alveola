@@ -130,6 +130,41 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	tenantKeys, err := newTenantKeys(cfg, pool)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	limiter := newRateLimiter(universalClient, clock)
+	appService := newRuleRegistry(pool, clock)
+	service2, err := newTenantModule(pool, bus, cipher, service, appService, clock, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	tenant := newTenants(service2)
+	manager, err := newContactChannels(cfg, pool, tenantKeys, universalClient, limiter, tenant, clock)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	members, err := newNotificationMembers(manager, bus, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	keycloakAdmin, err := newKeycloakAdmin(cfg)
 	if err != nil {
 		cleanup4()
@@ -138,7 +173,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	members, err := newIdentityMembers(cfg, pool, keycloakAdmin, bus, clock, logger)
+	busMembers, err := newIdentityMembers(cfg, pool, keycloakAdmin, bus, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -156,7 +191,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	recoveryService := newRecovery(cfg, keycloakAdmin, logger)
 	identity := newIdentity(pool, recoveryService, clock)
-	manager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
+	sessionManager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -164,7 +199,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	busMembers, err := newGatewayMembers(manager, bus, logger)
+	members2, err := newGatewayMembers(sessionManager, bus, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -180,17 +215,6 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	appService := newRuleRegistry(pool, clock)
-	service2, err := newTenantModule(pool, bus, cipher, service, appService, clock, logger)
-	if err != nil {
-		cleanup4()
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	tenant := newTenants(service2)
-	limiter := newRateLimiter(universalClient, clock)
 	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, limiter, clock, logger)
 	if err != nil {
 		cleanup4()
@@ -231,7 +255,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	binder := newBinder(tenant, clock, logger)
 	authorizer := newAuthorizer(service2, service)
 	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules)
+	notifications := newNotificationPort(manager)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules, notifications)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -257,25 +282,26 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler)
 	app := &App{
-		Logger:             logger,
-		Health:             health,
-		DB:                 pool,
-		Bus:                bus,
-		Ingestion:          rawConsumer,
-		Monitoring:         consumers,
-		Notifications:      consumer,
-		NotificationSystem: system,
-		IdentityMembers:    members,
-		GatewayMembers:     busMembers,
-		DeviceTenantStatus: tenantStatus,
-		SchedulerRetention: busTenantStatus,
-		TenantJobs:         tenantJobs,
-		MonitoringJobs:     monitoringJobs,
-		Recovery:           recoveryService,
-		Runtime:            deviceRuntime,
-		Public:             publicServer,
-		Support:            supportServer,
-		Ops:                opsServer,
+		Logger:              logger,
+		Health:              health,
+		DB:                  pool,
+		Bus:                 bus,
+		Ingestion:           rawConsumer,
+		Monitoring:          consumers,
+		Notifications:       consumer,
+		NotificationSystem:  system,
+		NotificationMembers: members,
+		IdentityMembers:     busMembers,
+		GatewayMembers:      members2,
+		DeviceTenantStatus:  tenantStatus,
+		SchedulerRetention:  busTenantStatus,
+		TenantJobs:          tenantJobs,
+		MonitoringJobs:      monitoringJobs,
+		Recovery:            recoveryService,
+		Runtime:             deviceRuntime,
+		Public:              publicServer,
+		Support:             supportServer,
+		Ops:                 opsServer,
 	}
 	return app, func() {
 		cleanup4()

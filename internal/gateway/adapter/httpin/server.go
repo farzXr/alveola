@@ -12,6 +12,7 @@ import (
 	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/gateway/app/session"
 	monitoringport "alveola/internal/monitoring/port"
+	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
@@ -30,9 +31,11 @@ type Server struct {
 	devices   deviceport.DeviceRegistry
 	runtime   runtimeport.DeviceRuntime
 	rules     monitoringport.MonitoringRules
-	authz     authz.Authorizer
-	sessions  *session.Manager
-	confirmer Confirmer
+	// notifications — контактные каналы Notifications (R0.8.1).
+	notifications notificationport.Notifications
+	authz         authz.Authorizer
+	sessions      *session.Manager
+	confirmer     Confirmer
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -53,6 +56,8 @@ type Deps struct {
 	Runtime runtimeport.DeviceRuntime
 	// Monitoring — правила и тревоги Monitoring & Rules (R0.7).
 	Monitoring monitoringport.MonitoringRules
+	// Notifications — контактные каналы модуля Notifications (R0.8.1).
+	Notifications notificationport.Notifications
 	// Authz — решения о доступе (platform/authz): право операции из
 	// x-required-permission контракта проверяется на каждый запрос.
 	Authz authz.Authorizer
@@ -64,5 +69,6 @@ type Deps struct {
 // NewServer собирает обработчики над портами модулей.
 func NewServer(d Deps) *Server {
 	return &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
-		rules: d.Monitoring, authz: d.Authz, sessions: d.Sessions, confirmer: d.Confirmer}
+		rules: d.Monitoring, notifications: d.Notifications, authz: d.Authz, sessions: d.Sessions,
+		confirmer: d.Confirmer}
 }

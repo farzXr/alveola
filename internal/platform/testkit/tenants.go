@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	bobpgx "github.com/stephenafamo/bob/drivers/pgx"
 
+	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/testkit/models"
 )
 
@@ -53,6 +54,14 @@ type Tenant struct {
 	// поиском по нему.
 	InvitationIDs    []uuid.UUID
 	InvitationTokens []string
+	// ChannelIDs — контактный канал владельца в
+	// notifications.contact_channels (R0.8.1): адрес учётной записи,
+	// подтверждённый, шифротекст — ключом организации (KeyVersions) под
+	// TestMasterKey.
+	ChannelIDs []uuid.UUID
+	// KeyVersions — версии ключа организации в platform.tenant_keys
+	// (R0.8.1).
+	KeyVersions []int32
 }
 
 // Tenants — фикстура двух организаций.
@@ -67,7 +76,8 @@ type Tenants struct {
 // состояние оценки схемы rules (R0.3.5), запись журнала доставки
 // notifications.notification_deliveries (R0.3.6), владелец tenants.users
 // с профилем profiles.profiles (R0.4.3), действующее приглашение
-// tenants.invitations (R0.4.7), строки
+// tenants.invitations (R0.4.7), ключ организации platform.tenant_keys и
+// контактный канал владельца notifications.contact_channels (R0.8.1), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -210,6 +220,37 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 	}
 	tenant.InvitationIDs = append(tenant.InvitationIDs, invitationID)
 	tenant.InvitationTokens = append(tenant.InvitationTokens, token)
+
+	// Ключ организации и контактный канал владельца (R0.8.1) — тем же
+	// путём, что channels.Manager.SyncAccountEmail: адрес учётной записи
+	// шифруется ключом организации (версия 1 создаётся при первом
+	// шифровании), связанные данные — метка и идентификатор канала
+	// (channels.addressAAD); имитовставка — ключом TestHMACKey по тому же
+	// сообщению, что channels.Manager.mac: менеджер каналов над фикстурой
+	// (набор изоляции) находит этот канал, а не заводит второй.
+	keys, err := crypto.NewTenantKeys(TestMasterKey, txKeyStore{tx: tx})
+	if err != nil {
+		return err
+	}
+	mac, err := crypto.NewMAC(TestHMACKey)
+	if err != nil {
+		return err
+	}
+	channelID, ownerEmail := uuid.New(), strings.ToLower(tenant.Name)+"-owner@example.test"
+	sealed, err := keys.Seal(ctx, tenant.ID, []byte(ownerEmail), []byte("alveola.contact.v1|"+channelID.String()))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO notifications.contact_channels (channel_id, user_id, tenant_id, channel, address_ciphertext,
+		                                            address_hmac, address_masked, verification_status, verified_at)
+		VALUES ($1, $2, $3, 'EMAIL', $4, $5, $6, 'VERIFIED', now())`,
+		channelID, ownerID, tenant.ID, sealed, mac.Sum([]byte("alveola.contact.v1|"+tenant.ID.String()+"|EMAIL|"+ownerEmail)),
+		string(ownerEmail[0])+"***@example.test"); err != nil {
+		return err
+	}
+	tenant.ChannelIDs = append(tenant.ChannelIDs, channelID)
+	tenant.KeyVersions = append(tenant.KeyVersions, 1)
 
 	exec := bobpgx.NewTx(tx, nil)
 	tid := sql.Null[uuid.UUID]{V: tenant.ID, Valid: true}

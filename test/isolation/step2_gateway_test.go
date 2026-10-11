@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -28,12 +29,19 @@ import (
 	"alveola/internal/monitoring/app/alertquery"
 	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/app/rules"
+	notificationcache "alveola/internal/notification/adapter/cache"
+	notificationrepo "alveola/internal/notification/adapter/repo"
+	notificationapp "alveola/internal/notification/app"
+	"alveola/internal/notification/app/channels"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	authzmocks "alveola/internal/platform/authz/mocks"
 	"alveola/internal/platform/clock"
+	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/pgkeys"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
+	"alveola/internal/platform/ratelimit"
 	"alveola/internal/platform/testkit"
 	tenantport "alveola/internal/tenant/port"
 	tenantmocks "alveola/internal/tenant/port/mocks"
@@ -42,8 +50,11 @@ import (
 // gateway — клиентский API поверх настоящих модулей и базы с фикстурой
 // двух организаций: правила и тревоги — Monitoring & Rules над схемой
 // rules, принадлежность устройств решениям о доступе — реестр устройств
-// над devices.devices. Моки — только состояние организации (tenantctx) и
-// роль: любой пользователь — владелец организации своего токена.
+// над devices.devices, контактные каналы — Notifications над схемой
+// notifications с ключами организаций фикстуры (R0.8.1). Моки — только
+// состояние организации (tenantctx), перечень участников (владелец
+// фикстуры) и роль: любой пользователь — владелец организации своего
+// токена.
 type gateway struct {
 	*env
 	srv *httptest.Server
@@ -66,6 +77,17 @@ func newGateway(t *testing.T) *gateway {
 		}).Maybe()
 	tenants.EXPECT().GetPlanLimits(mock.Anything, mock.Anything).
 		Return(tenantport.GetPlanLimitsResponse{RulesPerDeviceLimit: 3}, nil).Maybe()
+	tenants.EXPECT().ListMembers(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.ListMembersRequest) (tenantport.ListMembersResponse, error) {
+			for _, tn := range []testkit.Tenant{e.tenants.A, e.tenants.B} {
+				if tn.ID == req.TenantID {
+					return tenantport.ListMembersResponse{Members: []tenantport.MembershipInfo{{TenantID: tn.ID,
+						UserID: tn.UserIDs[0], Email: strings.ToLower(tn.Name) + "-owner@example.test",
+						Role: tenantport.RoleOwner, Status: tenantport.MemberStatusActive}}}, nil
+				}
+			}
+			return tenantport.ListMembersResponse{}, nil
+		}).Maybe()
 	roles := authzmocks.NewRoleSource(t)
 	roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).Return(authz.Roles{Org: authz.OrgOwner}, nil).Maybe()
 	devices := deviceapp.New(e.pool, devicerepo.NewDeviceRepo(), nil)
@@ -76,10 +98,19 @@ func newGateway(t *testing.T) *gateway {
 		Clock: clock.System{}})
 	monitoring := monitoringapp.New(rules.New(e.pool, repo, devices, tenants, lifecycle, clock.System{}),
 		alertquery.New(e.pool, repo), lifecycle)
+	rdb := redis.NewClient(testkit.Redis(t).Options())
+	t.Cleanup(func() { assert.NoError(t, rdb.Close()) })
+	keys, err := crypto.NewTenantKeys(testkit.TestMasterKey, pgkeys.New(e.pool))
+	require.NoError(t, err)
+	mac, err := crypto.NewMAC(testkit.TestHMACKey)
+	require.NoError(t, err)
+	notifications := notificationapp.New(channels.New(channels.Deps{Pool: e.pool, Repo: notificationrepo.NewChannels(),
+		Keys: keys, MAC: mac, Codes: notificationcache.NewCodes(rdb), Attempts: ratelimit.New(rdb, clock.System{}),
+		Members: tenants, Clock: clock.System{}}))
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
-		Tenants: tenants, Devices: devices, Monitoring: monitoring,
+		Tenants: tenants, Devices: devices, Monitoring: monitoring, Notifications: notifications,
 		Authz: authz.NewEmbedded(roles, authz.Locators{Device: devices.Locator()}), Confirmer: binder,
 	}), pw, logger, httpin.Options{Auth: authn.Middleware(a, pw, authn.RealmClient), Tenant: binder.Middleware(pw)})
 	srv := httptest.NewServer(mux)
@@ -199,4 +230,35 @@ func TestStep2_ForeignAlertsAreIndistinguishable(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), g.tenants.A.AlertIDs[0].String())
 	assert.NotContains(t, string(body), g.tenants.B.AlertIDs[0].String(), "журнал — только своей организации")
+}
+
+// Шаг 2 для контактных каналов (R0.8.1): канал пользователя tenant-B не
+// подтверждается и не удаляется пользователем tenant-A (404, тело как у
+// несуществующего), не попадает в его перечень и не меняется; свой
+// канал — адрес учётной записи из фикстуры — в перечне есть.
+func TestStep2_ForeignContactChannelsAreIndistinguishable(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t)
+	orgA := "/api/v1/organizations/" + g.tenants.A.ID.String() + "/notifications/channels"
+	foreign, missing := g.tenants.B.ChannelIDs[0].String(), uuid.NewString()
+
+	status, body := g.call(t, http.MethodGet, orgA, "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), g.tenants.A.ChannelIDs[0].String(), "свой канал")
+	assert.NotContains(t, string(body), foreign, "перечень — только свои каналы")
+
+	for _, op := range []struct{ method, suffix, body string }{
+		{http.MethodPost, "/verify", `{"code":"123456"}`},
+		{http.MethodDelete, "", ""},
+	} {
+		fs, fbody := g.call(t, op.method, orgA+"/"+foreign+op.suffix, op.body)
+		ms, mbody := g.call(t, op.method, orgA+"/"+missing+op.suffix, op.body)
+		require.Equal(t, http.StatusNotFound, fs, "%s чужого канала: %s", op.method, fbody)
+		require.Equal(t, http.StatusNotFound, ms, "%s несуществующего канала: %s", op.method, mbody)
+		assert.Equal(t, problemFields(t, mbody), problemFields(t, fbody), "%s: чужое неотличимо от несуществующего", op.method)
+	}
+	var st string
+	require.NoError(t, g.admin.QueryRow(t.Context(),
+		`SELECT verification_status FROM notifications.contact_channels WHERE channel_id = $1`, g.tenants.B.ChannelIDs[0]).Scan(&st))
+	assert.Equal(t, "VERIFIED", st, "канал tenant-B не тронут")
 }

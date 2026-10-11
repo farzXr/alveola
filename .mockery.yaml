@@ -52,10 +52,17 @@ packages:
   # Порты потребителя alerts.events и транспорта email (R0.3.6):
   # разбор события и формирование письма проверяются без базы и релея.
   # SystemDispatcher — потребитель notifications.requested (R0.4.7).
+  # MemberChannels — потребитель tenant.member.changed (R0.8.1).
   alveola/internal/notification/adapter/bus:
     interfaces:
       DispatchPort:
       SystemDispatcher:
+      MemberChannels:
+  # Порт Notifications (R0.8.1): обработчики контактных каналов Gateway
+  # проверяются без схемы notifications и Redis.
+  alveola/internal/notification/port:
+    interfaces:
+      Notifications:
   alveola/internal/notification/adapter/email:
     interfaces:
       Transport:

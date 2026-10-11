@@ -76,6 +76,9 @@ type App struct {
 	// NotificationSystem — подписка модуля Notifications на
 	// notifications.requested: письма-приглашения (R0.4.7); цикл — у шины.
 	NotificationSystem *notificationbus.System
+	// NotificationMembers — подписка модуля Notifications на
+	// tenant.member.changed: каналы участников (R0.8.1); цикл — у шины.
+	NotificationMembers *notificationbus.Members
 	// IdentityMembers — подписка модуля identity на tenant.member.changed
 	// (R0.4.3); цикл — у шины.
 	IdentityMembers *identitybus.Members

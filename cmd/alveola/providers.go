@@ -53,16 +53,21 @@ import (
 	monitoringrules "alveola/internal/monitoring/app/rules"
 	monitoringport "alveola/internal/monitoring/port"
 	notificationbus "alveola/internal/notification/adapter/bus"
+	notificationcache "alveola/internal/notification/adapter/cache"
 	notificationemail "alveola/internal/notification/adapter/email"
 	notificationrepo "alveola/internal/notification/adapter/repo"
+	notificationapp "alveola/internal/notification/app"
+	notificationchannels "alveola/internal/notification/app/channels"
 	notificationdelivery "alveola/internal/notification/app/delivery"
 	notificationsystem "alveola/internal/notification/app/system"
+	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/pgkeys"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
@@ -375,13 +380,13 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
-	monitoring monitoringport.MonitoringRules) (PublicServer, error) {
+	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
-		Authz: authorizer, Sessions: sessions, Confirmer: binder,
+		Notifications: notifications, Authz: authorizer, Sessions: sessions, Confirmer: binder,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
@@ -708,6 +713,49 @@ func newNotifications(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, sender 
 func newNotificationSystem(pool *pg.Pool, bus *inproc.Bus, sender *notificationemail.Adapter, cipher *crypto.Cipher,
 	clk clock.Clock, logger *slog.Logger) (*notificationbus.System, error) {
 	consumer := notificationbus.NewSystem(notificationsystem.New(pool, notificationrepo.New(), sender, clk, logger), cipher)
+	if err := bus.Subscribe(consumer.Subscription()); err != nil {
+		return nil, err
+	}
+	return consumer, nil
+}
+
+// newTenantKeys — ключи организаций (R0.8.1): конвертное шифрование
+// персональных данных организации под мастер-ключом crypto.master_key;
+// обёрнутые ключи — platform.tenant_keys.
+func newTenantKeys(cfg config.Config, pool *pg.Pool) (*crypto.TenantKeys, error) {
+	return crypto.TenantKeysFromConfig(cfg.Crypto, pgkeys.New(pool))
+}
+
+// newContactChannels — контактные каналы модуля Notifications (R0.8.1):
+// адреса — шифротекстом ключом организации, поиск дубликатов — по
+// имитовставке с ключом crypto.hmac_key, коды подтверждения — в Redis,
+// попытки — ограничителем частоты. Адрес учётной записи участника — из
+// порта модуля tenant. Провайдеров каналов, добавляемых пользователем,
+// пока нет: Web Push подключает R0.8.6.
+func newContactChannels(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKeys, rdb redis.UniversalClient,
+	limiter *ratelimit.Limiter, tenants tenantport.Tenant, clk clock.Clock) (*notificationchannels.Manager, error) {
+	mac, err := crypto.MACFromConfig(cfg.Crypto)
+	if err != nil {
+		return nil, err
+	}
+	return notificationchannels.New(notificationchannels.Deps{
+		Pool: pool, Repo: notificationrepo.NewChannels(), Keys: keys, MAC: mac,
+		Codes: notificationcache.NewCodes(rdb), Attempts: limiter, Members: tenants, Clock: clk,
+	}), nil
+}
+
+// newNotificationPort — входящий порт модуля Notifications для Gateway
+// (R0.8.1).
+func newNotificationPort(ch *notificationchannels.Manager) notificationport.Notifications {
+	return notificationapp.New(ch)
+}
+
+// newNotificationMembers — подписка модуля Notifications на
+// tenant.member.changed (R0.8.1): канал EMAIL нового участника, отзыв
+// каналов исключённого. Подписка регистрируется до запуска шины.
+func newNotificationMembers(ch *notificationchannels.Manager, bus *inproc.Bus,
+	logger *slog.Logger) (*notificationbus.Members, error) {
+	consumer := notificationbus.NewMembers(ch, logger)
 	if err := bus.Subscribe(consumer.Subscription()); err != nil {
 		return nil, err
 	}

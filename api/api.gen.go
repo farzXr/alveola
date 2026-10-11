@@ -4450,7 +4450,7 @@ type ServerInterface interface {
 	CreateContactChannel(w http.ResponseWriter, r *http.Request, orgId OrgId, params CreateContactChannelParams)
 	// RemoveContactChannel Удалить контактный канал (FR-28a)
 	// (DELETE /organizations/{orgId}/notifications/channels/{channelId})
-	RemoveContactChannel(w http.ResponseWriter, r *http.Request, orgId OrgId, channelId openapi_types.UUID, params RemoveContactChannelParams)
+	RemoveContactChannel(w http.ResponseWriter, r *http.Request, orgId OrgId, channelId string, params RemoveContactChannelParams)
 	// VerifyContactChannel Подтвердить владение контактным каналом (FR-28a)
 	// (POST /organizations/{orgId}/notifications/channels/{channelId}/verify)
 	VerifyContactChannel(w http.ResponseWriter, r *http.Request, orgId OrgId, channelId string, params VerifyContactChannelParams)
@@ -6974,9 +6974,9 @@ func (siw *ServerInterfaceWrapper) RemoveContactChannel(w http.ResponseWriter, r
 	}
 
 	// ------------- Path parameter "channelId" -------------
-	var channelId openapi_types.UUID
+	var channelId string
 
-	err = runtime.BindStyledParameterWithOptions("simple", "channelId", r.PathValue("channelId"), &channelId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	err = runtime.BindStyledParameterWithOptions("simple", "channelId", r.PathValue("channelId"), &channelId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
 		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "channelId", Err: err})
 		return
@@ -14700,6 +14700,22 @@ func (response CreateContactChannel404ApplicationProblemPlusJSONResponse) VisitC
 	return err
 }
 
+type CreateContactChannel409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CreateContactChannel409ApplicationProblemPlusJSONResponse) VisitCreateContactChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateContactChannel422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -14764,8 +14780,8 @@ func (response CreateContactChannel503ApplicationProblemPlusJSONResponse) VisitC
 }
 
 type RemoveContactChannelRequestObject struct {
-	OrgId     OrgId              `json:"orgId"`
-	ChannelId openapi_types.UUID `json:"channelId"`
+	OrgId     OrgId  `json:"orgId"`
+	ChannelId string `json:"channelId"`
 	Params    RemoveContactChannelParams
 }
 
@@ -14975,6 +14991,22 @@ func (response VerifyContactChannel404ApplicationProblemPlusJSONResponse) VisitV
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type VerifyContactChannel409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response VerifyContactChannel409ApplicationProblemPlusJSONResponse) VisitVerifyContactChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -21271,7 +21303,7 @@ func (sh *strictHandler) CreateContactChannel(w http.ResponseWriter, r *http.Req
 }
 
 // RemoveContactChannel operation middleware
-func (sh *strictHandler) RemoveContactChannel(w http.ResponseWriter, r *http.Request, orgId OrgId, channelId openapi_types.UUID, params RemoveContactChannelParams) {
+func (sh *strictHandler) RemoveContactChannel(w http.ResponseWriter, r *http.Request, orgId OrgId, channelId string, params RemoveContactChannelParams) {
 	var request RemoveContactChannelRequestObject
 
 	request.OrgId = orgId
