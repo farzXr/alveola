@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,6 +118,10 @@ func TestLoad_FailFast(t *testing.T) {
 		{"доверенная сеть не CIDR", []string{"ALVEOLA_HTTP__TRUSTED_PROXIES=10.0.0.0/8,10.1.2.3"}, true, "http.trusted_proxies[1]: ожидается сеть"},
 		{"пустой DSN", []string{"ALVEOLA_PG__DSN="}, true, "pg.dsn: обязательное значение"},
 		{"размер пула", []string{"ALVEOLA_PG__MAX_CONNS=0"}, true, "pg.max_conns: должно быть не меньше 1"},
+		{"издатель OIDC не URL", []string{"ALVEOLA_OIDC__ISSUER_URL=keycloak/realms/alveola", "ALVEOLA_OIDC__CLIENT_ID=alveola-bff"}, true, "oidc.issuer_url: ожидается абсолютный URL"},
+		{"издатель OIDC без клиента", []string{"ALVEOLA_OIDC__ISSUER_URL=http://localhost:8180/realms/alveola"}, true, "oidc.client_id: обязательное значение, если задано IssuerURL"},
+		{"одна область дважды", []string{"ALVEOLA_OIDC__ISSUER_URL=http://kc/realms/a", "ALVEOLA_OIDC__CLIENT_ID=c",
+			"ALVEOLA_OIDC__PLATFORM_ISSUER_URL=http://kc/realms/a", "ALVEOLA_OIDC__PLATFORM_CLIENT_ID=p"}, true, "oidc.platform_issuer_url: не должно совпадать с IssuerURL"},
 		{"ключ шифрования не base64", []string{"ALVEOLA_CRYPTO__MASTER_KEY=не-ключ"}, true, "crypto.master_key: ожидается ключ AES-256"},
 		{"ключ шифрования короче 32 байт", []string{"ALVEOLA_CRYPTO__MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAA=="}, true, "crypto.master_key: ожидается ключ AES-256"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
@@ -155,4 +160,31 @@ func TestEnvKey(t *testing.T) {
 		got, _ := envKey(name, "x")
 		assert.Equal(t, want, got, name)
 	}
+}
+
+// .env.example — шаблон локального окружения: значения из него проходят
+// загрузку конфигурации. Новый раздел добавляется и в структуру, и в
+// шаблон (00-conventions.md, раздел 5); неизвестный ключ в шаблоне
+// уронил бы загрузку (ErrorUnused).
+func TestLoad_EnvExample(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", ".env.example"))
+	require.NoError(t, err)
+	var kv []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "ALVEOLA_") {
+			continue
+		}
+		// Комментарий в строке — как в оболочке: после пробела и «#».
+		if i := strings.Index(line, " #"); i >= 0 {
+			line = strings.TrimSpace(line[:i])
+		}
+		kv = append(kv, line)
+	}
+	cfg, err := load(func() []string { return kv })
+	require.NoError(t, err)
+	assert.NotEmpty(t, cfg.Crypto.MasterKey.Reveal())
+	assert.NotEmpty(t, cfg.OIDC.IssuerURL)
+	assert.NotEmpty(t, cfg.OIDC.PlatformIssuerURL)
 }

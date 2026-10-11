@@ -39,6 +39,7 @@ type Config struct {
 	OTel   OTel   `koanf:"otel"`
 	PG     PG     `koanf:"pg"`
 	Crypto Crypto `koanf:"crypto"`
+	OIDC   OIDC   `koanf:"oidc"`
 }
 
 // App — сведения о процессе.
@@ -125,6 +126,25 @@ type Crypto struct {
 	// подкоманде migrate не выдаётся, поэтому здесь не обязателен.
 	// Ключ dev — в .env.example; в кластере — из Secret Kubernetes.
 	MasterKey Secret `koanf:"master_key" validate:"omitempty,aes256key"`
+}
+
+// OIDC — области Keycloak, токены которых принимает платформа
+// (13a-technology-stack.md, раздел 6.1; platform/authn, R0.2.13):
+// управляемая область пользователей организаций и отдельная область
+// alveola-platform сотрудников платформы. Секреты клиентов
+// (client_secret, platform_client_secret) и redirect_url добавляет вход
+// через BFF (R0.4.1, R0.4.2).
+type OIDC struct {
+	// IssuerURL — издатель области клиентов:
+	// http://localhost:8180/realms/alveola. Пусто — токены области не
+	// принимаются.
+	IssuerURL string `koanf:"issuer_url" validate:"omitempty,url"`
+	// ClientID — адресат (aud) токенов области клиентов.
+	ClientID string `koanf:"client_id" validate:"required_with=IssuerURL"`
+	// PlatformIssuerURL — издатель области alveola-platform.
+	PlatformIssuerURL string `koanf:"platform_issuer_url" validate:"omitempty,url,nefield=IssuerURL"`
+	// PlatformClientID — адресат токенов области сотрудников.
+	PlatformClientID string `koanf:"platform_client_id" validate:"required_with=PlatformIssuerURL"`
 }
 
 // SlogLevel возвращает уровень журнала для log/slog. Значение уже

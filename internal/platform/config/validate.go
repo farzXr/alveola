@@ -122,6 +122,8 @@ func describe(fe validator.FieldError) string {
 		return "должно быть не больше " + fe.Param()
 	case "cidr":
 		return "ожидается сеть в записи CIDR (10.0.0.0/8)"
+	case "required_with":
+		return "обязательное значение, если задано " + fe.Param()
 	case "aes256key":
 		return "ожидается ключ AES-256: 32 байта в base64 (openssl rand -base64 32)"
 	default:
