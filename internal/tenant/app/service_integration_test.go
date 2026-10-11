@@ -4,6 +4,7 @@ package app_test
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -47,7 +48,7 @@ func newEnv(t *testing.T) *env {
 		db:    db,
 		pool:  pool,
 		clock: clk,
-		svc:   app.New(pool, repo.NewTenantRepo(), repo.NewMemberRepo(), domain.DefaultPlanCatalog(), events, clk),
+		svc:   app.New(pool, repo.NewTenantRepo(), repo.NewMemberRepo(), domain.DefaultPlanCatalog(), events, clk, slog.New(slog.DiscardHandler)),
 	}
 }
 

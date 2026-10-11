@@ -10,8 +10,10 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/redis/go-redis/v9"
 
+	devicebus "alveola/internal/device/identity/adapter/bus"
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
+	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
@@ -42,6 +44,7 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/otel"
@@ -55,6 +58,7 @@ import (
 	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
 	"alveola/internal/telemetry/ingestion/app/pipeline"
 	"alveola/internal/telemetry/ingestion/app/validate"
+	tenantjobs "alveola/internal/tenant/adapter/jobs"
 	tenantapp "alveola/internal/tenant/app"
 	tenantport "alveola/internal/tenant/port"
 )
@@ -156,12 +160,37 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 // newTenantModule — модуль tenant процесса serve (R0.4.3): публикатор
 // исходящей таблицы tenants.outbox регистрируется в шине — события
 // регистрации организации (tenant.member.changed) передаёт она.
-func newTenantModule(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock) (*tenantapp.Service, error) {
+func newTenantModule(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
 		return nil, err
 	}
-	return newTenantService(pool, events, clk), nil
+	return newTenantService(pool, events, clk, logger), nil
+}
+
+// newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):
+// периодическое окончание пробного периода (FR-42). Задание ставит лидер
+// очереди — одна реплика из всех.
+func newTenantJobs(pool *pg.Pool, svc *tenantapp.Service, logger *slog.Logger) (*TenantJobs, error) {
+	c, err := jobs.New(pool, jobs.Config{Schema: "tenants", Logger: logger})
+	if err != nil {
+		return nil, err
+	}
+	if err := tenantjobs.Register(c, svc.Trials()); err != nil {
+		return nil, err
+	}
+	return &TenantJobs{c}, nil
+}
+
+// newDeviceTenantStatus — подписчик tenant.status.changed модуля
+// device/identity (R0.4.4): копия статуса организации у устройств
+// (devices.tenant_status, И-4). Подписка регистрируется до запуска шины.
+func newDeviceTenantStatus(pool *pg.Pool, bus *inproc.Bus) (*devicebus.TenantStatus, error) {
+	c := devicebus.NewTenantStatus(tenantstatus.New(pool, devicerepo.NewDeviceRepo()))
+	if err := bus.Subscribe(c.Subscription()); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // newTenants — порт модуля tenant для Gateway: регистрация, состояние

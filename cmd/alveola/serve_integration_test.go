@@ -183,6 +183,10 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	monitoring, err := newMonitoring(pool, bus, newClock(), tel)
 	require.NoError(t, err)
+	tenants, err := newTenantModule(pool, bus, newClock(), tel.Logger)
+	require.NoError(t, err)
+	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
+	require.NoError(t, err)
 	app := &App{
 		Logger:     tel.Logger,
 		Health:     health,
@@ -190,6 +194,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 		Bus:        bus,
 		Ingestion:  ingestion,
 		Monitoring: monitoring,
+		TenantJobs: tenantJobs,
 		Public:     PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
 		Support:    support,
 		Ops:        newOpsServer(cfg, tel, health, pw),

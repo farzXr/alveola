@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stephenafamo/bob/types"
 
 	"alveola/internal/platform/pg"
 	"alveola/internal/tenant/adapter/repo/models"
 	"alveola/internal/tenant/app"
+	"alveola/internal/tenant/app/trial"
 	"alveola/internal/tenant/domain"
 )
 
@@ -25,7 +27,10 @@ import (
 // и аргументом не передаётся (10e/12-repository.puml, noTenantArgRule).
 type TenantRepo struct{}
 
-var _ app.Repository = TenantRepo{}
+var (
+	_ app.Repository = TenantRepo{}
+	_ trial.Scanner  = TenantRepo{}
+)
 
 // NewTenantRepo возвращает репозиторий.
 func NewTenantRepo() TenantRepo { return TenantRepo{} }
@@ -97,6 +102,26 @@ func (TenantRepo) UpdateStatus(ctx context.Context, tx pgx.Tx, t domain.Tenant) 
 		return domain.ErrTenantNotFound
 	}
 	return nil
+}
+
+// ExpiredTrials — trial.Scanner: выполняется в транзакции под ролью
+// alveola_tenant_scanner (И-6), которой выданы четыре колонки реестра —
+// поэтому SQL-строкой с явным перечнем (модель Bob читала бы все
+// колонки).
+func (TenantRepo) ExpiredTrials(ctx context.Context, tx pgx.Tx, now time.Time, limit int) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT tenant_id FROM tenants.tenants
+		WHERE status = 'TRIAL' AND trial_ends_at <= $1
+		ORDER BY trial_ends_at, tenant_id
+		LIMIT $2`, now, limit)
+	if err != nil {
+		return nil, fmt.Errorf("tenants.tenants: перебор пробных периодов: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, fmt.Errorf("tenants.tenants: перебор пробных периодов: %w", err)
+	}
+	return ids, nil
 }
 
 // overrideJSON — колонка custom_limit_override: поля сообщения

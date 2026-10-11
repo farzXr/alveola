@@ -51,7 +51,7 @@ var registry = []registryRow{
 	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
 	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}, Check: checkValidator},
 	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}},
-	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}},
+	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}, Check: checkTenantScanner},
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
 	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}},
 	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
@@ -427,4 +427,56 @@ func checkValidator(t *testing.T, e *env) {
 		SELECT polcmd::text FROM pg_policy
 		WHERE polrelid = 'devices.devices'::regclass AND 'alveola_validator'::regrole = ANY (polroles)`).Scan(&cmd))
 	assert.Equal(t, "r", cmd, "И-4: политика роли разрешения — FOR SELECT")
+}
+
+// checkTenantScanner — И-6 (R0.4.4): задание по всем организациям читает
+// реестр организаций поперёк организаций — и только четыре колонки строки
+// реестра; ни участников, ни названий, ни изменения строк. TC-FR37-03:
+// роль не может прочитать tenants.users.
+func checkTenantScanner(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+
+	// И-6 tenant-isolation.md: перебор организаций обеих организаций фикстуры.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleTenantScanner, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT tenant_id FROM tenants.tenants WHERE status = 'TRIAL' AND trial_ends_at IS NOT NULL`)
+		require.NoError(t, err)
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		assert.Subset(t, ids, []uuid.UUID{e.tenants.A.ID, e.tenants.B.ID}, "организации обеих сторон видны роли перебора")
+		return nil
+	}))
+
+	for _, stmt := range []string{
+		`SELECT name FROM tenants.tenants`,
+		`SELECT custom_limit_override FROM tenants.tenants`,
+		`SELECT * FROM tenants.tenants`,
+		`UPDATE tenants.tenants SET status = 'PENDING_PAYMENT'`,
+		`INSERT INTO tenants.tenants (tenant_id, name, plan, status) VALUES (gen_random_uuid(), 'x', 'BASIC', 'ACTIVE')`,
+		`SELECT count(*) FROM tenants.users`,
+		`SELECT count(*) FROM tenants.outbox`,
+	} {
+		// И-6 tenant-isolation.md: операция за пределами прав роли перебора.
+		err := e.pool.InSystemTx(ctx, pg.RoleTenantScanner, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-6: роли перебора доступно: %s", stmt)
+	}
+
+	rows, err := e.admin.Query(ctx, `
+		SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'alveola_tenant_scanner' AND table_schema = 'tenants' AND table_name = 'tenants'
+		  AND privilege_type = 'SELECT'`)
+	require.NoError(t, err)
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"tenant_id", "status", "plan", "trial_ends_at"}, columns,
+		"И-6: колоночные права роли перебора")
+
+	var cmd string
+	require.NoError(t, e.admin.QueryRow(ctx, `
+		SELECT polcmd::text FROM pg_policy
+		WHERE polrelid = 'tenants.tenants'::regclass AND 'alveola_tenant_scanner'::regrole = ANY(polroles)`).Scan(&cmd))
+	assert.Equal(t, "r", cmd, "И-6: политика роли перебора — только чтение")
 }

@@ -17,6 +17,7 @@ import (
 	"alveola/internal/device/identity/adapter/repo"
 	"alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/registry"
+	"alveola/internal/device/identity/app/tenantstatus"
 	"alveola/internal/device/identity/domain"
 	"alveola/internal/device/identity/port"
 	"alveola/internal/platform/apperr"
@@ -39,11 +40,13 @@ type env struct {
 	admin    *pgx.Conn
 	registry *registry.Service
 	devices  port.DeviceRegistry
+	status   *tenantstatus.Service
 }
 
 // newEnv — база с фикстурой двух организаций; модуль tenant заменён
-// моком порта (обе организации — на пробном периоде, срок хранения 14
-// дней): модуль device/identity видит организации только через порт.
+// моком порта (обе организации — на пробном периоде: срок хранения 14
+// дней, не больше 5 устройств): модуль device/identity видит организации
+// только через порт.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	db := testkit.PostgresDatabase(t)
@@ -63,7 +66,7 @@ func newEnv(t *testing.T) *env {
 			}}, nil
 		}).Maybe()
 	tenantPort.EXPECT().GetPlanLimits(mock.Anything, mock.Anything).
-		Return(tenantport.GetPlanLimitsResponse{HistoryRetentionDays: 14}, nil).Maybe()
+		Return(tenantport.GetPlanLimitsResponse{Plan: tenantport.PlanTrial, DeviceLimit: 5, HistoryRetentionDays: 14}, nil).Maybe()
 
 	clk := clock.NewFake(now)
 	events, err := inproc.OutboxPublisher(outbox.Table("devices"), clk)
@@ -73,6 +76,7 @@ func newEnv(t *testing.T) *env {
 		db: db, tenants: tenants, pool: pool, admin: admin,
 		registry: registry.New(pool, r, tenantPort, events, clk),
 		devices:  app.New(pool, r),
+		status:   tenantstatus.New(pool, r),
 	}
 }
 
@@ -225,4 +229,56 @@ func TestDevices_Isolation(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "permission denied")
+}
+
+// US-215 (уровень реестра): на пробном тарифе не больше 5 устройств —
+// предел из GetPlanLimits, число — привязанные устройства организации
+// (у каждой организации фикстуры уже одно). Шестое — отказ
+// QuotaExceeded (429), предел другой организации не затронут.
+func TestRegister_DeviceLimit(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	for i := range 4 {
+		_, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: e.tenants.A.ID, Serial: "SN-LIM-" + string(rune('1'+i))})
+		require.NoError(t, err, i)
+	}
+	_, err := e.registry.Register(ctx, registry.RegisterRequest{TenantID: e.tenants.A.ID, Serial: "SN-LIM-6"})
+	require.ErrorIs(t, err, domain.ErrDeviceLimit)
+	assert.True(t, apperr.Is(err, apperr.QuotaExceeded))
+	assert.Contains(t, err.Error(), "предел тарифа — 5")
+
+	_, err = e.registry.Register(ctx, registry.RegisterRequest{TenantID: e.tenants.B.ID, Serial: "SN-LIM-B"})
+	require.NoError(t, err, "у другой организации свой предел")
+}
+
+// Копия статуса организации у устройств (И-4, tenant.status.changed):
+// обновляются только устройства этой организации; «ожидает оплаты» приём
+// показаний не останавливает (14-pricing-model.md, раздел 3).
+func TestUpdateTenantStatus(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	n, err := e.status.UpdateTenantStatus(ctx, e.tenants.A.ID, domain.TenantStatusPendingPayment)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	again, err := e.status.UpdateTenantStatus(ctx, e.tenants.A.ID, domain.TenantStatusPendingPayment)
+	require.NoError(t, err)
+	assert.Zero(t, again, "повтор события ничего не меняет")
+
+	var a, b string
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_status FROM devices.devices WHERE device_id = $1`, e.tenants.A.DeviceIDs[0]).Scan(&a))
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_status FROM devices.devices WHERE device_id = $1`, e.tenants.B.DeviceIDs[0]).Scan(&b))
+	assert.Equal(t, "PENDING_PAYMENT", a)
+	assert.Equal(t, "TRIAL", b, "устройства другой организации не затронуты")
+
+	r, err := e.devices.ResolveDevice(ctx, port.ResolveDeviceRequest{DeviceID: e.tenants.A.DeviceIDs[0]})
+	require.NoError(t, err)
+	assert.True(t, r.Valid, "показания принимаются и в «ожидает оплаты»")
+
+	_, err = e.status.UpdateTenantStatus(ctx, e.tenants.A.ID, domain.TenantStatus("SUSPENDED_NONPAYMENT"))
+	require.NoError(t, err)
+	r, err = e.devices.ResolveDevice(ctx, port.ResolveDeviceRequest{DeviceID: e.tenants.A.DeviceIDs[0]})
+	require.NoError(t, err)
+	assert.Equal(t, port.FailureTenantSuspended, r.Failure)
 }

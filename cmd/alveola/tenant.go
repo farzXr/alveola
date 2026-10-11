@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -78,15 +79,15 @@ func newTenantOutboxService(pool *pg.Pool, clk clock.Clock) (*tenantapp.Service,
 	if err != nil {
 		return nil, err
 	}
-	return newTenantService(pool, events, clk), nil
+	return newTenantService(pool, events, clk, slog.Default()), nil
 }
 
 // newTenantService — модуль tenant с тарифной таблицей
 // 14-pricing-model.md; events — публикатор tenants.outbox (в serve — шины,
 // в служебных командах — inproc.OutboxPublisher).
-func newTenantService(pool *pg.Pool, events msgbus.Publisher, clk clock.Clock) *tenantapp.Service {
+func newTenantService(pool *pg.Pool, events msgbus.Publisher, clk clock.Clock, logger *slog.Logger) *tenantapp.Service {
 	return tenantapp.New(pool, tenantrepo.NewTenantRepo(), tenantrepo.NewMemberRepo(),
-		tenantdomain.DefaultPlanCatalog(), events, clk)
+		tenantdomain.DefaultPlanCatalog(), events, clk, logger)
 }
 
 // runTenantCmd выполняет подкоманду над готовым портом (тесты передают

@@ -1416,8 +1416,11 @@ export interface components {
                 resourceId?: string;
             }[];
         };
-        /** @enum {string} */
-        TenantStatus: "pendingVerification" | "trial" | "active" | "suspendedNonPayment" | "blockedAdmin" | "pendingDeletion";
+        /**
+         * @description pendingPayment — пробный период истёк без оформления подписки либо подписка оформлена до поступления платежа: приём показаний и оповещения продолжаются, добавление устройств запрещено (14-pricing-model.md, раздел 3.1; FR-42).
+         * @enum {string}
+         */
+        TenantStatus: "pendingVerification" | "trial" | "active" | "pendingPayment" | "suspendedNonPayment" | "blockedAdmin" | "pendingDeletion";
         OrganizationCreateRequest: {
             name: string;
             /** Format: email */

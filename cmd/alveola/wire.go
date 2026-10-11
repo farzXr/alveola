@@ -36,6 +36,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newAuthenticator,
 		newRedis,
 		newTenantModule,
+		newTenantJobs,
+		newDeviceTenantStatus,
 		newTenants,
 		newAuthorizer,
 		newIdentity,

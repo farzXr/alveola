@@ -37,6 +37,14 @@ const (
 	TenantStatus_TENANT_STATUS_SUSPENDED_NONPAYMENT TenantStatus = 4 // автоматически, обратимо (FR-43)
 	TenantStatus_TENANT_STATUS_BLOCKED_ADMIN        TenantStatus = 5 // решение Platform Admin (FR-33)
 	TenantStatus_TENANT_STATUS_PENDING_DELETION     TenantStatus = 6 // отмена подписки, 30 дней до удаления
+	// Ожидает оплаты: пробный период истёк без оформления подписки либо
+	// подписка оформлена до поступления платежа (14-pricing-model.md,
+	// раздел 3.1; FR-42). Приём показаний и оповещения продолжаются,
+	// добавление устройств запрещено. Значение отсутствовало, хотя модель
+	// тарифов его определяет: истечение пробного периода было невыразимо
+	// иначе как переводом на платный тариф либо в блокировку — оба запрещены
+	// FR-42.
+	TenantStatus_TENANT_STATUS_PENDING_PAYMENT TenantStatus = 7
 )
 
 // Enum value maps for TenantStatus.
@@ -49,6 +57,7 @@ var (
 		4: "TENANT_STATUS_SUSPENDED_NONPAYMENT",
 		5: "TENANT_STATUS_BLOCKED_ADMIN",
 		6: "TENANT_STATUS_PENDING_DELETION",
+		7: "TENANT_STATUS_PENDING_PAYMENT",
 	}
 	TenantStatus_value = map[string]int32{
 		"TENANT_STATUS_UNSPECIFIED":          0,
@@ -58,6 +67,7 @@ var (
 		"TENANT_STATUS_SUSPENDED_NONPAYMENT": 4,
 		"TENANT_STATUS_BLOCKED_ADMIN":        5,
 		"TENANT_STATUS_PENDING_DELETION":     6,
+		"TENANT_STATUS_PENDING_PAYMENT":      7,
 	}
 )
 
@@ -8081,7 +8091,7 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"updateMask\x12'\n" +
 	"\x0fidempotency_key\x18\x04 \x01(\tR\x0eidempotencyKey\"O\n" +
 	"\x17UpdateSsoConfigResponse\x124\n" +
-	"\x06config\x18\x01 \x01(\v2\x1c.alveola.tenant.v1.SsoConfigR\x06config*\xf5\x01\n" +
+	"\x06config\x18\x01 \x01(\v2\x1c.alveola.tenant.v1.SsoConfigR\x06config*\x98\x02\n" +
 	"\fTenantStatus\x12\x1d\n" +
 	"\x19TENANT_STATUS_UNSPECIFIED\x10\x00\x12&\n" +
 	"\"TENANT_STATUS_PENDING_VERIFICATION\x10\x01\x12\x17\n" +
@@ -8089,7 +8099,8 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x14TENANT_STATUS_ACTIVE\x10\x03\x12&\n" +
 	"\"TENANT_STATUS_SUSPENDED_NONPAYMENT\x10\x04\x12\x1f\n" +
 	"\x1bTENANT_STATUS_BLOCKED_ADMIN\x10\x05\x12\"\n" +
-	"\x1eTENANT_STATUS_PENDING_DELETION\x10\x06*\xad\x01\n" +
+	"\x1eTENANT_STATUS_PENDING_DELETION\x10\x06\x12!\n" +
+	"\x1dTENANT_STATUS_PENDING_PAYMENT\x10\a*\xad\x01\n" +
 	"\x0fPaymentProvider\x12 \n" +
 	"\x1cPAYMENT_PROVIDER_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19PAYMENT_PROVIDER_YOOKASSA\x10\x01\x12\"\n" +

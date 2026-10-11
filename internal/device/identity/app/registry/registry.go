@@ -12,6 +12,7 @@ package registry
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,8 @@ type Repository interface {
 	// Insert добавляет устройство в транзакции с контекстом его
 	// организации; domain.ErrDuplicateSerial — серийный номер занят.
 	Insert(ctx context.Context, tx pgx.Tx, d domain.Device) error
+	// CountBound — привязанные устройства организации контекста.
+	CountBound(ctx context.Context, tx pgx.Tx) (int, error)
 }
 
 // Service — служебные записи реестра.
@@ -60,6 +63,12 @@ type RegisterRequest struct {
 	// DeviceID — идентификатор устройства; uuid.Nil — присвоить UUIDv7.
 	// Задаётся, когда идентификатор уже прошит в тестовое устройство.
 	DeviceID uuid.UUID
+}
+
+// deviceQuotaLock — ключ консультативной блокировки предела устройств
+// организации: старшие 8 байт её идентификатора.
+func deviceQuotaLock(tenantID uuid.UUID) int64 {
+	return int64(binary.BigEndian.Uint64(tenantID[:8])) // #nosec G115 -- ключ блокировки, переполнение безразлично
 }
 
 // Register заносит устройство в реестр привязанным к организации и в той
@@ -106,6 +115,21 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (domain.Dev
 		return domain.Device{}, fmt.Errorf("device: тело события: %w", err)
 	}
 	err = s.pool.InTenantTx(ctx, d.TenantID, func(tx pgx.Tx) error {
+		// Предел устройств тарифа (FR-15; пробный период — 5, FR-42):
+		// предел отдаёт Tenant Management, число считает владелец
+		// устройств (решение Р-11). Консультативная блокировка организации
+		// делает «посчитать и добавить» атомарным для параллельных
+		// регистраций.
+		if err := pg.AdvisoryXactLock(ctx, tx, deviceQuotaLock(d.TenantID)); err != nil {
+			return err
+		}
+		n, err := s.repo.CountBound(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if n >= int(limits.DeviceLimit) {
+			return domain.ErrDeviceLimit
+		}
 		if err := s.repo.Insert(ctx, tx, d); err != nil {
 			return err
 		}
@@ -120,6 +144,10 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (domain.Dev
 	})
 	if errors.Is(err, domain.ErrDuplicateSerial) {
 		return domain.Device{}, apperr.Wrap(apperr.Conflict, err)
+	}
+	if errors.Is(err, domain.ErrDeviceLimit) {
+		return domain.Device{}, apperr.Wrap(apperr.QuotaExceeded,
+			fmt.Errorf("%w: предел тарифа — %d", err, limits.DeviceLimit))
 	}
 	if err != nil {
 		return domain.Device{}, fmt.Errorf("device: регистрация устройства: %w", err)

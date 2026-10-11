@@ -57,6 +57,11 @@ var goMigrations = []goMigration{
 	// тревоги (решение Р-3; 06-data-contracts.md, раздел 4.1.2). Клиент
 	// (jobs.New(pool, jobs.Config{Schema: "rules"})) подключает R0.7.4.
 	riverMigration(30502, "0030502_rules_river.go", "rules", 0, riverSchemaVersion),
+	// R0.4.4: очередь Tenant Management в схеме tenants — периодическое
+	// задание истечения пробного периода (FR-42); далее — приостановка за
+	// неоплату (FR-43, R3). Схема и GRANT USAGE для alveola_app — из
+	// 0030101_tenants_schema.sql.
+	riverMigration(40403, "0040403_tenants_river.go", "tenants", 0, riverSchemaVersion),
 }
 
 // riverMigration — Go-миграция, переводящая таблицы river в схеме schema

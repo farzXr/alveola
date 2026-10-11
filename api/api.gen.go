@@ -1424,6 +1424,7 @@ const (
 	TenantStatusActive              TenantStatus = "active"
 	TenantStatusBlockedAdmin        TenantStatus = "blockedAdmin"
 	TenantStatusPendingDeletion     TenantStatus = "pendingDeletion"
+	TenantStatusPendingPayment      TenantStatus = "pendingPayment"
 	TenantStatusPendingVerification TenantStatus = "pendingVerification"
 	TenantStatusSuspendedNonPayment TenantStatus = "suspendedNonPayment"
 	TenantStatusTrial               TenantStatus = "trial"
@@ -1437,6 +1438,8 @@ func (e TenantStatus) Valid() bool {
 	case TenantStatusBlockedAdmin:
 		return true
 	case TenantStatusPendingDeletion:
+		return true
+	case TenantStatusPendingPayment:
 		return true
 	case TenantStatusPendingVerification:
 		return true
@@ -2467,12 +2470,14 @@ type NotificationPreferencesCriticalChannelDuringDnd string
 
 // Organization defines model for Organization.
 type Organization struct {
-	CreatedAt   *time.Time       `json:"createdAt,omitempty"`
-	Id          string           `json:"id"`
-	Name        string           `json:"name"`
-	Plan        OrganizationPlan `json:"plan"`
-	Status      TenantStatus     `json:"status"`
-	TrialEndsAt *time.Time       `json:"trialEndsAt,omitempty"`
+	CreatedAt *time.Time       `json:"createdAt,omitempty"`
+	Id        string           `json:"id"`
+	Name      string           `json:"name"`
+	Plan      OrganizationPlan `json:"plan"`
+
+	// Status pendingPayment — пробный период истёк без оформления подписки либо подписка оформлена до поступления платежа: приём показаний и оповещения продолжаются, добавление устройств запрещено (14-pricing-model.md, раздел 3.1; FR-42).
+	Status      TenantStatus `json:"status"`
+	TrialEndsAt *time.Time   `json:"trialEndsAt,omitempty"`
 }
 
 // OrganizationPlan defines model for Organization.Plan.
@@ -2755,8 +2760,10 @@ type SupportOrganization struct {
 	LimitsOverridden *bool                   `json:"limitsOverridden,omitempty"`
 	Name             string                  `json:"name"`
 	Plan             SupportOrganizationPlan `json:"plan"`
-	Status           TenantStatus            `json:"status"`
-	UserCount        *int                    `json:"userCount,omitempty"`
+
+	// Status pendingPayment — пробный период истёк без оформления подписки либо подписка оформлена до поступления платежа: приём показаний и оповещения продолжаются, добавление устройств запрещено (14-pricing-model.md, раздел 3.1; FR-42).
+	Status    TenantStatus `json:"status"`
+	UserCount *int         `json:"userCount,omitempty"`
 }
 
 // SupportOrganizationPlan defines model for SupportOrganization.Plan.
@@ -2793,7 +2800,7 @@ type TelemetryHistory_Points_Item struct {
 // TelemetryHistoryResolution defines model for TelemetryHistory.Resolution.
 type TelemetryHistoryResolution string
 
-// TenantStatus defines model for TenantStatus.
+// TenantStatus pendingPayment — пробный период истёк без оформления подписки либо подписка оформлена до поступления платежа: приём показаний и оповещения продолжаются, добавление устройств запрещено (14-pricing-model.md, раздел 3.1; FR-42).
 type TenantStatus string
 
 // ThresholdRule defines model for ThresholdRule.

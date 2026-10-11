@@ -57,6 +57,9 @@ const (
 	StatusPendingVerification Status = "PENDING_VERIFICATION"
 	StatusTrial               Status = "TRIAL"
 	StatusActive              Status = "ACTIVE"
+	// StatusPendingPayment — «ожидает оплаты»: пробный период истёк без
+	// оформления подписки (FR-42, R0.4.4).
+	StatusPendingPayment      Status = "PENDING_PAYMENT"
 	StatusSuspendedNonpayment Status = "SUSPENDED_NONPAYMENT"
 	StatusBlockedAdmin        Status = "BLOCKED_ADMIN"
 	StatusPendingDeletion     Status = "PENDING_DELETION"
@@ -131,5 +134,20 @@ func (t *Tenant) ConfirmOwnerEmail(now time.Time) (changed bool) {
 	}
 	t.Status = StatusTrial
 	t.TrialEndsAt = now.UTC().Add(TrialPeriod)
+	return true
+}
+
+// ExpireTrial — пробный период истёк к моменту now: TRIAL →
+// PENDING_PAYMENT, а не платный тариф и не блокировка (FR-42;
+// 14-pricing-model.md, раздел 3: перевод на платный тариф без платёжного
+// метода — акцепт без согласия). Тариф остаётся пробным — его пределы
+// действуют до оплаты, собранные данные хранятся по сроку пробного
+// тарифа. Организация в другом статусе либо с неистёкшим периодом не
+// меняется: changed = false.
+func (t *Tenant) ExpireTrial(now time.Time) (changed bool) {
+	if t.Status != StatusTrial || t.TrialEndsAt.IsZero() || now.Before(t.TrialEndsAt) {
+		return false
+	}
+	t.Status = StatusPendingPayment
 	return true
 }

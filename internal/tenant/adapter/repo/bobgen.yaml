@@ -9,9 +9,17 @@ psql:
   shared_schema: public
   uuid_pkg: google
   # Исходящая таблица tenants.outbox моделей не получает: в неё пишет
-  # platform/outbox SQL-строкой (имя схемы — параметр), R0.2.8.
+  # platform/outbox SQL-строкой (имя схемы — параметр), R0.2.8. Таблицы
+  # очереди river схемы (R0.4.4) принадлежат библиотеке.
   except:
     tenants.outbox:
+    tenants.river_client:
+    tenants.river_client_queue:
+    tenants.river_job:
+    tenants.river_leader:
+    tenants.river_migration:
+    tenants.river_notification:
+    tenants.river_queue:
 
 aliases:
   tenants.tenants:
@@ -29,8 +37,11 @@ type_system: database/sql
 
 plugins_preset: none
 plugins:
+  # Перечислений PostgreSQL в таблицах модуля нет (значения — text с
+  # CHECK); единственный тип-перечисление схемы — river_job_state очереди
+  # river (R0.4.4), моделей которой модуль не порождает.
   enums:
-    disabled: false
+    disabled: true
   models:
     disabled: false
   where:

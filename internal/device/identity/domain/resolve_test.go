@@ -54,7 +54,9 @@ func TestResolve_FailureMapping(t *testing.T) {
 
 func TestResolve_ValidCarriesBinding(t *testing.T) {
 	t.Parallel()
-	for _, status := range []TenantStatus{TenantStatusTrial, TenantStatusActive} {
+	// «Ожидает оплаты» (R0.4.4): приём показаний продолжается
+	// (14-pricing-model.md, раздел 3).
+	for _, status := range []TenantStatus{TenantStatusTrial, TenantStatusActive, TenantStatusPendingPayment} {
 		h := bound(status)
 		r := Resolve(h)
 		require.True(t, r.Valid, status)
@@ -98,4 +100,6 @@ func TestNewBoundDevice(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidSerial)
 	_, err = NewBoundDevice(id, "SN", tenant, "SUSPENDED_NONPAYMENT", 14, now)
 	require.ErrorIs(t, err, ErrTenantNotOperational)
+	_, err = NewBoundDevice(id, "SN", tenant, TenantStatusPendingPayment, 14, now)
+	require.ErrorIs(t, err, ErrTenantNotOperational, "в «ожидает оплаты» новые устройства не добавляются")
 }

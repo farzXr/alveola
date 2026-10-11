@@ -77,7 +77,7 @@ func Resolve(h *Head) Resolution {
 		r.Failure = FailureDeviceUnbound
 	case h.TenantStatus == TenantStatusBlockedAdmin:
 		r.Failure = FailureTenantBlocked
-	case !h.TenantStatus.Operational():
+	case !h.TenantStatus.AcceptsTelemetry():
 		r.Failure = FailureTenantSuspended
 	default:
 		r.Valid = true

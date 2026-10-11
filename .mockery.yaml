@@ -59,3 +59,8 @@ packages:
   alveola/internal/identity/app/onboarding:
     interfaces:
       Provisioner:
+  # Потребитель tenant.status.changed модуля device/identity (R0.4.4):
+  # разбор события проверяется без базы.
+  alveola/internal/device/identity/adapter/bus:
+    interfaces:
+      StatusUpdater:

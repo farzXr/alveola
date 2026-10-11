@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -144,7 +145,7 @@ func (s *Service) register(ctx context.Context, req port.CreateTenantRequest) (p
 
 // ConfirmOwnerEmail — адрес владельца подтверждён (FR-5): организация
 // из PENDING_VERIFICATION переходит в TRIAL, пробный период начинается
-// сейчас. Вызывающий — не участник — apperr.NotFound (для него
+// сейчас; в той же транзакции — событие tenant.status.changed (R0.4.4). Вызывающий — не участник — apperr.NotFound (для него
 // организации не существует, FR-51), участник не владелец —
 // apperr.Forbidden.
 func (s *Service) ConfirmOwnerEmail(ctx context.Context, req port.ConfirmOwnerEmailRequest) (port.ConfirmOwnerEmailResponse, error) {
@@ -168,10 +169,14 @@ func (s *Service) ConfirmOwnerEmail(ctx context.Context, req port.ConfirmOwnerEm
 		if m.Role != domain.RoleOwner || m.Status != domain.MemberActive {
 			return domain.ErrNotOwner
 		}
-		if changed = t.ConfirmOwnerEmail(s.clock.Now()); !changed {
+		previous, now := t.Status, s.clock.Now()
+		if changed = t.ConfirmOwnerEmail(now); !changed {
 			return nil
 		}
-		return s.repo.UpdateStatus(ctx, tx, t)
+		if err := s.repo.UpdateStatus(ctx, tx, t); err != nil {
+			return err
+		}
+		return PublishStatusChanged(ctx, tx, s.events, t, previous, now)
 	})
 	switch {
 	case errors.Is(err, domain.ErrTenantNotFound), errors.Is(err, domain.ErrMemberNotFound):
@@ -182,6 +187,23 @@ func (s *Service) ConfirmOwnerEmail(ctx context.Context, req port.ConfirmOwnerEm
 		return port.ConfirmOwnerEmailResponse{}, fmt.Errorf("tenant: подтверждение адреса владельца: %w", err)
 	}
 	return port.ConfirmOwnerEmailResponse{Tenant: Info(t), Confirmed: changed}, nil
+}
+
+// PublishStatusChanged публикует tenant.status.changed в транзакции tx
+// смены статуса организации t (с previous): копия статуса у устройств
+// (devices.tenant_status, И-4) и Notifications узнают о смене тем же
+// путём, что о любом событии модуля.
+func PublishStatusChanged(ctx context.Context, tx pgx.Tx, events msgbus.Publisher, t domain.Tenant, previous domain.Status, now time.Time) error {
+	payload, err := json.Marshal(port.TenantStatusChanged{
+		TenantID: t.ID, Status: t.Status, PreviousStatus: previous, Plan: t.Plan, ChangedAt: msgbus.At(now),
+	})
+	if err != nil {
+		return fmt.Errorf("tenant: тело события: %w", err)
+	}
+	return events.Publish(ctx, tx, msgbus.Event{
+		Topic: port.TopicTenantStatusChanged, Type: port.EventTypeTenantStatusChanged,
+		TenantID: t.ID, Key: msgbus.PartitionKey(t.ID, uuid.Nil), Payload: payload, OccurredAt: now,
+	})
 }
 
 // GetTenant возвращает организацию req.TenantID.

@@ -61,6 +61,7 @@ const (
 	StatusPendingVerification = domain.StatusPendingVerification
 	StatusTrial               = domain.StatusTrial
 	StatusActive              = domain.StatusActive
+	StatusPendingPayment      = domain.StatusPendingPayment
 	StatusSuspendedNonpayment = domain.StatusSuspendedNonpayment
 	StatusBlockedAdmin        = domain.StatusBlockedAdmin
 	StatusPendingDeletion     = domain.StatusPendingDeletion

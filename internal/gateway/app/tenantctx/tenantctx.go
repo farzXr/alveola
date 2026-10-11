@@ -234,9 +234,9 @@ var exportPatterns = map[string]bool{
 // CheckStatus — поведение по состоянию организации (10a/05,
 // statusCheckRule; 14-pricing-model.md, раздел 3.1):
 //
-//   - PENDING_VERIFICATION, TRIAL, ACTIVE — обслуживание в полном объёме
-//     (что недоступно неподтверждённой организации — привязка устройств —
-//     решает владелец данных);
+//   - PENDING_VERIFICATION, TRIAL, ACTIVE, PENDING_PAYMENT — обслуживание
+//     в полном объёме (что недоступно неподтверждённой организации и
+//     ожидающей оплаты — привязка устройств — решает владелец данных);
 //   - SUSPENDED_NONPAYMENT, PENDING_DELETION — только чтение (и оплата —
 //     с появлением её операций, R3); изменяющие — 403 tenant-suspended;
 //   - BLOCKED_ADMIN — отказ всех операций, кроме выгрузки собственных
@@ -246,7 +246,8 @@ var exportPatterns = map[string]bool{
 // безопасную сторону.
 func CheckStatus(status tenantport.Status, method, pattern string) error {
 	switch status {
-	case tenantport.StatusPendingVerification, tenantport.StatusTrial, tenantport.StatusActive:
+	case tenantport.StatusPendingVerification, tenantport.StatusTrial, tenantport.StatusActive,
+		tenantport.StatusPendingPayment:
 		return nil
 	case tenantport.StatusSuspendedNonpayment, tenantport.StatusPendingDeletion:
 		if method == http.MethodGet || method == http.MethodHead {

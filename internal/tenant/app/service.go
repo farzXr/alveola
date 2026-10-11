@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"log/slog"
 
 	"alveola/internal/platform/authz"
 	"alveola/internal/platform/clock"
@@ -10,6 +11,7 @@ import (
 	"alveola/internal/tenant/app/members"
 	"alveola/internal/tenant/app/quota"
 	"alveola/internal/tenant/app/tenants"
+	"alveola/internal/tenant/app/trial"
 	"alveola/internal/tenant/domain"
 	"alveola/internal/tenant/port"
 )
@@ -19,6 +21,7 @@ import (
 type Repository interface {
 	tenants.Repository
 	quota.TenantReader
+	trial.Scanner
 }
 
 // MemberRepository — хранилище участников. Реализация —
@@ -36,18 +39,25 @@ type Service struct {
 	tenants *tenants.Service
 	quota   *quota.Service
 	members *members.Service
+	trial   *trial.Service
 }
 
 // New собирает сервис модуля с тарифной таблицей plans. events —
 // публикатор исходящей таблицы tenants.outbox.
 func New(pool *pg.Pool, repo Repository, memberRepo MemberRepository, plans domain.PlanCatalog,
-	events msgbus.Publisher, clk clock.Clock) *Service {
+	events msgbus.Publisher, clk clock.Clock, logger *slog.Logger) *Service {
 	return &Service{
 		tenants: tenants.New(pool, repo, memberRepo, events, clk),
 		quota:   quota.New(pool, repo, plans, clk),
 		members: members.New(pool, memberRepo),
+		trial:   trial.New(pool, repo, repo, events, clk, logger),
 	}
 }
+
+// Trials — окончание пробного периода: исполнитель периодического
+// задания (internal/tenant/adapter/jobs) подключается в cmd/. Метода в
+// port.Tenant у него нет — RPC сервиса это не вызов.
+func (s *Service) Trials() *trial.Service { return s.trial }
 
 // RoleSource — источник ролей движка авторизации: подключается в cmd/ к
 // authz.NewEmbedded. Метода в port.Tenant у него нет — это порт

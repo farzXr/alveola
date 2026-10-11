@@ -146,6 +146,7 @@ func TestCheckStatus(t *testing.T) {
 		{tenantport.StatusPendingVerification, http.MethodPost, devices, apperr.Internal},
 		{tenantport.StatusTrial, http.MethodPost, devices, apperr.Internal},
 		{tenantport.StatusActive, http.MethodDelete, devices, apperr.Internal},
+		{tenantport.StatusPendingPayment, http.MethodPost, devices, apperr.Internal},
 		{tenantport.StatusSuspendedNonpayment, http.MethodGet, devices, apperr.Internal},
 		{tenantport.StatusSuspendedNonpayment, http.MethodPost, devices, apperr.TenantSuspended},
 		{tenantport.StatusPendingDeletion, http.MethodPatch, devices, apperr.TenantSuspended},

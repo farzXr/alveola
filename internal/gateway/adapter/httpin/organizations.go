@@ -89,6 +89,7 @@ var tenantStatus = map[tenantport.Status]api.TenantStatus{
 	tenantport.StatusPendingVerification: api.TenantStatusPendingVerification,
 	tenantport.StatusTrial:               api.TenantStatusTrial,
 	tenantport.StatusActive:              api.TenantStatusActive,
+	tenantport.StatusPendingPayment:      api.TenantStatusPendingPayment,
 	tenantport.StatusSuspendedNonpayment: api.TenantStatusSuspendedNonPayment,
 	tenantport.StatusBlockedAdmin:        api.TenantStatusBlockedAdmin,
 	tenantport.StatusPendingDeletion:     api.TenantStatusPendingDeletion,

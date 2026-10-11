@@ -42,6 +42,15 @@ if [[ -n "${MIGRATIONS_BASE:-}" ]]; then
     # --diff-filter=MDR: изменённые, удалённые и переименованные файлы.
     # Добавленные (A) допустимы — это и есть новая миграция.
     changed="$(git diff --name-only --diff-filter=MDR "$MIGRATIONS_BASE"...HEAD -- "$DIR" "migrations/clickhouse" || true)"
+    # Реестр Go-миграций river (00-conventions.md, раздел 10.2): новая
+    # Go-миграция — новая строка riverMigration(...) в этом файле, то есть
+    # только добавленные строки. Удалённая или изменённая строка реестра —
+    # правка применённой миграции, как и правка SQL-файла (R0.4.4).
+    registry="$DIR/river.go"
+    if grep -qx "$registry" <<<"$changed" \
+        && [[ "$(git diff --numstat "$MIGRATIONS_BASE"...HEAD -- "$registry" | cut -f2)" == "0" ]]; then
+        changed="$(grep -vx "$registry" <<<"$changed" || true)"
+    fi
     if [[ -n "$changed" ]]; then
         echo "изменены уже существующие миграции (нужна новая миграция, а не правка применённой):" >&2
         echo "$changed" >&2

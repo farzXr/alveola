@@ -6,10 +6,12 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	devicebus "alveola/internal/device/identity/adapter/bus"
 	identitybus "alveola/internal/identity/adapter/bus"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	notificationbus "alveola/internal/notification/adapter/bus"
 	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/pg"
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
@@ -23,6 +25,11 @@ type SupportServer struct{ *httpx.Server }
 
 // OpsServer — служебный слушатель: зонды и метрики (http.ops_addr).
 type OpsServer struct{ *httpx.Server }
+
+// TenantJobs — очередь заданий модуля tenant (схема tenants, R0.4.4).
+// Свой тип: очереди модулей — отдельные клиенты river, и Wire различает
+// их по типу.
+type TenantJobs struct{ *jobs.Client }
 
 // App — собранное приложение. Поля заполняет Wire (wire.Struct): у
 // каждого слушателя свой тип, потому что Wire различает зависимости по
@@ -44,9 +51,15 @@ type App struct {
 	// IdentityMembers — подписка модуля identity на tenant.member.changed
 	// (R0.4.3); цикл — у шины.
 	IdentityMembers *identitybus.Members
-	Public          PublicServer
-	Support         SupportServer
-	Ops             OpsServer
+	// DeviceTenantStatus — подписка модуля device/identity на
+	// tenant.status.changed (R0.4.4); цикл — у шины.
+	DeviceTenantStatus *devicebus.TenantStatus
+	// TenantJobs — задания модуля tenant: окончание пробного периода
+	// (R0.4.4).
+	TenantJobs *TenantJobs
+	Public     PublicServer
+	Support    SupportServer
+	Ops        OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа
@@ -78,6 +91,10 @@ func (a *App) Run(ctx context.Context) error {
 	// Шина событий: публикаторы outbox и обработчики подписчиков. При
 	// остановке дожидается выполняемых обработчиков (не дольше 10 с).
 	g.Go(func() error { return a.Bus.Run(gctx) })
+
+	// Задания модуля tenant (окончание пробного периода). При остановке
+	// дожидаются выполняемых заданий (не дольше 10 с).
+	g.Go(func() error { return a.TenantJobs.Run(gctx) })
 
 	// Конвейер приёма телеметрии: подписка MQTT. При остановке
 	// отключается от брокера; неподтверждённое сообщение брокер

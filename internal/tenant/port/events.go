@@ -47,3 +47,22 @@ type TenantMemberChanged struct {
 	PreviousOrgRole *OrgRole      `json:"previous_org_role"`
 	ChangedAt       msgbus.Millis `json:"changed_at"`
 }
+
+// Топик и тип события смены статуса организации (06-data-contracts.md,
+// раздел 3: tenant.status.changed.v1, ключ — tenant_id; потребители —
+// Device Identity, денормализация devices.tenant_status, И-4, и
+// Notifications). Avro-схему комплект не приводит; состав полей —
+// решение реализации R0.4.4.
+const (
+	TopicTenantStatusChanged     = "tenant.status.changed.v1"
+	EventTypeTenantStatusChanged = "alveola.tenant.v1.TenantStatusChanged"
+)
+
+// TenantStatusChanged — тело события tenant.status.changed.
+type TenantStatusChanged struct {
+	TenantID       uuid.UUID     `json:"tenant_id"`
+	Status         Status        `json:"status"`
+	PreviousStatus Status        `json:"previous_status"`
+	Plan           Plan          `json:"plan"`
+	ChangedAt      msgbus.Millis `json:"changed_at"`
+}

@@ -18,8 +18,11 @@ var (
 	// ErrInvalidSerial — пустой серийный номер.
 	ErrInvalidSerial = errors.New("device: серийный номер не задан")
 	// ErrTenantNotOperational — организация не может принимать устройства
-	// (приостановлена, заблокирована, ожидает удаления).
+	// (не подтверждена, ожидает оплаты, приостановлена, заблокирована,
+	// ожидает удаления).
 	ErrTenantNotOperational = errors.New("device: организация не принимает устройства")
+	// ErrDeviceLimit — исчерпан предел устройств тарифа организации.
+	ErrDeviceLimit = errors.New("device: исчерпан предел устройств тарифа")
 )
 
 // Status — состояние устройства; значения —
@@ -43,24 +46,37 @@ const (
 // — модуль tenant, здесь только копия.
 type TenantStatus string
 
-// Статусы организации, которые различает разрешение устройства.
-// Остальные значения (PENDING_VERIFICATION, SUSPENDED_NONPAYMENT,
-// PENDING_DELETION) означают приостановку приёма.
+// Статусы организации, которые различает реестр устройств. Остальные
+// значения (PENDING_VERIFICATION, SUSPENDED_NONPAYMENT, PENDING_DELETION)
+// означают приостановку приёма.
 const (
-	TenantStatusTrial        TenantStatus = "TRIAL"
-	TenantStatusActive       TenantStatus = "ACTIVE"
-	TenantStatusBlockedAdmin TenantStatus = "BLOCKED_ADMIN"
+	TenantStatusTrial  TenantStatus = "TRIAL"
+	TenantStatusActive TenantStatus = "ACTIVE"
+	// TenantStatusPendingPayment — пробный период истёк, оплаты ещё нет
+	// (R0.4.4).
+	TenantStatusPendingPayment TenantStatus = "PENDING_PAYMENT"
+	TenantStatusBlockedAdmin   TenantStatus = "BLOCKED_ADMIN"
 )
 
-// Operational сообщает, принимает ли организация показания и устройства.
+// AcceptsTelemetry сообщает, принимаются ли показания устройств
+// организации.
 //
-// Решение реализации: приём разрешён на пробном периоде и в штатной
-// работе. Комплект называет отказы для приостановки за неоплату и
-// административной блокировки (06-data-contracts.md, раздел 3.8); для
-// неподтверждённой организации и организации, ожидающей удаления, приём
-// тоже закрыт — первая ещё не получила доступ к сервису, вторая от него
-// отказалась.
-func (s TenantStatus) Operational() bool {
+// Решение реализации: приём разрешён на пробном периоде, в штатной работе
+// и в «ожидает оплаты» — там приём показаний продолжается ещё 14 дней,
+// чтобы клиент успел оплатить, в том числе по счёту (14-pricing-model.md,
+// раздел 3; приостановка по их истечении — R3). Комплект называет отказы
+// для приостановки за неоплату и административной блокировки
+// (06-data-contracts.md, раздел 3.8); для неподтверждённой организации и
+// организации, ожидающей удаления, приём тоже закрыт — первая ещё не
+// получила доступ к сервису, вторая от него отказалась.
+func (s TenantStatus) AcceptsTelemetry() bool {
+	return s == TenantStatusTrial || s == TenantStatusActive || s == TenantStatusPendingPayment
+}
+
+// AcceptsDevices сообщает, может ли организация привязывать новые
+// устройства: на пробном периоде и в штатной работе. В «ожидает оплаты»
+// добавление устройств запрещено (14-pricing-model.md, раздел 3).
+func (s TenantStatus) AcceptsDevices() bool {
 	return s == TenantStatusTrial || s == TenantStatusActive
 }
 
@@ -98,7 +114,7 @@ func NewBoundDevice(id uuid.UUID, serial string, tenantID uuid.UUID, tenantStatu
 	if serial == "" {
 		return Device{}, ErrInvalidSerial
 	}
-	if !tenantStatus.Operational() {
+	if !tenantStatus.AcceptsDevices() {
 		return Device{}, ErrTenantNotOperational
 	}
 	now = now.UTC()

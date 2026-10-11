@@ -50,3 +50,22 @@ func TestNewOwner(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidEmail, bad)
 	}
 }
+
+// Окончание пробного периода: TRIAL → PENDING_PAYMENT ровно с момента
+// окончания, тариф прежний (FR-42); раньше срока и в другом статусе —
+// без изменений.
+func TestExpireTrial(t *testing.T) {
+	t.Parallel()
+	tn, err := NewTenant(uuid.New(), "Школа", PlanTrial, now)
+	require.NoError(t, err)
+	assert.False(t, tn.ExpireTrial(tn.TrialEndsAt.Add(-time.Second)), "до окончания")
+	assert.Equal(t, StatusTrial, tn.Status)
+	assert.True(t, tn.ExpireTrial(tn.TrialEndsAt), "в момент окончания")
+	assert.Equal(t, StatusPendingPayment, tn.Status)
+	assert.Equal(t, PlanTrial, tn.Plan, "не перевод на платный тариф")
+	assert.False(t, tn.ExpireTrial(tn.TrialEndsAt.Add(time.Hour)), "повтор")
+
+	pending, err := NewRegisteredTenant(uuid.New(), "Гимназия", now)
+	require.NoError(t, err)
+	assert.False(t, pending.ExpireTrial(now.Add(30*24*time.Hour)), "пробный период не начат")
+}
