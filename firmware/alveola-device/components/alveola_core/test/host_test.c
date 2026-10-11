@@ -122,8 +122,10 @@ static void test_heartbeat_json(void)
     CHECK(n > 0 && strcmp(buf, "{\"uptime_sec\":5}") == 0);
 }
 
-/* Тесты выпуска и ротации — enroll_test.c (R1.1.7). */
+/* Тесты выпуска и ротации — enroll_test.c (R1.1.7); обновления по
+ * воздуху — ota_test.c (R1.2.2). */
 int enroll_tests(void);
+int ota_tests(void);
 
 int main(void)
 {
@@ -133,6 +135,7 @@ int main(void)
     test_telemetry_json();
     test_heartbeat_json();
     failures += enroll_tests();
+    failures += ota_tests();
     if (failures > 0) {
         fprintf(stderr, "провалено проверок: %d\n", failures);
         return 1;

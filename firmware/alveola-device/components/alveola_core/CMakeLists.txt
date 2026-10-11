@@ -1,4 +1,4 @@
 # Компонент ESP-IDF без зависимостей от IDF: логика, проверяемая на
 # машине разработчика (test/, make -C test).
-idf_component_register(SRCS "alveola_core.c" "enroll.c"
+idf_component_register(SRCS "alveola_core.c" "enroll.c" "ota.c"
                        INCLUDE_DIRS "include")

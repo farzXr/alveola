@@ -135,6 +135,104 @@ typedef struct {
  * или срок не разбирается; ALVEOLA_ERR_BUFFER — поле длиннее буфера. */
 alveola_err_t alveola_parse_enrollment(const char *json, alveola_enrollment_t *out);
 
+/* ---- Обновление прошивки по воздуху (R1.2.2, ota.c) ----
+ *
+ * Обмен с сервером OTA точки входа устройств (R1.2.1; контракт
+ * checkFirmwareUpdate, downloadFirmwareImage, reportFirmwareUpdate) и
+ * решения прошивки: принять ли предложение, сходится ли образ с ним, что
+ * делать после перезагрузки в новый образ. Запись во flash, проверка
+ * подписи и откат — ESP-IDF (main/ota.c); здесь — только решения.
+ */
+
+/* Версия прошивки MAJOR.MINOR.PATCH (PROJECT_VER, esp_app_desc_t.version). */
+typedef struct {
+    int major;
+    int minor;
+    int patch;
+} alveola_version_t;
+
+/* Разбор строгой версии: три десятичных числа без ведущих нулей, как у
+ * сервера (domain.ParseVersion). ALVEOLA_ERR_FORMAT — иначе. */
+alveola_err_t alveola_version_parse(const char *s, alveola_version_t *out);
+
+/* -1, 0, 1: a меньше, равна, больше b. */
+int alveola_version_cmp(const alveola_version_t *a, const alveola_version_t *b);
+
+/* Значение целочисленного поля key объекта JSON верхнего уровня.
+ * ALVEOLA_ERR_FORMAT — поля нет или оно не целое число. */
+alveola_err_t alveola_json_int(const char *json, const char *key, int64_t *out);
+
+/* Предложение обновления (FirmwareUpdate контракта). */
+typedef struct {
+    char release_id[40];
+    char version[32];
+    int64_t secure_version;
+    int64_t size_bytes;
+    char sha256[65];
+    char image_path[160];
+} alveola_offer_t;
+
+/* Разбор ответа 200 checkFirmwareUpdate. ALVEOLA_ERR_FORMAT — нет поля,
+ * версия не MAJOR.MINOR.PATCH, sha256 не 64 шестнадцатеричные цифры,
+ * путь образа не на точке входа (/api/v1/…). */
+alveola_err_t alveola_parse_offer(const char *json, alveola_offer_t *out);
+
+/* Решение по предложению и по образу. */
+typedef enum {
+    ALVEOLA_OTA_ACCEPT = 0,
+    /* Версия предложения не выше работающей: понижение и повтор не
+     * ставятся (вторая линия после сервера, третья — загрузчик). */
+    ALVEOLA_OTA_NOT_NEWER = 1,
+    /* secure_version ниже значения eFuse: загрузчик такой образ не
+     * запустит (anti-rollback, R1.0.3, раздел 4.6.1). */
+    ALVEOLA_OTA_SECURE_VERSION = 2,
+    /* Образ больше прикладной партиции. */
+    ALVEOLA_OTA_TOO_LARGE = 3,
+    /* Описание приложения в скачиваемом образе не совпадает с
+     * предложением (версия или secure_version). */
+    ALVEOLA_OTA_MISMATCH = 4,
+} alveola_ota_verdict_t;
+
+/* Принять ли предложение o прошивке версии running при eFuse
+ * secure_version efuse_sv и партиции partition_size байт. */
+alveola_ota_verdict_t alveola_ota_check_offer(const char *running, const alveola_offer_t *o, uint32_t efuse_sv,
+                                              int64_t partition_size);
+
+/* Сходится ли описание приложения из начала скачиваемого образа
+ * (img_version, img_secure_version) с предложением o и eFuse. */
+alveola_ota_verdict_t alveola_ota_check_image(const alveola_offer_t *o, const char *img_version,
+                                              uint32_t img_secure_version, uint32_t efuse_sv);
+
+/* Имя решения для журнала и причины отчёта (NOT_NEWER, …). */
+const char *alveola_ota_verdict_name(alveola_ota_verdict_t v);
+
+/* Тело отчёта reportFirmwareUpdate:
+ *   {"releaseId":"…","outcome":"succeeded"}
+ *   {"releaseId":"…","outcome":"failed","reason":"ESP_ERR_OTA_VALIDATE_FAILED"}
+ * outcome — succeeded, failed, rolledBack; reason NULL или пустая — поля
+ * нет, длиннее 200 символов — обрезается. Возвращает длину либо -1. */
+int alveola_firmware_report_json(char *buf, size_t size, const char *release_id, const char *outcome,
+                                 const char *reason);
+
+/* Что делать после загрузки (решение по состоянию образа и записи о
+ * незавершённом обновлении в NVS). */
+typedef enum {
+    /* Обычная загрузка: ничего. */
+    ALVEOLA_BOOT_NORMAL = 0,
+    /* Новый образ ждёт самопроверки (ESP_OTA_IMG_PENDING_VERIFY): после
+     * подключения к брокеру и подтверждённой публикации — подтвердить
+     * образ, затем отчёт succeeded (если обновление было по выкату). */
+    ALVEOLA_BOOT_CONFIRM = 1,
+    /* Обновление было, но работает прежняя версия: загрузчик откатил
+     * образ (сброс до самопроверки, отказ загрузки) — отчёт rolledBack. */
+    ALVEOLA_BOOT_ROLLED_BACK = 2,
+} alveola_boot_t;
+
+/* pending_verify — образ в состоянии PENDING_VERIFY; pending_version —
+ * версия незавершённого обновления из NVS (NULL или пустая — его нет);
+ * running — версия работающего образа. */
+alveola_boot_t alveola_ota_boot(bool pending_verify, const char *pending_version, const char *running);
+
 #ifdef __cplusplus
 }
 #endif

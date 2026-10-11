@@ -13,8 +13,9 @@
  * идентификатор клиента брокер берёт из CN сертификата.
  *
  * Доверие к точке входа и брокеру — корень серверов, встроенный в образ
- * (main/certs/server-root.crt). Буфер показаний при потере связи — R1.2.4,
- * OTA — R1.2.
+ * (main/certs/server-root.crt). Обновление по воздуху — main/ota.c
+ * (R1.2.2): проверка на сервере OTA, A/B, самопроверка после подключения
+ * к брокеру. Буфер показаний при потере связи — R1.2.4.
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -36,13 +37,10 @@
 #include "mqtt_client.h"
 #include "nvs_flash.h"
 #include "opcert.h"
+#include "ota.h"
 #include "scd41.h"
 
 static const char *TAG = "alveola";
-
-/* Версия прошивки — в каждом показании и признаке живости (поле
- * firmware_version): по ней видно, что устройство обновилось. */
-#define FIRMWARE_VERSION "0.2.0"
 
 /* FR-18a: период признака живости фиксирован и от интервала показаний не
  * зависит. */
@@ -139,6 +137,10 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         break;
     case MQTT_EVENT_PUBLISHED:
         ESP_LOGD(TAG, "MQTT: брокер подтвердил msg_id=%d", ev->msg_id);
+        /* Первая подтверждённая публикация после загрузки нового образа —
+         * самопроверка пройдена: mTLS к брокеру, сертификат принят, hook
+         * разрешает публикации (R1.0.3, раздел 4.6.1). */
+        ota_on_published();
         break;
     case MQTT_EVENT_ERROR:
         /* Отказ — CONNACK с кодом причины (MQTT 5): 0x8A — идентификатор
@@ -309,7 +311,7 @@ static void telemetry_task(void *arg)
         int64_t now_us = esp_timer_get_time();
         if (have && now_us >= next_send_us) {
             char body[192];
-            int n = alveola_telemetry_json(body, sizeof body, &last, now_ms(), FIRMWARE_VERSION, false);
+            int n = alveola_telemetry_json(body, sizeof body, &last, now_ms(), ota_running_version(), false);
             if (n > 0) {
                 publish(topic_telemetry, body, n);
                 ESP_LOGI(TAG, "показание: %s", body);
@@ -326,13 +328,36 @@ static void heartbeat_task(void *arg)
         wifi_ap_record_t ap;
         int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
         char body[160];
-        int n = alveola_heartbeat_json(body, sizeof body, now_ms(), FIRMWARE_VERSION,
+        int n = alveola_heartbeat_json(body, sizeof body, now_ms(), ota_running_version(),
                                        esp_timer_get_time() / 1000000, rssi);
         if (n > 0) {
             publish(topic_heartbeat, body, n);
         }
         vTaskDelay(pdMS_TO_TICKS(HEARTBEAT_PERIOD_SEC * 1000));
     }
+}
+
+/* ota_credentials — копия действующего сертификата для задачи OTA: op
+ * меняется при ротации под mqtt_lock. */
+static void ota_credentials(char **chain_pem, char **key_pem)
+{
+    xSemaphoreTake(mqtt_lock, portMAX_DELAY);
+    *chain_pem = op.chain_pem != NULL ? strdup(op.chain_pem) : NULL;
+    *key_pem = op.key_pem != NULL ? strdup(op.key_pem) : NULL;
+    xSemaphoreGive(mqtt_lock);
+}
+
+/* ota_before_restart — штатное отключение от брокера перед перезагрузкой
+ * в новый образ: DISCONNECT, и брокер сообщает «чистое отключение»
+ * (R1.2.5), а не обрыв. */
+static void ota_before_restart(void)
+{
+    xSemaphoreTake(mqtt_lock, portMAX_DELAY);
+    if (mqtt != NULL) {
+        esp_mqtt_client_disconnect(mqtt);
+    }
+    mqtt_stop();
+    xSemaphoreGive(mqtt_lock);
 }
 
 void app_main(void)
@@ -346,6 +371,9 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+    /* Новый образ после обновления по воздуху ждёт самопроверки; откат —
+     * отчёт серверу (R1.2.2). */
+    ota_boot();
     err = identity_load(&factory);
     if (err == ESP_ERR_NOT_FOUND) {
         /* Не подготовлено: станция производства (R1.0.3, раздел 4.4, шаг 8). */
@@ -353,7 +381,7 @@ void app_main(void)
         return;
     }
     ESP_ERROR_CHECK(err);
-    ESP_LOGI(TAG, "устройство %s, прошивка %s", factory.device_id, FIRMWARE_VERSION);
+    ESP_LOGI(TAG, "устройство %s, прошивка %s", factory.device_id, ota_running_version());
     state = xEventGroupCreate();
     mqtt_lock = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(scd41_init(CONFIG_ALVEOLA_I2C_SDA_GPIO, CONFIG_ALVEOLA_I2C_SCL_GPIO));
@@ -369,4 +397,5 @@ void app_main(void)
     xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 4, NULL);
     /* Ротация порождает ключ RSA-3072 — стек как у главной задачи. */
     xTaskCreate(cert_task, "cert", 12288, NULL, 3, NULL);
+    ota_start(ota_credentials, ota_before_restart, state, MQTT_CONNECTED_BIT);
 }

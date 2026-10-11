@@ -359,14 +359,18 @@ firmware-test: ## Хостовые тесты прошивки: alveola_core (с
 FIRMWARE_DIR := firmware/alveola-device
 IDF_IMAGE    := espressif/idf:v5.5.5
 SERVER_ROOT  ?= deploy/compose/pki/server-root.crt
+# Дополнительные параметры idf.py обеих сборок (R1.2.2): испытания OTA на
+# плате — другая версия (-D PROJECT_VER=0.3.1) или secure_version
+# (-D SDKCONFIG_DEFAULTS=… с файлом CONFIG_BOOTLOADER_APP_SECURE_VERSION).
+FIRMWARE_IDF_ARGS ?=
 .PHONY: firmware-build
 firmware-build: ## Сборка прошивки в Docker (ESP-IDF 5.5.5): build-dev и build-release; SERVER_ROOT — корень серверов среды
 	@test -f $(SERVER_ROOT) || { echo "нет $(SERVER_ROOT): make dev-pki либо SERVER_ROOT=<server-root.crt среды>"; exit 2; }
 	cp $(SERVER_ROOT) $(FIRMWARE_DIR)/main/certs/server-root.crt
 	docker run --rm -v $(CURDIR)/$(FIRMWARE_DIR):/project -w /project $(IDF_IMAGE) bash -c '\
-		idf.py -B build-dev -D IDF_TARGET=esp32s3 build && \
+		idf.py -B build-dev -D IDF_TARGET=esp32s3 $(FIRMWARE_IDF_ARGS) build && \
 		idf.py -B build-release -D IDF_TARGET=esp32s3 -D SDKCONFIG=build-release/sdkconfig \
-			-D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.release" build'
+			-D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.release" $(FIRMWARE_IDF_ARGS) build'
 
 # Подпись образа dev (R1.2.1): ключ подписи стенда — в каталоге вне git,
 # открытый ключ — файл firmware.signing_keys_file (.env.example). Образы

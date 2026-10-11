@@ -10,9 +10,13 @@ BUILD   := build
 test: $(BUILD)/host_test
 	$(BUILD)/host_test
 
-$(BUILD)/host_test: host_test.c enroll_test.c $(SRC_DIR)/alveola_core.c $(SRC_DIR)/enroll.c $(SRC_DIR)/include/alveola_core.h golden_telemetry.json golden_heartbeat.json golden_bootstrap_response.json
+SRCS    := $(SRC_DIR)/alveola_core.c $(SRC_DIR)/enroll.c $(SRC_DIR)/ota.c
+TESTS   := host_test.c enroll_test.c ota_test.c
+GOLDEN  := $(wildcard golden_*.json)
+
+$(BUILD)/host_test: $(TESTS) $(SRCS) $(SRC_DIR)/include/alveola_core.h $(GOLDEN)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -I$(SRC_DIR)/include -DGOLDEN_DIR='"$(CURDIR)"' -o $@ host_test.c enroll_test.c $(SRC_DIR)/alveola_core.c $(SRC_DIR)/enroll.c -lm
+	$(CC) $(CFLAGS) -I$(SRC_DIR)/include -DGOLDEN_DIR='"$(CURDIR)"' -o $@ $(TESTS) $(SRCS) -lm
 
 clean:
 	rm -rf $(BUILD)
