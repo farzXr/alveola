@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	adminport "alveola/internal/admin/port"
+	adminmocks "alveola/internal/admin/port/mocks"
 	"alveola/internal/gateway/app/support"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
@@ -69,4 +71,41 @@ func TestListOrganizations_UsageFailureFailsList(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = c.ListOrganizations(t.Context(), op, support.OrganizationFilter{})
 	assert.True(t, apperr.Is(err, apperr.Unavailable))
+}
+
+// fakeCache — кэш состояния организаций: сброшенные организации.
+type fakeCache struct{ invalidated []uuid.UUID }
+
+func (f *fakeCache) Invalidate(id uuid.UUID) { f.invalidated = append(f.invalidated, id) }
+
+// Блокировка сбрасывает кэш состояния организации этой реплики сразу
+// после смены статуса — и тогда, когда запись завершения в журнал не
+// удалась (статус уже изменён); отказ блокировки кэш не трогает.
+func TestBlockOrganization_InvalidatesCache(t *testing.T) {
+	t.Parallel()
+	tenants := tenantmocks.NewTenant(t)
+	audit := adminmocks.NewPlatformAdmin(t)
+	cache := &fakeCache{}
+	c := support.New(support.Deps{Tenants: tenants, Audit: audit, TenantCache: cache})
+	op, err := support.OperatorFrom(staffCtx(t, "op"))
+	require.NoError(t, err)
+	ok, refused := uuid.New(), uuid.New()
+	tenants.EXPECT().GetTenant(mock.Anything, mock.Anything).Return(tenantport.GetTenantResponse{
+		Tenant: tenantport.TenantInfo{Status: tenantport.StatusActive}}, nil)
+	audit.EXPECT().BeginAdminAction(mock.Anything, mock.Anything).Return(adminport.BeginAdminActionResponse{CorrelationID: uuid.New()}, nil)
+	tenants.EXPECT().BlockTenant(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.BlockTenantRequest) (tenantport.BlockTenantResponse, error) {
+			if req.TenantID == refused {
+				return tenantport.BlockTenantResponse{}, apperr.Wrap(apperr.Conflict, errors.New("удаляется"))
+			}
+			return tenantport.BlockTenantResponse{Tenant: tenantport.TenantInfo{TenantID: req.TenantID, Status: tenantport.StatusBlockedAdmin}}, nil
+		})
+	audit.EXPECT().CompleteAdminAction(mock.Anything, mock.Anything).
+		Return(adminport.CompleteAdminActionResponse{}, apperr.Wrap(apperr.Unavailable, errors.New("журнал недоступен")))
+
+	_, err = c.BlockOrganization(t.Context(), op, ok, "нарушение условий")
+	assert.True(t, apperr.Is(err, apperr.Unavailable), "отказ журнала — отказ ответа")
+	_, err = c.BlockOrganization(t.Context(), op, refused, "нарушение условий")
+	assert.Error(t, err)
+	assert.Equal(t, []uuid.UUID{ok}, cache.invalidated)
 }

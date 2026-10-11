@@ -136,6 +136,63 @@ func (_c *Tenant_AssignRole_Call) RunAndReturn(run func(context.Context, port.As
 	return _c
 }
 
+// BlockTenant provides a mock function with given fields: ctx, req
+func (_m *Tenant) BlockTenant(ctx context.Context, req port.BlockTenantRequest) (port.BlockTenantResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BlockTenant")
+	}
+
+	var r0 port.BlockTenantResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.BlockTenantRequest) (port.BlockTenantResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.BlockTenantRequest) port.BlockTenantResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.BlockTenantResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.BlockTenantRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_BlockTenant_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BlockTenant'
+type Tenant_BlockTenant_Call struct {
+	*mock.Call
+}
+
+// BlockTenant is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.BlockTenantRequest
+func (_e *Tenant_Expecter) BlockTenant(ctx interface{}, req interface{}) *Tenant_BlockTenant_Call {
+	return &Tenant_BlockTenant_Call{Call: _e.mock.On("BlockTenant", ctx, req)}
+}
+
+func (_c *Tenant_BlockTenant_Call) Run(run func(ctx context.Context, req port.BlockTenantRequest)) *Tenant_BlockTenant_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.BlockTenantRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_BlockTenant_Call) Return(_a0 port.BlockTenantResponse, _a1 error) *Tenant_BlockTenant_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_BlockTenant_Call) RunAndReturn(run func(context.Context, port.BlockTenantRequest) (port.BlockTenantResponse, error)) *Tenant_BlockTenant_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ConfirmOwnerEmail provides a mock function with given fields: ctx, req
 func (_m *Tenant) ConfirmOwnerEmail(ctx context.Context, req port.ConfirmOwnerEmailRequest) (port.ConfirmOwnerEmailResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -1329,6 +1386,63 @@ func (_c *Tenant_RevokeSiteRole_Call) Return(_a0 port.RevokeSiteRoleResponse, _a
 }
 
 func (_c *Tenant_RevokeSiteRole_Call) RunAndReturn(run func(context.Context, port.RevokeSiteRoleRequest) (port.RevokeSiteRoleResponse, error)) *Tenant_RevokeSiteRole_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UnblockTenant provides a mock function with given fields: ctx, req
+func (_m *Tenant) UnblockTenant(ctx context.Context, req port.UnblockTenantRequest) (port.UnblockTenantResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UnblockTenant")
+	}
+
+	var r0 port.UnblockTenantResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.UnblockTenantRequest) (port.UnblockTenantResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.UnblockTenantRequest) port.UnblockTenantResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.UnblockTenantResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.UnblockTenantRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_UnblockTenant_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UnblockTenant'
+type Tenant_UnblockTenant_Call struct {
+	*mock.Call
+}
+
+// UnblockTenant is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.UnblockTenantRequest
+func (_e *Tenant_Expecter) UnblockTenant(ctx interface{}, req interface{}) *Tenant_UnblockTenant_Call {
+	return &Tenant_UnblockTenant_Call{Call: _e.mock.On("UnblockTenant", ctx, req)}
+}
+
+func (_c *Tenant_UnblockTenant_Call) Run(run func(ctx context.Context, req port.UnblockTenantRequest)) *Tenant_UnblockTenant_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.UnblockTenantRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_UnblockTenant_Call) Return(_a0 port.UnblockTenantResponse, _a1 error) *Tenant_UnblockTenant_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_UnblockTenant_Call) RunAndReturn(run func(context.Context, port.UnblockTenantRequest) (port.UnblockTenantResponse, error)) *Tenant_UnblockTenant_Call {
 	_c.Call.Return(run)
 	return _c
 }

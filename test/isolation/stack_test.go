@@ -217,7 +217,7 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	// Журнал операторов — настоящий модуль admin (R1.4.2).
 	audit := adminapp.New(adminapp.Deps{Repo: adminrepo.NewAuditRepo(e.pool), Reader: adminrepo.NewAuditReader(e.pool),
 		Keys: keys, Tenants: tenants, Clock: clk, Logger: logger})
-	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: logger})
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, TenantCache: binder, Logger: logger})
 	supportMux := http.NewServeMux()
 	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,
 		httpin.Options{Auth: staff.Middleware(a, clk, pw, staff.WithRefusals(console.RecordRefusal)), Include: httpin.IsConsole})

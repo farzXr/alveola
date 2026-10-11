@@ -35,6 +35,8 @@ type Tenant struct {
 	TrialEndsAt         sql.Null[time.Time]                   `db:"trial_ends_at" `
 	CreatedAt           time.Time                             `db:"created_at" `
 	DeletionScheduledAt sql.Null[time.Time]                   `db:"deletion_scheduled_at" `
+	StatusReason        sql.Null[string]                      `db:"status_reason" `
+	BlockedFromStatus   sql.Null[string]                      `db:"blocked_from_status" `
 
 	R tenantR `db:"-" `
 }
@@ -69,7 +71,7 @@ type tenantRLoaded struct {
 
 func buildTenantColumns(tableName string) tenantColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"tenant_id", "name", "plan", "status", "custom_limit_override", "trial_ends_at", "created_at", "deletion_scheduled_at",
+		"tenant_id", "name", "plan", "status", "custom_limit_override", "trial_ends_at", "created_at", "deletion_scheduled_at", "status_reason", "blocked_from_status",
 	)
 
 	if tableName != "" {
@@ -87,6 +89,8 @@ func buildTenantColumns(tableName string) tenantColumns {
 		TrialEndsAt:         buildTenantColumn(tableName, "trial_ends_at"),
 		CreatedAt:           buildTenantColumn(tableName, "created_at"),
 		DeletionScheduledAt: buildTenantColumn(tableName, "deletion_scheduled_at"),
+		StatusReason:        buildTenantColumn(tableName, "status_reason"),
+		BlockedFromStatus:   buildTenantColumn(tableName, "blocked_from_status"),
 	}
 }
 
@@ -101,6 +105,8 @@ type tenantColumns struct {
 	TrialEndsAt         tenantColumn
 	CreatedAt           tenantColumn
 	DeletionScheduledAt tenantColumn
+	StatusReason        tenantColumn
+	BlockedFromStatus   tenantColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -154,10 +160,12 @@ type TenantSetter struct {
 	TrialEndsAt         *sql.Null[time.Time]                   `db:"trial_ends_at" `
 	CreatedAt           *time.Time                             `db:"created_at" `
 	DeletionScheduledAt *sql.Null[time.Time]                   `db:"deletion_scheduled_at" `
+	StatusReason        *sql.Null[string]                      `db:"status_reason" `
+	BlockedFromStatus   *sql.Null[string]                      `db:"blocked_from_status" `
 }
 
 func (s TenantSetter) SetColumns() []string {
-	vals := make([]string, 0, 8)
+	vals := make([]string, 0, 10)
 	if s.TenantID != nil {
 		vals = append(vals, "tenant_id")
 	}
@@ -181,6 +189,12 @@ func (s TenantSetter) SetColumns() []string {
 	}
 	if s.DeletionScheduledAt != nil {
 		vals = append(vals, "deletion_scheduled_at")
+	}
+	if s.StatusReason != nil {
+		vals = append(vals, "status_reason")
+	}
+	if s.BlockedFromStatus != nil {
+		vals = append(vals, "blocked_from_status")
 	}
 	return vals
 }
@@ -250,6 +264,24 @@ func (s TenantSetter) Overwrite(t *Tenant) {
 				return *new(sql.Null[time.Time])
 			}
 			v := s.DeletionScheduledAt
+			return *v
+		}()
+	}
+	if s.StatusReason != nil {
+		t.StatusReason = func() sql.Null[string] {
+			if s.StatusReason == nil {
+				return *new(sql.Null[string])
+			}
+			v := s.StatusReason
+			return *v
+		}()
+	}
+	if s.BlockedFromStatus != nil {
+		t.BlockedFromStatus = func() sql.Null[string] {
+			if s.BlockedFromStatus == nil {
+				return *new(sql.Null[string])
+			}
+			v := s.BlockedFromStatus
 			return *v
 		}()
 	}
@@ -344,6 +376,28 @@ func (s *TenantSetter) Apply(q *dialect.InsertQuery) {
 				v := s.DeletionScheduledAt
 				return *v
 			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.StatusReason == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[string] {
+				if s.StatusReason == nil {
+					return *new(sql.Null[string])
+				}
+				v := s.StatusReason
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.BlockedFromStatus == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[string] {
+				if s.BlockedFromStatus == nil {
+					return *new(sql.Null[string])
+				}
+				v := s.BlockedFromStatus
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -352,7 +406,7 @@ func (s TenantSetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s TenantSetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 8)
+	exprs := make([]bob.Expression, 0, 10)
 
 	if s.TenantID != nil {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -410,6 +464,20 @@ func (s TenantSetter) Expressions(prefix ...string) []bob.Expression {
 		}})
 	}
 
+	if s.StatusReason != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "status_reason")...),
+			psql.Arg(s.StatusReason),
+		}})
+	}
+
+	if s.BlockedFromStatus != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "blocked_from_status")...),
+			psql.Arg(s.BlockedFromStatus),
+		}})
+	}
+
 	return exprs
 }
 
@@ -420,7 +488,7 @@ func tenantScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, func
 		idx int
 		dst func(o *Tenant) any
 	}
-	targets := make([]target, 0, 8)
+	targets := make([]target, 0, 10)
 	for i, col := range cols {
 		switch col {
 		case "tenant_id":
@@ -439,6 +507,10 @@ func tenantScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, func
 			targets = append(targets, target{i, func(o *Tenant) any { return &o.CreatedAt }})
 		case "deletion_scheduled_at":
 			targets = append(targets, target{i, func(o *Tenant) any { return &o.DeletionScheduledAt }})
+		case "status_reason":
+			targets = append(targets, target{i, func(o *Tenant) any { return &o.StatusReason }})
+		case "blocked_from_status":
+			targets = append(targets, target{i, func(o *Tenant) any { return &o.BlockedFromStatus }})
 		}
 	}
 
@@ -1003,6 +1075,8 @@ type tenantWhere[Q psql.Filterable] struct {
 	TrialEndsAt         psql.WhereNullMod[Q, time.Time]
 	CreatedAt           psql.WhereMod[Q, time.Time]
 	DeletionScheduledAt psql.WhereNullMod[Q, time.Time]
+	StatusReason        psql.WhereNullMod[Q, string]
+	BlockedFromStatus   psql.WhereNullMod[Q, string]
 	R                   tenantWhereR[Q]
 }
 
@@ -1021,6 +1095,8 @@ func buildTenantWhere[Q psql.Filterable](cols tenantColumns) tenantWhere[Q] {
 		TrialEndsAt:         psql.WhereNull[Q, time.Time](cols.TrialEndsAt.Expression),
 		CreatedAt:           psql.Where[Q, time.Time](cols.CreatedAt.Expression),
 		DeletionScheduledAt: psql.WhereNull[Q, time.Time](cols.DeletionScheduledAt.Expression),
+		StatusReason:        psql.WhereNull[Q, string](cols.StatusReason.Expression),
+		BlockedFromStatus:   psql.WhereNull[Q, string](cols.BlockedFromStatus.Expression),
 		R:                   tenantWhereR[Q]{cols: cols},
 	}
 }

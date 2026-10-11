@@ -11,6 +11,20 @@ var TenantErrors = &tenantErrors{
 		s:       "tenants_pkey",
 	},
 
+	ErrCheckTenantsBlockedFromCheck: &CheckConstraintError{
+		schema:  "tenants",
+		table:   "tenants",
+		columns: []string{"status", "blocked_from_status"},
+		s:       "tenants_blocked_from_check",
+	},
+
+	ErrCheckTenantsBlockedFromStatusCheck: &CheckConstraintError{
+		schema:  "tenants",
+		table:   "tenants",
+		columns: []string{"blocked_from_status"},
+		s:       "tenants_blocked_from_status_check",
+	},
+
 	ErrCheckTenantsDeletionCheck: &CheckConstraintError{
 		schema:  "tenants",
 		table:   "tenants",
@@ -56,6 +70,10 @@ var TenantErrors = &tenantErrors{
 
 type tenantErrors struct {
 	ErrUniqueTenantsPkey *UniqueConstraintError
+
+	ErrCheckTenantsBlockedFromCheck *CheckConstraintError
+
+	ErrCheckTenantsBlockedFromStatusCheck *CheckConstraintError
 
 	ErrCheckTenantsDeletionCheck *CheckConstraintError
 

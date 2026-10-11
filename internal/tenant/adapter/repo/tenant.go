@@ -87,16 +87,21 @@ func (TenantRepo) Current(ctx context.Context, tx pgx.Tx) (domain.Tenant, error)
 		TrialEndsAt:         fromNull(row.TrialEndsAt),
 		CreatedAt:           row.CreatedAt.UTC(),
 		DeletionScheduledAt: fromNull(row.DeletionScheduledAt),
+		StatusReason:        row.StatusReason.V,
+		BlockedFrom:         domain.Status(row.BlockedFromStatus.V),
 	}, nil
 }
 
-// UpdateStatus сохраняет статус и окончание пробного периода
-// организации контекста (переходы статуса: подтверждение адреса
-// владельца, R0.4.3; истечение пробного периода, R0.4.4).
+// UpdateStatus сохраняет статус, окончание пробного периода, основание
+// статуса и статус до блокировки организации контекста (переходы статуса:
+// подтверждение адреса владельца, R0.4.3; истечение пробного периода,
+// R0.4.4; административная блокировка и её снятие, R1.4.3).
 func (TenantRepo) UpdateStatus(ctx context.Context, tx pgx.Tx, t domain.Tenant) error {
 	tag, err := tx.Exec(ctx, `
-		UPDATE tenants.tenants SET status = $2, trial_ends_at = $3
-		WHERE tenant_id = $1`, t.ID, string(t.Status), nullTime(t.TrialEndsAt))
+		UPDATE tenants.tenants
+		SET status = $2, trial_ends_at = $3, status_reason = $4, blocked_from_status = $5
+		WHERE tenant_id = $1`, t.ID, string(t.Status), nullTime(t.TrialEndsAt),
+		nullString(t.StatusReason), nullString(string(t.BlockedFrom)))
 	if err != nil {
 		return fmt.Errorf("tenants.tenants: смена статуса: %w", err)
 	}
@@ -267,6 +272,14 @@ func decodeOverride(col sql.Null[types.JSON[json.RawMessage]]) (*domain.LimitOve
 
 func nullTime(t time.Time) *sql.Null[time.Time] {
 	return &sql.Null[time.Time]{V: t.UTC(), Valid: !t.IsZero()}
+}
+
+// nullString — пустая строка означает NULL.
+func nullString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func fromNull(t sql.Null[time.Time]) time.Time {

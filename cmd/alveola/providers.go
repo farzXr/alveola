@@ -565,11 +565,13 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 // которые ещё не реализованы задачами R1.4.x, отвечают 404.
 func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	clk clock.Clock, sessions ConsoleSessions, rdb redis.UniversalClient, tenants tenantport.Tenant,
-	audit adminport.PlatformAdmin) (SupportServer, error) {
+	audit adminport.PlatformAdmin, binder *tenantctx.Binder) (SupportServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewConsoleCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions.Manager, cookies, pw)
-	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: tel.Logger})
+	// Блокировка организации сбрасывает кэш её состояния у клиентского API
+	// этого процесса (R1.4.3).
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, TenantCache: binder, Logger: tel.Logger})
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: console}), pw, tel.Logger, httpin.Options{
 		// Отклонённые попытки сотрудников (нет второго фактора или роли)
 		// записываются в журнал аудита (R1.4.2).

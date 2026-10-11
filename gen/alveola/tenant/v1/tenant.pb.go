@@ -885,9 +885,10 @@ type Tenant struct {
 	// Заполняется при переходе в PENDING_DELETION (BR-20, 30 дней)
 	DeletionScheduledAt *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=deletion_scheduled_at,json=deletionScheduledAt,proto3" json:"deletion_scheduled_at,omitempty"`
 	// Причина текущего статуса: BlockTenantRequest.reason при блокировке
-	// администратором (FR-33). Хранится в tenants.tenants.status_reason,
-	// которую добавляет задача блокировки организации (R1.4.3); до неё
-	// поле пусто.
+	// администратором (FR-33). Хранится в tenants.tenants.status_reason
+	// (R1.4.3); статус до блокировки, в который организацию вернёт
+	// UnblockTenant, — в tenants.tenants.blocked_from_status. Снятие
+	// блокировки поле очищает.
 	StatusReason  string `protobuf:"bytes,9,opt,name=status_reason,json=statusReason,proto3" json:"status_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

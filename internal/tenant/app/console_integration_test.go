@@ -93,3 +93,50 @@ func tenantIDs(r port.ListTenantsResponse) []uuid.UUID {
 	}
 	return out
 }
+
+// US-703 (модуль): блокировка сотрудником — статус BLOCKED_ADMIN с
+// основанием (GetTenant отдаёт status_reason) и событие
+// tenant.status.changed в той же транзакции; повтор — без события;
+// снятие — прежний статус и событие; повторное снятие — 409; без
+// сотрудника и основания — отказ.
+func TestBlockTenant_US703(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	created, err := e.svc.CreateTenant(ctx, port.CreateTenantRequest{Name: "Нарушитель", Plan: port.PlanBasic})
+	require.NoError(t, err)
+	id := created.Tenant.TenantID
+
+	blocked, err := e.svc.BlockTenant(ctx, port.BlockTenantRequest{TenantID: id, Reason: "рассылка спама", SupportOperatorID: "op-1"})
+	require.NoError(t, err)
+	assert.Equal(t, port.StatusBlockedAdmin, blocked.Tenant.Status)
+	assert.Equal(t, "рассылка спама", blocked.Tenant.StatusReason)
+	got, err := e.svc.GetTenant(ctx, port.GetTenantRequest{TenantID: id})
+	require.NoError(t, err)
+	assert.Equal(t, port.StatusBlockedAdmin, got.Tenant.Status)
+	assert.Equal(t, "рассылка спама", got.Tenant.StatusReason)
+	_, err = e.svc.BlockTenant(ctx, port.BlockTenantRequest{TenantID: id, Reason: "повторная блокировка", SupportOperatorID: "op-2"})
+	require.NoError(t, err)
+
+	unblocked, err := e.svc.UnblockTenant(ctx, port.UnblockTenantRequest{TenantID: id, Reason: "нарушение устранено", SupportOperatorID: "op-1"})
+	require.NoError(t, err)
+	assert.Equal(t, port.StatusActive, unblocked.Tenant.Status, "статус до блокировки")
+	assert.Empty(t, unblocked.Tenant.StatusReason)
+
+	events := statusEvents(t, e, id)
+	require.Len(t, events, 2, "повтор блокировки события не даёт")
+	assert.Equal(t, port.StatusBlockedAdmin, events[0].Status)
+	assert.Equal(t, port.StatusActive, events[0].PreviousStatus)
+	assert.Equal(t, port.StatusActive, events[1].Status)
+	assert.Equal(t, port.StatusBlockedAdmin, events[1].PreviousStatus)
+
+	_, err = e.svc.UnblockTenant(ctx, port.UnblockTenantRequest{TenantID: id, Reason: "ещё раз снять", SupportOperatorID: "op-1"})
+	assert.True(t, apperr.Is(err, apperr.Conflict), "не заблокированную администратором снять нельзя")
+	assert.Contains(t, apperr.DetailOf(err), "приостановка за неоплату снимается оплатой")
+	_, err = e.svc.BlockTenant(ctx, port.BlockTenantRequest{TenantID: id, Reason: "без оператора"})
+	assert.True(t, apperr.Is(err, apperr.Invalid))
+	_, err = e.svc.BlockTenant(ctx, port.BlockTenantRequest{TenantID: id, SupportOperatorID: "op-1"})
+	assert.True(t, apperr.Is(err, apperr.Invalid), "без основания")
+	_, err = e.svc.BlockTenant(ctx, port.BlockTenantRequest{TenantID: uuid.New(), Reason: "нет организации", SupportOperatorID: "op-1"})
+	assert.True(t, apperr.Is(err, apperr.NotFound))
+}

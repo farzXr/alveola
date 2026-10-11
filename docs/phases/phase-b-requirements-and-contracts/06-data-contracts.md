@@ -936,6 +936,8 @@ erDiagram
         timestamp trial_ends_at
         timestamp created_at
         timestamp deletion_scheduled_at
+        string status_reason
+        string blocked_from_status
     }
     USERS {
         uuid user_id PK

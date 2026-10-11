@@ -321,7 +321,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	platformAdmin := newAdmin(pool, tenantKeys, tenant, clock, logger)
-	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock, consoleSessions, universalClient, tenant, platformAdmin)
+	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock, consoleSessions, universalClient, tenant, platformAdmin, binder)
 	if err != nil {
 		cleanup4()
 		cleanup3()

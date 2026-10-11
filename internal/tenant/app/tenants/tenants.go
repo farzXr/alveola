@@ -332,6 +332,93 @@ func (s *Service) ListTenants(ctx context.Context, req port.ListTenantsRequest) 
 	return port.ListTenantsResponse{Result: out}, nil
 }
 
+// BlockTenant — административная блокировка (port.Tenant.BlockTenant;
+// FR-33, R1.4.3): в одной транзакции с контекстом организации — статус
+// BLOCKED_ADMIN с основанием и событие tenant.status.changed. По событию
+// копия статуса у устройств (devices.tenant_status) закрывает приём
+// показаний, а Gateway сбрасывает кэш состояния организации на всех
+// репликах. Повтор блокировки — без изменений и без события.
+func (s *Service) BlockTenant(ctx context.Context, req port.BlockTenantRequest) (port.BlockTenantResponse, error) {
+	if err := adminCall(req.TenantID, req.SupportOperatorID, req.Reason); err != nil {
+		return port.BlockTenantResponse{}, err
+	}
+	t, err := s.changeStatus(ctx, req.TenantID, func(t *domain.Tenant) (bool, error) {
+		return t.Block(req.Reason)
+	})
+	if err != nil {
+		return port.BlockTenantResponse{}, err
+	}
+	return port.BlockTenantResponse{Tenant: Info(t)}, nil
+}
+
+// UnblockTenant — снятие административной блокировки
+// (port.Tenant.UnblockTenant; FR-33a): статус до блокировки и событие
+// tenant.status.changed. Не заблокированная администратором —
+// apperr.Conflict с пояснением.
+func (s *Service) UnblockTenant(ctx context.Context, req port.UnblockTenantRequest) (port.UnblockTenantResponse, error) {
+	if err := adminCall(req.TenantID, req.SupportOperatorID, req.Reason); err != nil {
+		return port.UnblockTenantResponse{}, err
+	}
+	now := s.clock.Now()
+	t, err := s.changeStatus(ctx, req.TenantID, func(t *domain.Tenant) (bool, error) {
+		return true, t.Unblock(now)
+	})
+	if err != nil {
+		return port.UnblockTenantResponse{}, err
+	}
+	return port.UnblockTenantResponse{Tenant: Info(t)}, nil
+}
+
+// changeStatus — переход статуса организации tenantID функцией apply в
+// транзакции с её контекстом; изменился — сохранение и событие
+// tenant.status.changed.
+func (s *Service) changeStatus(ctx context.Context, tenantID uuid.UUID, apply func(*domain.Tenant) (bool, error)) (domain.Tenant, error) {
+	var t domain.Tenant
+	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) (err error) {
+		if t, err = s.repo.Current(ctx, tx); err != nil {
+			return err
+		}
+		previous, now := t.Status, s.clock.Now()
+		changed, err := apply(&t)
+		if err != nil || !changed {
+			return err
+		}
+		if err := s.repo.UpdateStatus(ctx, tx, t); err != nil {
+			return err
+		}
+		return PublishStatusChanged(ctx, tx, s.events, t, previous, now)
+	})
+	switch {
+	case errors.Is(err, domain.ErrTenantNotFound):
+		return domain.Tenant{}, apperr.Wrap(apperr.NotFound, err)
+	case errors.Is(err, domain.ErrNotBlockable):
+		return domain.Tenant{}, apperr.Explained(apperr.Conflict, err,
+			"Организация ожидает удаления данных — блокировка не применяется.")
+	case errors.Is(err, domain.ErrNotBlocked):
+		return domain.Tenant{}, apperr.Explained(apperr.Conflict, err,
+			"Организация не заблокирована администратором; приостановка за неоплату снимается оплатой.")
+	case err != nil:
+		return domain.Tenant{}, fmt.Errorf("tenant: смена статуса организации: %w", err)
+	}
+	return t, nil
+}
+
+// adminCall — обязательные поля административного вызова: организация,
+// сотрудник (FR-35) и основание (10j/04).
+func adminCall(tenantID uuid.UUID, operatorID, reason string) error {
+	switch {
+	case tenantID == uuid.Nil:
+		return apperr.InvalidInput(apperr.Violation{Pointer: "/tenant_id", Detail: "организация не задана", Code: "required"})
+	case strings.TrimSpace(operatorID) == "":
+		return apperr.InvalidInput(apperr.Violation{
+			Pointer: "/support_operator_id", Detail: "блокирует и снимает блокировку только сотрудник поддержки", Code: "required",
+		})
+	case strings.TrimSpace(reason) == "":
+		return apperr.InvalidInput(apperr.Violation{Pointer: "/reason", Detail: "основание обязательно", Code: "required"})
+	}
+	return nil
+}
+
 // Info — представление организации в контракте порта.
 func Info(t domain.Tenant) port.TenantInfo {
 	return port.TenantInfo{
@@ -342,6 +429,7 @@ func Info(t domain.Tenant) port.TenantInfo {
 		CreatedAt:           t.CreatedAt,
 		TrialEndsAt:         t.TrialEndsAt,
 		DeletionScheduledAt: t.DeletionScheduledAt,
+		StatusReason:        t.StatusReason,
 	}
 }
 

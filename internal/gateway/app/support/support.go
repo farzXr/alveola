@@ -101,15 +101,25 @@ type Deps struct {
 	// клиентских данных и каждое действие сотрудника записываются ДО
 	// выдачи данных и до выполнения действия.
 	Audit adminport.PlatformAdmin
+	// TenantCache — кэш состояния организаций Gateway (tenantctx.Binder,
+	// R1.4.3): блокировка и её снятие сбрасывают его на этой реплике;
+	// nil — сбрасывать нечего.
+	TenantCache TenantCache
 	// Logger — журнал процесса: отказ записи отклонённой попытки
 	// (RecordRefusal) ответ не меняет.
 	Logger *slog.Logger
+}
+
+// TenantCache — кэш состояния организаций (tenantctx.Binder).
+type TenantCache interface {
+	Invalidate(tenantID uuid.UUID)
 }
 
 // Console — операции консоли поддержки.
 type Console struct {
 	tenants tenantport.Tenant
 	audit   adminport.PlatformAdmin
+	cache   TenantCache
 	logger  *slog.Logger
 }
 
@@ -119,7 +129,7 @@ func New(d Deps) *Console {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Console{tenants: d.Tenants, audit: d.Audit, logger: logger}
+	return &Console{tenants: d.Tenants, audit: d.Audit, cache: d.TenantCache, logger: logger}
 }
 
 // actor — субъект записи журнала: сотрудник платформы.
@@ -175,16 +185,9 @@ func (c *Console) ListOrganizations(ctx context.Context, op Operator, f Organiza
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(countWorkers)
 	for i, t := range resp.Result.Tenants {
-		out[i] = OrganizationSummary{ID: t.TenantID, Name: t.Name, Plan: t.Plan, Status: t.Status, CreatedAt: t.CreatedAt}
-		g.Go(func() error {
-			u, err := c.tenants.GetUsageReport(gctx, tenantport.GetUsageReportRequest{TenantID: t.TenantID})
-			if err != nil {
-				return err
-			}
-			out[i].DeviceCount = u.Usage.Devices.Current
-			out[i].UserCount = u.Usage.Users.Current
-			out[i].LimitsOverridden = u.Usage.Devices.Overridden || u.Usage.Users.Overridden || u.Usage.Sites.Overridden
-			return nil
+		g.Go(func() (err error) {
+			out[i], err = c.summary(gctx, t)
+			return err
 		})
 	}
 	if err := g.Wait(); err != nil {
@@ -198,6 +201,20 @@ func (c *Console) ListOrganizations(ctx context.Context, op Operator, f Organiza
 		return nil, "", err
 	}
 	return out, resp.Result.NextCursor, nil
+}
+
+// summary — сводка организации t со счётчиками из её отчёта об
+// использовании.
+func (c *Console) summary(ctx context.Context, t tenantport.TenantInfo) (OrganizationSummary, error) {
+	u, err := c.tenants.GetUsageReport(ctx, tenantport.GetUsageReportRequest{TenantID: t.TenantID})
+	if err != nil {
+		return OrganizationSummary{}, err
+	}
+	return OrganizationSummary{
+		ID: t.TenantID, Name: t.Name, Plan: t.Plan, Status: t.Status, CreatedAt: t.CreatedAt,
+		DeviceCount: u.Usage.Devices.Current, UserCount: u.Usage.Users.Current,
+		LimitsOverridden: u.Usage.Devices.Overridden || u.Usage.Users.Overridden || u.Usage.Sites.Overridden,
+	}, nil
 }
 
 // AuditFilter — отбор журнала операторов в консоли.

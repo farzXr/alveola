@@ -2120,6 +2120,7 @@ export interface components {
         /** @description Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается). */
         SupportReason: string;
         CustomLimitOverride: {
+            /** @description Предел устройств организации: не больше 1000, предела ответа getLatestReadings, иначе дашборд показывал бы не все устройства. Большее значение отвергается 422. */
             deviceLimit?: number;
             rulesPerDeviceLimit?: number;
             userLimit?: number;

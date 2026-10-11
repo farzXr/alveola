@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -30,6 +31,7 @@ import (
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/testkit"
+	aggregationport "alveola/internal/telemetry/aggregation/port"
 	tenantport "alveola/internal/tenant/port"
 	tenantmocks "alveola/internal/tenant/port/mocks"
 )
@@ -371,4 +373,117 @@ func TestIsConsole(t *testing.T) {
 	} {
 		assert.Equal(t, want, httpin.IsConsole(pattern), pattern)
 	}
+}
+
+// US-703 (Gateway): блокировка — журнал до действия (начало с состоянием
+// до и введённым основанием), блокировка модулем организаций с
+// оператором и основанием, завершение с исходом; ответ — организация со
+// статусом blockedAdmin.
+func TestSupportBlockOrganization_AuditFirst(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	operator, org, corr := uuid.NewString(), uuid.New(), uuid.New()
+	var order []string
+	e.tenants.EXPECT().GetTenant(mock.Anything, tenantport.GetTenantRequest{TenantID: org}).Return(tenantport.GetTenantResponse{
+		Tenant: tenantport.TenantInfo{TenantID: org, Name: "Школа", Plan: tenantport.PlanBasic, Status: tenantport.StatusActive},
+	}, nil)
+	e.audit.EXPECT().BeginAdminAction(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.BeginAdminActionRequest) (adminport.BeginAdminActionResponse, error) {
+			order = append(order, "begin")
+			assert.Equal(t, org, req.TenantID)
+			assert.Equal(t, adminport.ActionTenantBlocked, req.Action)
+			assert.Equal(t, adminport.ReasonTermsViolation, req.ReasonCode)
+			assert.Equal(t, operator, req.Actor.ID)
+			assert.JSONEq(t, `{"status":"ACTIVE"}`, string(req.BeforeState))
+			assert.Equal(t, "массовая рассылка спама", req.ReasonDetail)
+			return adminport.BeginAdminActionResponse{CorrelationID: corr}, nil
+		})
+	e.tenants.EXPECT().BlockTenant(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.BlockTenantRequest) (tenantport.BlockTenantResponse, error) {
+			order = append(order, "block")
+			assert.Equal(t, tenantport.BlockTenantRequest{TenantID: org, Reason: "массовая рассылка спама", SupportOperatorID: operator}, req)
+			return tenantport.BlockTenantResponse{Tenant: tenantport.TenantInfo{TenantID: org, Name: "Школа", Plan: tenantport.PlanBasic,
+				Status: tenantport.StatusBlockedAdmin, StatusReason: req.Reason}}, nil
+		})
+	e.audit.EXPECT().CompleteAdminAction(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.CompleteAdminActionRequest) (adminport.CompleteAdminActionResponse, error) {
+			order = append(order, "complete")
+			assert.Equal(t, corr, req.CorrelationID)
+			assert.Equal(t, adminport.OutcomeSucceeded, req.Outcome)
+			assert.JSONEq(t, `{"status":"BLOCKED_ADMIN","statusReason":"массовая рассылка спама"}`, string(req.AfterState))
+			return adminport.CompleteAdminActionResponse{AuditID: uuid.New()}, nil
+		})
+	e.tenants.EXPECT().GetUsageReport(mock.Anything, mock.Anything).Return(tenantport.GetUsageReportResponse{}, nil)
+
+	status, body := e.do(t, http.MethodPost, "/api/v1/support/organizations/"+org.String()+"/block", e.staff(t, operator),
+		`{"reason":"массовая рассылка спама"}`)
+	require.Equal(t, http.StatusOK, status, string(body))
+	var o api.SupportOrganization
+	require.NoError(t, json.Unmarshal(body, &o))
+	assert.Equal(t, api.TenantStatusBlockedAdmin, o.Status)
+	assert.Equal(t, []string{"begin", "block", "complete"}, order, "журнал — до действия")
+}
+
+// Предел устройств расширения FR-45 равен пределу ответа текущих показаний:
+// организация крупнее него видела бы на дашборде молча обрезанный перечень
+// (R0.6.7). Само расширение появится в R3.3.1, поэтому значение в пределах
+// нормы пока даёт 404 нереализованной операции, а не отказ проверки.
+func TestSupportSetLimitOverride_DeviceLimitCap(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	token := e.staff(t, uuid.NewString())
+	path := "/api/v1/support/organizations/" + uuid.NewString() + "/limit-override"
+	body := func(limit int) string {
+		return fmt.Sprintf(`{"reason":"договор с клиентом","deviceLimit":%d}`, limit)
+	}
+
+	status, out := e.do(t, http.MethodPut, path, token, body(aggregationport.MaxLatestDevices+1))
+	assert.Equal(t, http.StatusUnprocessableEntity, status, string(out))
+	assert.Contains(t, string(out), "/deviceLimit")
+
+	status, out = e.do(t, http.MethodPut, path, token, body(aggregationport.MaxLatestDevices))
+	assert.Equal(t, http.StatusNotFound, status, string(out))
+	status, out = e.do(t, http.MethodPut, path, token, `{"reason":"договор с клиентом"}`)
+	assert.Equal(t, http.StatusNotFound, status, string(out))
+}
+
+// Снятие блокировки с не заблокированной администратором организации —
+// 409 (приостановка за неоплату этим вызовом не снимается), в журнале —
+// завершение с исходом FAILED; основание короче 10 символов или с
+// пробельными краями — 422 без обращения к модулям; неизвестная
+// организация — 404 без записи.
+func TestSupportUnblockOrganization_Refusals(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	operator, org, missing, corr := uuid.NewString(), uuid.New(), uuid.New(), uuid.New()
+	e.tenants.EXPECT().GetTenant(mock.Anything, tenantport.GetTenantRequest{TenantID: org}).Return(tenantport.GetTenantResponse{
+		Tenant: tenantport.TenantInfo{TenantID: org, Status: tenantport.StatusSuspendedNonpayment},
+	}, nil)
+	e.tenants.EXPECT().GetTenant(mock.Anything, tenantport.GetTenantRequest{TenantID: missing}).
+		Return(tenantport.GetTenantResponse{}, apperr.Wrap(apperr.NotFound, errors.New("нет")))
+	e.audit.EXPECT().BeginAdminAction(mock.Anything, mock.Anything).Return(adminport.BeginAdminActionResponse{CorrelationID: corr}, nil).Once()
+	e.tenants.EXPECT().UnblockTenant(mock.Anything, mock.Anything).Return(tenantport.UnblockTenantResponse{},
+		apperr.Explained(apperr.Conflict, errors.New("не заблокирована"), "Организация не заблокирована администратором."))
+	e.audit.EXPECT().CompleteAdminAction(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.CompleteAdminActionRequest) (adminport.CompleteAdminActionResponse, error) {
+			assert.Equal(t, adminport.OutcomeFailed, req.Outcome)
+			assert.NotEmpty(t, req.FailureReason)
+			assert.Empty(t, req.AfterState)
+			return adminport.CompleteAdminActionResponse{}, nil
+		}).Once()
+
+	token := e.staff(t, operator)
+	status, body := e.do(t, http.MethodPost, "/api/v1/support/organizations/"+org.String()+"/unblock", token,
+		`{"reason":"оплата поступила"}`)
+	assert.Equal(t, http.StatusConflict, status, string(body))
+	// Основание короче 10 символов и основание с пробельными краями (схема
+	// SupportReason: края не обрезаются, а отвергаются) — 422 /reason.
+	for _, reason := range []string{`коротко`, `123456789\n`, ` оплата поступила`, `оплата поступила\t`} {
+		status, body = e.do(t, http.MethodPost, "/api/v1/support/organizations/"+org.String()+"/unblock", token, `{"reason":"`+reason+`"}`)
+		assert.Equal(t, http.StatusUnprocessableEntity, status, reason)
+		assert.Contains(t, string(body), "/reason")
+	}
+	status, _ = e.do(t, http.MethodPost, "/api/v1/support/organizations/"+missing.String()+"/block", token,
+		`{"reason":"нарушение условий"}`)
+	assert.Equal(t, http.StatusNotFound, status)
 }

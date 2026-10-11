@@ -99,7 +99,8 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 // (сервер support контракта) с токеном сотрудника со вторым фактором.
 // Задача, реализующая операцию консоли, дописывает её сюда и в
 // schemathesis.toml.
-var supportOperations = []string{"supportListOrganizations", "supportListAuditLog"}
+var supportOperations = []string{"supportListOrganizations", "supportListAuditLog", "supportBlockOrganization",
+	"supportUnblockOrganization"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -687,6 +688,23 @@ func TestSchemathesis(t *testing.T) {
 				Outcome: adminport.OutcomeSucceeded, OccurredAt: at.Add(-time.Minute)},
 		}, Page: adminport.PageResponse{NextCursor: "next"},
 	}, nil).Maybe()
+	// Блокировка и снятие (R1.4.3): организация пути блокируется и
+	// снимается успешно; журнал — начало и завершение.
+	audit.EXPECT().BeginAdminAction(mock.Anything, mock.Anything).
+		Return(adminport.BeginAdminActionResponse{CorrelationID: uuid.New()}, nil).Maybe()
+	audit.EXPECT().CompleteAdminAction(mock.Anything, mock.Anything).
+		Return(adminport.CompleteAdminActionResponse{AuditID: uuid.New()}, nil).Maybe()
+	tenants.EXPECT().BlockTenant(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.BlockTenantRequest) (tenantport.BlockTenantResponse, error) {
+			return tenantport.BlockTenantResponse{Tenant: tenantport.TenantInfo{TenantID: req.TenantID, Name: "Школа",
+				Plan: tenantport.PlanTrial, Status: tenantport.StatusBlockedAdmin, StatusReason: req.Reason,
+				CreatedAt: time.Now().UTC()}}, nil
+		}).Maybe()
+	tenants.EXPECT().UnblockTenant(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.UnblockTenantRequest) (tenantport.UnblockTenantResponse, error) {
+			return tenantport.UnblockTenantResponse{Tenant: tenantport.TenantInfo{TenantID: req.TenantID, Name: "Школа",
+				Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial, CreatedAt: time.Now().UTC()}}, nil
+		}).Maybe()
 	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: logger})
 	supportMux := http.NewServeMux()
 	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,

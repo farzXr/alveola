@@ -4592,7 +4592,13 @@ components:
       type: object
       required: [reason]
       properties:
-        deviceLimit: { type: integer }
+        deviceLimit:
+          type: integer
+          maximum: 1000
+          description: >
+            Предел устройств организации: не больше 1000, предела ответа
+            getLatestReadings, иначе дашборд показывал бы не все устройства.
+            Большее значение отвергается 422.
         rulesPerDeviceLimit: { type: integer }
         userLimit: { type: integer }
         historyRetentionDays: { type: integer }
@@ -5004,6 +5010,9 @@ components:
 #       (admin.proto ActionPhase): без них записи начала и завершения одной
 #       операции в выдаче неразличимы; описания action, targetType,
 #       reasonCode (закрытые перечни) и outcome. Новые поля необязательны.
+#       CustomLimitOverride.deviceLimit — maximum 1000, предел ответа
+#       getLatestReadings; большее значение отвергается 422 (находка
+#       R0.6.7, решение владельца 2026-11-01).
 #       SupportReason — общая схема основания операций консоли
 #       (supportBlockOrganization, supportUnblockOrganization,
 #       supportResetClaimCode, supportForceRebindDevice,

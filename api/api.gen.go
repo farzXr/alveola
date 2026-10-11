@@ -2413,6 +2413,7 @@ type CurrentUser struct {
 
 // CustomLimitOverride defines model for CustomLimitOverride.
 type CustomLimitOverride struct {
+	// DeviceLimit Предел устройств организации: не больше 1000, предела ответа getLatestReadings, иначе дашборд показывал бы не все устройства. Большее значение отвергается 422.
 	DeviceLimit          *int       `json:"deviceLimit,omitempty"`
 	ExpiresAt            *time.Time `json:"expiresAt,omitempty"`
 	HistoryRetentionDays *int       `json:"historyRetentionDays,omitempty"`

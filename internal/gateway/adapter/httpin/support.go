@@ -3,7 +3,9 @@ package httpin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -11,6 +13,7 @@ import (
 	adminport "alveola/internal/admin/port"
 	"alveola/internal/gateway/app/support"
 	"alveola/internal/platform/apperr"
+	aggregationport "alveola/internal/telemetry/aggregation/port"
 	tenantport "alveola/internal/tenant/port"
 )
 
@@ -179,4 +182,107 @@ func auditLogEntry(e adminport.AdminLogEntry) api.AuditLogEntry {
 		out.CorrelationId = &corr
 	}
 	return out
+}
+
+// minReasonLength — минимальная длина основания операций консоли
+// (minLength: 10 схемы SupportReason контракта): короткое основание
+// неотличимо от ошибки оператора (10j/04, BlockInput).
+const minReasonLength = 10
+
+// reasonOf — основание операции консоли из тела: без тела — 400, короче
+// minReasonLength символов либо с пробельным символом в начале или в
+// конце — 422 /reason. Это ровно схема SupportReason контракта (minLength и
+// pattern): пробельные края отвергаются, а не обрезаются. При обрезке
+// длина на сервере считалась бы после неё, а по контракту — у строки
+// целиком, и основание «9 символов и перевод строки», допустимое по
+// контракту, сервер отвергал бы. Пробельный символ — unicode.IsSpace
+// (strings.TrimSpace), свойство Unicode White_Space: тот же класс, что
+// перечислен в pattern (сверку держит TestReasonOf_MatchesContract).
+func reasonOf(present bool, reason string) (string, error) {
+	if !present {
+		return "", apperr.Wrap(apperr.BadRequest, errNoBody)
+	}
+	if utf8.RuneCountInString(reason) < minReasonLength {
+		return "", apperr.InvalidInput(apperr.Violation{
+			Pointer: "/reason", Detail: "основание — не короче 10 символов", Code: "too-short",
+		})
+	}
+	if strings.TrimSpace(reason) != reason {
+		return "", apperr.InvalidInput(apperr.Violation{
+			Pointer: "/reason", Detail: "основание не начинается и не заканчивается пробелом или переводом строки", Code: "invalid-format",
+		})
+	}
+	return reason, nil
+}
+
+// SupportBlockOrganization — POST /support/organizations/{orgId}/block:
+// административная блокировка за нарушение условий использования (FR-33,
+// US-703; x-required-permission platform:support). Основание обязательно;
+// действие — в журнале аудита до и после выполнения.
+func (s *Server) SupportBlockOrganization(ctx context.Context, req api.SupportBlockOrganizationRequestObject) (api.SupportBlockOrganizationResponseObject, error) {
+	c, op, err := s.console(ctx)
+	if err != nil {
+		return nil, err
+	}
+	org, err := parseID(req.OrgId)
+	if err != nil {
+		return nil, err
+	}
+	var body string
+	if req.Body != nil {
+		body = req.Body.Reason
+	}
+	reason, err := reasonOf(req.Body != nil, body)
+	if err != nil {
+		return nil, err
+	}
+	o, err := c.BlockOrganization(ctx, op, org, reason)
+	if err != nil {
+		return nil, err
+	}
+	return api.SupportBlockOrganization200JSONResponse(supportOrganization(o)), nil
+}
+
+// SupportSetLimitOverride — PUT /support/organizations/{orgId}/limit-override
+// (FR-45). Запись расширения — задача R3.3.1, до неё операция отвечает 404,
+// как нереализованная. Предел deviceLimit действует уже сейчас: организацию
+// больше MaxLatestDevices устройств дашборд показал бы не целиком (R0.6.7).
+func (s *Server) SupportSetLimitOverride(ctx context.Context, req api.SupportSetLimitOverrideRequestObject) (api.SupportSetLimitOverrideResponseObject, error) {
+	if _, _, err := s.console(ctx); err != nil {
+		return nil, err
+	}
+	if req.Body != nil && req.Body.DeviceLimit != nil && *req.Body.DeviceLimit > aggregationport.MaxLatestDevices {
+		return nil, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/deviceLimit", Detail: fmt.Sprintf("не больше %d устройств", aggregationport.MaxLatestDevices), Code: "out-of-range",
+		})
+	}
+	return nil, notImplemented("SupportSetLimitOverride")
+}
+
+// SupportUnblockOrganization — POST /support/organizations/{orgId}/unblock:
+// снятие административной блокировки решением сотрудника (FR-33a).
+// Организация не заблокирована администратором — 409 (приостановка за
+// неоплату этим вызовом не снимается).
+func (s *Server) SupportUnblockOrganization(ctx context.Context, req api.SupportUnblockOrganizationRequestObject) (api.SupportUnblockOrganizationResponseObject, error) {
+	c, op, err := s.console(ctx)
+	if err != nil {
+		return nil, err
+	}
+	org, err := parseID(req.OrgId)
+	if err != nil {
+		return nil, err
+	}
+	var body string
+	if req.Body != nil {
+		body = req.Body.Reason
+	}
+	reason, err := reasonOf(req.Body != nil, body)
+	if err != nil {
+		return nil, err
+	}
+	o, err := c.UnblockOrganization(ctx, op, org, reason)
+	if err != nil {
+		return nil, err
+	}
+	return api.SupportUnblockOrganization200JSONResponse(supportOrganization(o)), nil
 }

@@ -51,3 +51,81 @@ func TestParsePlan(t *testing.T) {
 	_, err := ParsePlan("free")
 	require.ErrorIs(t, err, ErrUnknownPlan)
 }
+
+// Административная блокировка (FR-33): из любого рабочего статуса —
+// BLOCKED_ADMIN с основанием и прежним статусом; повтор — без изменений
+// и без подмены основания; ожидающая удаления и блокировка без основания
+// — отказ.
+func TestTenant_Block(t *testing.T) {
+	t.Parallel()
+	for _, from := range []Status{StatusPendingVerification, StatusTrial, StatusActive, StatusPendingPayment, StatusSuspendedNonpayment} {
+		tn := Tenant{Status: from}
+		changed, err := tn.Block("  рассылка спама  ")
+		require.NoError(t, err, from)
+		assert.True(t, changed, from)
+		assert.Equal(t, StatusBlockedAdmin, tn.Status, from)
+		assert.Equal(t, from, tn.BlockedFrom, from)
+		assert.Equal(t, "рассылка спама", tn.StatusReason)
+		again, err := tn.Block("другое основание")
+		require.NoError(t, err)
+		assert.False(t, again, "повтор блокировки")
+		assert.Equal(t, "рассылка спама", tn.StatusReason, "основание первой блокировки сохраняется")
+	}
+	deleting := Tenant{Status: StatusPendingDeletion}
+	_, err := deleting.Block("нарушение условий")
+	assert.ErrorIs(t, err, ErrNotBlockable)
+	active := Tenant{Status: StatusActive}
+	_, err = active.Block("   ")
+	assert.ErrorIs(t, err, ErrNoReason)
+}
+
+// Снятие блокировки (FR-33a) возвращает статус до блокировки: в том
+// числе приостановку за неоплату — снятие блокировки оплату не
+// заменяет; пробный период, истёкший за время блокировки, — ожидание
+// оплаты. Не заблокированную администратором снять нельзя.
+func TestTenant_Unblock(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 10, 6, 9, 0, 0, 0, time.UTC)
+	suspended := Tenant{Status: StatusSuspendedNonpayment}
+	_, err := suspended.Block("нарушение условий")
+	require.NoError(t, err)
+	require.NoError(t, suspended.Unblock(now))
+	assert.Equal(t, StatusSuspendedNonpayment, suspended.Status, "снятие блокировки не снимает приостановку за неоплату")
+	assert.Empty(t, suspended.BlockedFrom)
+	assert.Empty(t, suspended.StatusReason)
+
+	trial := Tenant{Status: StatusTrial, Plan: PlanTrial, TrialEndsAt: now.Add(24 * time.Hour)}
+	_, err = trial.Block("нарушение условий")
+	require.NoError(t, err)
+	require.NoError(t, trial.Unblock(now.Add(48*time.Hour)))
+	assert.Equal(t, StatusPendingPayment, trial.Status, "пробный период истёк за время блокировки")
+
+	err = (&Tenant{Status: StatusSuspendedNonpayment}).Unblock(now)
+	assert.ErrorIs(t, err, ErrNotBlocked, "приостановку за неоплату сотрудник не снимает")
+}
+
+// US-703: поступление оплаты административную блокировку НЕ снимает —
+// меняется только статус, в который организацию вернёт снятие
+// блокировки сотрудником; без блокировки оплата возобновляет
+// обслуживание (FR-43, FR-33a).
+func TestTenant_US703_PaymentDoesNotUnblock(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 10, 6, 9, 0, 0, 0, time.UTC)
+	tn := Tenant{Status: StatusSuspendedNonpayment}
+	_, err := tn.Block("нарушение условий использования")
+	require.NoError(t, err)
+	assert.False(t, tn.Reinstate(), "оплата статус заблокированной не меняет")
+	assert.Equal(t, StatusBlockedAdmin, tn.Status)
+	require.NoError(t, tn.Unblock(now))
+	assert.Equal(t, StatusActive, tn.Status, "после снятия блокировки — оплаченная организация")
+
+	blockedActive := Tenant{Status: StatusActive}
+	_, err = blockedActive.Block("нарушение условий использования")
+	require.NoError(t, err)
+	assert.False(t, blockedActive.Reinstate())
+	assert.Equal(t, StatusBlockedAdmin, blockedActive.Status)
+
+	unpaid := Tenant{Status: StatusSuspendedNonpayment}
+	assert.True(t, unpaid.Reinstate())
+	assert.Equal(t, StatusActive, unpaid.Status)
+}

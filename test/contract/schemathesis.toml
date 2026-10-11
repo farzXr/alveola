@@ -394,3 +394,20 @@ checks.ignored_auth.enabled = true
 include-operation-id = "supportListAuditLog"
 parameters = { "query.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 checks.negative_data_rejection.enabled = false
+
+# Блокировка и снятие блокировки организации (R1.4.3): организация пути —
+# организация теста (со случайным orgId — 404, схема ответа 200 не
+# проверялась бы); порт организаций — мок (блокировка и снятие успешны),
+# журнал — мок. Основание короче 10 символов или с пробельными краями —
+# 422 /reason: сервер проверяет ровно схему SupportReason (minLength и
+# pattern), края не обрезает — иначе проход positive находил «9 символов и
+# перевод строки», допустимые по контракту и отвергнутые сервером. 409
+# снятия с не заблокированной организации, порядок записей журнала и отказ
+# без основания проверяют модульные тесты Gateway и сквозной тест US-703.
+[[operations]]
+include-operation-id = "supportBlockOrganization"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "supportUnblockOrganization"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

@@ -84,7 +84,28 @@ type Tenant struct {
 	// DeletionScheduledAt — плановое удаление данных после отмены
 	// подписки; нулевое — не запланировано.
 	DeletionScheduledAt time.Time
+	// StatusReason — основание текущего статуса: причина блокировки,
+	// введённая сотрудником (FR-33); пусто — основания нет (R1.4.3).
+	StatusReason string
+	// BlockedFrom — статус до административной блокировки; пусто — не
+	// заблокирована (R1.4.3).
+	BlockedFrom Status
 }
+
+// Ошибки административной блокировки (FR-33, FR-33a; R1.4.3).
+var (
+	// ErrNotBlockable — организацию в этом статусе заблокировать нельзя:
+	// ожидающая удаления уже не обслуживается, и блокировка подменила бы
+	// статус, по которому её данные удаляются (BR-20).
+	ErrNotBlockable = errors.New("tenant: организацию в этом статусе заблокировать нельзя")
+	// ErrNotBlocked — снимается блокировка с организации, не
+	// заблокированной администратором: приостановка за неоплату снимается
+	// оплатой, а не сотрудником (FR-33a).
+	ErrNotBlocked = errors.New("tenant: организация не заблокирована администратором")
+	// ErrNoReason — блокировка и её снятие без основания: неотличимы от
+	// ошибки оператора (10j/04, BlockInput).
+	ErrNoReason = errors.New("tenant: основание блокировки не указано")
+)
 
 // NewTenant создаёт организацию с идентификатором id в момент now —
 // служебное создание (подкоманда alveola tenant create, R0.3.1):
@@ -150,4 +171,60 @@ func (t *Tenant) ExpireTrial(now time.Time) (changed bool) {
 	}
 	t.Status = StatusPendingPayment
 	return true
+}
+
+// Block — административная блокировка за нарушение условий
+// использования (FR-33) с основанием reason: статус
+// BLOCKED_ADMIN, прежний статус запоминается для снятия. Уже
+// заблокированная — без изменений (changed = false): повтор блокировки не
+// подменяет основание первой. Ожидающая удаления — ErrNotBlockable.
+func (t *Tenant) Block(reason string) (changed bool, err error) {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return false, ErrNoReason
+	}
+	switch t.Status {
+	case StatusBlockedAdmin:
+		return false, nil
+	case StatusPendingDeletion:
+		return false, ErrNotBlockable
+	case StatusPendingVerification, StatusTrial, StatusActive, StatusPendingPayment, StatusSuspendedNonpayment:
+	}
+	t.BlockedFrom, t.Status, t.StatusReason = t.Status, StatusBlockedAdmin, reason
+	return true, nil
+}
+
+// Unblock снимает административную блокировку решением сотрудника
+// (FR-33a) в момент now: организация возвращается в статус до блокировки.
+// Если до блокировки шёл пробный период и он истёк за время блокировки —
+// PENDING_PAYMENT, как при истечении без блокировки (ExpireTrial).
+// Приостановленная за неоплату остаётся приостановленной: снятие
+// блокировки оплату не заменяет («и наоборот»). Не заблокированная
+// администратором — ErrNotBlocked.
+func (t *Tenant) Unblock(now time.Time) error {
+	if t.Status != StatusBlockedAdmin || t.BlockedFrom == "" {
+		return ErrNotBlocked
+	}
+	t.Status, t.BlockedFrom, t.StatusReason = t.BlockedFrom, "", ""
+	t.ExpireTrial(now)
+	return nil
+}
+
+// Reinstate — поступление оплаты (FR-43; вызывающий — обработка платежа
+// R3, HandlePaymentEvent): приостановленная за неоплату и ожидающая оплаты
+// организация становится активной. Административную блокировку оплата НЕ
+// снимает (FR-33a, US-703): у заблокированной меняется только статус, в
+// который её вернёт снятие блокировки сотрудником, — оплата погасила
+// неоплату, а нарушение условий остаётся. changed — статус организации
+// изменился. Тариф после оплаты выставляет обработка платежа (R3).
+func (t *Tenant) Reinstate() (changed bool) {
+	switch {
+	case t.Status == StatusSuspendedNonpayment || t.Status == StatusPendingPayment:
+		t.Status = StatusActive
+		return true
+	case t.Status == StatusBlockedAdmin &&
+		(t.BlockedFrom == StatusSuspendedNonpayment || t.BlockedFrom == StatusPendingPayment):
+		t.BlockedFrom = StatusActive
+	}
+	return false
 }

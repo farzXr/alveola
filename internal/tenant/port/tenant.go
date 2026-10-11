@@ -44,6 +44,22 @@ type Tenant interface {
 	// доступов). Вызывающий — только Gateway консоли поддержки: без
 	// SupportOperatorID — apperr.Invalid.
 	ListTenants(ctx context.Context, req ListTenantsRequest) (ListTenantsResponse, error)
+	// BlockTenant — административная блокировка за нарушение условий
+	// использования (FR-33, US-703; R1.4.3): статус BLOCKED_ADMIN,
+	// основание — Tenant.status_reason, событие tenant.status.changed в той
+	// же транзакции. Доступ организации закрыт, кроме выгрузки данных
+	// (Gateway, tenantctx). Уже заблокированная — без изменений; ожидающая
+	// удаления — apperr.Conflict; нет организации — apperr.NotFound. Без
+	// SupportOperatorID и основания — apperr.Invalid: метод вызывает только
+	// консоль поддержки, автоматика (неоплата) приостанавливает другим
+	// методом (FR-43, 10j/10).
+	BlockTenant(ctx context.Context, req BlockTenantRequest) (BlockTenantResponse, error)
+	// UnblockTenant снимает административную блокировку решением
+	// сотрудника (FR-33a): организация возвращается в статус до
+	// блокировки (истёкший за время блокировки пробный период —
+	// PENDING_PAYMENT). Не заблокированная администратором —
+	// apperr.Conflict: приостановка за неоплату снимается оплатой.
+	UnblockTenant(ctx context.Context, req UnblockTenantRequest) (UnblockTenantResponse, error)
 	// GetPlanLimits возвращает ЭФФЕКТИВНЫЕ пределы тарифа организации —
 	// с учётом неистёкшего индивидуального расширения (решение Р-11).
 	GetPlanLimits(ctx context.Context, req GetPlanLimitsRequest) (GetPlanLimitsResponse, error)
@@ -218,6 +234,9 @@ type TenantInfo struct {
 	TrialEndsAt time.Time
 	// DeletionScheduledAt — плановое удаление данных; нулевое — нет.
 	DeletionScheduledAt time.Time
+	// StatusReason — основание текущего статуса: причина блокировки
+	// сотрудником (BlockTenantRequest.reason, R1.4.3); пусто — нет.
+	StatusReason string
 }
 
 // CreateTenantRequest — alveola.tenant.v1.CreateTenantRequest. Поле
@@ -281,6 +300,32 @@ type TenantPage struct {
 // ListTenantsResponse — alveola.tenant.v1.ListTenantsResponse.
 type ListTenantsResponse struct {
 	Result TenantPage
+}
+
+// BlockTenantRequest — alveola.tenant.v1.BlockTenantRequest.
+type BlockTenantRequest struct {
+	TenantID uuid.UUID
+	// Reason — основание, введённое сотрудником (FR-33).
+	Reason string
+	// SupportOperatorID — сотрудник платформы (обязателен, FR-35).
+	SupportOperatorID string
+}
+
+// BlockTenantResponse — alveola.tenant.v1.BlockTenantResponse.
+type BlockTenantResponse struct {
+	Tenant TenantInfo
+}
+
+// UnblockTenantRequest — alveola.tenant.v1.UnblockTenantRequest.
+type UnblockTenantRequest struct {
+	TenantID          uuid.UUID
+	Reason            string
+	SupportOperatorID string
+}
+
+// UnblockTenantResponse — alveola.tenant.v1.UnblockTenantResponse.
+type UnblockTenantResponse struct {
+	Tenant TenantInfo
 }
 
 // ConfirmOwnerEmailRequest — alveola.tenant.v1.ConfirmOwnerEmailRequest.

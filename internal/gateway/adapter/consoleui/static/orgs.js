@@ -1,7 +1,8 @@
 // Раздел «Организации» консоли поддержки (FR-32, US-701; R1.4.1):
 // перечень организаций со статусом, тарифом и счётчиками —
 // GET /support/organizations. Только метаданные: показаний и данных
-// участников API консоли не отдаёт.
+// участников API консоли не отдаёт. Блокировка за нарушение условий и её
+// снятие (FR-33, FR-33a; R1.4.3) — с обязательным основанием.
 "use strict";
 
 (() => {
@@ -23,7 +24,39 @@
     Console.cell(tr, org.userCount);
     Console.cell(tr, org.limitsOverridden ? "расширены" : "тариф");
     Console.cell(tr, Console.formatTime(org.createdAt));
+    const actions = Console.cell(tr, "");
+    if (org.status === "blockedAdmin") {
+      actions.appendChild(button("Снять блокировку", () => changeStatus(org, "unblock")));
+    } else if (org.status !== "pendingDeletion") {
+      actions.appendChild(button("Заблокировать", () => changeStatus(org, "block")));
+    }
     return tr;
+  }
+
+  function button(text, onClick) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = text;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  // changeStatus — блокировка или снятие с основанием не короче 10
+  // символов; основание хранится в журнале аудита только зашифрованным.
+  async function changeStatus(org, op) {
+    const question = op === "block"
+      ? "Основание блокировки «" + org.name + "» (не короче 10 символов). Доступ организации будет закрыт, кроме выгрузки данных; оплата блокировку не снимает."
+      : "Основание снятия блокировки «" + org.name + "» (не короче 10 символов).";
+    const reason = window.prompt(question, "");
+    if (reason === null) {
+      return;
+    }
+    try {
+      await Console.call("POST", "/support/organizations/" + encodeURIComponent(org.id) + "/" + op, { reason: reason.trim() });
+      await load(false);
+    } catch (e) {
+      Console.showError(e);
+    }
   }
 
   async function load(append) {

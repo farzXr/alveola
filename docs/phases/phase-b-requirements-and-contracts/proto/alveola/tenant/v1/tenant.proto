@@ -215,9 +215,10 @@ message Tenant {
   // Заполняется при переходе в PENDING_DELETION (BR-20, 30 дней)
   google.protobuf.Timestamp deletion_scheduled_at = 8;
   // Причина текущего статуса: BlockTenantRequest.reason при блокировке
-  // администратором (FR-33). Хранится в tenants.tenants.status_reason,
-  // которую добавляет задача блокировки организации (R1.4.3); до неё
-  // поле пусто.
+  // администратором (FR-33). Хранится в tenants.tenants.status_reason
+  // (R1.4.3); статус до блокировки, в который организацию вернёт
+  // UnblockTenant, — в tenants.tenants.blocked_from_status. Снятие
+  // блокировки поле очищает.
   string status_reason = 9;
 }
 

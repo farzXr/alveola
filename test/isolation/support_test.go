@@ -130,3 +130,29 @@ func TestSupport_ReadsAreRecorded(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, client.status)
 	assert.Equal(t, before, count(`true`), "запрос пользователя организации журнал не пишет")
 }
+
+// Блокировка организации сотрудником (R1.4.3) закрывает доступ только
+// ей: клиентский API tenant-A — 403 tenant-blocked, tenant-B обслуживается
+// как прежде; после снятия блокировки tenant-A снова обслуживается.
+func TestSupport_BlockClosesOnlyTargetTenant(t *testing.T) {
+	t.Parallel()
+	s := newStack(t, rolesReal)
+	a, b := s.tenants.A, s.tenants.B
+	token := s.idp.StaffToken(t, uuid.NewString())
+	r := s.staffCall(t, token, http.MethodPost, "/api/v1/support/organizations/"+a.ID.String()+"/block",
+		`{"reason":"нарушение условий использования"}`)
+	require.Equal(t, http.StatusOK, r.status, string(r.body))
+
+	devicesOf := func(tn testkit.Tenant) response {
+		return s.as(t, tn.UserIDs[0], tn.ID, http.MethodGet, "/api/v1/organizations/"+tn.ID.String()+"/devices", "")
+	}
+	blocked := devicesOf(a)
+	assert.Equal(t, http.StatusForbidden, blocked.status)
+	assert.Contains(t, string(blocked.body), "tenant-blocked")
+	assert.Equal(t, http.StatusOK, devicesOf(b).status, "соседняя организация не затронута")
+
+	r = s.staffCall(t, token, http.MethodPost, "/api/v1/support/organizations/"+a.ID.String()+"/unblock",
+		`{"reason":"нарушение устранено клиентом"}`)
+	require.Equal(t, http.StatusOK, r.status, string(r.body))
+	assert.Equal(t, http.StatusOK, devicesOf(a).status)
+}
