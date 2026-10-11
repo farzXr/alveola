@@ -10,14 +10,16 @@ import (
 	"alveola/internal/gateway/app/tenantctx"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
+	"alveola/internal/platform/httpx"
 )
 
 // BindDevice — POST /organizations/{orgId}/devices: привязка
 // спровизионированного устройства по серийному номеру и коду привязки с
 // корпуса (FR-14, FR-15; US-302; x-required-permission
 // organization.administer — Owner и Admin). Нет устройства, оно уже
-// привязано или код неверен — один ответ 404 (FR-51), исчерпан предел
-// устройств тарифа — 429 quota-exceeded с полем quota.
+// привязано, код неверен или попытки заблокированы (FR-14a, R0.5.3) —
+// один ответ 404 (FR-51), исчерпан предел устройств тарифа — 429
+// quota-exceeded с полем quota.
 func (s *Server) BindDevice(ctx context.Context, req api.BindDeviceRequestObject) (api.BindDeviceResponseObject, error) {
 	tc, err := s.authorize(ctx, authz.PermAdminister)
 	if err != nil {
@@ -26,8 +28,13 @@ func (s *Server) BindDevice(ctx context.Context, req api.BindDeviceRequestObject
 	if req.Body == nil {
 		return nil, apperr.Wrap(apperr.BadRequest, errNoBody)
 	}
+	// Пользователь и адрес обратившегося — измерения ограничения попыток
+	// (FR-14a, R0.5.3); адрес — из проверенного X-Forwarded-For доверенных
+	// балансировщиков (httpx.ClientIP).
+	addr, _ := httpx.ClientIPFromContext(ctx)
 	in := deviceport.BindDeviceRequest{
 		TenantID: tc.TenantID, SerialNumber: req.Body.SerialNumber, ClaimCode: req.Body.ClaimCode,
+		RequestedBy: tc.UserID, ClientAddress: addr,
 	}
 	if req.Body.Room != nil {
 		in.Room = *req.Body.Room

@@ -17,7 +17,8 @@ import (
 )
 
 // US-302 (Gateway): привязка от владельца — 201, Location устройства,
-// организация — из токена, серийный номер, код и помещение — из тела;
+// организация и пользователь (измерение ограничения попыток, R0.5.3) —
+// из токена, серийный номер, код и помещение — из тела;
 // устройство в форме Device контракта (нераспределено: siteId null).
 func TestBindDevice_Created(t *testing.T) {
 	t.Parallel()
@@ -26,7 +27,7 @@ func TestBindDevice_Created(t *testing.T) {
 	tenant, user, id := uuid.New(), uuid.New(), uuid.New()
 	bound := time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC)
 	e.devices.EXPECT().BindDevice(mock.Anything, deviceport.BindDeviceRequest{
-		TenantID: tenant, SerialNumber: "ALV-0001", ClaimCode: "ABCDE-FGHJK", Room: "Кабинет 312",
+		TenantID: tenant, SerialNumber: "ALV-0001", ClaimCode: "ABCDE-FGHJK", Room: "Кабинет 312", RequestedBy: user,
 	}).Return(deviceport.BindDeviceResponse{Device: deviceport.Device{
 		DeviceID: id, TenantID: tenant, SerialNumber: "ALV-0001", Room: "Кабинет 312", Status: deviceport.DeviceStatusBound,
 		BindingGeneration: 1, RequestedTelemetryIntervalSec: 30, BoundAt: bound,

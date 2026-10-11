@@ -2,8 +2,10 @@
 // номеру и коду привязки (C4 L4 10f/08-binding-manager.puml, Binding
 // Manager; 10f/06-claim-code-verifier.puml; FR-14, FR-15; US-302).
 //
-// Порядок привязки (10f/08, bindFlow) — одна транзакция под ролью
-// alveola_binder с контекстом организации (И-1, tenant-isolation.md):
+// Порядок привязки (10f/08, bindFlow): попытка учитывается ограничителем
+// попыток ДО проверки кода и отдельно от привязки (шаг 0, R0.5.3;
+// app/claim), затем — одна транзакция под ролью alveola_binder с
+// контекстом организации (И-1, tenant-isolation.md):
 //
 //  1. консультативная блокировка предела устройств организации;
 //  2. непривязанное устройство по серийному номеру и имитовставка его
@@ -29,6 +31,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"alveola/internal/device/identity/app/claim"
 	"alveola/internal/device/identity/app/devicequota"
 	"alveola/internal/device/identity/domain"
 	"alveola/internal/device/identity/port"
@@ -78,6 +81,16 @@ type Repository interface {
 	Get(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Device, error)
 }
 
+// AttemptLimiter — ограничение неуспешных попыток привязки
+// (internal/device/identity/app/claim.Limiter, FR-14a).
+type AttemptLimiter interface {
+	// Reserve учитывает попытку до проверки кода; Allowed = false —
+	// попытки заблокированы.
+	Reserve(ctx context.Context, a claim.Attempt) (claim.Decision, error)
+	// Verified — код попытки верен: счёт неудач обнуляется.
+	Verified(ctx context.Context, a claim.Attempt, deviceID uuid.UUID)
+}
+
 // Manager — привязка устройств.
 type Manager struct {
 	pool    *pg.Pool
@@ -85,6 +98,7 @@ type Manager struct {
 	tenants tenantport.Tenant
 	events  msgbus.Publisher
 	mac     MAC
+	limiter AttemptLimiter
 	clock   clock.Clock
 	floor   time.Duration
 	wait    func(ctx context.Context, d time.Duration)
@@ -102,10 +116,11 @@ func WithFailureFloor(floor time.Duration, wait func(ctx context.Context, d time
 
 // New собирает привязку. tenants — порт модуля tenant: статус
 // организации и пределы её тарифа; events — публикатор исходящей таблицы
-// devices.outbox; mac — имитовставка с ключом crypto.hmac_key.
-func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, mac MAC, clk clock.Clock,
-	opts ...Option) *Manager {
-	m := &Manager{pool: pool, repo: repo, tenants: tenants, events: events, mac: mac, clock: clk,
+// devices.outbox; mac — имитовставка с ключом crypto.hmac_key; limiter —
+// ограничение неуспешных попыток (R0.5.3).
+func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, mac MAC,
+	limiter AttemptLimiter, clk clock.Clock, opts ...Option) *Manager {
+	m := &Manager{pool: pool, repo: repo, tenants: tenants, events: events, mac: mac, limiter: limiter, clock: clk,
 		floor: FailureFloor, wait: sleep}
 	for _, o := range opts {
 		o(m)
@@ -170,18 +185,36 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 		return domain.Device{}, err
 	}
 
-	var d domain.Device
+	// Попытка учитывается ДО проверки кода и фиксируется отдельно от
+	// транзакции привязки (10f/07): откат неудачной привязки счёт не
+	// откатывает. Заблокированная попытка отвечает так же, как неверный
+	// код, — тем же 404 и через то же время (uniformResponseRule).
+	attempt := claim.Attempt{Serial: serial, TenantID: req.TenantID, UserID: req.RequestedBy, Addr: req.ClientAddress}
+	decision, err := m.limiter.Reserve(ctx, attempt)
+	if err != nil {
+		return domain.Device{}, err
+	}
+	if !decision.Allowed {
+		m.equalize(ctx, start)
+		return domain.Device{}, apperr.Wrap(apperr.NotFound, domain.ErrClaimRejected)
+	}
+
+	var (
+		d        domain.Device
+		verified uuid.UUID
+	)
 	// И-1 tenant-isolation.md: привязка непривязанного устройства к
 	// организации контекста — под общей политикой строка не видна.
 	err = m.pool.InSystemTenantTx(ctx, pg.RoleBinder, req.TenantID, func(tx pgx.Tx) error {
-		claim, err := m.verify(ctx, tx, serial, code)
+		c, err := m.verify(ctx, tx, serial, code)
 		if err != nil {
 			return err
 		}
+		verified = c.DeviceID
 		if err := devicequota.Check(ctx, tx, m.repo, req.TenantID, limits.DeviceLimit); err != nil {
 			return err
 		}
-		b, err := domain.NewBinding(claim.DeviceID, req.TenantID, status, limits.HistoryRetentionDays, room, m.clock.Now())
+		b, err := domain.NewBinding(c.DeviceID, req.TenantID, status, limits.HistoryRetentionDays, room, m.clock.Now())
 		if err != nil {
 			return err
 		}
@@ -208,6 +241,11 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 			ChangedAt:         msgbus.At(b.BoundAt),
 		}, b.TenantID, b.BoundAt)
 	})
+	if verified != uuid.Nil {
+		// Код верен — и при успехе, и при отказе по пределу тарифа: счёт
+		// неудач обнуляется («не более 5 подряд», FR-14a).
+		m.limiter.Verified(ctx, attempt, verified)
+	}
 	switch {
 	case errors.Is(err, domain.ErrClaimRejected):
 		m.equalize(ctx, start)

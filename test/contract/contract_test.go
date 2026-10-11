@@ -278,7 +278,7 @@ func TestSchemathesis(t *testing.T) {
 	identity.EXPECT().RequestPasswordReset(mock.Anything, mock.Anything).
 		Return(identityport.RequestPasswordResetResponse{}, nil).Maybe()
 	public := bff.Public()
-	for pattern, h := range httpin.NewRecovery(identity, pw).Public() {
+	for pattern, h := range httpin.NewRecovery(identity, pw, nil, logger).Public() {
 		public[pattern] = h
 	}
 

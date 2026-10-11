@@ -3,6 +3,7 @@ package apperr
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"google.golang.org/grpc/codes"
 )
@@ -126,6 +127,19 @@ type Error struct {
 	// (FR-11a: отказ «с указанием текущего и предельного значения»,
 	// R0.4.11). Gateway выводит его в поле quota ответа 429.
 	Quota *Quota
+	// RateLimit — состояние ограничения частоты; только для RateLimited
+	// (R0.5.3). Gateway выводит его в заголовки ответа 429 Retry-After и
+	// X-RateLimit-* (контракт, ответ TooManyRequests).
+	RateLimit *RateLimit
+}
+
+// RateLimit — состояние ограничения частоты для заголовков ответа:
+// предел окна, остаток, момент сброса и через сколько повторить.
+type RateLimit struct {
+	Limit      int
+	Remaining  int
+	ResetAt    time.Time
+	RetryAfter time.Duration
 }
 
 // Quota — исчерпанный предел тарифа: ресурс, занятое и предел. Ресурс —
@@ -205,6 +219,25 @@ func QuotaOf(err error) (Quota, bool) {
 		return *e.Quota, true
 	}
 	return Quota{}, false
+}
+
+// Limited — ошибка вида RateLimited: превышено ограничение частоты rl,
+// причина err (для журнала).
+func Limited(rl RateLimit, err error) error {
+	if err == nil {
+		err = errors.New("превышено ограничение частоты")
+	}
+	return &Error{Kind: RateLimited, Err: err, RateLimit: &rl}
+}
+
+// RateLimitOf возвращает состояние ограничения частоты из ближайшего
+// *Error; false — его нет.
+func RateLimitOf(err error) (RateLimit, bool) {
+	var e *Error
+	if errors.As(err, &e) && e.RateLimit != nil {
+		return *e.RateLimit, true
+	}
+	return RateLimit{}, false
 }
 
 // KindOf возвращает вид ошибки: ближайший *Error в цепочке. Ошибка без

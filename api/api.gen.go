@@ -11770,20 +11770,6 @@ func (response BindDevice422ApplicationProblemPlusJSONResponse) VisitBindDeviceR
 	return err
 }
 
-type BindDevice423ApplicationProblemPlusJSONResponse Problem
-
-func (response BindDevice423ApplicationProblemPlusJSONResponse) VisitBindDeviceResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(423)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type BindDevice429ApplicationProblemPlusJSONResponse struct {
 	TooManyRequestsApplicationProblemPlusJSONResponse
 }

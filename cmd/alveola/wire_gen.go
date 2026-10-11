@@ -169,7 +169,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	binder := newBinder(tenant, clock, logger)
 	authorizer := newAuthorizer(appService, service)
 	telemetryAggregation := newTelemetryAggregation(conn)
-	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, clock)
+	limiter := newRateLimiter(universalClient, clock)
+	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, limiter, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -178,7 +179,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	deviceRegistry := newDevices(pool, bindingManager)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter)
 	if err != nil {
 		cleanup4()
 		cleanup3()

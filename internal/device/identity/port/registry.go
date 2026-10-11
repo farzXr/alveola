@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,7 +23,8 @@ type DeviceRegistry interface {
 	// серийному номеру и коду привязки с корпуса (FR-14; R0.5.2). Предел
 	// устройств тарифа проверяется здесь, в транзакции привязки (FR-15):
 	// исчерпан — apperr.QuotaExceeded с пределом (apperr.QuotaOf). Нет
-	// устройства, оно уже привязано или код неверен — ОДНА ошибка
+	// устройства, оно уже привязано, код неверен или попытки привязки
+	// временно заблокированы (FR-14a, R0.5.3) — ОДНА ошибка
 	// apperr.NotFound (FR-51), с одинаковым временем ответа. Организация,
 	// не принимающая устройств, — apperr.Conflict с пояснением.
 	BindDevice(ctx context.Context, req BindDeviceRequest) (BindDeviceResponse, error)
@@ -138,10 +140,9 @@ type Device struct {
 	UnboundAt                    time.Time
 }
 
-// BindDeviceRequest — alveola.deviceidentity.v1.BindDeviceRequest. Поля
-// requested_by и idempotency_key добавит задача, которая начнёт их
-// обрабатывать (ограничение попыток R0.5.3; идемпотентность изменяющих
-// операций обеспечивает Gateway, R0.4.3).
+// BindDeviceRequest — alveola.deviceidentity.v1.BindDeviceRequest. Поле
+// idempotency_key не перенесено: повтор изменяющей операции отсекает
+// идемпотентность Gateway (R0.4.3).
 type BindDeviceRequest struct {
 	TenantID     uuid.UUID
 	SerialNumber string
@@ -152,6 +153,14 @@ type BindDeviceRequest struct {
 	// SiteID — площадка для закрепления сразу при привязке; uuid.Nil — не
 	// задана. Площадок до R1.3.5 нет: заданная — 422.
 	SiteID uuid.UUID
+	// RequestedBy — пользователь, выполняющий привязку (Actor
+	// requested_by): измерение «пользователь» ограничения попыток (FR-14a,
+	// R0.5.3).
+	RequestedBy uuid.UUID
+	// ClientAddress — адрес обратившегося (client_address): измерение
+	// «адрес» ограничения попыток (FR-14a); нулевой — неизвестен,
+	// измерение не применяется.
+	ClientAddress netip.Addr
 }
 
 // BindDeviceResponse — alveola.deviceidentity.v1.BindDeviceResponse.

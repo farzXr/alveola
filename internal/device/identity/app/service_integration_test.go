@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,7 @@ import (
 	"alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/batch"
 	"alveola/internal/device/identity/app/binding"
+	"alveola/internal/device/identity/app/claim"
 	"alveola/internal/device/identity/app/registry"
 	"alveola/internal/device/identity/app/tenantstatus"
 	"alveola/internal/device/identity/domain"
@@ -30,6 +32,7 @@ import (
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
+	"alveola/internal/platform/ratelimit"
 	"alveola/internal/platform/testkit"
 	tenantport "alveola/internal/tenant/port"
 	tenantmocks "alveola/internal/tenant/port/mocks"
@@ -55,6 +58,8 @@ type env struct {
 	// statuses — статус организации в моке порта tenant (по умолчанию —
 	// пробный период).
 	statuses *sync.Map
+	// rdb — Redis счётчиков попыток привязки (R0.5.3).
+	rdb redis.UniversalClient
 }
 
 // waitLog — ожидания, которые привязка выполнила бы при отказе.
@@ -112,7 +117,11 @@ func newEnv(t *testing.T) *env {
 	mac, err := crypto.NewMAC([]byte("test-hmac-key-0123456789abcdef-32"))
 	require.NoError(t, err)
 	waits := &waitLog{}
-	binder := binding.New(pool, r, tenantPort, events, mac, clk, binding.WithFailureFloor(binding.FailureFloor, waits.wait))
+	rdb := redis.NewClient(testkit.Redis(t).Options())
+	t.Cleanup(func() { assert.NoError(t, rdb.Close()) })
+	attempts := claim.New(pool, r, ratelimit.New(rdb, clk), clk, nil)
+	binder := binding.New(pool, r, tenantPort, events, mac, attempts, clk,
+		binding.WithFailureFloor(binding.FailureFloor, waits.wait))
 	return &env{
 		db: db, tenants: tenants, pool: pool, admin: admin,
 		registry: registry.New(pool, r, tenantPort, events, clk),
@@ -123,6 +132,7 @@ func newEnv(t *testing.T) *env {
 		clock:    clk,
 		waits:    waits,
 		statuses: statuses,
+		rdb:      rdb,
 	}
 }
 

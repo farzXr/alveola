@@ -992,8 +992,14 @@ type BindDeviceRequest struct {
 	SiteId         *string   `protobuf:"bytes,5,opt,name=site_id,json=siteId,proto3,oneof" json:"site_id,omitempty"`
 	RequestedBy    *v1.Actor `protobuf:"bytes,6,opt,name=requested_by,json=requestedBy,proto3" json:"requested_by,omitempty"`
 	IdempotencyKey string    `protobuf:"bytes,7,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Адрес обратившегося (IPv4 либо IPv6) из проверенного соединения
+	// Gateway. Измерение «адрес» ограничения неуспешных попыток привязки
+	// наряду с устройством, пользователем и организацией (FR-14a): без
+	// него перебор с одной учётной записи ограничивался бы только по ней.
+	// Пусто — адрес неизвестен, измерение не применяется.
+	ClientAddress string `protobuf:"bytes,8,opt,name=client_address,json=clientAddress,proto3" json:"client_address,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BindDeviceRequest) Reset() {
@@ -1071,6 +1077,13 @@ func (x *BindDeviceRequest) GetRequestedBy() *v1.Actor {
 func (x *BindDeviceRequest) GetIdempotencyKey() string {
 	if x != nil {
 		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *BindDeviceRequest) GetClientAddress() string {
+	if x != nil {
+		return x.ClientAddress
 	}
 	return ""
 }
@@ -2613,7 +2626,7 @@ const file_alveola_deviceidentity_v1_device_identity_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x129\n" +
 	"\n" +
-	"revoked_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\trevokedAt\"\x98\x02\n" +
+	"revoked_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\trevokedAt\"\xbf\x02\n" +
 	"\x11BindDeviceRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12#\n" +
 	"\rserial_number\x18\x02 \x01(\tR\fserialNumber\x12\x1d\n" +
@@ -2622,7 +2635,8 @@ const file_alveola_deviceidentity_v1_device_identity_proto_rawDesc = "" +
 	"\x04room\x18\x04 \x01(\tR\x04room\x12\x1c\n" +
 	"\asite_id\x18\x05 \x01(\tH\x00R\x06siteId\x88\x01\x01\x12;\n" +
 	"\frequested_by\x18\x06 \x01(\v2\x18.alveola.common.v1.ActorR\vrequestedBy\x12'\n" +
-	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKeyB\n" +
+	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKey\x12%\n" +
+	"\x0eclient_address\x18\b \x01(\tR\rclientAddressB\n" +
 	"\n" +
 	"\b_site_id\"O\n" +
 	"\x12BindDeviceResponse\x129\n" +

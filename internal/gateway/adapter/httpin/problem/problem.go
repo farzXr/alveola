@@ -5,16 +5,19 @@
 // Значения type — из закрытого каталога схемы Problem в alveola-api.yaml;
 // новое значение — изменение контракта, а не этого файла.
 //
-// Задача R0.2.3 вводит отображение вида ошибки (platform/apperr) в тело.
-// Выравнивание времени ответа 404 (TimingEqualizer), заголовки
-// Retry-After и WWW-Authenticate и классификация ошибок портов
-// добавляются вместе с первыми эндпоинтами Gateway.
+// Задача R0.2.3 вводит отображение вида ошибки (platform/apperr) в тело,
+// R0.5.3 — заголовки Retry-After и X-RateLimit-* ответа 429 rate-limited.
+// Время ответа 404 привязки устройства выравнивает модуль device
+// (binding.FailureFloor, R0.5.2); общий TimingEqualizer и заголовок
+// WWW-Authenticate добавляются вместе с эндпоинтами, которым они нужны.
 package problem
 
 import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"time"
 
 	"go.opentelemetry.io/otel/trace"
 
@@ -132,6 +135,22 @@ func (m *Mapper) Build(r *http.Request, err error) Problem {
 	return p
 }
 
+// rateLimitHeaders — заголовки ответа 429 rate-limited (контракт, ответ
+// TooManyRequests; 10a/08, Verdict.WriteHeaders): Retry-After — секунды
+// до повтора, округлённые вверх и не меньше одной (0 значил бы
+// «немедленно»); X-RateLimit-Limit, X-RateLimit-Remaining — предел и
+// остаток окна; X-RateLimit-Reset — Unix-время сброса. У исчерпанного
+// предела тарифа (quota-exceeded) их нет: ожидание не поможет.
+func rateLimitHeaders(h http.Header, rl apperr.RateLimit) {
+	retry := max(int64((rl.RetryAfter+time.Second-1)/time.Second), 1)
+	h.Set("Retry-After", strconv.FormatInt(retry, 10))
+	h.Set("X-RateLimit-Limit", strconv.Itoa(rl.Limit))
+	h.Set("X-RateLimit-Remaining", strconv.Itoa(max(rl.Remaining, 0)))
+	if !rl.ResetAt.IsZero() {
+		h.Set("X-RateLimit-Reset", strconv.FormatInt((rl.ResetAt.UnixMilli()+999)/1000, 10))
+	}
+}
+
 // Write пишет ответ об ошибке err.
 func (m *Mapper) Write(w http.ResponseWriter, r *http.Request, err error) {
 	p := m.Build(r, err)
@@ -141,6 +160,9 @@ func (m *Mapper) Write(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	w.Header().Set("Content-Type", ContentType)
 	w.Header().Set("Cache-Control", "no-store")
+	if rl, ok := apperr.RateLimitOf(err); ok && apperr.KindOf(err) == apperr.RateLimited {
+		rateLimitHeaders(w.Header(), rl)
+	}
 	w.WriteHeader(p.Status)
 	if err := json.NewEncoder(w).Encode(p); err != nil {
 		// Заголовки отправлены: клиент закрыл соединение, сообщать некому.

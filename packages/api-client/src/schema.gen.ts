@@ -2918,7 +2918,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description Устройство с таким серийным номером не найдено, уже привязано к другой организации либо код привязки неверен. Все три случая отдают одинаковый ответ намеренно — иначе перебор серийных номеров позволил бы установить, какие устройства существуют и какие свободны (FR-51). */
+            /** @description Устройство с таким серийным номером не найдено, уже привязано к другой организации, код привязки неверен либо попытки привязки временно заблокированы после 5 неуспешных (FR-14a). Все случаи отдают одинаковый ответ намеренно — иначе перебор серийных номеров позволил бы установить, какие устройства существуют и какие свободны (FR-51), а отличимый ответ о блокировке подтверждал бы существование устройства и успех попытки заблокировать чужое. */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -2937,15 +2937,6 @@ export interface operations {
                 };
             };
             422: components["responses"]["ValidationProblem"];
-            /** @description Код привязки заблокирован после 5 неуспешных попыток (FR-14a) */
-            423: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

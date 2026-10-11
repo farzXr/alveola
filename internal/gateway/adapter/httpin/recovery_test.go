@@ -34,7 +34,7 @@ func TestRequestPasswordReset(t *testing.T) {
 	t.Parallel()
 	identity := identitymocks.NewIdentity(t)
 	pw := problem.New(slog.New(slog.DiscardHandler))
-	h := httpin.NewRecovery(identity, pw).Public()["POST /api/v1/auth/password-reset"]
+	h := httpin.NewRecovery(identity, pw, nil, nil).Public()["POST /api/v1/auth/password-reset"]
 	require.NotNil(t, h)
 
 	identity.EXPECT().RequestPasswordReset(t.Context(), identityport.RequestPasswordResetRequest{Email: "known@example.test"}).

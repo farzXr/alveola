@@ -14,6 +14,7 @@ import (
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/binding"
+	"alveola/internal/device/identity/app/claim"
 	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
@@ -57,6 +58,7 @@ import (
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
+	"alveola/internal/platform/ratelimit"
 	"alveola/internal/telemetry/aggregation/adapter/chquery"
 	aggregationlatest "alveola/internal/telemetry/aggregation/app/latest"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
@@ -308,11 +310,12 @@ func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) 
 // доступа области клиентов в заголовке Authorization (bearerAuth) либо
 // сессия BFF в куке (bffSession, R0.4.2); контекст организации и её
 // состояние — tenantctx; ключ Idempotency-Key изменяющих операций — в
-// Redis (R0.4.3); восстановление доступа — без аутентификации (R0.4.5).
+// Redis (R0.4.3); восстановление доступа — без аутентификации (R0.4.5), с
+// ограничением частоты по адресу (R0.5.3).
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
-	devices deviceport.DeviceRegistry) (PublicServer, error) {
+	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
@@ -320,7 +323,7 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Authz: authorizer, Sessions: sessions, Confirmer: binder,
 	})
 	public := bff.Public()
-	for pattern, h := range httpin.NewRecovery(identity, pw).Public() {
+	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
 		public[pattern] = h
 	}
 	httpin.Register(mux, srv, pw, tel.Logger, httpin.Options{
@@ -399,8 +402,12 @@ func newDeviceRegistry(pool *pg.Pool, bus *inproc.Bus) (*deviceapp.Service, erro
 // (обязателен процессу serve). Отдельно от newDeviceRegistry: модуль
 // tenant сам зависит от реестра устройств (отчёт об использовании), и
 // один провайдер замкнул бы граф Wire в цикл.
+//
+// Неуспешные попытки ограничиваются по устройству (счётчик в
+// devices.device_claims) и по пользователю, организации и адресу
+// (счётчики Redis общего ограничителя частоты, R0.5.3).
 func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, tenants tenantport.Tenant,
-	clk clock.Clock) (*binding.Manager, error) {
+	limiter *ratelimit.Limiter, clk clock.Clock, logger *slog.Logger) (*binding.Manager, error) {
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
 	if err != nil {
 		return nil, err
@@ -409,7 +416,16 @@ func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, tenants
 	if err != nil {
 		return nil, err
 	}
-	return binding.New(pool, devicerepo.NewDeviceRepo(), tenants, events, mac, clk), nil
+	repo := devicerepo.NewDeviceRepo()
+	attempts := claim.New(pool, repo, limiter, clk, logger)
+	return binding.New(pool, repo, tenants, events, mac, attempts, clk), nil
+}
+
+// newRateLimiter — общий ограничитель частоты на Redis (R0.5.3;
+// 13a-technology-stack.md, раздел 11.3): попытки привязки устройства и
+// восстановление доступа.
+func newRateLimiter(rdb redis.UniversalClient, clk clock.Clock) *ratelimit.Limiter {
+	return ratelimit.New(rdb, clk)
 }
 
 // newDevices — порт модуля device/identity для Gateway (R0.5.2):

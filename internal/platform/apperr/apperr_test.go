@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -113,4 +114,20 @@ func TestOverQuota(t *testing.T) {
 	assert.False(t, ok)
 	_, ok = QuotaOf(errors.New("x"))
 	assert.False(t, ok)
+}
+
+func TestLimited(t *testing.T) {
+	t.Parallel()
+	reset := time.Date(2026, 10, 3, 12, 15, 0, 0, time.UTC)
+	rl := RateLimit{Limit: 10, Remaining: 0, ResetAt: reset, RetryAfter: 90 * time.Second}
+	err := fmt.Errorf("обёртка: %w", Limited(rl, nil))
+	assert.Equal(t, RateLimited, KindOf(err))
+	got, ok := RateLimitOf(err)
+	require.True(t, ok)
+	assert.Equal(t, rl, got)
+	assert.Equal(t, http.StatusTooManyRequests, KindOf(err).HTTPStatus())
+	_, ok = RateLimitOf(Wrap(RateLimited, errors.New("x")))
+	assert.False(t, ok)
+	_, ok = QuotaOf(err)
+	assert.False(t, ok, "у ограничения частоты нет предела тарифа")
 }

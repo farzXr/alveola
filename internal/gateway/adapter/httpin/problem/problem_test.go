@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,4 +123,29 @@ func TestMapper_TraceID(t *testing.T) {
 
 	_, p := write(t, m, newRequest(t).WithContext(ctx), apperr.New(apperr.NotFound, "x"))
 	assert.Equal(t, span.SpanContext().TraceID().String(), p.TraceID)
+}
+
+// Ограничение частоты (R0.5.3): 429 rate-limited с заголовками
+// контракта — Retry-After в целых секундах вверх, предел, остаток и
+// Unix-время сброса; у исчерпанного предела тарифа заголовков нет.
+func TestMapper_RateLimitedHeaders(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	reset := time.Date(2026, 10, 3, 12, 15, 0, 500_000_000, time.UTC)
+	rec, p := write(t, m, newRequest(t), apperr.Limited(apperr.RateLimit{
+		Limit: 10, Remaining: 0, ResetAt: reset, RetryAfter: 89*time.Second + 300*time.Millisecond,
+	}, errors.New("x")))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, TypeBase+"rate-limited", p.Type)
+	assert.Nil(t, p.Quota)
+	assert.Equal(t, "90", rec.Header().Get("Retry-After"))
+	assert.Equal(t, "10", rec.Header().Get("X-RateLimit-Limit"))
+	assert.Equal(t, "0", rec.Header().Get("X-RateLimit-Remaining"))
+	assert.Equal(t, strconv.FormatInt(reset.Unix()+1, 10), rec.Header().Get("X-RateLimit-Reset"))
+
+	rec, _ = write(t, m, newRequest(t), apperr.Limited(apperr.RateLimit{Limit: 1, RetryAfter: time.Millisecond}, nil))
+	assert.Equal(t, "1", rec.Header().Get("Retry-After"), "не меньше секунды")
+
+	rec, _ = write(t, m, newRequest(t), apperr.OverQuota(apperr.Quota{Resource: "devices", Current: 5, Limit: 5}, nil, ""))
+	assert.Empty(t, rec.Header().Get("Retry-After"), "у квоты Retry-After нет")
 }

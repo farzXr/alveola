@@ -97,10 +97,10 @@ func TestUS302_BindDevice(t *testing.T) {
 
 // TC-FR14-01 и US-302 «неверный код неотличим от несуществующего
 // устройства»: неверный код, несуществующий серийный номер, устройство
-// чужой организации и уже погашенный код дают одну и ту же ошибку — тот
-// же вид, ни пояснения, ни поля, — и каждый отказ ждёт до одной нижней
-// границы длительности. Устройство с неверным кодом остаётся
-// непривязанным.
+// чужой организации, уже погашенный код и (с R0.5.3) заблокированные
+// попытки дают одну и ту же ошибку — тот же вид, ни пояснения, ни поля, —
+// и каждый отказ ждёт до одной нижней границы длительности. Устройство с
+// неверным кодом остаётся непривязанным.
 func TestBind_TC_FR14_01_RejectionsIndistinguishable(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -111,16 +111,19 @@ func TestBind_TC_FR14_01_RejectionsIndistinguishable(t *testing.T) {
 		_, err := e.devices.BindDevice(ctx, port.BindDeviceRequest{TenantID: e.tenants.A.ID, SerialNumber: serial, ClaimCode: code})
 		return err
 	}
+	// Успешная привязка — первой: с R0.5.3 после пяти неудач подряд
+	// попытки организации блокируются, и отказы сверх пяти дают тот же
+	// 404 уже по блокировке.
+	require.NoError(t, bind("ALV-14-2", string(other.Code)))
 	cases := map[string]error{
 		"неверный код":                       bind("ALV-14-1", string(other.Code)),
 		"несуществующий серийный номер":      bind("ALV-14-NONE", string(dev.Code)),
 		"устройство другой организации":      bind("tenant-B-device-1", string(dev.Code)),
 		"устройство своей организации":       bind("tenant-A-device-1", string(dev.Code)),
-		"код другого устройства партии":      bind("ALV-14-2", string(dev.Code)),
+		"погашенный код":                     bind("ALV-14-2", string(other.Code)),
 		"код верен, но серийный номер чужой": bind("tenant-B-device-1", string(other.Code)),
+		"попытки заблокированы (R0.5.3)":     bind("ALV-14-1", string(dev.Code)),
 	}
-	require.NoError(t, bind("ALV-14-2", string(other.Code)))
-	cases["погашенный код"] = bind("ALV-14-2", string(other.Code))
 
 	for name, err := range cases {
 		require.Error(t, err, name)
@@ -169,13 +172,14 @@ func TestBind_TC_FR15_01_DeviceLimit(t *testing.T) {
 }
 
 // Квота резервируется в транзакции привязки (device_identity.proto,
-// BindDevice): шесть одновременных привязок в организацию с четырьмя
-// свободными местами — ровно четыре успеха.
+// BindDevice): пять одновременных привязок в организацию с четырьмя
+// свободными местами — ровно четыре успеха. Пять, а не больше: попыток
+// организации — не больше пяти подряд (R0.5.3).
 func TestBind_ConcurrentQuota(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	ctx := t.Context()
-	items := make([]batch.Item, 6)
+	items := make([]batch.Item, 5)
 	for i := range items {
 		items[i] = batch.Item{Line: i + 2, Serial: fmt.Sprintf("ALV-CQ-%d", i)}
 	}
@@ -207,7 +211,7 @@ func TestBind_ConcurrentQuota(t *testing.T) {
 	}
 	wg.Wait()
 	assert.Equal(t, 4, ok, "свободных мест четыре (одно занято устройством фикстуры)")
-	assert.Equal(t, 2, quota)
+	assert.Equal(t, 1, quota)
 }
 
 // Организация, не принимающая устройств, — 409 с пояснением, что

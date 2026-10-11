@@ -342,6 +342,12 @@ message BindDeviceRequest {
   optional string site_id = 5;
   alveola.common.v1.Actor requested_by = 6;
   string idempotency_key = 7;
+  // Адрес обратившегося (IPv4 либо IPv6) из проверенного соединения
+  // Gateway. Измерение «адрес» ограничения неуспешных попыток привязки
+  // наряду с устройством, пользователем и организацией (FR-14a): без
+  // него перебор с одной учётной записи ограничивался бы только по ней.
+  // Пусто — адрес неизвестен, измерение не применяется.
+  string client_address = 8;
 }
 
 message BindDeviceResponse {
