@@ -1,0 +1,93 @@
+' ============================================================
+' 2. Функциональные подсистемы и интерфейсы между ними
+'
+' Диаграмма показывает укрупнённое разбиение системы на
+' подсистемы и ИНТЕРФЕЙСЫ между ними: без связей она была бы
+' лишь перечнем названий, который уже есть в оглавлении.
+'
+' Уровень детализации — выше, чем C4 Level 2: одна подсистема
+' здесь соответствует одному-трём контейнерам. Точное
+' соответствие подсистем контейнерам и bounded contexts —
+' 09-c4-container/ и 06-ddd-bounded-contexts.puml.
+' ============================================================
+@startuml
+skinparam packageStyle rectangle
+skinparam componentStyle rectangle
+
+title Функциональные подсистемы и интерфейсы между ними
+
+component "Идентификация\nи доступ" as Auth #E8F5E9
+component "Авторизация" as Authz #E8F5E9
+component "Организации,\nплощадки, тариф" as Tenants #E0F7FA
+component "Провижининг\nустройств" as Prov #E3F2FD
+component "Реестр\nустройств" as Registry #E3F2FD
+component "Состояние\nустройств" as Runtime #E1F5FE
+component "Приём\nтелеметрии" as Ingestion #FFE0B2
+component "История и\nагрегаты" as Aggregation #FFE0B2
+component "Правила\nи тревоги" as Monitoring #FFE0B2
+component "Оповещения" as Notifications #FFF3E0
+component "Администрирование\nплатформы" as Admin #FCE4EC
+component "Регламентные\nработы" as Scheduler #F3E5F5
+
+interface "REST\n(внешний)" as REST
+interface "MQTT/mTLS" as MQTT
+interface "HTTPS/mTLS\n(bootstrap)" as BOOT
+
+REST  -down-> Auth        : вход, профиль
+REST  -down-> Tenants     : организация, площадки, тариф
+REST  -down-> Registry    : устройства
+REST  -down-> Monitoring  : правила, тревоги
+REST  -down-> Aggregation : история показаний
+REST  -down-> Notifications : каналы, предпочтения
+REST  -down-> Runtime     : состояние подключения, команды
+
+MQTT  -down-> Ingestion   : поток показаний
+BOOT  -down-> Prov        : выпуск и ротация сертификата
+
+Auth        --> Tenants      : членство, роль в организации
+Authz       <-- Tenants      : отношения через outbox
+Authz       <-- Registry     : отношения устройств через outbox
+Ingestion   --> Registry     : разрешение device_id в организацию
+Ingestion   --> Monitoring   : валидированный поток показаний
+Ingestion   --> Aggregation  : запись показаний
+Runtime     --> Registry     : метаданные устройства
+Runtime     --> Monitoring   : событие смены состояния подключения
+Monitoring  --> Notifications : события жизненного цикла тревоги
+Monitoring  --> Tenants      : лимит тарифа на число правил
+Notifications --> Authz      : отбор получателей по области действия
+Prov        --> Registry     : статус сертификата
+Registry    --> Runtime      : событие смены привязки
+Tenants     --> Scheduler    : задания на выгрузку и удаление данных
+Scheduler   --> Aggregation  : удаление устаревших показаний, пересчёт
+Scheduler   --> Admin        : отчёт о выполнении
+Admin       --> Tenants      : принудительные операции
+Admin       --> Registry     : принудительная перепривязка
+
+note right of Authz
+  Единственная точка принятия решения о
+  доступе (NFR-SEC-7). Отношениями не
+  владеет: получает их через outbox от
+  владельцев данных — организаций
+  (площадки, роли) и реестра устройств
+  (организация, площадка устройства).
+end note
+
+note bottom of Scheduler
+  Задания планируются не прямой записью в
+  очередь планировщика, а через outbox
+  владельца данных: запись в чужую схему
+  запрещена (06-data-contracts.md,
+  раздел 4.2).
+end note
+
+note as N_OBS
+  **Наблюдаемость** (метрики, трассировка,
+  журналы, оповещения) на диаграмме не
+  показана намеренно: она не является
+  подсистемой с интерфейсами к остальным,
+  а является требованием к каждой из них.
+  Состав средств — 13a-technology-stack.md,
+  раздел 7.
+end note
+
+@enduml

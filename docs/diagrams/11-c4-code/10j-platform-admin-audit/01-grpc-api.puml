@@ -1,0 +1,93 @@
+' Level 4 — Platform Admin & Audit / gRPC API
+' Пакет: internal/admin/adapter/grpcin
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — gRPC API (Platform Admin & Audit)
+
+package "internal/admin/adapter/grpcin" #E8F5E9 {
+
+    class Server <<struct>> {
+        -guard : *guard.AccessGuard
+        -rejector : *guard.ActorRejector
+        -minimizer : *minimize.Filter
+        -tenantOps : *ops.TenantProxy
+        -deviceOps : *ops.DeviceProxy
+        -audit : *audit.QueryService
+        -health : *health.Collector
+        --
+        +ListTenants / GetTenantSummary
+        +BlockTenant / UnblockTenant
+        +SetCustomLimitOverride
+        +ForceRebind / ResetClaimCode
+        +QueryAuditLog / ExportAuditLog
+        +GetPlatformHealth
+    }
+
+    class networkPolicy <<rule>> {
+        --
+        namespace platform-admin:
+          Ingress ТОЛЬКО от gateway
+          Egress к tenant, devices,
+                   monitoring, postgres
+        --
+        Контейнер недоступен другим
+        сервисам: никто не может
+        выполнить административную
+        операцию, обратившись к нему
+        напрямую
+    }
+
+    class mTLSRule <<rule>> {
+        --
+        Все вызовы — gRPC поверх mTLS
+        service mesh, без исключений
+        --
+        Единственный контейнер, для
+        которого mTLS отмечен отдельно
+        и на диаграмме C4 Level 2a:
+        через него проходят операции
+        над данными всех организаций
+    }
+
+    class Interceptors <<functions>> {
+        +Tracing() / Recovery()
+        +AuditLogging()
+        +MFARequired()
+        +SupportScopeRequired()
+        --
+        AuditLogging фиксирует ПОПЫТКУ
+        вызова, включая отклонённую:
+        неуспешная попытка блокировки
+        организации — тоже событие
+        безопасности
+    }
+}
+
+Server ..> networkPolicy
+Server ..> mTLSRule
+Interceptors ..> Server
+
+note right of Interceptors
+  Логируется ПОПЫТКА, а не только
+  успех.
+
+  Журнал, содержащий лишь выполненные
+  действия, не позволяет обнаружить
+  оператора, систематически пытающегося
+  выйти за пределы своих полномочий:
+  все его попытки отклонены и потому
+  невидимы.
+end note
+
+note bottom of networkPolicy
+  Ограничение на уровне сети, а не
+  проверки в коде.
+
+  Компрометация любого другого сервиса
+  не даёт возможности вызвать
+  административные методы: пакет до
+  namespace platform-admin не дойдёт.
+end note
+
+@enduml

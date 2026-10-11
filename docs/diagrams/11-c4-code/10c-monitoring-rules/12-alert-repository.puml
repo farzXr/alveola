@@ -1,0 +1,193 @@
+' Level 4 — Monitoring & Rules / Alert Repository
+' Пакет: internal/monitoring/adapter/repo
+'
+' Правки этой редакции:
+'   1. Состав методов RuleRepository приведён к единому виду с
+'      00-domain-model и 02-rule-manager: прежде три диаграммы
+'      описывали три разных набора методов одного порта.
+'   2. Организация не передаётся аргументом: она задана параметром
+'      соединения и применяется политикой изоляции строк.
+'   3. В таблицу добавлены основание закрытия, закрывший
+'      пользователь и метрика — без них закрытую тревогу нельзя
+'      ни объяснить, ни отобразить.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Alert Repository (Monitoring & Rules)
+
+package "internal/monitoring/adapter/repo" #E8F5E9 {
+
+    interface AlertRepository <<port>> {
+        +FindOpenByDedupKey(ctx, tx, DedupKey) (*Alert, error)
+        +LockForUpdate(ctx, tx, AlertID) (Alert, error)
+        +Get(ctx, AlertID) (Alert, error)
+        +List(ctx, Filter) ([]Alert, string, error)
+        +Save(ctx, tx, Alert) error
+        +CloseOpenByDevice(ctx, tx, DeviceID, Resolution, at) (int, error)
+        --
+        «Открытая», а не «активная»:
+        открытыми считаются состояния
+        FIRING и ACKNOWLEDGED — ровно те,
+        что входят в условие частичного
+        индекса уникальности
+    }
+
+    interface RuleRepository <<port>> {
+        +EffectiveSet(ctx, DeviceID) (EffectiveRuleSet, error)
+        +ListBySite(ctx, SiteID) ([]ThresholdRule, error)
+        +CountEffective(ctx, tx, DeviceID) (int, error)
+        +Save(ctx, tx, ThresholdRule) error
+        +Delete(ctx, tx, RuleID) error
+        --
+        **Исправление.** Один и тот же порт
+        описывался тремя наборами методов в
+        трёх диаграммах (доменная модель,
+        менеджер правил, этот файл). Порт —
+        контракт между слоями; три его
+        редакции означают, что ни одна не
+        является контрактом
+    }
+
+    class PGAlertRepo <<struct>> {
+        -pool : *pg.Pool
+        -q : *models.Queries
+        --
+        Методы без транзакции в сигнатуре
+        открывают её сами через
+        pool.InTenantTx; методы с
+        транзакцией работают в переданной
+        (см. ../00-cross-cutting/tenant-isolation.md)
+        --
+        Организация в аргументах НЕ
+        передаётся: она задана параметром
+        соединения. Аргумент был бы вторым
+        источником истины, а расхождение
+        между ним и параметром соединения
+        политика изоляции не поймает —
+        она фильтрует по параметру
+    }
+
+    class Filter <<struct>> {
+        +DeviceIDs : []DeviceID
+        +SiteScope : authz.SiteScope
+        +States : []AlertState
+        +Kinds : []AlertKind
+        +Since, Until : *time.Time
+        +Cursor : string
+        +Limit : int
+        --
+        +Apply(q *SelectQuery)
+    }
+
+    class scopePredicate <<method>> {
+        --
+        if SiteScope.OrgWide { return }
+        if len(SiteIDs) == 0 { WHERE false }
+        WHERE site_id = ANY($1)
+        --
+        site_id = ANY(...) НЕ выбирает
+        строки с NULL: нераспределённые
+        устройства остаются недоступны
+        ролям уровня площадки (FR-10a).
+
+        Поведение желаемое, но
+        закреплено TC-FR10a-01 —
+        полагаться на него молча нельзя
+    }
+
+    class alertsTable <<table>> {
+        --
+        rules.alerts
+        --
+        tenant_id, alert_id PK
+        device_id, site_id, rule_id
+        kind, state, severity
+        dedup_key
+        metric, trigger_value, threshold
+        repeat_count
+        triggered_at, acknowledged_at,
+        acknowledged_by_user_id, resolved_at
+        resolution, closed_by_user_id
+        --
+        RLS: ENABLE + FORCE, USING + WITH CHECK
+        --
+        Частичный уникальный индекс:
+        UNIQUE (tenant_id, dedup_key)
+        WHERE state IN ('FIRING',
+                        'ACKNOWLEDGED')
+        --
+        Основание закрытия и закрывший
+        пользователь добавлены: без них
+        закрытую тревогу невозможно
+        объяснить — устранена ли проблема
+        или тревога снята вместе с
+        правилом. Метрика добавлена
+        потому, что её показывает список
+        тревог, а без столбца её
+        приходилось бы получать запросом
+        к правилу, которого может уже не
+        быть
+    }
+
+    class listIndexRule <<rule>> {
+        --
+        Индекс под основной запрос списка:
+        (tenant_id, state, triggered_at DESC)
+        INCLUDE (device_id, site_id)
+        --
+        Список открытых тревог за период —
+        запрос, который выполняется на
+        каждое открытие экрана. Без
+        индекса по состоянию и времени он
+        читает все тревоги организации за
+        всё время.
+
+        Отбор по площадке в индекс не
+        входит: перечень площадок в
+        предикате переменной длины, и
+        включение его в индекс дало бы
+        индекс, пригодный лишь для одного
+        размера перечня
+    }
+}
+
+PGAlertRepo ..|> AlertRepository
+PGAlertRepo ..> Filter
+Filter ..> scopePredicate
+PGAlertRepo ..> alertsTable
+PGAlertRepo ..> listIndexRule
+
+note right of PGAlertRepo
+  Save принимает транзакцию, а не
+  открывает её сам.
+
+  Создание тревоги, сохранение состояния
+  оценки, планирование повтора и запись
+  события в исходящую таблицу обязаны
+  быть атомарны. Репозиторий,
+  открывающий собственную транзакцию,
+  эту атомарность делает невозможной —
+  и обнаруживается это только при сбое.
+
+  Правило единообразно по всему сервису:
+  метод, который может быть частью
+  составной операции, транзакцию
+  принимает; метод только для чтения
+  извне транзакции — открывает свою.
+  Прежде выбор был произвольным от
+  диаграммы к диаграмме.
+end note
+
+note bottom of scopePredicate
+  Предикат применяется В ДОПОЛНЕНИЕ
+  к RLS, а не вместо него.
+
+  RLS закрывает границу между
+  организациями, предикат — между
+  площадками внутри организации.
+  Механизмы независимы: отказ одного
+  не отменяет другого
+  (см. tenant-isolation.md, раздел 6).
+end note
+
+@enduml

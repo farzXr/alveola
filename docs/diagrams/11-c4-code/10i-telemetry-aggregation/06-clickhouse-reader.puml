@@ -1,0 +1,111 @@
+' Level 4 — Telemetry Aggregation / ClickHouse Reader
+' Пакет: internal/telemetry/aggregation/adapter/chquery
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — ClickHouse Reader (Telemetry Aggregation)
+
+package "internal/telemetry/aggregation/adapter/chquery" #E8F5E9 {
+
+    class Reader <<struct>> {
+        -conn : driver.Conn
+        -metrics : *Metrics
+        --
+        +Query(ctx, q Query) ([]Point, error)
+        +Stream(ctx, q Query, fn func(Point) error) error
+    }
+
+    class Point <<struct>> {
+        +DeviceID : DeviceID
+        +SiteID : *SiteID
+        +ObservedAt : time.Time
+        +CO2PPM : float32
+        +TemperatureC : float32
+        +HumidityPct : float32
+        +AQI : uint16
+        +AQIFormulaVersion : uint8
+        --
+        AQI читается, НЕ вычисляется
+        (FR-20)
+    }
+
+    class querySettings <<table>> {
+        --
+        max_execution_time
+          из дедлайна контекста
+        max_result_rows
+          из Plan.EstimatedPoints × 1.2
+        max_memory_usage
+          фиксированный потолок
+        --
+        Настройки на ЗАПРОС, не на
+        пользователя кластера: разные
+        запросы имеют разную допустимую
+        стоимость
+    }
+
+    class streamRule <<rule>> {
+        --
+        Query  — материализует результат
+        Stream — построчная обработка
+        --
+        Экспорт (08) читает миллионы
+        строк: материализация в срез
+        означала бы держать их все
+        в памяти пода
+    }
+
+    class cancellationRule <<rule>> {
+        --
+        Отмена контекста → KILL QUERY
+        --
+        Драйвер закрывает соединение,
+        но ClickHouse продолжает
+        выполнение. Пользователь,
+        обновляющий страницу, иначе
+        накапливает в кластере
+        брошенные тяжёлые запросы
+    }
+
+    class Metrics <<struct>> {
+        +QueryDuration : metric.Float64Histogram
+        +RowsRead : metric.Int64Counter
+        +BytesRead : metric.Int64Counter
+        --
+        RowsRead / BytesRead — из
+        статистики ответа ClickHouse:
+        показывают, сколько кластер
+        прочитал НА САМОМ ДЕЛЕ, а не
+        сколько вернул
+    }
+}
+
+Reader ..> Point
+Reader *-- Metrics
+Reader ..> querySettings
+Reader ..> streamRule
+Reader ..> cancellationRule
+
+note right of Metrics
+  Разрыв между RowsRead и числом
+  возвращённых строк — главный
+  индикатор неэффективного запроса.
+
+  Прочитано 50 миллионов, возвращено
+  300 означает, что запрос не попал
+  в ключ партиционирования либо
+  использовал не то представление.
+end note
+
+note bottom of cancellationRule
+  Последствие того, что это
+  единственный контейнер с
+  многосекундными запросами.
+
+  В PostgreSQL отмена контекста
+  прерывает запрос через протокол;
+  в ClickHouse требуется явный
+  KILL QUERY по query_id.
+end note
+
+@enduml

@@ -1,0 +1,106 @@
+' Level 4 — API Gateway / REST Handlers
+' Пакет: internal/gateway/adapter/rest
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — REST Handlers (API Gateway)
+
+package "api/ (СГЕНЕРИРОВАНО из alveola-api.yaml)" #ECEFF1 {
+    interface ServerInterface <<generated>> {
+        +ListDevices(w, r, orgId, params)
+        +BindDevice(w, r, orgId)
+        +AssignDeviceToSite(w, r, orgId, deviceId)
+        +ListSites(w, r, orgId, params)
+        +CreateSite(w, r, orgId)
+        +DeleteSite(w, r, orgId, siteId)
+        +GrantSiteRole(w, r, orgId, siteId, userId)
+        +ListAlerts(w, r, orgId, params)
+        +AcknowledgeAlert(w, r, orgId, alertId)
+        ... ещё ~30 методов
+    }
+    class Device <<generated>>
+    class Site <<generated>>
+    class SiteRoleGrant <<generated>>
+    class Problem <<generated>>
+
+    note bottom of ServerInterface
+      Не редактируется вручную.
+      Источник истины — alveola-api.yaml.
+      Генератор — oapi-codegen (std-http).
+    end note
+}
+
+package "internal/gateway/adapter/rest" #E8F5E9 {
+
+    class Handlers <<struct>> {
+        -devices : port.DeviceService
+        -sites : port.SiteService
+        -rules : port.RuleService
+        -alerts : port.AlertService
+        -scope : *scope.Resolver
+        --
+        Реализует ServerInterface
+    }
+
+    class deviceHandlers <<struct>> {
+        +ListDevices(w, r, orgId, params)
+        +BindDevice(w, r, orgId)
+        +AssignDeviceToSite(w, r, orgId, deviceId)
+        --
+        Список: сначала scope.Sites(),
+        затем предикат по site_id.
+        Точечный доступ: scope.Check()
+    }
+
+    class siteHandlers <<struct>> {
+        +ListSites / CreateSite / DeleteSite
+        +GrantSiteRole / RevokeSiteRole
+    }
+
+    class alertHandlers <<struct>> {
+        +ListAlerts / AcknowledgeAlert
+    }
+
+    class Mapper <<struct>> {
+        +ToAPIDevice(port.Device) api.Device
+        +ToAPISite(port.Site) api.Site
+        +FromAPISiteRequest(api.SiteRequest) port.SiteInput
+        --
+        Доменные типы НЕ отдаются наружу
+        напрямую: иначе изменение внутренней
+        структуры становится breaking change
+        публичного контракта
+    }
+}
+
+Handlers ..|> ServerInterface
+Handlers *-- deviceHandlers
+Handlers *-- siteHandlers
+Handlers *-- alertHandlers
+Handlers --> Mapper
+Mapper ..> Device
+Mapper ..> Site
+
+note right of Handlers
+  Обработчики НЕ принимают решений
+  о доступе самостоятельно.
+
+  Они вызывают scope.Resolver и получают
+  готовый вердикт либо предикат. Любая
+  собственная проверка прав здесь —
+  вторая точка принятия решения, то есть
+  вторая возможность ошибиться
+  (NFR-SEC-7).
+end note
+
+note bottom of Mapper
+  Отдельный слой преобразования выглядит
+  избыточным, пока типы совпадают.
+
+  Он окупается в первый же раз, когда
+  доменная модель меняется без изменения
+  API, — а по NFR-MAINT-1 это должно быть
+  возможно всегда.
+end note
+
+@enduml

@@ -1,0 +1,116 @@
+' Level 4 — Scheduler / Schedule Definitions
+' Пакет: internal/scheduler/app/schedule
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Schedule Definitions (Scheduler)
+
+package "internal/scheduler/app/schedule" #E8F5E9 {
+
+    class Registry <<struct>> {
+        -defs : []Definition
+        -jobs : jobs.Enqueuer
+        -guard : *lease.Guard
+        -clock : Clock
+        --
+        +Register(d Definition)
+        +Run(ctx context.Context) error
+        +Validate() error
+    }
+
+    class Definition <<struct>> {
+        +Name : string
+        +Cron : string
+        +JobKind : string
+        +Timeout : time.Duration
+        +LockKey : lease.LockKey
+        +Enabled : bool
+    }
+
+    class schedules <<table>> {
+        --
+        ttl-cleanup      0 3 * * *
+          очистка телеметрии (FR-37)
+        aggregate-hourly 5 * * * *
+          пересчёт часовых агрегатов
+        aggregate-daily  0 4 * * *
+          пересчёт суточных (FR-38)
+        data-request-scan */15 * * * *
+          подхват запросов субъектов
+        deadline-check   0 9 * * *
+          контроль сроков по 152-ФЗ
+        outbox-cleanup   0 5 * * 0
+          удаление опубликованных
+          записей outbox
+    }
+
+    class windowRule <<rule>> {
+        --
+        Тяжёлые работы — в окно
+        03:00–06:00 МСК
+        --
+        Совпадает с окном планового
+        обслуживания (Runbook, раздел 5).
+
+        Плюс отдельная ресурсная квота
+        namespace scheduler: фоновые
+        задачи не вытесняют онлайн-
+        нагрузку (12-deployment-plan, 1.1)
+    }
+
+    class validateAtStart <<rule>> {
+        --
+        Validate() при старте:
+        разбор cron-выражений,
+        уникальность имён,
+        непустой LockKey
+        --
+        Опечатка в расписании при
+        ленивой проверке означает
+        задание, которое не запускается
+        никогда, — и это не отказ,
+        а тишина
+    }
+
+    class timezoneRule <<rule>> {
+        --
+        Расписания — в Europe/Moscow,
+        явно заданной, не в UTC и не
+        в локальной зоне контейнера
+        --
+        Окно обслуживания объявлено
+        клиентам в московском времени;
+        зона контейнера может смениться
+        при переносе кластера
+    }
+}
+
+Registry *-- "1..*" Definition
+Registry ..> schedules
+Registry ..> windowRule
+Registry ..> validateAtStart
+Registry ..> timezoneRule
+
+note right of validateAtStart
+  Молчаливое невыполнение — основной
+  класс дефектов планировщиков.
+
+  Отказ задания виден в метриках и
+  логах. Задание, которое не
+  запускалось, не оставляет следов
+  вовсе — отсюда и Validate() при
+  старте, и алерт на ОТСУТСТВИЕ
+  прогона (09).
+end note
+
+note bottom of schedules
+  Шесть определений, из них два
+  связаны с нормативными сроками
+  (data-request-scan, deadline-check).
+
+  Остальные четыре — эксплуатационные:
+  их пропуск ухудшает работу, но не
+  нарушает требований.
+end note
+
+@enduml

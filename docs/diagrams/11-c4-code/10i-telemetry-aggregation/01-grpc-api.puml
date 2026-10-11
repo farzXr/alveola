@@ -1,0 +1,97 @@
+' Level 4 — Telemetry Aggregation / gRPC API
+' Пакет: internal/telemetry/aggregation/adapter/grpcin
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — gRPC API (Telemetry Aggregation)
+
+package "internal/telemetry/aggregation/adapter/grpcin" #E8F5E9 {
+
+    class Server <<struct>> {
+        -history : *query.Service
+        -export : *export.Builder
+        -scope : *scope.Filter
+        --
+        +GetHistory(ctx, req) (*pb.TelemetryHistory, error)
+        +GetSummary(ctx, req) (*pb.Summary, error)
+        +ExportHistory(ctx, req) (*pb.ExportHandle, error)
+    }
+
+    class HistoryRequest <<mapped>> {
+        +TenantID : TenantID
+        +DeviceIDs : []DeviceID
+        +SiteIDs : []SiteID
+        +From, Until : time.Time
+        +Metrics : []Metric
+        +Scope : authz.SiteScope
+        --
+        Scope приходит из метаданных,
+        уже разрешённый Gateway
+    }
+
+    class TelemetryHistory <<mapped>> {
+        +DeviceID : string
+        +Resolution : Resolution
+        +AQIFormulaVersions : []int
+        +Points : []Point
+        +Truncated : bool
+        +AvailableFrom : *time.Time
+        --
+        AvailableFrom заполняется, когда
+        период урезан сроком хранения
+        тарифа: клиент узнаёт границу
+        явно, а не по пустоте
+    }
+
+    class deadlineRule <<rule>> {
+        --
+        Контекстный дедлайн
+        прокидывается в ClickHouse как
+        max_execution_time
+        --
+        Без него отменённый клиентом
+        запрос продолжает выполняться
+        в кластере: пользователь
+        перезагружает страницу,
+        накапливая тяжёлые запросы,
+        которые уже никому не нужны
+    }
+
+    class StatusMapper <<struct>> {
+        ErrOutsideRetention → OutOfRange
+        ErrQueryTooLarge    → InvalidArgument
+        ErrCHUnavailable    → Unavailable
+        context.DeadlineExceeded
+                            → DeadlineExceeded
+    }
+}
+
+Server --> StatusMapper
+Server ..> HistoryRequest
+Server ..> TelemetryHistory
+Server ..> deadlineRule
+
+note right of TelemetryHistory
+  Три поля существуют ради честности
+  ответа: Resolution, Truncated,
+  AvailableFrom.
+
+  Клиент, запросивший минутные данные
+  за год, должен понимать, что получил
+  суточные агрегаты за доступный
+  период, — а не думать, что это и
+  есть все данные с той детализацией,
+  которую он просил.
+end note
+
+note bottom of deadlineRule
+  Единственный контейнер, где
+  пользовательский запрос способен
+  создать многоминутную нагрузку на
+  кластер.
+
+  Остальные работают с точечными
+  выборками из PostgreSQL или Redis.
+end note
+
+@enduml

@@ -1,0 +1,131 @@
+' Level 4 — Telemetry Ingestion / Validated Producer
+' Пакет: internal/telemetry/ingestion/adapter/bus
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Validated Producer (Telemetry Ingestion)
+
+package "internal/telemetry/ingestion/adapter/bus" #E8F5E9 {
+
+    class ValidatedProducer <<struct>> {
+        -cl : *kgo.Client
+        -enc : avro.Encoder
+        -topic : string
+        --
+        +Publish(ctx, msg enrich.TelemetryValidated) error
+        -inject(ctx, r *kgo.Record)
+    }
+
+    class ProducerConfig <<struct>> {
+        +RequiredAcks : Acks
+        +Idempotent : bool
+        +MaxInflight : int
+        +Compression : Codec
+        --
+        acks=all, idempotent=true.
+        min.insync.replicas=2 задаётся
+        на брокере, не здесь
+    }
+
+    enum Acks <<enum>> {
+        AcksNone
+        AcksLeader
+        AcksAll
+        --
+        Только AcksAll допустим:
+        подтверждение от лидера без реплик
+        теряет сообщение при его падении,
+        что нарушает NFR-REL-1
+    }
+
+    class TraceInjection <<method>> {
+        --
+        propagation.TraceContext.Inject(
+            ctx, kafkaHeaderCarrier(r.Headers))
+        --
+        Без этого трейс рвётся на брокере,
+        и сквозная гистограмма по trace_id
+        (Каталог SLO, 15.1) не собирается:
+        NFR-PERF-1 и NFR-PERF-2 становятся
+        неизмеримыми
+    }
+
+    class kafkaHeaderCarrier <<type>> {
+        --
+        Реализует propagation.TextMapCarrier
+        поверх []kgo.RecordHeader
+    }
+}
+
+package "external" #ECEFF1 {
+    class "kgo.Client" as KGO <<external>>
+    class "hamba/avro/v2" as HA <<external>>
+}
+
+ValidatedProducer *-- ProducerConfig
+ValidatedProducer ..> TraceInjection : применяет
+ValidatedProducer --> KGO
+ValidatedProducer --> HA
+ProducerConfig --> Acks
+TraceInjection ..> kafkaHeaderCarrier
+
+note right of ValidatedProducer
+  Запись в аналитическое хранилище (09)
+  выполняется НЕ здесь и не параллельной
+  ветвью: приёмник хранилища —
+  отдельный потребитель этого же топика
+  со своей группой.
+
+  Следствие то же, что и прежде: время
+  пакетной вставки в бюджет задержки
+  тревоги не входит (Каталог SLO, 15.2).
+  Но достигается оно независимостью
+  потребителей, а не порядком вызовов
+  внутри обработчика — при котором отказ
+  пода терял содержимое буфера вставки
+  молча.
+end note
+
+note bottom of ProducerConfig
+  Идемпотентная публикация защищает от
+  дублей при повторах внутри одной
+  сессии — и только от них.
+
+  Она НЕ защищает от повторной обработки
+  того же входного сообщения после
+  перезапуска: смещение не было
+  зафиксировано, показание читается
+  снова и публикуется ВТОРЫМ сообщением
+  с новым идентификатором.
+
+  **Исправление.** Прежняя редакция
+  утверждала, что от этого «защищает
+  дедупликация по ключу подавления в
+  Monitoring & Rules». Утверждение
+  неверно и опасно тем, что закрывает
+  вопрос ложным ответом:
+
+  1. ключ подавления относится к
+     ТРЕВОГАМ. Он действительно не даёт
+     создать вторую тревогу, но к
+     содержимому аналитического
+     хранилища отношения не имеет —
+     повторное показание попадает в
+     хранилище как вторая строка;
+  2. для самой оценки правил повтор
+     безвреден по другой причине:
+     вычислитель — чистая функция от
+     состояния и значения, а состояние
+     обновляется на месте по первичному
+     ключу.
+
+  Где повтор действительно устраняется:
+  в аналитическом хранилище — движком со
+  схлопыванием по ключу сортировки
+  «организация, устройство, время
+  наблюдения» (09), с оговоркой, что
+  схлопывание происходит при слиянии, а
+  не мгновенно.
+end note
+
+@enduml

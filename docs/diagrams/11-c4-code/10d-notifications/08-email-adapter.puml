@@ -1,0 +1,103 @@
+' Level 4 — Notifications / Email Adapter
+' Пакет: internal/notification/adapter/email
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Email Adapter (Notifications)
+
+package "internal/notification/adapter/email" #E8F5E9 {
+
+    class Adapter <<struct>> {
+        -client : Transport
+        -tmpl : *TemplateSet
+        -from : string
+        --
+        +Send(ctx, DeliveryTask) (Receipt, error)
+        --
+        Реализует delivery.Sender
+    }
+
+    interface Transport <<port>> {
+        +Send(ctx, Message) (string, error)
+    }
+
+    class SMTPRelay <<struct>> {
+        -addr : string
+        -auth : smtp.Auth
+        --
+        Собственный релей в контуре РФ.
+        Персональные данные (адрес
+        получателя) не покидают периметр
+    }
+
+    class ProviderAPI <<struct>> {
+        -base : string
+        -key : Secret
+        --
+        Unisender / Sendsay — юрисдикция РФ
+    }
+
+    class Message <<struct>> {
+        +To : string
+        +Subject : string
+        +TextBody : string
+        +HTMLBody : string
+        +Headers : map[string]string
+        --
+        Headers несут Message-ID и
+        List-Unsubscribe
+    }
+
+    class TemplateSet <<struct>> {
+        -t : *template.Template
+        -locale : string
+        --
+        +Render(kind TemplateKind, data any) (Message, error)
+        --
+        Шаблоны загружаются и ПАРСЯТСЯ
+        при старте: ошибка шаблона —
+        отказ запуска, а не отказ
+        доставки критического оповещения
+        в момент инцидента
+    }
+
+    enum TemplateKind <<enum>> {
+        AlertTriggered
+        AlertRepeat
+        DeviceOffline
+        QuotaWarning
+        InvitationSent
+        ChannelVerification
+    }
+}
+
+Adapter --> Transport
+Adapter *-- TemplateSet
+Adapter ..> Message
+SMTPRelay ..|> Transport
+ProviderAPI ..|> Transport
+TemplateSet ..> TemplateKind
+
+note right of Adapter
+  Email — базовый и достаточный канал
+  для выполнения BR-12.
+
+  Организация может не включать ни push,
+  ни SMS; на релизах до R3 канала SMS
+  вообще нет (решение Р-6), поэтому
+  гарантию по NFR-PERF-2 несёт
+  исключительно email.
+end note
+
+note bottom of TemplateSet
+  Парсинг при старте — не оптимизация.
+
+  Шаблон с опечаткой, разбираемый
+  лениво, падает при первой отправке.
+  Первой отправкой оказывается первое
+  критическое оповещение — то есть
+  дефект проявляется ровно тогда, когда
+  система обязана сработать.
+end note
+
+@enduml

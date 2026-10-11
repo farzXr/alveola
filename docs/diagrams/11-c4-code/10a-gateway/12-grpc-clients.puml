@@ -1,0 +1,195 @@
+' Level 4 — API Gateway / gRPC Clients
+' Пакет: internal/gateway/adapter/grpcout
+'
+' Правки этой редакции:
+'   1. Повтор применяется ТОЛЬКО к операциям, для которых он
+'      безопасен: прежде политика повтора была общей, а повтор
+'      неидемпотентной операции при отказе после её выполнения
+'      выполняет её второй раз.
+'   2. Отображение кодов исправлено: недоступность — 503, истечение
+'      срока — 504. Прежде оба давали 500, то есть отказ
+'      зависимости выглядел как дефект платформы, а повторяемость
+'      отказа клиенту не сообщалась.
+'   3. Организация не передаётся аргументом методов порта: она
+'      входит в контекст вызова и в метаданные.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — gRPC Clients (API Gateway)
+
+package "internal/<context>/port (интерфейсы)" #FFF8E1 {
+    interface DeviceService <<port>> {
+        +List(ctx, Filter) ([]Device, error)
+        +Bind(ctx, BindInput) (Device, error)
+        +AssignToSite(ctx, DeviceID, SiteID) (Device, error)
+    }
+    interface SiteService <<port>> {
+        +List(ctx, Page) ([]Site, error)
+        +Create(ctx, SiteInput) (Site, error)
+        +Delete(ctx, SiteID) error
+    }
+    interface AlertService <<port>>
+    interface RuleService <<port>>
+
+    note bottom of DeviceService
+      Сигнатуры повторяют .proto.
+      R0–R1: реализуются внутрипроцессно.
+      R2+:  реализуются клиентами ниже.
+      Вызывающий код не различает.
+    end note
+}
+
+package "internal/gateway/adapter/grpcout" #E8F5E9 {
+
+    class DeviceClient <<struct>> {
+        -c : devicev1.DeviceIdentityServiceClient
+        -m : Mapper
+        --
+        Реализует port.DeviceService
+    }
+
+    class SiteClient <<struct>> {
+        -c : tenantv1.TenantServiceClient
+    }
+
+    class ConnPool <<struct>> {
+        -conns : map[string]*grpc.ClientConn
+        --
+        +Dial(target string) (*grpc.ClientConn, error)
+        +Close() error
+        --
+        Соединения долгоживущие. Keepalive
+        согласован с настройками service mesh:
+        рассогласование даёт периодические
+        UNAVAILABLE без видимой причины
+    }
+
+    class Interceptors <<functions>> {
+        +Tracing() grpc.UnaryClientInterceptor
+        +TenantMetadata() grpc.UnaryClientInterceptor
+        +ScopeMetadata() grpc.UnaryClientInterceptor
+        +Deadline(d) grpc.UnaryClientInterceptor
+        +Retry(policy) grpc.UnaryClientInterceptor
+        --
+        Политика повтора применяется
+        ИЗБИРАТЕЛЬНО: см. retryRule
+    }
+
+    class StatusMapper <<struct>> {
+        +ToDomain(err error) error
+        --
+        NotFound          → ErrNotFound
+        PermissionDenied  → ErrDenied{Visible:true}
+        ResourceExhausted → ErrQuota
+        FailedPrecondition→ ErrPrecondition
+        Aborted           → ErrConflict
+        InvalidArgument   → ErrInvalidInput
+        Unavailable       → ErrUnavailable
+        DeadlineExceeded  → ErrDeadlineExceeded
+        Остальное         → ErrInternal
+        --
+        **Исправление.** Прежде всё, кроме
+        трёх кодов, отображалось в
+        «внутреннюю ошибку», то есть в 500.
+
+        Два кода этого не допускают:
+        недоступность зависимости — 503, а
+        истечение срока ожидания — 504.
+        Различие не косметическое:
+
+        • 500 означает дефект платформы и
+          расходует бюджет ошибок как
+          собственный отказ, тогда как
+          отказ соседнего сервиса имеет
+          своего владельца и свой бюджет;
+        • 503 и 504 сообщают клиенту, что
+          повтор осмыслен, а 500 — что не
+          осмыслен. Клиент, получающий 500
+          на временную недоступность, не
+          повторяет запрос и показывает
+          пользователю ошибку там, где
+          достаточно было подождать.
+    }
+
+    class retryRule <<rule>> {
+        --
+        Повтор применяется ИЗБИРАТЕЛЬНО
+        --
+        **Исправление.** Прежде политика
+        повтора была объявлена общей для
+        всех вызовов.
+
+        Повтор безопасен только тогда,
+        когда вызов идемпотентен ЛИБО
+        когда отказ произошёл ДО
+        выполнения. Второе неразличимо
+        снаружи: код «недоступно» приходит
+        и когда соединение не
+        установилось, и когда ответ
+        потерян после выполнения операции.
+
+        Поэтому:
+
+        • вызовы ЧТЕНИЯ повторяются
+          свободно;
+        • вызовы ИЗМЕНЕНИЯ повторяются
+          только при наличии ключа
+          идемпотентности в метаданных —
+          то есть когда повтор распознается
+          получателем;
+        • изменяющие вызовы БЕЗ ключа
+          идемпотентности не повторяются
+          вовсе: отказ возвращается
+          клиенту, и решение о повторе
+          принимает он, располагая
+          собственным ключом.
+
+        Признак «повторяемо» задаётся в
+        описании метода порта, а не
+        выводится из имени: вывод из имени
+        («Get» — читающий) ломается на
+        первом же методе, названном иначе.
+
+        Число попыток — не более двух
+        дополнительных, с растущей паузой
+        и общим сроком, не превышающим
+        срок вызова: иначе повторы
+        расходуют весь бюджет задержки, и
+        клиент получает истечение срока
+        вместо быстрого отказа.
+    }
+}
+
+DeviceClient ..|> DeviceService
+SiteClient ..|> SiteService
+DeviceClient --> ConnPool
+SiteClient --> ConnPool
+DeviceClient --> StatusMapper
+StatusMapper ..> retryRule
+Interceptors ..> retryRule
+ConnPool ..> Interceptors : применяет
+
+note right of Interceptors
+  TenantMetadata проставляет x-tenant-id
+  в КАЖДЫЙ вызов, даже когда tenant_id уже
+  есть в теле, — двойная проверка на
+  границе сервиса.
+
+  ScopeMetadata передаёт уже разрешённый
+  перечень site_id. Сервис им пользуется
+  как предикатом и НЕ обходит граф прав
+  повторно: вторая точка решения — вторая
+  возможность ошибиться (NFR-SEC-7).
+end note
+
+note bottom of ConnPool
+  Балансировка обязана быть L7.
+
+  Если gRPC-порт проксируется как TCP,
+  долгоживущее соединение закрепляется за
+  одним подом, и новые реплики не получают
+  трафика вовсе. Настраивается в service
+  mesh, но проявляется здесь.
+end note
+
+@enduml

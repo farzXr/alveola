@@ -1,0 +1,178 @@
+syntax = "proto3";
+
+package alveola.deviceruntime.v1;
+
+option go_package = "alveola/gen/alveola/deviceruntime/v1;deviceruntimev1";
+
+import "google/protobuf/timestamp.proto";
+import "alveola/common/v1/common.proto";
+
+// Device Runtime — состояние подключения устройств и асинхронные команды.
+//
+// Контракт отсутствовал, хотя Gateway вызывает сервис на каждом экране со
+// списком устройств.
+//
+// Владелец интервала передачи показаний — этот сервис, а не реестр
+// устройств: интервал изменяется командой, а команда требует знания о
+// том, подключено ли устройство. Реестр хранит запрошенное и
+// подтверждённое значения как метаданные, но изменяет их по событию от
+// этого сервиса. Прежде на FR-19 претендовали оба сервиса.
+service DeviceRuntimeService {
+  // Состояние одного устройства.
+  rpc GetDeviceStatus(GetDeviceStatusRequest) returns (GetDeviceStatusResponse);
+
+  // Состояние нескольких устройств одним вызовом. Обязателен: экран со
+  // списком из двухсот устройств иначе порождает двести вызовов.
+  rpc BatchGetDeviceStatus(BatchGetDeviceStatusRequest) returns (BatchGetDeviceStatusResponse);
+
+  // Постановка команды в очередь (FR-19). Возвращает состояние
+  // «принята», а не «применена»: устройство может быть офлайн, и команда
+  // доставляется при следующем подключении.
+  rpc EnqueueCommand(EnqueueCommandRequest) returns (EnqueueCommandResponse);
+
+  rpc GetCommand(GetCommandRequest) returns (GetCommandResponse);
+  rpc ListCommands(ListCommandsRequest) returns (ListCommandsResponse);
+}
+
+enum ConnectivityState {
+  CONNECTIVITY_STATE_UNSPECIFIED = 0;
+  CONNECTIVITY_STATE_ONLINE = 1;
+  CONNECTIVITY_STATE_OFFLINE = 2;
+  // Состояние не определено: устройство ни разу не подключалось либо
+  // индекс присутствия был утрачен и ещё не засеян заново из реестра.
+  //
+  // Значение обязательно: без него приходится выдавать OFFLINE вместо
+  // «неизвестно», то есть утверждать больше, чем известно, и создавать
+  // ложную тревогу о потере связи после восстановления кэша.
+  CONNECTIVITY_STATE_UNKNOWN = 3;
+}
+
+enum StatusReason {
+  STATUS_REASON_UNSPECIFIED = 0;
+  STATUS_REASON_HEARTBEAT_TIMEOUT = 1;
+  STATUS_REASON_CLEAN_DISCONNECT = 2;
+  STATUS_REASON_RECONNECT = 3;
+  STATUS_REASON_CERTIFICATE_REVOKED = 4;
+  STATUS_REASON_DEVICE_UNBOUND = 5;
+  STATUS_REASON_TENANT_SUSPENDED = 6;
+}
+
+enum CommandKind {
+  COMMAND_KIND_UNSPECIFIED = 0;
+  COMMAND_KIND_SET_TELEMETRY_INTERVAL = 1;
+  COMMAND_KIND_REQUEST_DIAGNOSTICS = 2;
+  COMMAND_KIND_REBOOT = 3;
+}
+
+enum CommandState {
+  COMMAND_STATE_UNSPECIFIED = 0;
+  // Поставлена в очередь и сохранена в PostgreSQL. Именно в PostgreSQL,
+  // а не только в кэше: обещание «команда переживает перезапуск» с
+  // хранением без резервирования не выполняется.
+  COMMAND_STATE_ACCEPTED = 1;
+  COMMAND_STATE_PUBLISHED = 2;
+  // Устройство подтвердило применение.
+  //
+  // Состояние достижимо только потому, что устройство публикует
+  // подтверждение в devices/{device_id}/commands/ack. Без топика
+  // подтверждений оно недостижимо, и интерфейс никогда не показал бы
+  // команду выполненной.
+  COMMAND_STATE_APPLIED = 3;
+  COMMAND_STATE_FAILED = 4;
+  // Не доставлена за отведённое время: устройство не подключалось.
+  COMMAND_STATE_EXPIRED = 5;
+}
+
+message DeviceConnectivity {
+  string device_id = 1;
+  string tenant_id = 2;
+  string site_id = 3;
+  ConnectivityState state = 4;
+  StatusReason reason = 5;
+  google.protobuf.Timestamp last_seen_at = 6;
+  google.protobuf.Timestamp changed_at = 7;
+  // Порог ожидания heartbeat для этого устройства. Хранится на
+  // устройство, а не задан константой: при настраиваемом интервале
+  // передачи единый порог 90 с приводит к тому, что устройство с
+  // интервалом больше порога переходит в offline и обратно при каждом
+  // цикле, порождая шум тревог.
+  int32 timeout_sec = 8;
+}
+
+message GetDeviceStatusRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+}
+
+message GetDeviceStatusResponse {
+  DeviceConnectivity connectivity = 1;
+}
+
+message BatchGetDeviceStatusRequest {
+  // Обязателен: без него запрос возвращал бы состояние устройств всех
+  // организаций. Прежняя реализация чтения состояния не фильтровала по
+  // организации, хотя идентификатор организации в записи присутствовал.
+  string tenant_id = 1;
+  repeated string device_ids = 2;
+  alveola.common.v1.SiteFilter site_filter = 3;
+}
+
+message BatchGetDeviceStatusResponse {
+  repeated DeviceConnectivity items = 1;
+}
+
+message Command {
+  string command_id = 1;
+  string tenant_id = 2;
+  string device_id = 3;
+  CommandKind kind = 4;
+  CommandState state = 5;
+  // Полезная нагрузка команды. Для SET_TELEMETRY_INTERVAL — целевое
+  // значение интервала.
+  int32 telemetry_interval_sec = 6;
+  string failure_reason = 7;
+  alveola.common.v1.Actor requested_by = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp published_at = 10;
+  google.protobuf.Timestamp applied_at = 11;
+  // Срок, после которого команда считается недоставленной. Обязателен:
+  // без него команда, поставленная снятому с эксплуатации устройству,
+  // остаётся в очереди навсегда.
+  google.protobuf.Timestamp expires_at = 12;
+}
+
+message EnqueueCommandRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  CommandKind kind = 3;
+  // Заполняется при kind = SET_TELEMETRY_INTERVAL. Допустимый диапазон —
+  // от 10 до 3600 секунд.
+  int32 telemetry_interval_sec = 4;
+  alveola.common.v1.Actor requested_by = 5;
+  string idempotency_key = 6;
+}
+
+message EnqueueCommandResponse {
+  Command command = 1;
+}
+
+message GetCommandRequest {
+  string tenant_id = 1;
+  string command_id = 2;
+}
+
+message GetCommandResponse {
+  Command command = 1;
+}
+
+message ListCommandsRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  repeated CommandState states = 3;
+  alveola.common.v1.PageRequest page = 4;
+}
+
+message ListCommandsResponse {
+  repeated Command commands = 1;
+  alveola.common.v1.PageResponse page = 2;
+}

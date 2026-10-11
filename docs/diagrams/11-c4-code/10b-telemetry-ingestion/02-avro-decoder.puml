@@ -1,0 +1,120 @@
+' Level 4 — Telemetry Ingestion / Avro Decoder
+' Пакет: internal/telemetry/ingestion/adapter/avro
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Avro Decoder (Telemetry Ingestion)
+
+package "internal/telemetry/ingestion/adapter/avro" #E8F5E9 {
+
+    class Decoder <<struct>> {
+        -registry : SchemaResolver
+        -cache : map[int]avro.Schema
+        -mu : sync.RWMutex
+        --
+        +Decode(ctx, raw []byte) (TelemetryRaw, error)
+        -schemaID(raw []byte) (int, error)
+        -payload(raw []byte) []byte
+    }
+
+    class TelemetryRaw <<struct>> {
+        +DeviceID : string
+        +MQTTClientID : string
+        +ReceivedAt : time.Time
+        +MeasuredAt : time.Time
+        +CO2PPM : float32
+        +TemperatureC : float32
+        +HumidityPct : float32
+        +FirmwareVersion : *string
+        --
+        tenant_id ОТСУТСТВУЕТ намеренно:
+        на этом участке его физически нет
+        (06-data-contracts.md, раздел 2.1)
+    }
+
+    interface SchemaResolver <<port>> {
+        +ByID(ctx, id int) (avro.Schema, error)
+    }
+
+    class SchemaRegistryClient <<struct>> {
+        -base : string
+        -http : *http.Client
+        --
+        Схемы неизменяемы по идентификатору,
+        поэтому кэшируются бессрочно:
+        повторный запрос той же схемы —
+        лишний сетевой вызов на каждое
+        сообщение
+    }
+
+    class WireFormat <<struct>> {
+        --
+        byte 0      : магический байт (0x00)
+        bytes 1..4  : schema ID (big-endian)
+        bytes 5..   : Avro-payload
+        --
+        Отсутствие магического байта —
+        не «битые данные», а сообщение,
+        записанное мимо Schema Registry
+    }
+
+    class decodeError <<error>> {
+        +SchemaID : int
+        +DeviceID : string
+        --
+        Обёртка над ДОМЕННОЙ ошибкой
+        failure.ErrSchemaInvalid: адаптер
+        приводит ошибку библиотеки
+        сериализации к ошибке домена,
+        сохраняя исходную в цепочке для
+        журнала.
+        --
+        Направление существенно:
+        классификатор (10) находится в
+        доменном слое и типов ошибок
+        библиотек знать не должен. Прежде
+        он распознавал ошибку этого
+        адаптера напрямую — то есть домен
+        зависел от библиотеки
+        сериализации.
+        --
+        Класс отказа — SCHEMA_INVALID.
+        Переигрыванию НЕ подлежит: повтор
+        даст тот же результат
+    }
+}
+
+package "external" #ECEFF1 {
+    class "hamba/avro/v2" as HA <<external>>
+}
+
+Decoder --> SchemaResolver
+Decoder ..> TelemetryRaw : возвращает
+Decoder ..> WireFormat : разбирает
+Decoder ..> decodeError
+Decoder --> HA
+SchemaRegistryClient ..|> SchemaResolver
+
+note right of Decoder
+  Совместимость схем проверяется в CI в
+  режиме BACKWARD, но декодер обязан
+  переживать и несовместимое сообщение:
+  прошивка одного клиента не должна
+  ломать конвейер остальных.
+
+  Отсюда отдельный класс отказа, а не
+  паника и не остановка консьюмера.
+end note
+
+note bottom of TelemetryRaw
+  MeasuredAt — время по часам устройства,
+  НЕДОВЕРЕННОЕ: часы ESP32 расходятся,
+  а при сбое питания сбрасываются.
+
+  Опорным временем служит ReceivedAt,
+  проставленное брокером. Это решение
+  видно только здесь — в схеме оба поля
+  выглядят равноправно.
+end note
+
+@enduml

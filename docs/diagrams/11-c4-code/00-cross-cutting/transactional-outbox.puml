@@ -1,0 +1,245 @@
+' ============================================================
+' C4 (Level 4) - Code: transactional outbox
+' Файл: 00-cross-cutting/transactional-outbox.puml
+'
+' Механизм, которым обеспечивается NFR-SEC-7: доменное изменение
+' и изменение прав либо происходят оба, либо не происходит ни
+' одного.
+'
+' Показана последовательность, а не классы: существенен ПОРЯДОК
+' операций и точки отказа между ними. Именно в порядке кроется
+' разница между работающим механизмом и его имитацией.
+'
+' Тот же механизм в R0–R1 обслуживает событийную шину вместо
+' Kafka и очередь уведомлений вместо RabbitMQ — меняется только
+' получатель, гарантии сохраняются
+' (16-roadmap-backlog.md, раздел 2.1).
+'
+' Таблицы OUTBOX объявлены в схемах tenants, devices и rules
+' (06-data-contracts.md, раздел 4.2). У каждой — свой публикатор:
+' tenants → движок авторизации, devices и rules → Kafka.
+' ============================================================
+@startuml
+skinparam sequenceMessageAlign center
+
+title C4 (Level 4) - Transactional outbox (Tenant Management → движок авторизации)
+
+actor "Owner" as owner
+participant "Site Role Manager" as mgr
+participant "Outbox Writer" as writer
+database "PostgreSQL\nсхема tenants" as pg
+participant "Outbox Publisher\n(отдельный Deployment,\nсвой ServiceAccount)" as pub
+participant "Движок авторизации" as authz
+participant "Reconciler\n(периодическая сверка)" as rec
+
+== Запись: одна транзакция, два изменения ==
+
+owner -> mgr : GrantSiteRole(user, site, admin)
+activate mgr
+
+mgr -> mgr : проверка инвариантов\nrole ≠ OWNER (FR-60),\nпользователь и площадка\nодной организации
+
+mgr -> pg : BEGIN
+activate pg
+mgr -> pg : set_config('app.tenant_id', $1, true)
+mgr -> pg : INSERT INTO user_site_roles (...)
+
+mgr -> writer : Enqueue(RelationWrite{site:S#admin@user:U})
+activate writer
+writer -> pg : INSERT INTO outbox\n(relation_key, seq, op, payload,\n priority, created_at)
+note right of writer
+  В ТОЙ ЖЕ транзакции.
+  Это и есть весь механизм:
+  запись прав не может
+  «не доехать», потому что
+  она часть того же COMMIT.
+
+  relation_key = (entity_type, entity_id,
+  relation, subject) — ключ кортежа
+  отношения.
+  seq — монотонный номер из
+  последовательности; задаёт порядок
+  ВНУТРИ ключа.
+end note
+deactivate writer
+
+mgr -> pg : COMMIT
+deactivate pg
+mgr --> owner : SiteRoleGrant
+deactivate mgr
+
+== Публикация: аренда, затем доставка, затем отметка ==
+
+loop опрос неопубликованных записей
+  pub -> pg : BEGIN
+  activate pub
+  activate pg
+  pub -> pg : WITH claimed AS (\n  SELECT id FROM outbox\n  WHERE published_at IS NULL\n    AND (locked_until IS NULL OR locked_until < now())\n  ORDER BY priority DESC, relation_key, seq\n  FOR UPDATE SKIP LOCKED LIMIT $batch)\nUPDATE outbox SET locked_until = now() + interval '30 s',\n  attempts = attempts + 1\nWHERE id IN (SELECT id FROM claimed)\nRETURNING *
+  pub -> pg : COMMIT
+  deactivate pg
+
+  note right of pub
+    Аренда, а не блокировка на всё время
+    публикации. FOR UPDATE снимается на
+    COMMIT, поэтому «взять запись и потом
+    её отметить» двумя автокоммитными
+    запросами НЕ исключает, что две реплики
+    возьмут одну и ту же запись.
+    Взамен: locked_until отдаёт запись
+    другой реплике только по истечении
+    аренды.
+
+    ORDER BY: priority DESC — между РАЗНЫМИ
+    ключами отношений (отзыв применяется
+    раньше несвязанной выдачи);
+    relation_key, seq — внутри одного ключа
+    порядок строго хронологический.
+  end note
+
+  group Батч упорядочен по (relation_key, seq)
+    pub -> pub : схлопнуть записи одного\nrelation_key: применяется\nтолько последняя (op = желаемое\nсостояние кортежа)
+    pub -> authz : WriteRelationships / DeleteRelationships\nв порядке seq
+    activate authz
+    authz --> pub : ok
+    deactivate authz
+  end
+
+  pub -> pg : UPDATE outbox\nSET published_at = now(), locked_until = NULL\nWHERE id = ANY($ids)
+  deactivate pub
+end
+
+== Отказы и почему они безопасны ==
+
+group Отказ ПОСЛЕ COMMIT, ДО публикации
+  note over pg, authz
+    Запись в outbox сохранена. Публикатор
+    заберёт её при следующем опросе.
+
+    Для ВЫДАЧИ права расхождение сужает
+    доступ: право ещё не действует.
+
+    Для ОТЗЫВА — наоборот: до публикации
+    продолжает действовать прежнее право.
+    Поэтому отзыв имеет высший приоритет,
+    а окно измеряется как показатель
+    безопасности (Каталог SLO: отзыв прав).
+    Утверждение «расхождение всегда сужает
+    доступ» верно только для выдачи.
+  end note
+end
+
+group Отказ ПОСЛЕ публикации, ДО отметки published_at
+  pub -> authz : Write/Delete — ПОВТОРНО
+  activate authz
+  authz --> pub : ok (без изменения состояния)
+  deactivate authz
+  note right of pub
+    Применение ОДНОГО факта идемпотентно.
+    Но идемпотентности отдельной операции
+    НЕДОСТАТОЧНО: повтор Write после
+    применённого Delete по тому же ключу
+    восстановил бы отозванное право.
+
+    Именно поэтому порядок внутри
+    relation_key задан seq, а батч
+    схлопывается до последнего состояния:
+    повторно применяется не «какая-то из
+    операций», а актуальное состояние
+    кортежа.
+
+    Отсюда требование at-least-once, а не
+    exactly-once: последнее недостижимо, а
+    упорядоченность по ключу делает его
+    ненужным.
+  end note
+end
+
+group Движок недоступен длительно
+  note over pub, authz
+    Записи накапливаются в outbox, лаг растёт
+    и виден метрикой (SLO: публикация ≤ 5 с).
+
+    Права остаются в прежнем состоянии:
+    выданное не применяется, но и отозванное
+    не применяется тоже — поэтому отзыв
+    публикуется с приоритетом, а на стороне
+    проверки действует fail-closed.
+
+    attempts и last_error позволяют отделить
+    «движок недоступен» от «запись невалидна»:
+    вторая после N попыток уходит в
+    outbox_dead и поднимает алерт, не
+    блокируя очередь.
+  end note
+end
+
+== Реконсиляция: страховка от расхождения ==
+
+loop раз в 15 минут
+  rec -> pg : SELECT из user_site_roles,\nsites, devices (site_id)\n— желаемое состояние
+  activate rec
+  rec -> authz : ReadRelationships\n— фактическое состояние
+  activate authz
+  authz --> rec : кортежи
+  deactivate authz
+  rec -> rec : сравнить; расхождения\n→ метрика\nauthz_relation_drift_total
+  rec -> writer : Enqueue(исправляющие записи)
+  deactivate rec
+end
+
+note over rec, authz
+  Без реконсилятора правило «отношение есть
+  в движке, но нет в user_site_roles → доступ
+  не предоставляется» (authorization-model.md)
+  ничем не обеспечено: движок отвечает Check
+  самостоятельно, в user_site_roles никто не
+  смотрит.
+
+  Реконсилятор превращает это правило в
+  наблюдаемое свойство: расхождение видно
+  метрикой и устраняется автоматически, а
+  ненулевое значение метрики — алерт
+  AUTHZ-DRIFT (Каталог SLO).
+end note
+
+group Полная утрата хранилища движка
+  note over pg, authz
+    Восстановление — ПЕРЕСБОРКОЙ из PostgreSQL,
+    а не из резервной копии движка: источник
+    истины остался там (Runbook, плейбук
+    «Пересборка графа прав»).
+
+    Пересобираются ВСЕ типы кортежей, а не
+    только роли на площадках:
+      organization#role@user  ← tenants.users.org_role
+      organization#member@user ← tenants.users
+      site#organization@org   ← tenants.sites.tenant_id
+      site#role@user          ← tenants.user_site_roles
+      device#organization@org ← devices.devices.tenant_id
+      device#site@site        ← devices.devices.site_id
+    Перечень из двух источников (user_site_roles
+    и devices.site_id) неполон: без
+    site#organization и device#organization
+    наследование прав уровня организации не
+    восстанавливается, и Check отказывает всем.
+  end note
+end
+
+note over mgr, authz
+  **Чего этот механизм НЕ делает**
+
+  Он не гарантирует, что права применятся
+  мгновенно. Он гарантирует, что домен и права
+  сойдутся — рано или поздно и без ручного
+  вмешательства.
+
+  Прямой вызов движка вместо outbox выглядит
+  проще и в 99% случаев работает так же. Но в
+  оставшемся проценте — сетевой сбой между
+  COMMIT и вызовом — он оставляет расхождение
+  НАВСЕГДА, и обнаружится оно как «пользователь
+  жалуется, что не видит свой объект» через
+  недели после события.
+end note
+
+@enduml

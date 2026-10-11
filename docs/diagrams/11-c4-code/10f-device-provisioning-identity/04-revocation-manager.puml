@@ -1,0 +1,217 @@
+' Level 4 — Device / Revocation Manager
+' Пакет: internal/device/app/pki
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Revocation Manager (Device Provisioning)
+
+package "internal/device/app/pki" #E8F5E9 {
+
+    class RevocationManager <<struct>> {
+        -ca : CertificateAuthority
+        -publisher : CRLPublisher
+        -broker : BrokerControl
+        -repo : CertificateRepository
+        -denyList : FactoryCertDenyList
+        -events : BindingEventPort
+        --
+        +Revoke(ctx, RevokeInput) (RevokeResult, error)
+        +RevokeAllForDevice(ctx, DeviceID, Reason) (RevokeResult, error)
+        --
+        Поля объявлены ИНТЕРФЕЙСАМИ, а не
+        структурами адаптеров: *CRLPublisher
+        из adapter/pki в поле app/pki даёт
+        цикл импорта, поскольку сам adapter
+        использует типы из app
+        (go-module-structure.md, раздел 2.2)
+    }
+
+    class RevokeInput <<struct>> {
+        +DeviceID : DeviceID
+        +SerialHex : string
+        +Reason : Reason
+        +RequestedBy : string
+        --
+        SerialHex пуст → отозвать ВСЕ
+        активные сертификаты устройства
+    }
+
+    enum Reason <<enum>> {
+        ReasonUnbound
+        ReasonRebound
+        ReasonCompromised
+        ReasonSuperseded
+        ReasonTenantDeleted
+        ReasonLost
+        ReasonDecommissioned
+        --
+        Superseded — единственная причина
+        БЕЗ разрыва сессии И БЕЗ события
+        смены привязки
+    }
+
+    class RevokeResult <<struct>> {
+        +RevokedSerials : []string
+        +RevokedAt : time.Time
+        +SessionTerminated : bool
+        +EffectiveAt : time.Time
+        --
+        EffectiveAt — момент, начиная с
+        которого отзыв гарантированно
+        виден брокеру (цель ≤ 60 с,
+        NFR-SEC-5)
+    }
+
+    class revocationSequence <<algorithm>> {
+        --
+        ОТЗЫВ = ЧЕТЫРЕ ДЕЙСТВИЯ
+        В ЗАДАННОМ ПОРЯДКЕ:
+
+        1. ca.Revoke
+           → запись в список отзыва
+        2. publisher.PublishAndRefresh
+           → публикация списка И
+             принудительное обновление
+             кэша брокера
+        3. broker.BanClientID(ttl)
+           → запрет подключения по
+             идентификатору клиента,
+             ttl ≥ интервала обновления
+             кэша (30 с)
+        4. broker.Terminate
+           → разрыв активной сессии
+        --
+        Шаг 3 добавлен и обязателен.
+        Без него шаг 4 бесполезен:
+        MQTT-клиент переподключается за
+        секунды, а кэш списка отзыва на
+        брокере к этому моменту ещё не
+        обновлён — отозванный сертификат
+        принимается, и сессия
+        восстанавливается.
+
+        Публикации в OCSP-респондер в
+        последовательности НЕТ: открытая
+        редакция удостоверяющего центра
+        его не содержит, а брокер
+        проверяет клиентские сертификаты
+        по списку отзыва. Порт
+        CertificateAuthority методов для
+        OCSP не имеет — и это не пробел,
+        а следствие выбора.
+    }
+
+    interface BrokerControl <<port>> {
+        +BanClientID(ctx, DeviceID, ttl) error
+        +Terminate(ctx, DeviceID) (bool, error)
+        +RefreshCRLCache(ctx) error
+        --
+        Реализация — HTTP API брокера.
+        Terminate возвращает false, если
+        активной сессии не было (не ошибка)
+    }
+
+    interface FactoryCertDenyList <<port>> {
+        +Add(ctx, fingerprint [32]byte, reason) error
+        +Contains(ctx, fingerprint [32]byte) (bool, error)
+    }
+
+    class compromisedRule <<rule>> {
+        --
+        Reason == Compromised → дополнительно:
+          • отпечаток ЗАВОДСКОГО сертификата
+            в deny-list
+          • статус устройства → BLOCKED
+        --
+        У похищенного устройства есть и
+        заводской ключ, поэтому после
+        отзыва операционного сертификата
+        оно проходит первичный выпуск
+        заново. Привязка при этом
+        сохраняется, и его показания снова
+        принимаются — отзыв цели не
+        достигает (модель угроз, T-18c)
+    }
+
+    class supersededException <<rule>> {
+        --
+        Reason == Superseded:
+          • шаги 3 и 4 ПРОПУСКАЮТСЯ
+          • событие смены привязки
+            НЕ публикуется
+        --
+        Сессия уже установлена по новому
+        сертификату; разрыв дал бы потерю
+        связи при каждой плановой ротации.
+
+        Событие тоже не публикуется:
+        ротация происходит раз в 90 дней
+        у КАЖДОГО устройства, и событие
+        при ней было бы ложным сообщением
+        об отвязке — с инвалидацией кэша
+        разрешения и ложной тревогой о
+        потере связи.
+
+        На уровне 3 разрыв сессии и
+        публикация события показаны
+        безусловными; расхождение
+        устранено в пользу этой диаграммы
+    }
+}
+
+RevocationManager --> BrokerControl
+RevocationManager --> FactoryCertDenyList
+RevocationManager ..> RevokeInput
+RevocationManager ..> RevokeResult
+RevokeInput --> Reason
+RevocationManager ..> revocationSequence
+RevocationManager ..> compromisedRule
+RevocationManager ..> supersededException
+
+note right of revocationSequence
+  Самое опасное место контейнера.
+
+  Реализация «отозвать = записать в CRL»
+  выглядит полной, проходит ревью и
+  проходит функциональный тест
+  («сертификат в списке отозванных» —
+  да, в списке).
+
+  И при этом утерянное устройство
+  продолжает слать телеметрию в
+  организацию, которая его отвязала, —
+  до истечения 90 дней (BR-27).
+
+  Проверяется TC-FR17a-01: повторное
+  подключение отклонено брокером в
+  пределах 60 секунд. Измеряется
+  фактический отказ подключения, а не
+  факт записи в список отзыва.
+end note
+
+note bottom of RevocationManager
+  Отзыв публикует событие смены привязки
+  с признаком отзыва сертификата — через
+  outbox схемы devices, а не прямым
+  вызовом шины (11-binding-event-producer).
+
+  Без события кэш разрешения устройства в
+  конвейере приёма продолжал бы считать
+  устройство действительным до истечения
+  срока жизни записи, даже при разорванной
+  сессии.
+
+  Внешние шаги (удостоверяющий центр,
+  брокер) в транзакцию базы данных НЕ
+  входят и в неё помещены быть не могут.
+  Поэтому в транзакции выполняются только
+  изменение статуса сертификата и запись
+  задания в outbox; внешние шаги
+  выполняются идемпотентно с повторами по
+  этому заданию. Утверждение уровня 3
+  «отвязка в одной транзакции отзывает
+  сертификат» неисполнимо буквально и
+  уточнено.
+end note
+
+@enduml

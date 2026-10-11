@@ -1,0 +1,135 @@
+' Level 4 — Tenant Management / Effective Scope Resolver
+' Пакет: internal/tenant/domain/scope
+'
+' Правка этой редакции: функция возвращала значение с полями
+' «организация» и «пользователь», которых не было среди её
+' аргументов. Чистая функция не может вернуть то, чего не получила;
+' значит, либо аргументы неполны, либо возвращаемое значение
+' содержит лишнее. Выбрано первое: субъект передаётся явно.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Effective Scope Resolver (Tenant Management)
+
+package "internal/tenant/domain/scope" #E8F5E9 {
+
+    class Resolver <<struct>> {
+        --
+        +Resolve(s Subject,
+                 orgRole Role,
+                 grants []SiteRoleGrant)
+                 EffectiveScope
+        --
+        Чистая функция: объединение прав
+        уровня организации и уровня
+        площадок (FR-56)
+    }
+
+    class Subject <<value object>> {
+        +TenantID : TenantID
+        +UserID : UserID
+        --
+        **Исправление.** Прежде функция
+        принимала только роль и перечень
+        выданных прав, но возвращала
+        значение с полями «организация» и
+        «пользователь». Получить их было
+        неоткуда: чистая функция не
+        располагает ничем, кроме
+        аргументов.
+
+        Разночтение такого рода обычно
+        означает, что в действительности
+        функция не чистая — читает
+        контекст или глобальное состояние.
+        Явный аргумент устраняет
+        двусмысленность
+    }
+
+    class EffectiveScope <<value object>> {
+        +TenantID : TenantID
+        +UserID : UserID
+        +OrgRole : Role
+        +OrgWide : bool
+        +SiteGrants : map[SiteID]SiteRole
+        --
+        +CanOnSite(s SiteID, p Permission) bool
+        +AccessibleSites() []SiteID
+        +IsEmpty() bool
+    }
+
+    class unionRule <<algorithm>> {
+        --
+        право на ресурс площадки S =
+            max(права OrgRole,
+                права SiteGrants[S])
+        --
+        Объединение, а не пересечение и
+        не приоритет.
+
+        Пользователь с ролью Viewer в
+        организации и Admin на площадке А
+        является Admin'ом на А и Viewer'ом
+        везде — более широкое из двух
+    }
+
+    class orgWideRule <<rule>> {
+        --
+        OrgWide = OrgRole != RoleUnspecified
+        --
+        OrgWide=true → доступны все
+        площадки И нераспределённые
+        устройства.
+
+        Именно нераспределённые отличают
+        роль уровня организации от роли
+        на всех площадках сразу (FR-10a)
+    }
+
+    class emptyScopeRule <<rule>> {
+        --
+        OrgRole=Unspecified И grants пуст
+          → IsEmpty() = true
+          → доступа НЕТ
+        --
+        Умолчание сужает права.
+
+        Противоположная трактовка
+        («роль не задана → ограничений
+        нет») — самая дорогая ошибка,
+        какую здесь можно совершить
+    }
+}
+
+Resolver ..> Subject : принимает
+Resolver ..> EffectiveScope : возвращает
+Resolver ..> unionRule
+EffectiveScope ..> orgWideRule
+EffectiveScope ..> emptyScopeRule
+
+note right of Resolver
+  Компонент отвечает на вопрос
+  «что пользователь может вообще»,
+  а НЕ «можно ли ему этот ресурс».
+
+  Второй вопрос — к движку авторизации:
+  он знает, какой площадке принадлежит
+  конкретное устройство. Здесь только
+  свод ролей.
+
+  Разделение существенно: Tenant
+  Management не должен знать о
+  существовании устройств.
+end note
+
+note bottom of emptyScopeRule
+  Пустая область действия возвращается
+  и для пользователя ЧУЖОЙ организации.
+
+  Различать «нет ролей» и «не наш
+  пользователь» на этом уровне не
+  требуется: оба случая дают одинаковый
+  отказ выше по стеку.
+end note
+
+@enduml

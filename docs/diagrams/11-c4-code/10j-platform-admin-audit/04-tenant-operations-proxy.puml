@@ -1,0 +1,117 @@
+' Level 4 — Platform Admin & Audit / Tenant Operations Proxy
+' Пакет: internal/admin/app/ops
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Tenant Operations Proxy (Platform Admin & Audit)
+
+package "internal/admin/app/ops" #E8F5E9 {
+
+    class TenantProxy <<struct>> {
+        -tenants : TenantAdminPort
+        -audit : *audit.Writer
+        --
+        +Block(ctx, Operator, BlockInput) error
+        +Unblock(ctx, Operator, TenantID, reason string) error
+        +SetLimitOverride(ctx, Operator, OverrideInput) error
+    }
+
+    class BlockInput <<struct>> {
+        +TenantID : TenantID
+        +Reason : string
+        --
+        +Validate() error
+        --
+        Reason обязателен и непуст:
+        блокировка без причины
+        неотличима от ошибки оператора
+    }
+
+    class OverrideInput <<struct>> {
+        +TenantID : TenantID
+        +Limits : CustomLimits
+        +Reason : string
+        +ExpiresAt : time.Time
+        --
+        ExpiresAt ОБЯЗАТЕЛЕН (FR-45):
+        бессрочное расширение лимитов
+        превращается в тариф, о котором
+        никто не помнит
+    }
+
+    class proxyRule <<rule>> {
+        --
+        Запись выполняет ВЛАДЕЛЕЦ данных
+        (Tenant Management), не этот
+        контейнер
+        --
+        Прямая запись в схему tenants
+        отсюда сделала бы контейнер
+        вторым источником записи и
+        нарушила правило «одна схема —
+        один владелец»
+        (06-data-contracts, 4.2)
+    }
+
+    class auditFirstRule <<rule>> {
+        --
+        Порядок:
+          1. записать в журнал аудита
+          2. выполнить операцию
+          3. дополнить запись результатом
+        --
+        Не наоборот.
+
+        Запись после выполнения
+        допускает состояние «операция
+        выполнена, свидетельства нет»:
+        при падении между шагами
+        доказательство утрачено
+        безвозвратно (NFR-AUD-1)
+    }
+
+    interface TenantAdminPort <<port>> {
+        +BlockTenant(ctx, TenantID, operatorID, reason string) error
+        +UnblockTenant(ctx, TenantID, operatorID, reason string) error
+        +SetCustomLimitOverride(ctx, ...) error
+        --
+        Сигнатуры ТРЕБУЮТ operatorID:
+        вызвать их без оператора
+        невозможно
+    }
+}
+
+TenantProxy --> TenantAdminPort
+TenantProxy ..> BlockInput
+TenantProxy ..> OverrideInput
+TenantProxy ..> proxyRule
+TenantProxy ..> auditFirstRule
+
+note right of auditFirstRule
+  Журнал пишется ДО действия — это
+  отличает его от лога.
+
+  Лог фиксирует, что произошло.
+  Журнал аудита должен доказывать,
+  что произошло, в том числе если
+  система упала посреди операции.
+
+  Незавершённая запись «начато, исход
+  неизвестен» информативнее
+  отсутствующей.
+end note
+
+note bottom of TenantAdminPort
+  Зеркальное отражение правила из
+  Non-Payment Suspender (10e/10):
+  там параметра operatorID НЕТ,
+  здесь он обязателен.
+
+  Два метода блокировки с разными
+  сигнатурами делают подмену
+  автоматического процесса оператором
+  невыразимой в типах (FR-43 против
+  FR-33).
+end note
+
+@enduml

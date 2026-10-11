@@ -1,0 +1,179 @@
+' Level 4 — Device Runtime / Status Change Producer
+' Пакет: internal/device/runtime/adapter/bus
+'
+' Правки этой редакции: перечни состояний и причин приведены к
+' контракту события (06-data-contracts, 3.4). Добавлены состояние
+' «сведений нет» и причины, соответствующие новым переходам
+' (плановое отключение без возврата, отвязка, приостановка
+' организации, молчание датчика). Версия схемы передаётся
+' заголовком конверта, а не полем полезной нагрузки.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Status Change Producer (Device Runtime)
+
+package "internal/device/runtime/adapter/bus" #E8F5E9 {
+
+    class StatusChangeProducer <<struct>> {
+        -cl : *kgo.Client
+        -enc : avro.Encoder
+        --
+        +Publish(ctx, DeviceStatusChanged) error
+    }
+
+    class DeviceStatusChanged <<event>> {
+        +tenant_id : string
+        +device_id : string
+        +site_id : string?
+        +status : DeviceStatus
+        +reason : StatusReason
+        +last_seen_at : timestamp-millis
+        +changed_at : timestamp-millis
+        --
+        Площадка обязательна в схеме (как
+        необязательное по значению поле):
+        без неё тревога о потере связи
+        создаётся без площадки, и оператор
+        площадки её не получает (FR-58).
+        --
+        Версия схемы передаётся
+        заголовком конверта: поле внутри
+        сообщения требовало бы сначала
+        разобрать сообщение, то есть уже
+        знать версию
+    }
+
+    enum DeviceStatus <<enum>> {
+        UNKNOWN
+        ONLINE
+        OFFLINE
+        SENSOR_SILENT
+        --
+        UNKNOWN — сведений нет (устройство
+        привязано, но ни одного признака
+        живости ещё не приходило). Оно
+        отличается от OFFLINE: «нет
+        данных» и «не отвечает» требуют
+        противоположных действий.
+        --
+        SENSOR_SILENT — связь есть,
+        показания не приходят дольше трёх
+        интервалов передачи: отказ датчика
+        при работающем сетевом стеке
+    }
+
+    enum StatusReason <<enum>> {
+        UNKNOWN
+        HEARTBEAT_TIMEOUT
+        CLEAN_DISCONNECT
+        NOT_RETURNED_AFTER_MAINTENANCE
+        RECONNECT
+        CERTIFICATE_REVOKED
+        DEVICE_UNBOUND
+        TENANT_SUSPENDED
+        SENSOR_TIMEOUT
+        --
+        Первое значение — UNKNOWN: причина,
+        добавленная позже, не должна
+        разбираться старым потребителем
+        как первая по порядку и порождать
+        тревогу там, где её быть не должно
+    }
+
+    class reasonMatters <<table>> {
+        --
+        Потребитель — Monitoring & Rules
+        (10c/06):
+
+        HEARTBEAT_TIMEOUT
+          → СОЗДАТЬ тревогу
+        NOT_RETURNED_AFTER_MAINTENANCE
+          → СОЗДАТЬ тревогу
+        SENSOR_TIMEOUT
+          → СОЗДАТЬ тревогу отдельного
+            вида (показаний нет, связь
+            есть)
+        CLEAN_DISCONNECT
+          → тревоги НЕТ, открытую НЕ
+            закрывать
+        RECONNECT
+          → ЗАКРЫТЬ открытую тревогу
+        CERTIFICATE_REVOKED,
+        DEVICE_UNBOUND,
+        TENANT_SUSPENDED
+          → тревоги НЕТ И ЗАКРЫТЬ
+            открытую
+        UNKNOWN
+          → ничего не делать, увеличить
+            счётчик метрики
+        --
+        Без причины потребитель не может
+        отличить штатное отключение от
+        аварийного и создавал бы тревогу на
+        каждое.
+        --
+        **Исправление.** Прежде причины
+        отзыва сертификата и отвязки лишь
+        не создавали тревогу. Открытая при
+        этом оставалась открытой навсегда:
+        её единственным критерием закрытия
+        был возврат устройства в сеть, а
+        отвязанное устройство не вернётся
+    }
+
+    class partitionKey <<rule>> {
+        --
+        key = tenant_id + device_id
+        --
+        Порядок событий одного устройства
+        сохраняется: Offline и Reconnect
+        не должны прийти в обратном
+        порядке — иначе тревога
+        разрешится до создания и
+        останется висеть
+    }
+
+    class traceInjection <<rule>> {
+        --
+        Trace-контекст в заголовки
+        --
+        Путь тревоги о потере связи
+        (Каталог SLO, 15.3) измеряется
+        от ChangedAt; без контекста
+        сквозная гистограмма не
+        собирается
+    }
+}
+
+StatusChangeProducer ..> DeviceStatusChanged
+DeviceStatusChanged --> DeviceStatus
+DeviceStatusChanged --> StatusReason
+StatusChangeProducer ..> reasonMatters
+StatusChangeProducer ..> partitionKey
+StatusChangeProducer ..> traceInjection
+
+note right of DeviceStatusChanged
+  LastSeenAt и ChangedAt — разные
+  величины, и обе нужны.
+
+  LastSeenAt — когда устройство
+  замолчало. ChangedAt — когда это
+  обнаружено (на 90–100 секунд позже).
+
+  Первое показывают пользователю,
+  от второго отсчитывается бюджет
+  доставки оповещения.
+end note
+
+note bottom of reasonMatters
+  Событие публикуется в общий топик,
+  но потребители реагируют на разные
+  подмножества причин.
+
+  Помимо Monitoring & Rules, топик
+  читает Telemetry Ingestion —
+  для CertificateRevoked (инвалидация
+  кэша валидации).
+end note
+
+@enduml

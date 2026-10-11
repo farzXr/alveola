@@ -1,0 +1,142 @@
+' Level 4 — Notifications / Push Adapters
+' Пакет: internal/notification/adapter/push
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Push Adapters (Notifications)
+
+package "internal/notification/adapter/push" #E8F5E9 {
+
+    class Dispatcher <<struct>> {
+        -byProvider : map[PushProvider]Provider
+        -sel : *push.Selector
+        --
+        +Send(ctx, DeliveryTask) (Receipt, error)
+        --
+        Реализует delivery.Sender.
+        Выбирает адаптер по
+        task.PushProvider
+    }
+
+    interface Provider <<port>> {
+        +Push(ctx, Target, Payload) (string, error)
+        +Kind() PushProvider
+    }
+
+    class WebPushProvider <<struct>> {
+        -vapid : VAPIDKeys
+        --
+        Подпись — своими ключами, но
+        доставка идёт через push-службу
+        БРАУЗЕРА: её адрес выдаёт браузер
+        при подписке и подменить его
+        нечем.
+        --
+        **Исправление.** Прежде здесь было
+        написано «внешний посредник
+        отсутствует, трансграничной
+        передачи нет». Посредник есть —
+        служба производителя браузера
+        (Google для Chrome, Mozilla для
+        Firefox, Apple для Safari), и она
+        находится за пределами РФ.
+
+        За границу уходят адрес подписки,
+        время и размер сообщения.
+        Содержимое шифруется ключом,
+        полученным от браузера, и
+        посреднику недоступно — этим Web
+        Push отличается от каналов, где
+        посредник видит текст, но не
+        перестаёт быть трансграничной
+        передачей.
+    }
+
+    class RuStoreProvider <<struct>> {
+        -key : Secret
+        --
+        Android, юрисдикция РФ.
+        Приоритетный канал при наличии
+        токена
+    }
+
+    class APNSProvider <<struct>> {
+        -cert : tls.Certificate
+        -topic : string
+        --
+        iOS. Альтернативы нет.
+        --
+        Неустранимых каналов
+        трансграничной передачи ДВА, а не
+        один: этот и Web Push. Прежняя
+        редакция называла единственным
+        этот, потому что Web Push ошибочно
+        считался внутренним
+    }
+
+    class FCMProvider <<struct>> {
+        -creds : Secret
+        --
+        Android с сервисами Google.
+        РЕЗЕРВНЫЙ: применяется, когда
+        токена RuStore нет
+    }
+
+    class tokenLifecycle <<rule>> {
+        --
+        Ответ провайдера «токен
+        недействителен» (410 / Unregistered)
+          → отозвать ContactChannel,
+            НЕ повторять
+        --
+        Повтор на мёртвый токен —
+        гарантированный отказ. Накопление
+        таких каналов у провайдера
+        ведёт к ограничению отправителя
+    }
+
+    class payloadLimit <<rule>> {
+        --
+        Тело: нейтральный текст + alert_id.
+        БЕЗ показаний, названия площадки
+        и персональных данных
+        --
+        Для APNs и FCM тело покидает РФ.
+        Содержательные данные приложение
+        получает авторизованным запросом
+        к API (модель угроз, 2.6)
+    }
+}
+
+Dispatcher --> Provider
+WebPushProvider ..|> Provider
+RuStoreProvider ..|> Provider
+APNSProvider ..|> Provider
+FCMProvider ..|> Provider
+Dispatcher ..> tokenLifecycle
+Dispatcher ..> payloadLimit
+
+note right of Dispatcher
+  Четыре реализации одного интерфейса —
+  это и есть «мультипровайдерный канал»
+  из FR-27a.
+
+  Добавление провайдера не меняет
+  контракт Notifications: ни .proto,
+  ни маршрутизатор, ни воркеры.
+  Меняется перечень значений
+  PushProvider и одна реализация.
+end note
+
+note bottom of payloadLimit
+  Единственное место системы, где
+  данные могут покинуть РФ.
+
+  Ограничение содержимого — не
+  перестраховка: push-токен
+  псевдонимен, но текст «CO₂ 1400 ppm,
+  Корпус А, палата 4» персональными
+  данными по совокупности быть может.
+end note
+
+@enduml

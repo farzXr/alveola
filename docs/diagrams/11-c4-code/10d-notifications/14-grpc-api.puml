@@ -1,0 +1,156 @@
+' Level 4 — Notifications / gRPC API
+' Пакет: internal/notification/adapter/grpcin
+'
+' Правки этой редакции:
+'   1. Ссылки на несуществующие типы заменены фактическими: прежде
+'      сервер держал поля типов, не описанных ни одной диаграммой
+'      этого контейнера.
+'   2. Добавлен репозиторий настроек: методы чтения и записи
+'      настроек были объявлены, а хранилища для них не существовало,
+'      то есть они были нереализуемы.
+'   3. Имя пакета сгенерированного кода приведено к go_package из
+'      контракта.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — gRPC API (Notifications)
+
+package "gen/alveola/notifications/v1 (СГЕНЕРИРОВАНО)" #ECEFF1 {
+    interface NotificationsServiceServer <<generated>> {
+        +DispatchAlert / HandleAlertLifecycleChange
+        +GetNotificationLog
+        +GetChannelPreferences / SetChannelPreferences
+        +AddContactChannel / VerifyContactChannel
+        +ListContactChannels / RemoveContactChannel
+    }
+}
+
+package "internal/notification/adapter/grpcin" #E8F5E9 {
+
+    class Server <<struct>> {
+        -dispatch : DispatchPort
+        -channels : *channels.Manager
+        -prefs : *prefsapp.Manager
+        -log : LogReader
+        --
+        Реализует NotificationsServiceServer
+        --
+        **Исправление.** Прежде поля имели
+        типы, не описанные ни одной
+        диаграммой этого контейнера
+        («диспетчер доставки», «служба
+        настроек»). Тип, которого нет ни в
+        одном файле, означает, что либо
+        диаграмма описывает не тот код,
+        либо компонент не спроектирован
+        вовсе
+    }
+
+    class prefsGap <<rule>> {
+        --
+        Настройки требуют собственного
+        хранилища
+        --
+        Методы чтения и записи настроек
+        оповещения объявлены в контракте, а
+        репозитория настроек в схеме
+        данных не было: реализовать их было
+        нечем.
+
+        Добавлено: прикладной компонент
+        настроек (пакет app/prefs) и
+        репозиторий над таблицей настроек с
+        ограничением «одна строка на
+        пользователя в организации».
+
+        Доменный вычислитель (03) остаётся
+        чистой функцией: он принимает
+        настройки значением и хранилища не
+        знает
+    }
+
+    class DispatchAlertRequest <<mapped>> {
+        --
+        alert_id приходит НА ВХОД.
+        DispatchAlertResponse его НЕ
+        возвращает: единственный владелец
+        идентификатора — Monitoring & Rules
+        (FR-22c)
+    }
+
+    class Mapper <<struct>> {
+        +ToProtoChannel(ContactChannel) *pb.ContactChannel
+        +ToProtoLog([]DeliveryRecord) *pb.NotificationLogPage
+        +FromProtoAdd(*pb.AddContactChannelRequest) channels.AddInput
+        --
+        ToProtoChannel отдаёт MaskedAddress:
+        полный адрес наружу не выходит
+        никогда, включая собственного
+        владельца канала
+    }
+
+    class Interceptors <<functions>> {
+        +Tracing() / Logging() / Recovery()
+        +TenantRequired()
+        +ScopeFromMetadata()
+        --
+        Журналирование настроено на
+        исключение полей адреса и токена из
+        структурированного вывода.
+        --
+        Исключение задаётся ПЕРЕЧНЕМ
+        РАЗРЕШЁННЫХ полей, а не перечнем
+        запрещённых: при добавлении нового
+        поля с персональными данными
+        запрещающий перечень молча его
+        пропускает, а разрешающий —
+        молча скрывает. Ошибка в сторону
+        сокрытия безопасна, в обратную —
+        нет
+    }
+
+    class StatusMapper <<struct>> {
+        +ToStatus(err error) error
+        --
+        ErrChannelNotFound     → NotFound
+        ErrChannelNotVerified  → FailedPrecondition
+        ErrTooManyAttempts     → ResourceExhausted
+        ErrProviderRequired    → InvalidArgument
+    }
+}
+
+Server ..|> NotificationsServiceServer
+Server --> Mapper
+Server --> StatusMapper
+Server ..> DispatchAlertRequest
+Server ..> prefsGap
+Interceptors ..> Server : применяются к
+
+note right of Mapper
+  Маскирование на границе, а не в
+  хранилище.
+
+  Полный адрес нужен адаптерам доставки
+  (08, 09, 10), поэтому хранится
+  зашифрованным. Наружу он не выходит
+  никогда: ни в списке каналов, ни в
+  журнале доставки.
+
+  Один метод преобразования — одно
+  место, где это правило может быть
+  нарушено.
+end note
+
+note bottom of Interceptors
+  Исключение полей из логирования
+  задаётся здесь, а не оставляется
+  на усмотрение вызывающего.
+
+  Структурированный лог с
+  автоматической сериализацией запроса
+  выносит push-токен и номер телефона
+  в Loki при первом же включении
+  отладочного уровня.
+end note
+
+@enduml

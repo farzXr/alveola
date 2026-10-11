@@ -1,0 +1,110 @@
+' Level 4 — Telemetry Aggregation / Retention Guard
+' Пакет: internal/telemetry/aggregation/app/retention
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Retention Guard (Telemetry Aggregation)
+
+package "internal/telemetry/aggregation/app/retention" #E8F5E9 {
+
+    class Guard <<struct>> {
+        -plans : PlanLookup
+        -cache : *ttlCache
+        -clock : Clock
+        --
+        +Clamp(ctx, TenantID, from, until time.Time) (Window, error)
+    }
+
+    class Window <<struct>> {
+        +From, Until : time.Time
+        +Clamped : bool
+        +AvailableFrom : time.Time
+        +RetentionDays : int
+        --
+        Clamped=true → период урезан;
+        клиент получает AvailableFrom
+        и знает границу
+    }
+
+    interface PlanLookup <<port>> {
+        +RetentionDays(ctx, TenantID) (int, error)
+        --
+        Клиент TenantService.
+        Учитывает индивидуальное
+        расширение лимитов
+    }
+
+    class clampAlgorithm <<algorithm>> {
+        --
+        horizon := now - RetentionDays
+
+        if until < horizon:
+            → ErrOutsideRetention
+              (весь период за границей)
+        if from < horizon:
+            from = horizon
+            Clamped = true
+    }
+
+    class explicitAnswerRule <<rule>> {
+        --
+        Период ЦЕЛИКОМ за пределами
+        срока → ЯВНАЯ ошибка с указанием
+        доступной глубины
+        --
+        Пустой ряд неотличим от «данных
+        не было»: клиент тарифа Basic,
+        запросивший прошлый год,
+        прочитает пустоту как
+        «датчики не работали» и
+        обратится в поддержку с
+        несуществующим инцидентом
+    }
+
+    class cacheRule <<rule>> {
+        --
+        RetentionDays кэшируется на
+        5 минут
+        --
+        Срок хранения меняется при смене
+        тарифа — раз в месяцы. Запрос
+        к Tenant Management на каждое
+        открытие графика — лишнее звено
+        на пользовательском пути
+    }
+}
+
+Guard --> PlanLookup
+Guard ..> Window
+Guard ..> clampAlgorithm
+Guard ..> explicitAnswerRule
+Guard ..> cacheRule
+
+note right of explicitAnswerRule
+  Тот же принцип, что у кодов 403/404,
+  но с обратным знаком.
+
+  Там неразличимость ответов защищает
+  от утечки. Здесь различимость
+  защищает от неверного вывода:
+  клиент имеет право знать, что
+  ограничение — тарифное, а не сбой.
+
+  Никакой информации о чужих данных
+  это не раскрывает.
+end note
+
+note bottom of Guard
+  Компонент не удаляет данные —
+  только ограничивает чтение.
+
+  Физическое удаление выполняет
+  Scheduler (10k/05) по тому же
+  горизонту. Между запуском очистки
+  данные за пределами срока ещё
+  существуют в ClickHouse, и без
+  этого ограничения клиент мог бы
+  их прочитать.
+end note
+
+@enduml

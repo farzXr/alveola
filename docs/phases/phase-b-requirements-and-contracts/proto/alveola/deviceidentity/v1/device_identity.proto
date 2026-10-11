@@ -1,0 +1,519 @@
+syntax = "proto3";
+
+package alveola.deviceidentity.v1;
+
+option go_package = "alveola/gen/alveola/deviceidentity/v1;deviceidentityv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/field_mask.proto";
+import "alveola/common/v1/common.proto";
+
+// Device Provisioning и Device Identity & Registry.
+//
+// Два bounded context с общей схемой `devices` и общим контрактом
+// (Shared Kernel, 07-ddd-context-map.puml): сертификат и запись
+// устройства связаны инвариантом «отзыв сертификата и смена привязки
+// происходят согласованно», который через асинхронную границу не
+// выражается.
+//
+// Заголовок x-tenant-id обязателен для всех методов, КРОМЕ перечисленных
+// в 05-api-contracts-overview.md: IssueCertificate, RotateCertificate,
+// GetCertificateStatus, ValidateDevice, ForceRebind, ResetClaimCode,
+// FindDeviceBySerial. У каждого из них организация либо неизвестна по
+// построению, либо вызов выполняется поперёк организаций.
+service DeviceProvisioningService {
+  // ---- Выпуск и жизненный цикл сертификата ----
+
+  // Первичный выпуск операционного сертификата. Вызывается точкой входа
+  // device.alveola.ru в ответ на запрос устройства, предъявившего
+  // ЗАВОДСКОЙ сертификат.
+  //
+  // Идентичность устройства берётся ТОЛЬКО из предъявленного
+  // сертификата: поля serial_number и factory_certificate_id удалены из
+  // запроса. Пока серийный номер принимался из тела, владелец любого
+  // законного устройства мог передать серийный номер чужого и получить
+  // сертификат с CN = device_id жертвы, после чего публиковать подложные
+  // показания в её организацию.
+  rpc IssueCertificate(IssueCertificateRequest) returns (IssueCertificateResponse);
+
+  // Плановая ротация до истечения срока (FR-17c). Вызывается устройством
+  // по ДЕЙСТВУЮЩЕМУ операционному сертификату; идентичность — из него.
+  //
+  // Отдельный тип ответа, а не переиспользование IssueCertificateResponse:
+  // набор STANDARD требует уникальной пары сообщений на метод, и это не
+  // формальность — ответ ротации содержит сведения о судьбе прежнего
+  // сертификата, которых нет у первичного выпуска.
+  rpc RotateCertificate(RotateCertificateRequest) returns (RotateCertificateResponse);
+
+  // Отзыв: запись в список отзыва, принудительное обновление кэша
+  // брокера, бан идентификатора клиента, разрыв сессии (FR-17a,
+  // NFR-SEC-5). Порядок шагов существен и описан в 10f/04.
+  rpc RevokeCertificate(RevokeCertificateRequest) returns (RevokeCertificateResponse);
+
+  rpc GetCertificateStatus(GetCertificateStatusRequest) returns (GetCertificateStatusResponse);
+
+  // ---- Код привязки ----
+
+  // Снятие блокировки и перевыпуск кода привязки после исчерпания
+  // попыток (FR-14a, FR-14b). Вызывается только консолью поддержки.
+  rpc ResetClaimCode(ResetClaimCodeRequest) returns (ResetClaimCodeResponse);
+}
+
+service DeviceRegistryService {
+  // ---- Привязка к организации ----
+
+  // Перед записью проверяется квота устройств тарифа (FR-15). Проверка
+  // здесь, а не при выпуске сертификата: там организация неизвестна.
+  // Квота резервируется в той же транзакции, что и привязка — иначе два
+  // одновременных запроса, каждый в пределах квоты, вместе её превышают.
+  rpc BindDevice(BindDeviceRequest) returns (BindDeviceResponse);
+
+  // Отвязка. В одной транзакции: снятие организации и площадки,
+  // увеличение binding_generation, запись задания на отзыв сертификата в
+  // outbox, перевыпуск кода привязки.
+  //
+  // Отзыв сертификата и разрыв сессии в ту же транзакцию НЕ входят:
+  // удостоверяющий центр и брокер в транзакцию базы данных не помещаются.
+  // Внешние шаги выполняются идемпотентно с повторами по заданию outbox.
+  rpc UnbindDevice(UnbindDeviceRequest) returns (UnbindDeviceResponse);
+
+  rpc GetDevice(GetDeviceRequest) returns (GetDeviceResponse);
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
+
+  // Изменение метаданных: подпись помещения. Частичное изменение
+  // выражено маской: без неё отсутствующее строковое поле неотличимо от
+  // пустой строки, и запрос «сменить только площадку» стирал бы подпись
+  // помещения.
+  rpc UpdateDeviceMetadata(UpdateDeviceMetadataRequest) returns (UpdateDeviceMetadataResponse);
+
+  // ---- Площадки (BR-28, FR-54) ----
+
+  // Закрепляет устройство за площадкой. Перед записью обязателен вызов
+  // TenantService.GetSite: внешнего ключа между схемами devices и tenants
+  // нет, поэтому принадлежность площадки той же организации проверяется
+  // вызовом, а не СУБД. Ссылка на площадку чужой организации даёт
+  // NOT_FOUND, неотличимый от ответа для несуществующей (FR-51).
+  //
+  // В одной транзакции записываются ДВЕ записи outbox с одним
+  // relation_key: удаление прежнего кортежа «устройство → площадка» и
+  // запись нового. Без удаления устройство оказывается на двух площадках
+  // одновременно, и сотрудники прежней сохраняют к нему доступ.
+  rpc AssignDeviceToSite(AssignDeviceToSiteRequest) returns (AssignDeviceToSiteResponse);
+
+  rpc DetachDeviceFromSite(DetachDeviceFromSiteRequest) returns (DetachDeviceFromSiteResponse);
+
+  // ---- Разрешение устройства в организацию ----
+
+  // Вызывается конвейером приёма на каждое сообщение при промахе кэша.
+  // Результат разрешено кэшировать на cache_ttl_seconds, но принимать в
+  // кэш только запись с binding_generation больше текущей — иначе
+  // задержанное событие смены привязки оставляет в кэше прежнюю
+  // организацию, и показания новой записываются чужой.
+  rpc ResolveDevice(ResolveDeviceRequest) returns (ResolveDeviceResponse);
+
+  // ---- Принудительные операции (только консоль поддержки) ----
+
+  // Принудительная перепривязка (FR-34). Требует from_tenant_id для
+  // сверки: без него ошибка оператора в идентификаторе устройства
+  // перепривязывает произвольное устройство, и обнаруживается это по
+  // жалобе владельца.
+  //
+  // Отзывает сертификат прежней привязки и перевыпускает код привязки.
+  // Новый сертификат НЕ выпускается: его запрашивает само устройство,
+  // закрытый ключ платформу не покидает.
+  rpc ForceRebindDevice(ForceRebindDeviceRequest) returns (ForceRebindDeviceResponse);
+
+  // Диагностический поиск по серийному номеру (FR-34). Необходим потому,
+  // что обратившийся называет номер с корпуса, а не device_id.
+  // Код привязки в ответе не возвращается.
+  rpc FindDeviceBySerial(FindDeviceBySerialRequest) returns (FindDeviceBySerialResponse);
+}
+
+// ============================================================
+// Перечисления
+// ============================================================
+
+enum DeviceStatus {
+  DEVICE_STATUS_UNSPECIFIED = 0;
+  // Сертификат выпущен, организация не назначена.
+  DEVICE_STATUS_PROVISIONED = 1;
+  DEVICE_STATUS_BOUND = 2;
+  // Был привязан, отвязан, сертификат отозван.
+  DEVICE_STATUS_UNBOUND = 3;
+  // Заблокирован платформой: повторный выпуск сертификата невозможен.
+  DEVICE_STATUS_BLOCKED = 4;
+}
+
+enum RevocationReason {
+  REVOCATION_REASON_UNSPECIFIED = 0;
+  REVOCATION_REASON_UNBOUND = 1;
+  REVOCATION_REASON_REBOUND = 2;
+  REVOCATION_REASON_COMPROMISED = 3;
+  // Плановая ротация. Единственная причина, при которой сессия НЕ
+  // разрывается и событие смены привязки НЕ публикуется: ротация
+  // происходит раз в 90 дней у каждого устройства, и событие при ней
+  // было бы ложным сообщением об отвязке.
+  REVOCATION_REASON_SUPERSEDED = 4;
+  REVOCATION_REASON_TENANT_DELETED = 5;
+  REVOCATION_REASON_LOST = 6;
+  REVOCATION_REASON_DECOMMISSIONED = 7;
+}
+
+enum CertificateState {
+  CERTIFICATE_STATE_UNSPECIFIED = 0;
+  // Выпущен, но устройство ещё не подтвердило применение.
+  CERTIFICATE_STATE_ISSUED = 1;
+  CERTIFICATE_STATE_ACTIVE = 2;
+  // Выпущен следующий сертификат, этот действует до подтверждения
+  // применения нового. Состояние отсутствовало в модели, из-за чего
+  // шаг ротации «прежний сертификат ещё действителен» был невыразим.
+  CERTIFICATE_STATE_PENDING_SUPERSEDE = 3;
+  CERTIFICATE_STATE_REVOKED = 4;
+  CERTIFICATE_STATE_EXPIRED = 5;
+}
+
+// ============================================================
+// Сущности
+// ============================================================
+
+message Device {
+  string device_id = 1;
+  // Пусто, если устройство не привязано.
+  string tenant_id = 2;
+  string serial_number = 3;
+  // Свободная подпись помещения внутри площадки (кабинет 312, палата 4).
+  // Деталь отображения: на права не влияет — этим занимается site_id.
+  string room = 4;
+  DeviceStatus status = 5;
+  google.protobuf.Timestamp provisioned_at = 6;
+  google.protobuf.Timestamp bound_at = 7;
+  google.protobuf.Timestamp unbound_at = 8;
+  // Площадка (BR-28). Пусто — устройство нераспределено и доступно
+  // только ролям уровня организации (FR-10a, FR-54).
+  // Ссылка без внешнего ключа: площадки принадлежат схеме tenants.
+  string site_id = 9;
+  // Монотонный счётчик привязок. Публикуется в событии смены привязки и
+  // используется кэшем разрешения для отсечения устаревших записей.
+  int64 binding_generation = 10;
+  // Запрошенный и подтверждённый интервал передачи показаний (FR-19).
+  // Разведены потому, что изменение выполняется асинхронной командой:
+  // одно поле означало бы, что изменение уже применено, тогда как
+  // устройство может быть офлайн.
+  int32 requested_telemetry_interval_sec = 11;
+  optional int32 reported_telemetry_interval_sec = 12;
+  optional string firmware_version = 13;
+}
+
+// ============================================================
+// Выпуск и ротация сертификата
+// ============================================================
+
+message IssueCertificateRequest {
+  // Запрос на сертификат в формате PKCS#10 (PEM), сформированный
+  // устройством: закрытый ключ устройство не покидает.
+  //
+  // Поле обязательно. Прежний контракт не содержал его вовсе, и ответ
+  // возвращал только сертификат без ключа — то есть сертификат
+  // выпускался на ключ, которого у устройства нет.
+  //
+  // Реализация обязана проверить подпись запроса: она является
+  // единственным доказательством владения закрытым ключом.
+  bytes csr = 1;
+
+  // Отпечаток заводского сертификата, извлечённый точкой входа из
+  // ПРОВЕРЕННОГО TLS-соединения. Устройство его не передаёт.
+  bytes factory_cert_fingerprint_sha256 = 2;
+
+  reserved 3, 4;
+  reserved "factory_certificate_id", "serial_number";
+}
+
+message IssueCertificateResponse {
+  string device_id = 1;
+  string operational_certificate_pem = 2;
+  string mqtt_endpoint = 3;
+  // Не более 90 дней (FR-17c); устройство обязано вызвать ротацию
+  // заблаговременно.
+  google.protobuf.Timestamp expires_at = 4;
+  // Топики. Идентификатора организации в них намеренно нет: он
+  // неизвестен на этом этапе.
+  string telemetry_topic = 5;   // devices/{device_id}/telemetry
+  string heartbeat_topic = 6;   // devices/{device_id}/heartbeat
+  string command_topic = 7;     // devices/{device_id}/commands
+  string command_ack_topic = 8; // devices/{device_id}/commands/ack
+  // Период отправки heartbeat. Отделён от интервала передачи показаний:
+  // при интервале больше порога обнаружения устройство иначе переходило
+  // бы в offline и обратно при каждом цикле (NFR-PERF-3).
+  int32 heartbeat_interval_sec = 9;
+  string certificate_serial_hex = 10;
+}
+
+message RotateCertificateRequest {
+  bytes csr = 1;
+  // Серийный номер ДЕЙСТВУЮЩЕГО сертификата, извлечённый точкой входа из
+  // проверенного TLS-соединения. Устройство его не передаёт: иначе оно
+  // могло бы запросить ротацию от имени другого устройства.
+  string current_certificate_serial_hex = 2;
+  // Ключ идемпотентности. Без него повторный вызов после потери ответа
+  // отвергается, и устройство теряет возможность ротации до истечения
+  // срока действия.
+  string idempotency_key = 3;
+
+  reserved 4;
+  reserved "device_id";
+}
+
+message RotateCertificateResponse {
+  IssueCertificateResponse certificate = 1;
+  // Прежний сертификат переходит в PENDING_SUPERSEDE и вносится в список
+  // отзыва только после подтверждения применения нового.
+  string superseded_certificate_serial_hex = 2;
+  CertificateState superseded_state = 3;
+}
+
+message RevokeCertificateRequest {
+  string device_id = 1;
+  // Пусто — отозвать все действующие сертификаты устройства.
+  string certificate_serial_hex = 2;
+  RevocationReason reason = 3;
+  alveola.common.v1.Actor requested_by = 4;
+
+  reserved 5;
+  reserved "requested_by_string";
+}
+
+message RevokeCertificateResponse {
+  repeated string revoked_serials_hex = 1;
+  google.protobuf.Timestamp revoked_at = 2;
+  // true, если брокер подтвердил разрыв активной сессии устройства.
+  bool active_session_terminated = 3;
+  // true, если идентификатор клиента внесён в бан брокера. Необходим
+  // потому, что до обновления кэша списка отзыва брокер принимает
+  // отозванный сертификат, и клиент переподключается за секунды.
+  bool client_id_banned = 4;
+  // Момент, с которого отзыв гарантированно действует (целевое окно —
+  // 60 с, NFR-SEC-5).
+  google.protobuf.Timestamp effective_at = 5;
+  // Заполняется при reason = COMPROMISED: отпечаток заводского
+  // сертификата внесён в перечень запрещённых, иначе устройство, у
+  // которого похищен и заводской ключ, проходит первичный выпуск заново.
+  bool factory_cert_denylisted = 6;
+}
+
+message GetCertificateStatusRequest {
+  string certificate_serial_hex = 1;
+}
+
+message GetCertificateStatusResponse {
+  string certificate_serial_hex = 1;
+  string device_id = 2;
+  CertificateState state = 3;
+  RevocationReason revocation_reason = 4;
+  google.protobuf.Timestamp issued_at = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  google.protobuf.Timestamp revoked_at = 7;
+}
+
+// ============================================================
+// Привязка
+// ============================================================
+
+message BindDeviceRequest {
+  string tenant_id = 1;
+  string serial_number = 2;
+  // Код привязки с корпуса устройства (FR-14). Без него привязка
+  // невозможна: серийный номер не является секретом, и его знание не
+  // подтверждает физическое владение устройством.
+  string claim_code = 3;
+  string room = 4;
+  // Площадка, за которой устройство закрепляется сразу. Существенно для
+  // администратора площадки: без этого привязанное им устройство
+  // немедленно оказывается вне его области действия (FR-10a), и он не
+  // может продолжить настройку.
+  optional string site_id = 5;
+  alveola.common.v1.Actor requested_by = 6;
+  string idempotency_key = 7;
+}
+
+message BindDeviceResponse {
+  Device device = 1;
+}
+
+message UnbindDeviceRequest {
+  string device_id = 1;
+  string tenant_id = 2;
+  alveola.common.v1.Actor requested_by = 3;
+  string idempotency_key = 4;
+}
+
+message UnbindDeviceResponse {
+  Device device = 1;
+  // Новый код привязки. Возвращается здесь потому, что прежний код
+  // становится недействительным, а нанесённый на корпус код при этом
+  // перестаёт работать: без возврата нового кода устройство невозможно
+  // привязать заново, не обращаясь в поддержку (FR-14b).
+  string new_claim_code = 2;
+}
+
+message GetDeviceRequest {
+  string device_id = 1;
+  // Обязателен: запрет чтения чужого устройства (FR-10, FR-51).
+  string tenant_id = 2;
+}
+
+message GetDeviceResponse {
+  Device device = 1;
+}
+
+message ListDevicesRequest {
+  string tenant_id = 1;
+  alveola.common.v1.SiteFilter site_filter = 2;
+  repeated DeviceStatus statuses = 3;
+  string search = 4;
+  alveola.common.v1.PageRequest page = 5;
+}
+
+message ListDevicesResponse {
+  repeated Device devices = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+message UpdateDeviceMetadataRequest {
+  string device_id = 1;
+  string tenant_id = 2;
+  Device device = 3;
+  // Перечень изменяемых полей. Обязателен: в proto3 отсутствующее
+  // строковое поле неотличимо от пустой строки, поэтому без маски запрос
+  // «сменить только подпись помещения» стирал бы остальные поля.
+  google.protobuf.FieldMask update_mask = 4;
+  string idempotency_key = 5;
+}
+
+message UpdateDeviceMetadataResponse {
+  Device device = 1;
+}
+
+// ============================================================
+// Площадки
+// ============================================================
+
+message AssignDeviceToSiteRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  string site_id = 3;
+  alveola.common.v1.Actor changed_by = 4;
+  string idempotency_key = 5;
+}
+
+message AssignDeviceToSiteResponse {
+  Device device = 1;
+}
+
+message DetachDeviceFromSiteRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  alveola.common.v1.Actor changed_by = 3;
+  string idempotency_key = 4;
+}
+
+message DetachDeviceFromSiteResponse {
+  Device device = 1;
+}
+
+// ============================================================
+// Разрешение устройства в организацию
+// ============================================================
+
+message ResolveDeviceRequest {
+  string device_id = 1;
+  // Серийный номер сертификата, предъявленного устройством брокеру.
+  // Позволяет отклонить сообщение по отозванному сертификату, даже если
+  // сессия ещё не была разорвана. Проставляется брокером в свойствах
+  // сообщения: в самом показании этого поля нет и быть не может.
+  string certificate_serial_hex = 2;
+}
+
+message ResolveDeviceResponse {
+  bool valid = 1;
+  // Организация, которой устройство принадлежит В ДАННЫЙ МОМЕНТ.
+  string tenant_id = 2;
+  // Площадка на момент разрешения. Проставляется в валидированный поток
+  // и далее в событие тревоги, чтобы отбор получателей по области
+  // действия не требовал обращения на каждую тревогу (FR-58).
+  string site_id = 3;
+  string room = 4;
+  // Срок хранения показаний по тарифу организации. Передаётся здесь
+  // потому, что иного источника тарифного срока в конвейере приёма нет,
+  // а он записывается в колонку показания и определяет его удаление.
+  int32 retention_days = 5;
+  // Версия привязки. Кэш принимает запись только при значении больше
+  // текущего.
+  int64 binding_generation = 6;
+  // Заполняется при valid = false.
+  alveola.common.v1.FailureClass failure = 7;
+  // Срок, в течение которого результат разрешено кэшировать.
+  int32 cache_ttl_seconds = 8;
+
+  reserved 9;
+  reserved "validation_failure";
+}
+
+// ============================================================
+// Принудительные операции
+// ============================================================
+
+message ForceRebindDeviceRequest {
+  string device_id = 1;
+  // Ожидаемая текущая организация. Сверяется перед изменением: без этого
+  // ошибка в идентификаторе устройства перепривязывает произвольное
+  // устройство, и обнаруживается это по жалобе владельца.
+  string from_tenant_id = 2;
+  string to_tenant_id = 3;
+  // Обязателен для журнала (FR-35). Тип Actor вместо строки: пустая
+  // строка в строковом поле проходила бы проверку «поле задано».
+  alveola.common.v1.Actor support_operator = 4;
+  string reason_code = 5;
+  string idempotency_key = 6;
+}
+
+message ForceRebindDeviceResponse {
+  Device device = 1;
+  repeated string revoked_serials_hex = 2;
+  // Новый код привязки: прежний после перепривязки недействителен.
+  string new_claim_code = 3;
+}
+
+message ResetClaimCodeRequest {
+  string device_id = 1;
+  alveola.common.v1.Actor support_operator = 2;
+  string reason_code = 3;
+  string idempotency_key = 4;
+}
+
+message ResetClaimCodeResponse {
+  string device_id = 1;
+  // Новый код возвращается ОДИН раз и далее хранится только в виде
+  // HMAC с ключом (FR-14b). Передаётся владельцу вне канала поддержки:
+  // сотруднику поддержки код не показывается.
+  string new_claim_code = 2;
+}
+
+message FindDeviceBySerialRequest {
+  string serial_number = 1;
+  alveola.common.v1.Actor support_operator = 2;
+}
+
+message FindDeviceBySerialResponse {
+  Device device = 1;
+  string tenant_name = 2;
+  GetCertificateStatusResponse certificate = 3;
+  google.protobuf.Timestamp claim_locked_until = 4;
+  // Последние отказы обработки показаний: класс и время, без содержимого.
+  repeated RecentFailure recent_failures = 5;
+}
+
+message RecentFailure {
+  alveola.common.v1.FailureClass failure_class = 1;
+  google.protobuf.Timestamp occurred_at = 2;
+  int32 count = 3;
+}

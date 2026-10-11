@@ -1,0 +1,544 @@
+' ============================================================
+' C4 (Level 4) - Code: доменная модель Monitoring & Rules
+' Файл: 10c-monitoring-rules/00-domain-model.puml
+'
+' Показаны типы, выведенные ИЗ ТРЕБОВАНИЙ, а не из выбранных
+' библиотек: инварианты правила (FR-21a, FR-21c), состояние оценки
+' (FR-22a, FR-22b), агрегат тревоги (FR-22a…d) и расписание
+' напоминаний (FR-29, решение Р-3).
+'
+' Чего здесь НЕТ: DTO запросов и ответов gRPC — они генерируются
+' из alveola/monitoringrules/v1/monitoring_rules.proto, и их
+' дублирование завело бы второй источник истины.
+'
+' Правки этой редакции (согласование с 07-threshold-evaluator и
+' 00-alert-lifecycle):
+'   1. Состояние оценки было МУТАБЕЛЬНОЙ сущностью с полем
+'      breachStartedAt и методом Observe; вычислитель порогов
+'      описывал ТОТ ЖЕ автомат чистой функцией над значением
+'      {фаза, отметка времени}. Две несовместимые модели одного
+'      предмета расходятся при первом же изменении. Оставлена
+'      одна — значение.
+'   2. Фаз четыре, а не три: NORMAL, PENDING, FIRING, RECOVERING.
+'   3. Гистерезис — НЕОБЯЗАТЕЛЬНОЕ поле: ноль является его
+'      законным значением и не может служить признаком «не
+'      задано».
+'   4. Добавлены основание закрытия тревоги и расписание
+'      напоминаний.
+' ============================================================
+@startuml
+skinparam classAttributeIconSize 0
+skinparam packageStyle rectangle
+hide empty members
+
+title C4 (Level 4) - Доменная модель Monitoring & Rules
+
+package "Правила (агрегат ThresholdRule)" #E8F5E9 {
+
+    enum RuleScope {
+        DEVICE
+        SITE
+        --
+        Инвариант (FR-21c):
+        DEVICE → device_id задан, site_id пуст
+        SITE   → site_id задан, device_id пуст
+        Проверяется CHECK-ограничением в БД,
+        а не только кодом
+    }
+
+    class ThresholdRule <<Aggregate Root>> {
+        +ruleID : RuleID
+        +tenantID : TenantID
+        +scope : RuleScope
+        +deviceID : *DeviceID
+        +siteID : *SiteID
+        +metric : Metric
+        +operator : ComparisonOperator
+        +value : float64
+        --
+        подавление шума (FR-21a)
+        --
+        +hysteresisValue : *float64
+        +forDuration : time.Duration
+        +repeatInterval : time.Duration
+        +severity : Severity
+        +enabled : bool
+        --
+        +Validate() error
+        +EffectiveHysteresis() float64
+        +AppliesTo(d DeviceID, s *SiteID) bool
+    }
+
+    class hysteresisInvariant <<rule>> {
+        --
+        Инвариант задан для ВСЕХ операторов
+        --
+        GT, GTE : hysteresis ≤ value
+        LT, LTE : hysteresis ≥ value
+
+        Значение по умолчанию зависит от
+        оператора:
+        GT, GTE : value − 0,05 × |value|
+        LT, LTE : value + 0,05 × |value|
+        --
+        **Две правки.**
+
+        Прежняя редакция описывала инвариант
+        только для GT и умолчание как «5 % от
+        value» без направления. Для правила
+        «температура меньше 0» первое не
+        проверялось вовсе, а второе буквально
+        означало гистерезис 0,0 — то есть при
+        пороге 1000 ppm умолчание 50 ppm,
+        значение, ниже которого показание не
+        опустится никогда: тревога не
+        закрывалась бы.
+
+        Поле объявлено НЕОБЯЗАТЕЛЬНЫМ. Ноль —
+        законное значение гистерезиса («возврат
+        ровно на пороге»), поэтому признаком
+        «не задано» служит отсутствие поля, а
+        не нулевое значение (optional в
+        контракте).
+    }
+
+    class EffectiveRuleSet <<Value Object>> {
+        +deviceID : DeviceID
+        +rules : []ResolvedRule
+        --
+        +Count() int
+        --
+        Считается ПРИ ЗАГРУЗКЕ набора,
+        а не на каждое показание:
+        обход иерархии на каждое измерение —
+        работа без выигрыша в актуальности
+    }
+
+    class ResolvedRule <<Value Object>> {
+        +rule : ThresholdRule
+        +inheritedFromSite : bool
+        --
+        Правило устройства ВЫТЕСНЯЕТ правило
+        площадки по той же метрике (FR-21c).
+        inheritedFromSite возвращается клиенту,
+        но не хранится
+    }
+}
+
+package "Состояние оценки" #FFF8E1 {
+
+    class EvaluationState <<Value Object>> {
+        +phase : EvalPhase
+        +sinceAt : time.Time
+        --
+        +IsZero() bool
+        --
+        Значение, а не сущность с поведением:
+        решение принимает чистая функция
+        Evaluator.Observe (07), которая
+        принимает состояние и возвращает
+        НОВОЕ состояние и переход.
+        --
+        Хранится в БД по паре
+        (rule_id, device_id), а не в памяти:
+        выдержка и гистерезис невычислимы из
+        одного показания, а перезапуск пода не
+        должен сбрасывать отсчёт длительности
+        нарушения
+    }
+
+    enum EvalPhase {
+        NORMAL
+        PENDING
+        FIRING
+        RECOVERING
+        --
+        **Четыре фазы, а не три.**
+        PENDING — нарушение началось,
+        выдержка не истекла, тревоги ещё нет;
+        FIRING — тревога подтверждена;
+        RECOVERING — возврат начался,
+        не подтверждён
+    }
+
+    enum Transition {
+        NONE
+        BREACH_CONFIRMED
+        RECOVERY_CONFIRMED
+    }
+
+    class phaseCountRule <<rule>> {
+        --
+        Почему фаз четыре
+        --
+        При трёх фазах одно состояние
+        (BREACHING) означало и «нарушение
+        идёт, выдержка не истекла», и
+        «тревога подтверждена». Из состояния
+        невозможно было определить, создана
+        ли тревога, а значение МЕЖДУ порогом
+        и гистерезисом — формально «не
+        нарушение» — переводило подтверждённую
+        тревогу сразу в NORMAL, минуя
+        RECOVERING. Переход
+        RECOVERY_CONFIRMED становился
+        недостижим, и FR-22b не выполнялся
+        никогда.
+
+        Полный разбор — в
+        07-threshold-evaluator (примечание
+        fourStatesRationale). Настоящая
+        диаграмма и та обязаны совпадать: это
+        один автомат, описанный в терминах
+        состояния оценки здесь и в терминах
+        состояний тревоги в
+        00-alert-lifecycle.
+    }
+
+    class resetOnManualCloseRule <<rule>> {
+        --
+        Ручное закрытие тревоги СБРАСЫВАЕТ
+        состояние оценки в NORMAL
+        --
+        Без сброса автомат остаётся в фазе
+        FIRING и считает тревогу открытой, а в
+        базе её уже нет. Продолжающееся
+        нарушение новой тревоги не создаст —
+        правило перестаёт работать молча
+        (FR-22d).
+
+        Сброс выполняется в той же
+        транзакции, что и закрытие: иначе
+        отказ между двумя операциями даёт то
+        же состояние.
+    }
+}
+
+package "Тревоги (агрегат Alert)" #FFEBEE {
+
+    class Alert <<Aggregate Root>> {
+        +alertID : AlertID
+        +tenantID : TenantID
+        +deviceID : DeviceID
+        +siteID : *SiteID
+        +ruleID : *RuleID
+        +kind : AlertKind
+        +state : AlertState
+        +severity : Severity
+        +dedupKey : DedupKey
+        +triggerValue : *float64
+        +repeatCount : int
+        +triggeredAt : time.Time
+        +acknowledgedAt : *time.Time
+        +acknowledgedBy : *UserID
+        +resolvedAt : *time.Time
+        +resolution : *Resolution
+        +closedBy : *UserID
+        --
+        +Acknowledge(by UserID, at time.Time) error
+        +Resolve(r Resolution, at time.Time, by *UserID) error
+        +RegisterRepeat(at time.Time) error
+        --
+        alertID присваивается ЗДЕСЬ и нигде
+        больше (FR-22c). siteID наследуется от
+        устройства — собственного назначения
+        площадки тревога не имеет (FR-57).
+        triggerValue необязателен: у тревоги
+        о потере связи измеренного значения нет
+    }
+
+    class DedupKey <<Value Object>> {
+        +tenantID : TenantID
+        +deviceID : DeviceID
+        +ruleID : *RuleID
+        +kind : AlertKind
+        --
+        +String() string
+        --
+        Служит ОДНОВРЕМЕННО ключом подавления
+        дубликатов (FR-22a) и ключом
+        идемпотентности для Notifications.
+        Единый ключ гарантирует, что повторная
+        доставка события не даст второго
+        оповещения
+    }
+
+    class dedupUniquenessRule <<rule>> {
+        --
+        Уникальность ключа — ЧАСТИЧНАЯ:
+        только среди ОТКРЫТЫХ тревог
+        --
+        UNIQUE (tenant_id, dedup_key)
+        WHERE state IN ('FIRING',
+                        'ACKNOWLEDGED')
+        --
+        **Исправление.** Полный индекс
+        уникальности запрещал бы повторную
+        тревогу навсегда: после первого
+        закрытия то же правило на том же
+        устройстве не сработало бы больше
+        никогда за всё время своей жизни.
+
+        Нарушение уникальности при гонке двух
+        показаний — штатный исход, а не отказ:
+        обрабатывается как обновление
+        существующей тревоги (ON CONFLICT),
+        а не отправкой в очередь неразобранных
+        сообщений.
+    }
+
+    enum AlertState {
+        FIRING
+        ACKNOWLEDGED
+        RESOLVED
+        --
+        Переходы — 00-alert-lifecycle.puml.
+        Возврата ACKNOWLEDGED → FIRING нет:
+        иначе подтверждение не прекращало бы
+        напоминания (FR-29)
+    }
+
+    enum Resolution {
+        RECOVERY_CONFIRMED
+        MANUAL
+        DEVICE_ONLINE
+        DEVICE_UNBOUND
+        RULE_DELETED
+        --
+        Основание закрытия. Без него из
+        закрытой тревоги невозможно узнать,
+        устранена ли проблема или тревога
+        снята вместе с правилом, — а это
+        разные вещи для отчёта и для разбора
+        инцидента
+    }
+
+    enum AlertKind {
+        THRESHOLD_BREACH
+        DEVICE_OFFLINE
+        --
+        DEVICE_OFFLINE не имеет ruleID:
+        системная тревога без
+        пользовательского правила
+    }
+
+    class offlineAlertRule <<rule>> {
+        --
+        Тревога о потере связи —
+        отдельная ветвь
+        --
+        Создаётся СРАЗУ по таймауту признака
+        живости, без выдержки и без участия
+        автомата оценки: у неё нет правила
+        (FR-23).
+
+        Критерий «значение пересекло
+        гистерезис» к ней неприменим, поэтому
+        основания закрытия у неё свои:
+        устройство вернулось в сеть,
+        отвязано, его сертификат отозван,
+        организация приостановлена.
+
+        **Исправление.** Прежняя редакция не
+        предусматривала для неё НИ ОДНОГО
+        перехода в закрытое состояние: такая
+        тревога оставалась открытой навсегда
+        и вечно порождала напоминания.
+
+        Период напоминания берётся не из
+        правила, а из настройки организации;
+        нулевое значение отключает
+        напоминания.
+    }
+}
+
+package "Напоминания (решение Р-3)" #E1F5FE {
+
+    class ReminderSchedule <<Entity>> {
+        +alertID : AlertID
+        +tenantID : TenantID
+        +nextAt : time.Time
+        +repeatIndex : int
+        +cancelledAt : *time.Time
+        --
+        +Advance(now time.Time, interval time.Duration)
+        +Cancel(at time.Time)
+        --
+        Владелец напоминаний — ЭТОТ контекст,
+        а не Notifications (решение Р-3):
+        решение «напоминать ли ещё» зависит от
+        состояния тревоги, а состояние тревоги
+        живёт здесь.
+        --
+        Отмена при подтверждении и при
+        закрытии выполняется в ТОЙ ЖЕ
+        транзакции, что и смена состояния:
+        иначе подтверждённая тревога получает
+        ещё одно напоминание, и FR-29 не
+        выполняется
+    }
+
+    class reminderOwnershipRule <<rule>> {
+        --
+        Почему не в Notifications
+        --
+        Обратный вариант требует, чтобы служба
+        доставки знала состояние тревоги, то
+        есть либо читала чужую базу, либо
+        держала собственную копию состояния с
+        собственным отставанием. Отставание
+        здесь означает напоминание по уже
+        подтверждённой тревоге — ровно то, что
+        FR-29 запрещает.
+
+        Notifications остаётся исполнителем:
+        получает событие «напомнить» и
+        доставляет. Решения о повторах не
+        принимает.
+    }
+}
+
+package "Порты" #ECEFF1 {
+    interface RuleRepository <<Port>> {
+        +EffectiveSet(ctx, TenantID, DeviceID) (EffectiveRuleSet, error)
+        +ListBySite(ctx, TenantID, SiteID) ([]ThresholdRule, error)
+        +CountEffective(ctx, TenantID, DeviceID) (int, error)
+        +Save(ctx, ThresholdRule) error
+    }
+
+    interface AlertRepository <<Port>> {
+        +FindOpenByDedupKey(ctx, DedupKey) (*Alert, error)
+        +Save(ctx, Alert) error
+    }
+
+    interface EvalStateRepository <<Port>> {
+        +Load(ctx, RuleID, DeviceID) (EvaluationState, error)
+        +Store(ctx, tx, RuleID, DeviceID, EvaluationState) error
+        +Reset(ctx, tx, RuleID, DeviceID) error
+    }
+
+    interface SiteChecker <<Port>> {
+        +GetSite(ctx, TenantID, SiteID) error
+        --
+        Замена внешнему ключу: площадки живут
+        в схеме другого сервиса-владельца
+    }
+
+    interface PlanLimits <<Port>> {
+        +GetPlanLimits(ctx, TenantID) (Limits, error)
+        --
+        Возвращает ЛИМИТ тарифа. Считает
+        занятое — этот контекст (решение Р-11)
+    }
+
+    class quotaSplitRule <<rule>> {
+        --
+        Кто считает квоту правил
+        --
+        Лимит принадлежит тарифу и приходит из
+        контекста организаций; ЗАНЯТОЕ
+        считается здесь, потому что правила
+        хранятся здесь.
+
+        Обратное распределение потребовало бы,
+        чтобы контекст организаций читал
+        таблицу правил чужого сервиса. Это
+        нарушило бы правило единственного
+        владельца данных и сделало бы
+        изменение схемы правил ломающим
+        изменением для соседнего сервиса.
+
+        Квота считается по ЭФФЕКТИВНОМУ
+        набору: правило площадки занимает
+        место наравне с правилом устройства,
+        иначе оно обходило бы лимит тарифа
+        (FR-24).
+
+        Отказ порта лимитов — отказ операции
+        создания (503), а не «разрешить по
+        умолчанию»: последнее превращает
+        недоступность соседа в обход тарифа.
+    }
+}
+
+' ================== СВЯЗИ ==================
+
+ThresholdRule --> RuleScope
+ThresholdRule ..> hysteresisInvariant
+ResolvedRule *-- ThresholdRule
+EffectiveRuleSet *-- "0..*" ResolvedRule
+EvaluationState --> EvalPhase
+EvaluationState ..> phaseCountRule
+EvaluationState ..> resetOnManualCloseRule
+EvaluationState ..> Transition : возвращается вместе с новым значением
+Alert *-- DedupKey
+Alert --> AlertState
+Alert --> AlertKind
+Alert --> Resolution
+DedupKey ..> dedupUniquenessRule
+Alert ..> offlineAlertRule
+Alert ..> ThresholdRule : порождена (кроме DEVICE_OFFLINE)
+Alert "1" -- "0..1" ReminderSchedule
+ReminderSchedule ..> reminderOwnershipRule
+RuleRepository ..> EffectiveRuleSet
+AlertRepository ..> Alert
+EvalStateRepository ..> EvaluationState
+ThresholdRule ..> SiteChecker : проверка при scope=SITE
+EffectiveRuleSet ..> PlanLimits : проверка при создании
+PlanLimits ..> quotaSplitRule
+
+note as N1
+  **Почему состояние оценки — отдельный тип,
+  а не поля внутри Alert**
+
+  Состояние оценки существует и тогда, когда
+  тревоги ещё нет: нарушение началось, но
+  выдержка не истекла. Если бы отсчёт
+  длительности хранился в Alert, его пришлось
+  бы создавать заранее — и либо публиковать
+  преждевременно, либо заводить у тревоги
+  четвёртое, «черновое» состояние.
+
+  Разделение оставляет у Alert ровно те три
+  состояния, которые описаны в FR-22a, а
+  четыре фазы автомата остаются в состоянии
+  оценки, где они и нужны.
+end note
+
+note as N2
+  **Почему ключ подавления — тип, а не строка**
+
+  Ключ собирается в двух сервисах: здесь при
+  создании тревоги и в Notifications при
+  проверке идемпотентности. Расхождение в
+  порядке полей или разделителе даёт дубликаты
+  оповещений, которые проявятся только под
+  нагрузкой.
+
+  Явный тип с единственным методом String()
+  делает формат одним на оба сервиса.
+
+  Совместимость формата зафиксирована
+  тест-кейсом на обеих сторонах, а не
+  договорённостью: строковое представление
+  входит в контракт события, и его изменение —
+  ломающее изменение схемы.
+end note
+
+note as N3
+  **Что в этой модели НЕ доменное**
+
+  Отсутствуют: клиент базы данных, клиент
+  очереди, генерируемые из контракта
+  структуры запросов и ответов, часы.
+
+  Время передаётся аргументом (at, now).
+  Обращение к часам внутри доменных типов
+  сделало бы проверку выдержки и гистерезиса
+  возможной только ожиданием реального
+  времени — то есть исчерпывающая проверка
+  самой ошибкоёмкой логики сервиса стала бы
+  невыполнимой.
+end note
+
+@enduml

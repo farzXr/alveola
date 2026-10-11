@@ -1,0 +1,118 @@
+' Level 4 — Platform Admin & Audit / Platform Health Collector
+' Пакет: internal/admin/app/health
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Platform Health Collector (Platform Admin & Audit)
+
+package "internal/admin/app/health" #E8F5E9 {
+
+    class Collector <<struct>> {
+        -prom : MetricsQuery
+        -store : AlertStore
+        --
+        +Snapshot(ctx) (PlatformHealth, error)
+        +HandleAlertmanagerWebhook(w, r)
+        +ListActiveAlerts(ctx) ([]SLOAlert, error)
+    }
+
+    class PlatformHealth <<struct>> {
+        +Services : []ServiceHealth
+        +ErrorBudgets : []BudgetStatus
+        +ActiveAlerts : []SLOAlert
+        +CollectedAt : time.Time
+    }
+
+    class ServiceHealth <<struct>> {
+        +Name : string
+        +LatencyP95 : time.Duration
+        +ErrorRate : float64
+        +Availability : float64
+        +SLOTarget : float64
+        +Breaching : bool
+    }
+
+    class BudgetStatus <<struct>> {
+        +SLO : string
+        +Consumed : float64
+        +WindowEnd : time.Time
+        --
+        Consumed > 1.0 → бюджет ошибок
+        исчерпан; автоматический откат
+        canary (11-cicd, раздел 6)
+    }
+
+    class SLOAlert <<struct>> {
+        +Name : string
+        +Severity : string
+        +Service : string
+        +FiredAt : time.Time
+        --
+        ТЕХНИЧЕСКИЕ алерты платформы,
+        НЕ тревоги клиентов
+    }
+
+    class noTenantDataRule <<rule>> {
+        --
+        Компонент НЕ проходит через
+        минимизатор (03) — ему нечего
+        минимизировать
+        --
+        Данных организаций он не
+        содержит вовсе: только
+        технические показатели
+        сервисов.
+
+        Единственная возможная утечка —
+        метрика с высокой
+        кардинальностью по tenant_id;
+        такие метрики не собираются
+    }
+
+    class twoKindsOfAlerts <<rule>> {
+        --
+        SLOAlert (здесь)
+          адресат — дежурный инженер
+          источник — Prometheus
+        Alert (Monitoring & Rules)
+          адресат — клиент
+          источник — телеметрия
+        --
+        Разные типы, разные хранилища,
+        разные получатели. Общее только
+        слово
+    }
+}
+
+Collector ..> PlatformHealth
+PlatformHealth *-- "0..*" ServiceHealth
+PlatformHealth *-- "0..*" BudgetStatus
+PlatformHealth *-- "0..*" SLOAlert
+Collector ..> noTenantDataRule
+Collector ..> twoKindsOfAlerts
+
+note right of twoKindsOfAlerts
+  Единственное место комплекта, где
+  два разных понятия называются
+  одним словом.
+
+  Отсюда разные типы: SLOAlert и
+  Alert. Без явного разделения
+  возникает соблазн переиспользовать
+  инфраструктуру доставки тревог для
+  инженерных алертов — и тогда
+  деградация Prometheus начинает
+  слать письма клиентам.
+end note
+
+note bottom of Collector
+  Реализует FR-36 — единственное
+  требование контейнера, не связанное
+  с данными организаций.
+
+  Поэтому и доступ к нему мягче:
+  MFA требуется, но минимизация и
+  аудит каждого просмотра — нет.
+end note
+
+@enduml

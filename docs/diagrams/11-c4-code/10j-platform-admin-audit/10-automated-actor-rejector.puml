@@ -1,0 +1,119 @@
+' Level 4 — Platform Admin & Audit / Automated Actor Rejector
+' Пакет: internal/admin/app/guard
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Automated Actor Rejector (Platform Admin & Audit)
+
+package "internal/admin/app/guard" #E8F5E9 {
+
+    class ActorRejector <<struct>> {
+        -audit : AuditPort
+        --
+        +Require(ctx, p authn.Principal) (Operator, error)
+    }
+
+    class rejectionRules <<table>> {
+        --
+        ОТКЛОНЯЕТСЯ:
+          токен сервисной учётной записи
+          (client_credentials без sub-
+           пользователя)
+          отсутствие support_operator_id
+          признак machine-to-machine
+            в claims
+        --
+        Каждое отклонение фиксируется
+        в журнале: попытка
+        автоматического процесса
+        выполнить административное
+        действие — событие безопасности
+    }
+
+    class ErrAutomatedActor <<error>> {
+        --
+        → PermissionDenied.
+
+        Наружу без подробностей:
+        различие «нет прав» и «вы
+        автомат» — информация для
+        атакующего
+    }
+
+    class rationale <<rationale>> {
+        --
+        Приостановка организации за
+        неоплату выполняется биллинговым
+        процессом и НЕ является
+        административным действием
+        (FR-43).
+
+        Административная блокировка
+        требует support_operator_id и
+        записи в журнал (FR-33).
+        --
+        Подстановка фиктивного
+        идентификатора оператора
+        автоматическим процессом
+        означала бы ФАЛЬСИФИКАЦИЮ
+        журнала аудита: в нём появилась
+        бы запись о действии сотрудника,
+        которого не было
+    }
+
+    class defenceInDepth <<table>> {
+        --
+        Рубеж 1: allow-list вызовов в
+                 service mesh —
+                 биллинг не достучится
+                 до namespace
+                 platform-admin
+        Рубеж 2: этот компонент
+        Рубеж 3: сигнатуры методов
+                 (10e/10 — параметра
+                 operatorID нет;
+                 10j/04 — обязателен)
+        --
+        Три независимых механизма
+        для одного правила
+    }
+}
+
+ActorRejector ..> rejectionRules
+ActorRejector ..> ErrAutomatedActor
+ActorRejector ..> rationale
+ActorRejector ..> defenceInDepth
+
+note right of rationale
+  Требование, которое выглядит
+  формальностью, пока не подумать
+  о его назначении.
+
+  Журнал аудита — свидетельство
+  действий ЛЮДЕЙ. Он используется
+  при разборе инцидентов и,
+  потенциально, при проверке
+  регулятором.
+
+  Запись о действии несуществующего
+  оператора обесценивает весь журнал:
+  если одна запись сфабрикована
+  системой, доверия нет ни к одной.
+end note
+
+note bottom of defenceInDepth
+  Три рубежа для одного правила —
+  не избыточность.
+
+  Первый (сеть) отключается ошибкой
+  в конфигурации mesh. Второй (код)
+  обходится новым методом, автор
+  которого забыл вызвать проверку.
+  Третий (типы) требует осознанного
+  изменения сигнатуры, видимого на
+  ревью.
+
+  Проверяется TC-FR43-01.
+end note
+
+@enduml

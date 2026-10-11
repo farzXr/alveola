@@ -1,0 +1,110 @@
+' Level 4 — Tenant Management / Site Role Manager
+' Пакет: internal/tenant/app/siteroles
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Site Role Manager (Tenant Management)
+
+package "internal/tenant/app/siteroles" #E8F5E9 {
+
+    class Manager <<struct>> {
+        -repo : SiteRoleRepository
+        -sites : SiteRepository
+        -members : MemberRepository
+        -outbox : outbox.Writer
+        -audit : AuditPort
+        --
+        +Grant(ctx, CallContext, GrantInput) (SiteRoleGrant, error)
+        +Revoke(ctx, CallContext, UserID, SiteID) error
+        +ListByUser(ctx, TenantID, UserID) ([]SiteRoleGrant, error)
+        +ListBySite(ctx, TenantID, SiteID) ([]SiteRoleGrant, error)
+    }
+
+    class GrantInput <<struct>> {
+        +UserID : UserID
+        +SiteID : SiteID
+        +Role : SiteRole
+        +GrantedBy : UserID
+        --
+        +Validate() error
+    }
+
+    enum SiteRole <<enum>> {
+        SiteRoleAdmin
+        SiteRoleOperator
+        SiteRoleViewer
+        --
+        Owner ОТСУТСТВУЕТ намеренно:
+        отдельный тип, а не Role с
+        проверкой (FR-60)
+    }
+
+    class invariants <<table>> {
+        --
+        1. Role != Owner
+           (обеспечено типом SiteRole
+            и CHECK role <> 'OWNER' в БД)
+        2. пользователь и площадка —
+           одной организации
+        3. UNIQUE (user_id, site_id):
+           повторная выдача ЗАМЕНЯЕТ роль,
+           а не добавляет вторую
+    }
+
+    class grantFlow <<sequence>> {
+        --
+        транзакция:
+          1. проверить инварианты
+          2. UPSERT USER_SITE_ROLES
+          3. outbox: site:S#role@user:U
+             (при замене — удаление
+              прежнего отношения)
+        COMMIT
+          4. аудит: кто, кому, что, когда
+    }
+
+    class revokePriority <<rule>> {
+        --
+        Отзыв публикуется в outbox с
+        ПОВЫШЕННЫМ приоритетом
+        --
+        Задержка применения отзыва —
+        показатель безопасности (SLO
+        ≤ 30 с), а не производительности:
+        это окно, в котором отозванный
+        доступ продолжает действовать
+    }
+}
+
+Manager ..> GrantInput
+Manager ..> grantFlow
+Manager ..> revokePriority
+GrantInput --> SiteRole
+Manager ..> invariants
+
+note right of SiteRole
+  Отдельный тип вместо Role с проверкой
+  «не Owner».
+
+  Проверку можно забыть в новом месте
+  вызова; тип, не содержащий значения
+  Owner, делает ошибку невыразимой.
+
+  Ограничение CHECK в БД остаётся
+  вторым рубежом — на случай записи
+  в обход прикладного слоя.
+end note
+
+note bottom of grantFlow
+  Разные роли на разных площадках — не
+  особый случай, а прямое следствие
+  ключа UNIQUE (user_id, site_id).
+
+  Инженер, будучи Admin на «Корпусе А»
+  и Viewer на «Корпусе Б», имеет две
+  независимые записи; эффективное право
+  на ресурс вычисляется от площадки
+  ЭТОГО ресурса (FR-56).
+end note
+
+@enduml

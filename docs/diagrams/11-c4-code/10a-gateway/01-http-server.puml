@@ -1,0 +1,106 @@
+' Level 4 — API Gateway / HTTP Server
+' Пакет: internal/gateway/adapter/httpin
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — HTTP Server (API Gateway)
+
+package "internal/gateway/adapter/httpin" #E8F5E9 {
+
+    class Server <<struct>> {
+        -srv : *http.Server
+        -mux : *http.ServeMux
+        -log : *slog.Logger
+        --
+        +New(cfg Config, h http.Handler) *Server
+        +Serve(ctx context.Context) error
+        -shutdown(ctx context.Context) error
+    }
+
+    class Config <<struct>> {
+        +Addr : string
+        +ReadHeaderTimeout : time.Duration
+        +ReadTimeout : time.Duration
+        +WriteTimeout : time.Duration
+        +IdleTimeout : time.Duration
+        +ShutdownGrace : time.Duration
+        --
+        +Validate() error
+    }
+
+    class RouteTable <<struct>> {
+        -mux : *http.ServeMux
+        --
+        +Handle(pattern string, h http.Handler)
+        +Pattern(r *http.Request) string
+    }
+}
+
+package "stdlib" #ECEFF1 {
+    class "http.Server" as HS <<stdlib>>
+    class "http.ServeMux" as SM <<stdlib>>
+    interface "http.Handler" as H <<stdlib>> {
+        +ServeHTTP(w ResponseWriter, r *Request)
+    }
+}
+
+Server *-- Config
+Server *-- RouteTable
+Server --> HS : владеет
+RouteTable --> SM : владеет
+RouteTable ..> H : регистрирует
+
+note right of Config
+  ReadHeaderTimeout ОБЯЗАТЕЛЕН:
+  без него gosec (G112, Slowloris)
+  блокирует merge в CI.
+
+  Validate() вызывается при старте —
+  невалидный конфиг означает отказ
+  запуска, а не отказ через час
+  под нагрузкой.
+end note
+
+note right of RouteTable
+  Pattern() возвращает совпавший шаблон
+  маршрута, например
+  "GET /api/v1/devices/{id}".
+
+  Используется как имя спана и метка
+  метрики. Фактический путь дал бы по
+  ряду на каждый идентификатор
+  устройства — неограниченную
+  кардинальность.
+
+  **Существенная оговорка о моменте.**
+  Шаблон становится известен ТОЛЬКО
+  после маршрутизации, то есть внутри
+  обработчика. Обёртка трассировки
+  стартует спан РАНЬШЕ — она вызывает
+  маршрутизатор, а не наоборот.
+
+  Поэтому спан создаётся с
+  предварительным именем и
+  ПЕРЕИМЕНОВЫВАЕТСЯ прослойкой,
+  стоящей после маршрутизатора
+  (02, SpanRenamer). Попытка задать
+  имя сразу даёт либо пустое значение,
+  либо полный путь с
+  идентификаторами — и тогда
+  группировка по операциям, на которой
+  держатся квантили задержки в
+  каталоге SLO, не работает.
+end note
+
+note bottom of Server
+  Serve() реализует graceful shutdown:
+  по SIGTERM вызывается srv.Shutdown
+  с ShutdownGrace.
+
+  Wire не управляет жизненным циклом
+  (в отличие от fx), поэтому остановка
+  пишется явно и запускается через
+  errgroup из cmd/.
+end note
+
+@enduml

@@ -1,0 +1,107 @@
+' Level 4 — Device / Claim Code Verifier
+' Пакет: internal/device/domain/claim
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Claim Code Verifier (Device Identity)
+
+package "internal/device/domain/claim" #E8F5E9 {
+
+    class Verifier <<struct>> {
+        -repo : ClaimRepository
+        -limiter : *AttemptLimiter
+        -hasher : Hasher
+        --
+        +Verify(ctx, SerialNumber, code Secret) (DeviceID, error)
+        +Issue(ctx, DeviceID) (Secret, error)
+        +Invalidate(ctx, tx, DeviceID) error
+        +Reissue(ctx, tx, DeviceID) (Secret, error)
+    }
+
+    class DeviceClaim <<struct>> {
+        +DeviceID : DeviceID
+        +ClaimCodeHash : [32]byte
+        +FailedAttempts : int
+        +Locked : bool
+        +RotatedAt : time.Time
+        --
+        Открытого кода в типе НЕТ:
+        он существует только на корпусе
+        устройства и в ответе Issue
+    }
+
+    interface Hasher <<port>> {
+        +Hash(code Secret) [32]byte
+        +Compare(code Secret, h [32]byte) bool
+        --
+        Compare — сравнение за постоянное
+        время (subtle.ConstantTimeCompare).
+
+        Обычное сравнение байтов
+        завершается на первом
+        несовпадении, и время ответа
+        раскрывает длину верного префикса
+    }
+
+    class indistinguishableError <<rule>> {
+        --
+        Неверный код, несуществующий
+        серийный номер, уже привязанное
+        устройство → ОДНА И ТА ЖЕ ошибка
+        --
+        Серийный номер не секрет: он
+        напечатан на корпусе и виден
+        в накладной.
+
+        Различимые ответы позволили бы
+        перебором серийных номеров
+        установить, какие устройства
+        существуют и какие уже привязаны
+        (FR-14)
+    }
+
+    class oneTimeRule <<rule>> {
+        --
+        Успешная привязка → код
+        инвалидируется.
+        Отвязка → код ПЕРЕВЫПУСКАЕТСЯ
+        (FR-14b)
+        --
+        Без перевыпуска бывший владелец
+        устройства сохраняет код и может
+        перепривязать устройство к себе
+        после его перепродажи
+    }
+}
+
+Verifier --> Hasher
+Verifier ..> DeviceClaim
+Verifier ..> indistinguishableError
+Verifier ..> oneTimeRule
+
+note right of Verifier
+  Код привязки существует потому, что
+  серийный номер НЕ подтверждает
+  физического владения устройством
+  (FR-14).
+
+  Знание серийного номера доступно
+  любому, кто видел коробку: курьеру,
+  сотруднику склада, предыдущему
+  владельцу. Код на корпусе под QR —
+  требует доступа к самому устройству.
+end note
+
+note bottom of indistinguishableError
+  Сравнение за постоянное время здесь
+  не паранойя.
+
+  Код шестизначный; утечка длины
+  верного префикса через время ответа
+  сокращает перебор с 10⁶ до 60 попыток.
+  Ограничение в 5 попыток (07) при этом
+  обходится сменой серийного номера
+  между попытками.
+end note
+
+@enduml

@@ -1,0 +1,365 @@
+syntax = "proto3";
+
+package alveola.monitoringrules.v1;
+
+option go_package = "alveola/gen/alveola/monitoringrules/v1;monitoringrulesv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/field_mask.proto";
+import "alveola/common/v1/common.proto";
+
+// Monitoring & Rules — один из двух контекстов ядра.
+//
+// ВЛАДЕЛЕЦ жизненного цикла тревоги целиком: идентификатор присваивается
+// здесь и только здесь (FR-22c), здесь же состояние, подавление
+// повторов, гистерезис, подтверждение и напоминания (решения Р-3, Р-4).
+// Сводный индекс здесь НЕ вычисляется — это делает конвейер приёма.
+//
+// Заголовок x-tenant-id обязателен для всех методов без исключений.
+//
+// Методы Evaluate* исключены из сервиса: они не являются удалёнными
+// вызовами. Обработка валидированного потока и событий состояния
+// подключения выполняется потребителями сообщений внутри модуля, и
+// объявление их как RPC создавало бы второй путь входа в домен —
+// доступный из сети, без проверки прав и без ограничения частоты.
+// Их сигнатуры описаны как внутренние порты в
+// docs/diagrams/11-c4-code/10c-monitoring-rules/.
+
+service MonitoringRulesService {
+  // ---- Правила ----
+  rpc CreateRule(CreateRuleRequest) returns (CreateRuleResponse);
+  rpc UpdateRule(UpdateRuleRequest) returns (UpdateRuleResponse);
+  rpc GetRule(GetRuleRequest) returns (GetRuleResponse);
+  rpc ListRules(ListRulesRequest) returns (ListRulesResponse);
+  rpc DeleteRule(DeleteRuleRequest) returns (DeleteRuleResponse);
+
+  // Вызывается Tenant Management перед удалением площадки (FR-59):
+  // ссылки на площадку хранит держатель данных, а удаление инициирует
+  // её владелец. Симметрично DeviceIdentity.ListDevicesBySite.
+  rpc ListRulesBySite(ListRulesBySiteRequest) returns (ListRulesBySiteResponse);
+
+  // ---- Жизненный цикл тревоги ----
+  rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
+  rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
+  rpc AcknowledgeAlert(AcknowledgeAlertRequest) returns (AcknowledgeAlertResponse);
+  rpc ResolveAlert(ResolveAlertRequest) returns (ResolveAlertResponse); // ручное закрытие
+}
+
+// Уровень, к которому привязано правило (FR-21c, BR-28).
+// Формулировка FR-21 в v1.1 говорила о порогах «для устройства/помещения»,
+// но помещение не существовало как сущность модели — неоднозначность
+// снята введением площадки.
+enum RuleScope {
+  RULE_SCOPE_UNSPECIFIED = 0;
+  RULE_SCOPE_DEVICE      = 1; // задан device_id, site_id пуст
+  RULE_SCOPE_SITE        = 2; // задан site_id, device_id пуст
+}
+
+message ThresholdRule {
+  string rule_id = 1;
+  string tenant_id = 2;
+  string device_id = 3;
+  alveola.common.v1.Metric metric = 4;
+  alveola.common.v1.ComparisonOperator operator = 5;
+  double value = 6;
+
+  // --- уровень применения (FR-21c, добавлено в v1.2) ---
+
+  RuleScope scope = 14;
+  // Заполняется при scope = RULE_SCOPE_SITE. Ссылка без внешнего ключа:
+  // SITES принадлежит схеме tenants (06-data-contracts.md, раздел 4.1.1),
+  // поэтому существование площадки проверяется вызовом
+  // TenantService.GetSite перед сохранением.
+  string site_id = 15;
+  // true, если правило пришло с уровня площадки и применяется к
+  // устройству по наследованию. Возвращается только в ответах на
+  // запросы по конкретному устройству и не хранится.
+  bool inherited_from_site = 16;
+
+  // --- подавление шума (FR-21a, BR-24) ---
+
+  // Значение возврата в единицах метрики.
+  //
+  // optional, а не обычное поле: ноль является ЗАКОННЫМ значением
+  // («возврат ровно на пороге»), поэтому ноль не может служить признаком
+  // «не задано». Без optional такое правило невыразимо.
+  //
+  // Значение по умолчанию зависит от оператора, а не выражается одним
+  // процентом: для GT и GTE это value − 0,05 × |value|, для LT и LTE —
+  // value + 0,05 × |value|. Формулировка «5 % от value» без указания
+  // направления неоднозначна: при пороге 1000 ppm она давала бы 50 ppm,
+  // а не 950.
+  //
+  // Инвариант: для GT и GTE требуется hysteresis_value ≤ value, для LT и
+  // LTE — hysteresis_value ≥ value.
+  optional double hysteresis_value = 7;
+
+  // Минимальная непрерывная длительность нарушения до срабатывания.
+  // Не задано — 60 секунд. Значение 0 законно и означает срабатывание по
+  // первому же показанию; оно обрабатывается отдельной ветвью автомата
+  // оценки, иначе тревога возникала бы только на втором показании, то
+  // есть через интервал передачи, что нарушает NFR-PERF-1.
+  optional int32 for_duration_sec = 8;
+
+  // Период напоминания по неподтверждённой тревоге. Не задано — 900
+  // секунд; 0 отключает напоминания.
+  optional int32 repeat_interval_sec = 9;
+
+  alveola.common.v1.Severity severity = 10;
+  bool enabled = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+}
+
+message CreateRuleRequest {
+  string tenant_id = 1;
+  // Ровно одно из двух в зависимости от scope (FR-21c).
+  string device_id = 2;
+  alveola.common.v1.Metric metric = 3;
+  alveola.common.v1.ComparisonOperator operator = 4;
+  double value = 5;
+  double hysteresis_value = 6;
+  int32 for_duration_sec = 7;
+  int32 repeat_interval_sec = 8;
+  alveola.common.v1.Severity severity = 9;
+  // Квота правил считается ЗДЕСЬ, а не в Tenant Management (решение
+  // Р-11): эффективный набор правил устройства вне владельца схемы
+  // rules не вычислим. Tenant отдаёт только числовой лимит
+  // (GetPlanLimits).
+  //
+  // Проверка и вставка выполняются в ОДНОЙ транзакции под
+  // консультативной блокировкой по device_id: раздельные проверка и
+  // запись допускают одновременное создание двух правил, каждое из
+  // которых по отдельности укладывается в квоту.
+  //
+  // Для правила площадки квота проверяется по эффективному набору
+  // каждого устройства площадки: иначе создание правила на площадке было
+  // бы способом обойти лимит тарифа. При нехватке квоты хотя бы на одном
+  // устройстве — RESOURCE_EXHAUSTED с перечнем устройств.
+  //
+  // Код RESOURCE_EXHAUSTED по умолчанию отображается в HTTP 429.
+  // Здесь требуется 409: 429 означает «повторите позже», тогда как
+  // исчерпанная квота сама не освободится. Отображение задано явно в
+  // Error Mapper (10a/13).
+  string idempotency_key = 10;
+
+  RuleScope scope = 11;
+  // Заполняется при scope = RULE_SCOPE_SITE. Существование и
+  // принадлежность площадки проверяются вызовом TenantService.GetSite;
+  // площадка чужой организации → NOT_FOUND (FR-51).
+  string site_id = 12;
+}
+
+message UpdateRuleRequest {
+  string rule_id = 1;
+  string tenant_id = 2;
+  // Новые значения. Изменяются ТОЛЬКО поля, перечисленные в update_mask.
+  ThresholdRule rule = 3;
+  // ОБЯЗАТЕЛЕН. Без маски частичное изменение невыполнимо: в proto3
+  // отсутствующее логическое поле неотличимо от false, поэтому запрос
+  // «изменить только порог» выключил бы правило (enabled = false) и
+  // обнулил бы длительность нарушения и период повтора.
+  google.protobuf.FieldMask update_mask = 4;
+  string idempotency_key = 5;
+
+  reserved 6 to 12;
+  reserved "operator", "value", "hysteresis_value", "for_duration_sec",
+           "repeat_interval_sec", "severity", "enabled";
+}
+
+message GetRuleRequest {
+  string rule_id = 1;
+  string tenant_id = 2;
+}
+
+message ListRulesRequest {
+  string tenant_id = 1;
+  string device_id = 2; // пусто = все правила организации
+  alveola.common.v1.PageRequest page = 3;
+  // Фильтр по площадке (BR-28). Для носителя роли уровня площадки
+  // вызывающий обязан ограничить выборку доступными ему площадками —
+  // перечень разрешается до вызова, повторный обход графа прав здесь
+  // не выполняется (NFR-SEC-7, 05-api-contracts-overview.md, 3.1).
+  repeated string site_ids = 5;
+  // true — вернуть эффективный набор для устройства: собственные правила
+  // плюс унаследованные от площадки, с отметкой inherited_from_site.
+  // Правило устройства вытесняет правило площадки по той же метрике.
+  bool include_inherited = 6;
+}
+
+message ListRulesBySiteRequest {
+  string tenant_id = 1;
+  string site_id = 2;
+  alveola.common.v1.PageRequest page = 3;
+}
+
+message ThresholdRuleList {
+  repeated ThresholdRule rules = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+message DeleteRuleRequest {
+  string rule_id = 1;
+  string tenant_id = 2;
+}
+
+message DeleteRuleResponse {
+  bool deleted = 1;
+}
+
+// ---- Тревоги ----
+
+message Alert {
+  string alert_id = 1;   // присваивается здесь, FR-22c
+  string tenant_id = 2;
+  string device_id = 3;
+  // Площадка устройства на момент срабатывания (FR-57: тревога
+  // наследует площадку устройства и собственного назначения не имеет).
+  // Передаётся в Notifications, чтобы отбор получателей по области
+  // действия (FR-58) не требовал обращения к Device Identity на
+  // каждую тревогу.
+  string site_id = 17;
+  string rule_id = 4;    // пусто для ALERT_KIND_DEVICE_OFFLINE
+  alveola.common.v1.AlertKind kind = 5;
+  alveola.common.v1.AlertState state = 6;
+  alveola.common.v1.Severity severity = 7;
+  // Снимок метрики и порога на момент срабатывания. Хранятся в самой
+  // тревоге, а не берутся по rule_id: правило может быть изменено или
+  // удалено, и тогда журнал тревог становится нечитаемым.
+  alveola.common.v1.Metric metric = 8;
+  double value = 9;
+  double threshold = 10;
+
+  // Ключ подавления ПОВТОРНОЙ ТРЕВОГИ внутри этого контекста: отвечает на
+  // вопрос «есть ли уже открытая тревога по этому правилу».
+  //
+  // Ключом идемпотентности доставки он НЕ является: он одинаков у всех
+  // напоминаний одной тревоги и у нового инцидента после закрытия, и
+  // подавление по нему в Notifications гасило бы и напоминания, и
+  // повторные инциденты. Ключ идемпотентности доставки — пара
+  // (alert_id, repeat_index).
+  //
+  // Формат зафиксирован: tenant_id:device_id:rule_id:kind, где rule_id
+  // пуст для тревог о потере связи. Требование побайтового совпадения
+  // осмысленно только при единственном формате.
+  string dedup_key = 11;
+
+  // Номер напоминания: 0 — первичное оповещение.
+  int32 repeat_index = 12;
+  // Монотонный номер события внутри тревоги. Публикуется в топике
+  // событий; потребитель отбрасывает сообщение с меньшим номером, чем
+  // уже обработанное.
+  int64 seq = 18;
+  alveola.common.v1.AlertResolution resolution = 19;
+
+  google.protobuf.Timestamp triggered_at = 13;
+  google.protobuf.Timestamp acknowledged_at = 14;
+  string acknowledged_by_user_id = 15;
+  google.protobuf.Timestamp resolved_at = 16;
+  string resolved_by_user_id = 20;
+
+  reserved 21;
+  reserved "trigger_value", "repeat_count";
+}
+
+message GetAlertRequest {
+  string alert_id = 1;
+  string tenant_id = 2;
+}
+
+message ListAlertsRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  repeated alveola.common.v1.AlertState states = 3;
+  // Отдельное сообщение вместо пары полей from и to: from является
+  // зарезервированным словом в Python, и генератор для этого языка
+  // переименовывает поле, из-за чего имя в контракте и имя в клиенте
+  // расходятся.
+  alveola.common.v1.TimeRange range = 4;
+  // Фильтр по площадке (FR-58). Без него сотрудник с ролью на одной
+  // площадке получает либо тревоги всей организации, либо пустую выборку.
+  alveola.common.v1.SiteFilter site_filter = 5;
+  repeated alveola.common.v1.AlertKind kinds = 6;
+  alveola.common.v1.PageRequest page = 7;
+
+  reserved 8, 9;
+  reserved "from", "to", "cursor", "limit";
+}
+
+message AlertPage {
+  repeated Alert alerts = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+message AcknowledgeAlertRequest {
+  string alert_id = 1;
+  string tenant_id = 2;
+  string acknowledged_by_user_id = 3;
+  string idempotency_key = 4;
+}
+
+message ResolveAlertRequest {
+  string alert_id = 1;
+  string tenant_id = 2;
+  string resolved_by_user_id = 3;
+  string comment = 4;
+  string idempotency_key = 5;
+
+  reserved 6;
+  reserved "reason";
+}
+
+// ============================================================
+// Обёртки ответов: по одному типу на метод (buf lint, набор STANDARD)
+// ============================================================
+
+message CreateRuleResponse {
+  ThresholdRule rule = 1;
+}
+
+message UpdateRuleResponse {
+  ThresholdRule rule = 1;
+}
+
+message GetRuleResponse {
+  ThresholdRule rule = 1;
+}
+
+// Псевдоним: содержимое совпадает с ThresholdRuleList.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListRulesResponse {
+  ThresholdRuleList result = 1;
+}
+
+// Псевдоним: содержимое совпадает с ThresholdRuleList.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListRulesBySiteResponse {
+  ThresholdRuleList result = 1;
+}
+
+message GetAlertResponse {
+  Alert alert = 1;
+}
+
+// Псевдоним: содержимое совпадает с AlertPage.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListAlertsResponse {
+  AlertPage result = 1;
+}
+
+message AcknowledgeAlertResponse {
+  Alert alert = 1;
+}
+
+message ResolveAlertResponse {
+  Alert alert = 1;
+}

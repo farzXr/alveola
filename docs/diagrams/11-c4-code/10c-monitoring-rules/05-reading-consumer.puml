@@ -1,0 +1,187 @@
+' Level 4 — Monitoring & Rules / Validated Reading Consumer
+' Пакет: internal/monitoring/adapter/bus
+'
+' Правки этой редакции:
+'   1. Классификатор отказов — СВОЙ, а не заимствованный из
+'      Ingestion: импорт пакета соседнего сервиса создаёт связь,
+'      которой нет ни в одной диаграмме уровня 3.
+'   2. Определён тип Reading, который порт принимает: прежде порт
+'      ссылался на неопределённый тип.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Validated Reading Consumer (Monitoring & Rules)
+
+package "internal/monitoring/adapter/bus" #E8F5E9 {
+
+    class ReadingConsumer <<struct>> {
+        -cl : *kgo.Client
+        -eval : EvaluationPort
+        -dlq : DLQPort
+        -classifier : *FailureClassifier
+        --
+        +Run(ctx context.Context) error
+        -handle(ctx, r *kgo.Record) error
+    }
+
+    class TelemetryValidated <<struct>> {
+        +TenantID : string
+        +DeviceID : string
+        +SiteID : *string
+        +ObservedAt : time.Time
+        +CO2PPM, TemperatureC, HumidityPct : float32
+        +AQI : int
+        +AQIDominantMetric : Metric
+        +AQIFormulaVersion : int
+        --
+        AQI приходит УЖЕ рассчитанным.
+        Пересчёт здесь запрещён: единственная
+        точка расчёта — Ingestion (FR-20)
+    }
+
+    class Reading <<value>> {
+        +TenantID : TenantID
+        +DeviceID : DeviceID
+        +SiteID : *SiteID
+        +ObservedAt : time.Time
+        +Values : map[Metric]float64
+        --
+        Доменный тип, а не структура,
+        полученная из схемы события.
+        Разбор события — работа адаптера;
+        прикладной слой не должен знать,
+        каким форматом пришло показание
+    }
+
+    interface EvaluationPort <<port>> {
+        +EvaluateReading(ctx, Reading) error
+        --
+        Порт объявлен в пакете-потребителе
+        (app/eval), реализация — там же;
+        адаптер только вызывает
+    }
+
+    class FailureClassifier <<struct>> {
+        --
+        +Classify(err error) FailureClass
+        --
+        **Исправление.** Прежде здесь
+        использовался классификатор из
+        пакета Ingestion. Это импорт кода
+        соседнего СЕРВИСА: такой связи нет
+        ни в одной диаграмме уровня 3, она
+        не видна в сборке и делает
+        изменение внутреннего типа
+        Ingestion ломающим изменением для
+        этого сервиса.
+
+        Общий у двух сервисов только
+        ПЕРЕЧЕНЬ классов отказа — он
+        объявлен в общем контракте
+        (alveola/common/v1), откуда
+        генерируется в оба. Логика
+        распознавания у каждого своя,
+        потому что различаются сами
+        ошибки
+    }
+
+    class GroupPolicy <<struct>> {
+        +GroupID = "monitoring-rules"
+        +PartitionAssignment : cooperative-sticky
+        --
+        ОБЩАЯ группа: каждое показание
+        обрабатывает ровно одна реплика.
+
+        Противоположно политике
+        BindingChangeConsumer (10b/05),
+        где группа уникальна для реплики
+    }
+
+    class orderingGuarantee <<note-type>> {
+        --
+        Ключ партиции = tenant_id+device_id
+        ⇒ показания ОДНОГО устройства
+        приходят по порядку в одну реплику
+        --
+        Это единственная гарантия порядка,
+        которая нужна: for_duration и
+        гистерезис оцениваются по
+        последовательности показаний
+        конкретного устройства
+    }
+}
+
+ReadingConsumer --> EvaluationPort
+ReadingConsumer *-- FailureClassifier
+ReadingConsumer ..> Reading : собирает
+ReadingConsumer *-- GroupPolicy
+ReadingConsumer ..> TelemetryValidated : декодирует
+ReadingConsumer ..> orderingGuarantee : опирается на
+
+note right of ReadingConsumer
+  Подписка ТОЛЬКО на telemetry.validated.
+
+  Подписка на telemetry.raw сделала бы
+  возможной тревогу по данным
+  непривязанного устройства: в сыром
+  потоке нет ни tenant_id, ни проверки
+  принадлежности (FR-22).
+
+  Это ограничение архитектурное —
+  оно обеспечивается отсутствием
+  подписки, а не проверкой внутри.
+end note
+
+note bottom of orderingGuarantee
+  Перебалансировка партиций ломает
+  локальность: устройство может перейти
+  на другую реплику посреди нарушения.
+
+  Поэтому состояние оценки хранится в
+  БД (08), а не в памяти потребителя —
+  новая реплика продолжает отсчёт
+  выдержки с того же места.
+
+  Второе следствие перебалансировки:
+  показание может быть обработано
+  ДВАЖДЫ (доставка «не менее одного
+  раза»). Повторная обработка того же
+  показания безвредна, потому что
+  вычислитель — чистая функция от
+  состояния и значения, а запись
+  состояния идёт по первичному ключу
+  «правило и устройство» с обновлением
+  на месте. Исключение — создание
+  тревоги; его идемпотентность
+  обеспечена частичным индексом
+  уникальности по ключу подавления
+  (10).
+end note
+
+note bottom of FailureClassifier
+  Классы отказа перечислены один раз в
+  общем контракте и совпадают у всех
+  сервисов: неверная схема, устройство
+  неизвестно, устройство отвязано,
+  устройство заблокировано, организация
+  приостановлена, нижестоящая система
+  недоступна, прочее.
+
+  Прежде каждый сервис заводил свой
+  перечень (здесь был свой класс
+  «набор правил недоступен», в
+  Ingestion — «сертификат отозван»).
+  Разные перечни означают, что сводная
+  панель по причинам отказов не
+  строится: одна и та же причина
+  называется по-разному в разных
+  сервисах.
+
+  Собственный класс сохраняется как
+  значение «прочее» с подробностями в
+  атрибутах сообщения очереди
+  неразобранных, а не как новый элемент
+  перечня.
+end note
+
+@enduml

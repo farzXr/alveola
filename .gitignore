@@ -1,0 +1,17 @@
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# macOS
+.DS_Store
+
+# Рендеры диаграмм (генерируются скриптом scripts/render-diagrams.sh)
+docs/diagrams/**/*.svg
+docs/diagrams/**/*.png
+
+# Go
+/bin/
+/vendor/
+*.test
+*.out

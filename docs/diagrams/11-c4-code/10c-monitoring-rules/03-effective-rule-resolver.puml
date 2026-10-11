@@ -1,0 +1,103 @@
+' Level 4 — Monitoring & Rules / Effective Rule Resolver
+' Пакет: internal/monitoring/domain/rules
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Effective Rule Resolver (Monitoring & Rules)
+
+package "internal/monitoring/domain/rules" #E8F5E9 {
+
+    class EffectiveResolver <<struct>> {
+        --
+        +Resolve(deviceRules []ThresholdRule,
+                 siteRules []ThresholdRule)
+                 EffectiveRuleSet
+        --
+        Чистая функция: без БД, сети и часов.
+        Проверяется табличными тестами
+        исчерпывающе
+    }
+
+    class EffectiveRuleSet <<value object>> {
+        +DeviceID : DeviceID
+        +Rules : []ResolvedRule
+        --
+        +ByMetric(m Metric) []ResolvedRule
+        +Count() int
+        --
+        Count() — то, что сравнивается
+        с квотой тарифа (FR-24)
+    }
+
+    class ResolvedRule <<value object>> {
+        +Rule : ThresholdRule
+        +InheritedFromSite : bool
+        --
+        InheritedFromSite возвращается
+        клиенту для отображения
+        («унаследовано от площадки»),
+        но НЕ хранится: это вычисляемое
+        свойство
+    }
+
+    class precedence <<algorithm>> {
+        --
+        ключ вытеснения = (Metric, Operator)
+
+        for r in siteRules:
+            if нет deviceRule с тем же ключом:
+                add(r, inherited=true)
+        for r in deviceRules:
+            add(r, inherited=false)
+        --
+        Правило устройства ВЫТЕСНЯЕТ правило
+        площадки по той же метрике (FR-21c).
+        Не «дополняет» и не «складывается»
+    }
+
+    class disabledRule <<rule>> {
+        --
+        Отключённое (enabled=false) правило
+        УСТРОЙСТВА всё равно вытесняет
+        правило площадки.
+        --
+        Иначе отключение правила на
+        устройстве молча включало бы
+        правило площадки с другим порогом —
+        поведение, противоположное
+        ожидаемому от «выключить»
+    }
+}
+
+EffectiveResolver ..> EffectiveRuleSet : возвращает
+EffectiveRuleSet *-- "0..*" ResolvedRule
+EffectiveResolver ..> precedence : реализует
+EffectiveResolver ..> disabledRule : учитывает
+
+note right of EffectiveResolver
+  Разрешение выполняется ПРИ ЗАГРУЗКЕ
+  набора правил, а не на каждое показание.
+
+  При 50 сообщениях/сек обход иерархии
+  на каждое измерение — работа без
+  выигрыша в актуальности: набор правил
+  меняется в тысячи раз реже, чем
+  приходят показания.
+
+  Актуальность обеспечивается
+  инвалидацией кэша (04), а не
+  пересчётом.
+end note
+
+note bottom of precedence
+  Ключом вытеснения служит пара
+  (метрика, оператор), а не одна метрика.
+
+  Правило «CO₂ > 1000» на площадке и
+  «CO₂ < 300» на устройстве описывают
+  разные события и должны действовать
+  оба: превышение и подозрительно низкое
+  значение (неисправность датчика).
+end note
+
+@enduml

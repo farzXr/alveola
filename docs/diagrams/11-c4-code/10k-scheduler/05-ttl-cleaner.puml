@@ -1,0 +1,117 @@
+' Level 4 — Scheduler / TTL Cleaner
+' Пакет: internal/scheduler/app/cleanup
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — TTL Cleaner (Scheduler)
+
+package "internal/scheduler/app/cleanup" #E8F5E9 {
+
+    class Cleaner <<struct>> {
+        -ch : ClickHouseAdmin
+        -policies : *retention.Resolver
+        -reporter : *report.Reporter
+        -chunk : time.Duration
+        -pause : time.Duration
+        --
+        +Run(ctx) (Stats, error)
+        -cleanTenant(ctx, p retention.Policy) (int64, error)
+    }
+
+    class Stats <<struct>> {
+        +TenantsProcessed : int
+        +RowsDeleted : int64
+        +Duration : time.Duration
+        +Errors : int
+    }
+
+    class chunkedDeletion <<algorithm>> {
+        --
+        for окно := [начало .. horizon]
+            шагом chunk (сутки):
+            DELETE WHERE tenant_id = ?
+              AND observed_at < окно
+            пауза pause
+        --
+        Удаление за длинный период
+        одной командой вызывает всплеск
+        слияния частей и деградацию
+        ЗАПИСИ: приём телеметрии
+        замедляется, то есть фоновая
+        работа ломает основной поток
+    }
+
+    class lightweightDelete <<rule>> {
+        --
+        ALTER TABLE ... DELETE —
+        асинхронная мутация ClickHouse
+        --
+        Не мгновенна: строки исчезают
+        из выборок сразу, физически
+        удаляются при слиянии.
+
+        Отсюда ограничение на число
+        одновременных мутаций: их
+        накопление — самостоятельная
+        причина деградации кластера
+    }
+
+    class partitionDrop <<optimization>> {
+        --
+        Если партиция ЦЕЛИКОМ за
+        горизонтом →
+        ALTER TABLE ... DROP PARTITION
+        --
+        На порядки дешевле DELETE:
+        удаляется файл, а не строки.
+
+        Возможно потому, что таблица
+        партиционирована по месяцам
+        (06-data-contracts, 4.4)
+    }
+
+    class retentionVsGDPR <<rule>> {
+        --
+        Очистка по TTL ≠ удаление
+        данных по запросу (07)
+        --
+        Первое — плановое освобождение
+        места по тарифу (FR-37).
+        Второе — исполнение права
+        субъекта в срок (FR-47),
+        охватывает ВСЕ хранилища,
+        а не только телеметрию
+    }
+}
+
+Cleaner ..> Stats
+Cleaner ..> chunkedDeletion
+Cleaner ..> lightweightDelete
+Cleaner ..> partitionDrop
+Cleaner ..> retentionVsGDPR
+
+note right of chunkedDeletion
+  Ограничение скорости — не
+  вежливость к кластеру, а условие
+  работоспособности приёма
+  телеметрии.
+
+  Пик нагрузки на запись и массовое
+  удаление в одном окне дают
+  деградацию, при которой Kafka-лаг
+  Ingestion растёт, и бюджет
+  NFR-PERF-1 (5 с) не выдерживается.
+end note
+
+note bottom of partitionDrop
+  Оптимизация, доступная только
+  благодаря выбранному
+  партиционированию.
+
+  Для клиента Basic (3 месяца) почти
+  вся очистка сводится к удалению
+  партиций целиком; DELETE нужен лишь
+  на границе месяца.
+end note
+
+@enduml

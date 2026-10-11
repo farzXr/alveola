@@ -1,0 +1,165 @@
+' Level 4 — Monitoring & Rules / gRPC API
+' Пакет: internal/monitoring/adapter/grpcin
+'
+' Правки этой редакции:
+'   1. Имя пакета сгенерированного кода приведено к go_package из
+'      контракта. Прежде диаграмма называла его иначе, чем
+'      контракт, — то есть код по диаграмме не собрался бы.
+'   2. Оценка показаний убрана из состава методов: она приходит
+'      сообщением из брокера, а не вызовом.
+'   3. Отображение кодов: исчерпание квоты — 429, а не 409.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — gRPC API (Monitoring & Rules)
+
+package "gen/alveola/monitoringrules/v1 (СГЕНЕРИРОВАНО)" #ECEFF1 {
+    interface MonitoringRulesServiceServer <<generated>> {
+        +CreateRule / UpdateRule / GetRule
+        +ListRules / ListRulesBySite / DeleteRule
+        +GetAlert / ListAlerts
+        +AcknowledgeAlert / ResolveAlert
+        --
+        Пакет monitoringrulesv1, путь
+        задан go_package в контракте.
+        --
+        Состав методов совпадает с
+        контрактом ровно: оценки показаний
+        среди них нет — показания приходят
+        сообщением из брокера, и вызов
+        метода для них означал бы второй,
+        необъявленный путь поступления
+        данных
+    }
+}
+
+package "internal/monitoring/adapter/grpcin" #E8F5E9 {
+
+    class Server <<struct>> {
+        -rules : *rulesapp.Manager
+        -alerts : *alertsapp.LifecycleManager
+        -mapper : Mapper
+        --
+        Реализует MonitoringRulesServiceServer
+        --
+        Псевдонимы импорта обязательны:
+        пакетов с именем rules в сборке два
+        (прикладной app/rules и доменный
+        domain/rules). Без псевдонимов
+        второй импорт не компилируется, а
+        с псевдонимом только у одного из
+        них чтение кода становится
+        неоднозначным
+    }
+
+    class ScopeFromMetadata <<interceptor>> {
+        +Unary() grpc.UnaryServerInterceptor
+        --
+        Читает x-tenant-id и перечень
+        разрешённых site_id из метаданных.
+
+        Обход графа прав ЗДЕСЬ НЕ
+        ВЫПОЛНЯЕТСЯ: решение принято
+        вызывающим, повторное — вторая
+        точка отказа (NFR-SEC-7)
+    }
+
+    class CallContext <<struct>> {
+        +TenantID : TenantID
+        +Scope : authz.SiteScope
+        +ActorID : UserID
+        --
+        Прокидывается в app-слой; ни один
+        метод app не принимает tenant_id
+        отдельным аргументом — только
+        через CallContext
+    }
+
+    class Interceptors <<functions>> {
+        +Tracing() / Logging() / Recovery()
+        +TenantRequired() grpc.UnaryServerInterceptor
+        +ScopeFromMetadata()
+    }
+
+    class Mapper <<struct>> {
+        +ToProtoRule(domain.ThresholdRule) *pb.ThresholdRule
+        +ToProtoAlert(domain.Alert) *pb.Alert
+        +FromProtoCreateRule(*pb.CreateRuleRequest) rulesapp.CreateInput
+        --
+        Ключ идемпотентности читается из
+        метаданных вызова и переносится в
+        CreateInput: создающая операция
+        при повторе после потери ответа не
+        должна давать второе правило и
+        второй расход квоты
+    }
+
+    class StatusMapper <<struct>> {
+        +ToStatus(err error) error
+        --
+        ErrNotFound / вне области действия
+                              → NotFound
+        ErrForbidden          → PermissionDenied
+        ErrQuotaExceeded      → ResourceExhausted
+        ErrInvalidRule        → InvalidArgument
+        ErrConflict           → Aborted
+        ErrLimitsUnavailable  → Unavailable
+        --
+        Исчерпание квоты доходит до клиента
+        как 429 с указанием, какой лимит
+        исчерпан, а НЕ как 409: 409
+        означает конфликт состояния,
+        который клиент может разрешить
+        повтором с другими данными, а
+        исчерпанная квота требует смены
+        тарифа.
+
+        Недоступность источника лимитов —
+        503 с Retry-After, а не «разрешить
+        по умолчанию»: последнее
+        превращает отказ соседнего сервиса
+        в обход тарифа
+    }
+}
+
+Server ..|> MonitoringRulesServiceServer
+Server --> Mapper
+Server --> StatusMapper
+Server ..> CallContext
+Interceptors ..> CallContext : наполняет
+Interceptors *-- ScopeFromMetadata
+
+note right of ScopeFromMetadata
+  TenantRequired проверяет наличие
+  x-tenant-id и его совпадение с
+  tenant_id в теле — двойная проверка
+  на границе сервиса.
+
+  Исключений из этого правила у данного
+  сервиса нет: в отличие от
+  ValidateDevice, все его методы
+  вызываются после определения
+  организации.
+end note
+
+note bottom of StatusMapper
+  Вне области действия → NotFound,
+  а не PermissionDenied.
+
+  Внутренние интерфейсы следуют тому же
+  правилу, что публичные: код ответа не
+  должен подтверждать существование
+  ресурса чужой площадки (FR-51).
+
+  Соответствие кодов gRPC и HTTP задано
+  ОДИН раз — в общем контракте и в
+  шлюзе, а не отображением по умолчанию:
+  отображение по умолчанию переводит
+  исчерпание ресурса в 429, а конфликт —
+  в 409, и именно это расхождение с
+  прежней редакцией диаграммы (где
+  квота давала 409) требовало явной
+  фиксации.
+end note
+
+@enduml

@@ -1,0 +1,224 @@
+' Level 4 — Device / Bootstrap Handler
+' Пакет: internal/device/provisioning/adapter/httpin
+'
+' Правки: (1) фигурные скобки в теле класса ломали разбор
+' диаграммы — конфигурация TLS вынесена в note; (2) идентичность
+' устройства больше не берётся из тела запроса; (3) добавлена
+' проверка подписи запроса на сертификат; (4) повторный bootstrap
+' для привязанного устройства запрещён.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Bootstrap Handler (Device Provisioning)
+
+package "internal/device/provisioning/adapter/httpin" #E8F5E9 {
+
+    class BootstrapHandler <<struct>> {
+        -issuer : CertificateIssuer
+        -devices : DeviceLookup
+        -denyList : FactoryCertDenyList
+        -limiter : RateLimiter
+        --
+        +ServeHTTP(w http.ResponseWriter, r *http.Request)
+        -clientCert(r *http.Request) (*x509.Certificate, error)
+        -identityFromCert(c *x509.Certificate) (DeviceIdentity, error)
+    }
+
+    class BootstrapRequest <<struct>> {
+        +CSR : []byte
+        --
+        Запрос на сертификат формируется
+        УСТРОЙСТВОМ: закрытый ключ платформу
+        не покидает ни на одном шаге.
+        --
+        Полей serial_number и
+        factory_certificate_id здесь НЕТ —
+        см. identityFromCertRule
+    }
+
+    class DeviceIdentity <<value>> {
+        +DeviceID : string
+        +SerialNumber : string
+        +FactoryCertFingerprint : [32]byte
+        --
+        Извлекается ТОЛЬКО из
+        r.TLS.PeerCertificates[0]
+    }
+
+    class BootstrapResponse <<struct>> {
+        +DeviceID : string
+        +OperationalCertificate : []byte
+        +ExpiresAt : time.Time
+        +MQTTEndpoint : string
+        +TelemetryTopic : string
+        +HeartbeatTopic : string
+        +CommandTopic : string
+        --
+        TelemetryTopic =
+        devices/{device_id}/telemetry.
+        CommandTopic =
+        devices/{device_id}/commands —
+        возвращается явно, иначе устройство
+        не знает, на что подписываться.
+        --
+        tenant_id в топиках намеренно
+        ОТСУТСТВУЕТ — он неизвестен
+    }
+
+    class identityFromCertRule <<rule>> {
+        --
+        Идентичность — только из
+        предъявленного клиентского
+        сертификата
+        --
+        Если serial_number приходит в теле
+        запроса, владелец любого законного
+        устройства передаёт серийный номер
+        чужого и получает сертификат с
+        CN = device_id жертвы, после чего
+        публикует подложные показания в её
+        организацию (модель угроз, T-13).
+
+        Поле удалено из контракта REST и
+        proto. Сверка «CN совпадает с
+        запрошенным device_id» дефект не
+        закрывала: сравнивались два
+        значения, оба подконтрольные
+        заявителю
+    }
+
+    class csrProofRule <<rule>> {
+        --
+        csr.CheckSignature() обязательна
+        --
+        Подпись запроса на сертификат
+        закрытым ключом — единственное
+        доказательство владения этим ключом.
+        Без проверки сертификат выпускается
+        на произвольный открытый ключ, в том
+        числе на ключ, которым заявитель не
+        владеет
+    }
+
+    class rebootstrapRule <<rule>> {
+        --
+        Повторный bootstrap разрешён только
+        для НЕПРИВЯЗАННОГО устройства и
+        только если отпечаток заводского
+        сертификата не в deny-list
+        --
+        У похищенного устройства есть и
+        заводской ключ, поэтому после отзыва
+        операционного сертификата по причине
+        COMPROMISED оно проходит bootstrap
+        заново; так как привязка сохраняется,
+        его показания снова принимаются —
+        отзыв оказывается бесполезен
+        (модель угроз, T-18c).
+
+        Правила:
+          status = BLOCKED      → 403
+          отпечаток в deny-list → 403
+          status = BOUND        → 409, требуется
+            сброс через поддержку
+          tenant_id IS NULL     → разрешено
+        --
+        Успешный bootstrap отзывает ВСЕ
+        ранее выданные сертификаты этого
+        устройства в состояниях Issued и
+        Active
+    }
+
+    class noQuotaRule <<rule>> {
+        --
+        Квота тарифа здесь НЕ проверяется
+        --
+        Организация ещё не определена —
+        проверять квоту не у кого (FR-15).
+        Проверка выполняется при ПРИВЯЗКЕ
+        (08-binding-manager)
+    }
+
+    class rateLimitRule <<rule>> {
+        --
+        Ограничение частоты по отпечатку
+        заводского сертификата и по подсети
+        --
+        Без него канал выпуска сертификатов
+        обслуживает неограниченное число
+        запросов, что даёт как отказ в
+        обслуживании удостоверяющего центра,
+        так и возможность массового выпуска
+        по одному скомпрометированному
+        заводскому ключу.
+
+        Значения: 5 запросов в час на
+        отпечаток, 60 запросов в час на
+        подсеть /24
+    }
+}
+
+BootstrapHandler ..> BootstrapRequest
+BootstrapHandler ..> BootstrapResponse
+BootstrapHandler ..> DeviceIdentity
+BootstrapHandler ..> identityFromCertRule
+BootstrapHandler ..> csrProofRule
+BootstrapHandler ..> rebootstrapRule
+BootstrapHandler ..> noQuotaRule
+BootstrapHandler ..> rateLimitRule
+
+note right of BootstrapHandler
+  Обработчик на отдельной точке входа
+  device.alveola.ru (решение Р-9), не на
+  общем Gateway: Gateway терминирует TLS и
+  проверяет токен OIDC, а устройство
+  предъявляет клиентский сертификат и
+  токена не имеет.
+
+  Второй обработчик на той же точке
+  входа — ротация (03-rotation-handler),
+  поэтому формулировка «единственный
+  эндпоинт с mTLS» неверна: их два.
+
+  Устройство не имеет учётной записи:
+  провижининг происходит до того, как
+  устройство связано с какой-либо
+  организацией.
+end note
+
+note bottom of DeviceIdentity
+  **Конфигурация TLS точки входа**
+
+  tls.Config(
+    ClientAuth = RequireAndVerifyClientCert,
+    ClientCAs  = пул заводского
+                 удостоверяющего центра,
+    MinVersion = TLS 1.3
+  )
+
+  Заводской сертификат — единственное
+  основание для bootstrap; он
+  индивидуален для каждого устройства
+  (общий на партию давал бы возможность
+  выпуска от имени любого устройства
+  партии — модель угроз, T-11d).
+
+  Проверяется TLS-стеком, а не прикладным
+  кодом. Прикладной код лишь ИЗВЛЕКАЕТ
+  из проверенного сертификата
+  идентичность.
+end note
+
+note bottom of BootstrapResponse
+  Выпущенный сертификат удостоверяет
+  device_id и НЕ содержит tenant_id
+  (FR-13).
+
+  Из этого следует вся конструкция
+  двухступенчатого конвейера показаний:
+  организация разрешается на лету в
+  конвейере приёма, потому что в
+  сертификате её нет и быть не может.
+end note
+
+@enduml

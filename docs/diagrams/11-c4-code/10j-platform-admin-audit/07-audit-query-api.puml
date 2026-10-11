@@ -1,0 +1,112 @@
+' Level 4 — Platform Admin & Audit / Audit Query API
+' Пакет: internal/admin/app/audit
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Audit Query API (Platform Admin & Audit)
+
+package "internal/admin/app/audit" #E8F5E9 {
+
+    class QueryService <<struct>> {
+        -repo : AuditRepository
+        -plans : PlanLookup
+        --
+        +Query(ctx, Operator, Filter) ([]AuditEntry, string, error)
+        +QueryForTenant(ctx, CallContext, Filter) ([]AuditEntry, string, error)
+        +Export(ctx, CallContext, Filter, io.Writer) error
+    }
+
+    class Filter <<struct>> {
+        +TenantID : *TenantID
+        +OperatorID : *string
+        +Action : *string
+        +TargetType : *string
+        +From, Until : *time.Time
+        +Cursor : string
+        +Limit : int
+    }
+
+    class twoAudiences <<table>> {
+        --
+        Query
+          вызывает ОПЕРАТОР платформы:
+          доступ ко всем организациям,
+          фильтр по TenantID необязателен
+
+        QueryForTenant
+          вызывает КЛИЕНТ через Gateway:
+          жёсткий фильтр по своему
+          tenant_id, чужие записи
+          недоступны
+        --
+        Два метода, а не один с флагом:
+        флаг легко передать неверно
+    }
+
+    class clientVisibility <<rule>> {
+        --
+        Клиент видит записи о действиях
+        НАД ЕГО организацией
+        --
+        Он вправе знать, что техподдержка
+        принудительно перепривязала его
+        устройство или расширила лимиты.
+
+        Это и есть смысл аудита для
+        клиента: прозрачность действий
+        поставщика
+    }
+
+    class exportByPlan <<rule>> {
+        --
+        Просмотр: Pro и Enterprise
+        Экспорт (API): Enterprise
+        --
+        14-pricing-model, раздел 2.
+        Basic доступа к журналу не имеет
+    }
+
+    class noOperatorPII <<rule>> {
+        --
+        Клиенту возвращается
+        support_operator_id, но НЕ email
+        и не имя сотрудника платформы
+        --
+        Идентификатор достаточен для
+        обращения в поддержку со ссылкой
+        на конкретное действие;
+        персональные данные сотрудника
+        клиенту не нужны
+    }
+}
+
+QueryService ..> Filter
+QueryService ..> twoAudiences
+QueryService ..> clientVisibility
+QueryService ..> exportByPlan
+QueryService ..> noOperatorPII
+
+note right of twoAudiences
+  Журнал аудита читают две стороны с
+  противоположными областями видимости.
+
+  Оператор смотрит поперёк организаций,
+  клиент — строго внутри своей.
+  Единый метод с необязательным
+  фильтром означал бы, что забытый
+  фильтр открывает клиенту чужие
+  записи.
+end note
+
+note bottom of noOperatorPII
+  Симметрия минимизации данных.
+
+  Компонент 03 скрывает от оператора
+  данные клиента; этот компонент
+  скрывает от клиента персональные
+  данные оператора. Обе стороны
+  получают ровно то, что необходимо
+  для их задачи.
+end note
+
+@enduml

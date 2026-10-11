@@ -1,0 +1,111 @@
+' Level 4 — Platform Admin & Audit / Device Operations Proxy
+' Пакет: internal/admin/app/ops
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Device Operations Proxy (Platform Admin & Audit)
+
+package "internal/admin/app/ops" #E8F5E9 {
+
+    class DeviceProxy <<struct>> {
+        -devices : DeviceAdminPort
+        -audit : *audit.Writer
+        --
+        +ForceRebind(ctx, Operator, RebindInput) (DeviceRef, error)
+        +ResetClaimCode(ctx, Operator, ResetInput) (Secret, error)
+    }
+
+    class RebindInput <<struct>> {
+        +DeviceID : DeviceID
+        +FromTenantID : TenantID
+        +ToTenantID : TenantID
+        +Reason : string
+        --
+        FromTenantID указывается ЯВНО
+        и сверяется с фактическим:
+        защита от перепривязки не того
+        устройства из-за опечатки
+        в идентификаторе
+    }
+
+    class ResetInput <<struct>> {
+        +DeviceID : DeviceID
+        +Reason : string
+        --
+        Снятие блокировки кода привязки
+        после 5 неуспешных попыток
+        (FR-14a)
+    }
+
+    class secretHandling <<rule>> {
+        --
+        Новый код привязки возвращается
+        ОДИН раз и в журнал НЕ
+        записывается
+        --
+        В аудит идёт факт перевыпуска,
+        не значение. Код в журнале
+        означал бы, что любой, имеющий
+        доступ к аудиту, может привязать
+        устройство к себе
+    }
+
+    class rebindEffects <<table>> {
+        --
+        ForceRebind влечёт:
+          отзыв сертификата прежней
+            привязки (BR-27)
+          обнуление site_id
+          перевыпуск кода привязки
+          проверку квоты ЦЕЛЕВОЙ
+            организации
+        --
+        Все четыре исполняет Device
+        Identity (10f/12); прокси лишь
+        инициирует и протоколирует
+    }
+
+    class useCaseRule <<rationale>> {
+        --
+        Сценарий — смена юрлица клиента
+        (FR-34)
+        --
+        Устройства физически те же,
+        организация в системе другая.
+        Клиент не может выполнить это
+        сам: код привязки у него есть,
+        но устройство числится за
+        прежним юрлицом
+    }
+}
+
+DeviceProxy ..> RebindInput
+DeviceProxy ..> ResetInput
+DeviceProxy ..> secretHandling
+DeviceProxy ..> rebindEffects
+DeviceProxy ..> useCaseRule
+
+note right of secretHandling
+  Единственное место контейнера, где
+  наружу выходит секрет.
+
+  Он передаётся оператору для
+  сообщения клиенту по каналу
+  поддержки. Ни в журнал аудита, ни
+  в логи, ни в трейсы значение не
+  попадает — только событие
+  «код перевыпущен».
+end note
+
+note bottom of rebindEffects
+  Отзыв сертификата обязателен даже
+  при «дружественной» перепривязке.
+
+  Прежняя организация не должна
+  сохранять техническую возможность
+  получать данные с устройства,
+  которое ей больше не принадлежит,
+  даже если расставание было мирным.
+end note
+
+@enduml

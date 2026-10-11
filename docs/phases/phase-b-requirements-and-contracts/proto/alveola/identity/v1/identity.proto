@@ -1,0 +1,207 @@
+syntax = "proto3";
+
+package alveola.identity.v1;
+
+option go_package = "alveola/gen/alveola/identity/v1;identityv1";
+
+import "google/protobuf/timestamp.proto";
+import "alveola/common/v1/common.proto";
+
+// Identity & Access — слой над провайдером идентификации.
+//
+// Контракт отсутствовал, хотя Gateway вызывает этот сервис на каждый вход
+// и при приёме приглашения. Требование NFR-MAINT-1 (выделение модулей в
+// сервисы без изменения контрактов) без объявленного контракта
+// непроверяемо: интерфейс, который появится только при выделении,
+// заведомо окажется другим.
+//
+// Границы ответственности, зафиксированные явно, потому что они
+// нарушались в описаниях:
+//
+//  • сервис НЕ владеет ролями внутри организации — ими владеет Tenant
+//    Management. Здесь только «кто это», а не «что ему можно»;
+//  • сервис НЕ владеет сессиями — серверная сессия принадлежит Gateway
+//    (BFF);
+//  • сервис НЕ обрабатывает пароли: их проверяет Keycloak. Формулировка
+//    «хеш пароля не попадает в периметр платформы» неверна — Keycloak
+//    находится в периметре и хеши хранит. Верно: прикладные сервисы
+//    паролей не обрабатывают.
+//
+// Заголовок x-tenant-id обязателен, КРОМЕ методов ResolveSubject и
+// CreateUserForInvitation: на первом входе и при приёме приглашения
+// организация ещё не известна.
+service IdentityService {
+  // Разрешение субъекта токена в профиль платформы при первом входе.
+  // Если профиля нет, он создаётся из утверждений провайдера.
+  rpc ResolveSubject(ResolveSubjectRequest) returns (ResolveSubjectResponse);
+
+  rpc GetProfile(GetProfileRequest) returns (GetProfileResponse);
+  rpc UpdateProfile(UpdateProfileRequest) returns (UpdateProfileResponse);
+
+  // Создание учётной записи в провайдере при приглашении участника
+  // (FR-7). Вызывается Tenant Management.
+  rpc CreateUserForInvitation(CreateUserForInvitationRequest) returns (CreateUserForInvitationResponse);
+
+  // Отключение учётной записи при исключении участника (FR-49).
+  // Отключение, а не удаление: удаление выполняется отдельным шагом саги
+  // удаления данных, поскольку до него запись нужна журналу.
+  rpc DisableUser(DisableUserRequest) returns (DisableUserResponse);
+
+  // Удаление учётной записи и профиля. Шаг саги удаления данных
+  // организации (FR-47) и исполнения права субъекта.
+  //
+  // Метод обязателен: без него адрес и имя пользователя остаются в
+  // провайдере идентификации навсегда, и требование полного удаления
+  // персональных данных не исполняется.
+  rpc DeleteUser(DeleteUserRequest) returns (DeleteUserResponse);
+
+  // Удаление всех профилей организации. Шаг той же саги.
+  rpc DeleteByTenant(DeleteByTenantRequest) returns (DeleteByTenantResponse);
+
+  // Проверка второго фактора для операций, требующих повышения уровня
+  // аутентификации (FR-4).
+  rpc VerifyStepUp(VerifyStepUpRequest) returns (VerifyStepUpResponse);
+}
+
+message Profile {
+  string user_id = 1;
+  string idp_subject_id = 2;
+  string email = 3;
+  string display_name = 4;
+  // Подтверждение адреса выполняет провайдер идентификации; платформа
+  // читает признак и по нему переводит организацию из состояния
+  // ожидания подтверждения (FR-5). Признак отсутствовал в модели, из-за
+  // чего этот переход был невыразим.
+  bool email_verified = 5;
+  bool mfa_enabled = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp last_login_at = 8;
+  // Псевдоним федерированного провайдера, через который выполнен вход.
+  // Пусто — вход через управляемый realm платформы.
+  string idp_alias = 9;
+}
+
+message ResolveSubjectRequest {
+  string idp_subject_id = 1;
+  // Утверждения, принимаемые от провайдера. Перечень ЗАКРЫТ: любые иные
+  // утверждения игнорируются. Иначе преобразователь федерированного
+  // провайдера может выставить идентификатор организации или область
+  // платформенных прав (08-threat-model…, T-30, T-31).
+  string email = 2;
+  string given_name = 3;
+  string family_name = 4;
+  string idp_alias = 5;
+}
+
+message ResolveSubjectResponse {
+  Profile profile = 1;
+  // Организация пользователя. Пусто, если он ещё не состоит ни в одной:
+  // такой пользователь может создать организацию либо принять
+  // приглашение.
+  string tenant_id = 2;
+  alveola.common.v1.OrgRole org_role = 3;
+  bool created = 4;
+}
+
+message GetProfileRequest {
+  string user_id = 1;
+  string tenant_id = 2;
+}
+
+message GetProfileResponse {
+  Profile profile = 1;
+}
+
+message UpdateProfileRequest {
+  string user_id = 1;
+  string tenant_id = 2;
+  string display_name = 3;
+  string idempotency_key = 4;
+}
+
+message UpdateProfileResponse {
+  Profile profile = 1;
+}
+
+message CreateUserForInvitationRequest {
+  string tenant_id = 1;
+  string email = 2;
+  // Обязателен: без него пользователь получает уведомление о
+  // приглашении, но не может войти — учётной записи нет.
+  string invitation_token = 3;
+  string idempotency_key = 4;
+}
+
+message CreateUserForInvitationResponse {
+  string user_id = 1;
+  string idp_subject_id = 2;
+  // true, если учётная запись уже существовала (пользователь ранее
+  // входил в другую организацию либо принимал другое приглашение).
+  bool existed = 3;
+}
+
+message DisableUserRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  alveola.common.v1.Actor actor = 3;
+  string idempotency_key = 4;
+}
+
+message DisableUserResponse {
+  bool disabled = 1;
+}
+
+message DeleteUserRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  // Ссылка на запрос на удаление: шаг саги обязан быть привязан к
+  // запросу, иначе прогресс исполнения не наблюдаем (FR-48).
+  string data_request_id = 3;
+}
+
+message DeleteUserResponse {
+  bool deleted = 1;
+  // true, если запись уже была удалена ранее: шаг идемпотентен, так как
+  // сага повторяется при сбое.
+  bool already_absent = 2;
+}
+
+message DeleteByTenantRequest {
+  string tenant_id = 1;
+  string data_request_id = 2;
+}
+
+message DeleteByTenantResponse {
+  int32 deleted_profiles = 1;
+  int32 deleted_idp_users = 2;
+}
+
+message VerifyStepUpRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  // Требуемый уровень аутентификации. Проверяется по утверждению acr
+  // токена либо по amr, который обязан содержать и pwd, и otp.
+  //
+  // Строка "pwd+otp" недопустима: в RFC 8176 такого значения нет, а amr
+  // является МАССИВОМ. Прежняя проверка сравнивала amr со строкой
+  // "pwd+otp" и потому не срабатывала никогда.
+  string required_acr = 3;
+  // Максимальный допустимый возраст аутентификации. Без него проверка
+  // auth_time бессмысленна: подтверждение второго фактора годичной
+  // давности принималось бы как актуальное.
+  int32 max_auth_age_sec = 4;
+}
+
+message VerifyStepUpResponse {
+  bool satisfied = 1;
+  // Заполняется при satisfied = false: параметры повторной
+  // аутентификации по RFC 9470. Без них консоль не знает, что требуется
+  // повышение уровня, и показывает пользователю отказ в доступе.
+  StepUpChallenge challenge = 2;
+}
+
+message StepUpChallenge {
+  string required_acr = 1;
+  int32 max_age_sec = 2;
+  string authorize_url = 3;
+}

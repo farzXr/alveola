@@ -1,0 +1,187 @@
+' Level 4 — Tenant Management / Subscription Manager
+' Пакет: internal/tenant/app/billing
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Subscription Manager (Tenant Management)
+
+package "internal/tenant/app/billing" #E8F5E9 {
+
+    class Manager <<struct>> {
+        -repo : SubscriptionRepository
+        -provider : PaymentProvider
+        -quota : *quota.Service
+        -clock : Clock
+        --
+        +Subscribe(ctx, CallContext, Plan) (Subscription, error)
+        +ChangePlan(ctx, CallContext, Plan) (ChangeResult, error)
+        +ListInvoices(ctx, CallContext, Page) ([]Invoice, string, error)
+        +HandleWebhook(ctx, Event) error
+    }
+
+    class Subscription <<struct>> {
+        +SubscriptionID : uuid.UUID
+        +TenantID : TenantID
+        +Plan : Plan
+        +Provider : string
+        +ProviderSubID : string
+        +Status : SubStatus
+        +BilledDeviceCount : int
+        +PeriodStart, PeriodEnd : time.Time
+        +GracePeriodEndsAt : *time.Time
+    }
+
+    class prorataRule <<rule>> {
+        --
+        Устройство добавлено в середине
+        периода → доначисление
+        пропорционально остатку (FR-40)
+        --
+        Расчёт по КОЛИЧЕСТВУ устройств
+        на момент события, а не по
+        среднему за период: среднее
+        невозможно объяснить клиенту
+        в счёте
+    }
+
+    class downgradeRule <<rule>> {
+        --
+        Понижение тарифа разрешено ТОЛЬКО
+        если текущее потребление
+        укладывается в лимиты нового
+        --
+        Иначе возвращается ПЕРЕЧЕНЬ
+        ресурсов, подлежащих удалению
+        (FR-44): устройства, правила,
+        пользователи, ПЛОЩАДКИ.
+
+        Площадки добавлены в проверку
+        вместе с BR-28: понижение с Pro
+        (20 площадок) на Basic (1)
+        оставило бы 19 недоступных
+    }
+
+    class ChangeResult <<struct>> {
+        +Applied : bool
+        +Blocking : []ExcessResource
+        +ProratedAmount : *Money
+        +RetentionWarning : *RetentionChange
+        --
+        Перечень избыточных ресурсов
+        включает площадки: состав ответа
+        совпадает с контрактом, где
+        соответствующее поле прежде
+        отсутствовало
+    }
+
+    class RetentionChange <<value>> {
+        +CurrentDays : int
+        +NewDays : int
+        +DataLossFrom : time.Time
+        --
+        Предупреждение о СОКРАЩЕНИИ срока
+        хранения при понижении тарифа
+    }
+
+    class retentionWarningRule <<rule>> {
+        --
+        Понижение тарифа сокращает срок
+        хранения — и это необратимо
+        --
+        **Исправление.** Прежде проверка
+        понижения перечисляла избыточные
+        устройства, правила, пользователей
+        и площадки, но о сроке хранения не
+        упоминала.
+
+        Между этими последствиями есть
+        принципиальная разница. Избыточное
+        устройство можно открепить и
+        привязать снова; избыточную
+        площадку — пересоздать. Показания,
+        удалённые по сокращённому сроку
+        хранения, не восстанавливаются
+        ничем: срок хранения вычисляется
+        по значению в строке (решение
+        Р-7), и уборщик удаляет данные при
+        первом же проходе.
+
+        Понижение с 12 месяцев на 3
+        означает безвозвратную потерю
+        девяти месяцев истории —
+        последствие, сопоставимое с
+        удалением организации, а
+        предупреждения о нём не было.
+
+        Поэтому результат проверки
+        содержит явное предупреждение с
+        датой, ранее которой данные будут
+        удалены, а подтверждение операции
+        требует отдельного признака
+        согласия (интерфейс показывает
+        предупреждение, а не сноску).
+    }
+
+    interface PaymentProvider <<port>> {
+        +CreateSubscription(ctx, ...) (string, error)
+        +Charge(ctx, ...) (string, error)
+        +Cancel(ctx, subID string) error
+        --
+        ЮKassa / CloudPayments / Т-Касса.
+        Реквизиты вводятся у провайдера
+        и платформу не проходят
+    }
+}
+
+Manager --> PaymentProvider
+Manager ..> Subscription
+Manager ..> ChangeResult
+ChangeResult *-- RetentionChange
+Manager ..> prorataRule
+Manager ..> downgradeRule
+Manager ..> retentionWarningRule
+
+note right of PaymentProvider
+  Платёжные данные НЕ обрабатываются
+  платформой: хранится только
+  идентификатор подписки у провайдера.
+
+  Это исключает платёжные реквизиты из
+  перечня персональных данных (модель
+  угроз, 2.1) и СУЩЕСТВЕННО СОКРАЩАЕТ
+  область применения требований
+  индустрии платёжных карт.
+
+  **Уточнение формулировки.** Прежде
+  здесь было сказано, что это «снимает
+  требования PCI DSS». Требования
+  сокращаются, но не исчезают: оператор,
+  перенаправляющий плательщика на
+  страницу провайдера, остаётся в
+  области действия по упрощённому
+  опросному листу (SAQ A) — в частности,
+  в части защиты страниц, с которых
+  выполняется перенаправление, и
+  управления доступом к учётной записи
+  в кабинете провайдера.
+
+  Утверждение «требования сняты»
+  опасно тем, что закрывает вопрос: при
+  проверке выяснится, что часть
+  требований всё же применима, а
+  подготовки не было.
+end note
+
+note bottom of downgradeRule
+  Возврат перечня, а не факта отказа, —
+  тот же приём, что при удалении
+  площадки (02).
+
+  «Понижение невозможно» без указания
+  причины заставляет клиента обращаться
+  в поддержку. Перечень из 19 площадок
+  и 40 устройств позволяет ему решить
+  самому.
+end note
+
+@enduml

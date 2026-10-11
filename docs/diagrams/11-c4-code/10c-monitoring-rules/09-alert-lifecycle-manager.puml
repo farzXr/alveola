@@ -1,0 +1,320 @@
+' Level 4 — Monitoring & Rules / Alert Lifecycle Manager
+' Пакет: internal/monitoring/app/alerts
+' Переходы состояний — см. 00-alert-lifecycle.puml
+'
+' Правки этой редакции:
+'   1. Все порты, участвующие в составной операции, принимают
+'      транзакцию. Прежде публикатор вызывался без транзакции в
+'      этом файле и с транзакцией в 13 — то есть атомарность
+'      описывалась двумя несовместимыми способами.
+'   2. Площадка тревоги ПОДДЕРЖИВАЕТСЯ АКТУАЛЬНОЙ при переносе
+'      устройства. Прежняя формулировка «фиксируется на момент
+'      срабатывания» противоречила модели прав, где доступ к
+'      тревоге вычисляется по ТЕКУЩЕЙ площадке устройства.
+'   3. Добавлены ручное закрытие с основанием и актором, закрытие
+'      тревог о потере связи и сброс состояния оценки.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Alert Lifecycle Manager (Monitoring & Rules)
+
+package "internal/monitoring/app/alerts" #E8F5E9 {
+
+    class LifecycleManager <<struct>> {
+        -tx : TxRunner
+        -repo : AlertRepository
+        -state : StateStore
+        -dedup : Decider
+        -repeat : RepeatScheduler
+        -outbox : AlertOutboxWriter
+        -ids : IDGenerator
+        -clock : Clock
+        --
+        +OnBreachConfirmed(ctx, BreachEvent) error
+        +OnRecoveryConfirmed(ctx, RecoveryEvent) error
+        +OnDeviceOffline(ctx, DeviceRef, at) error
+        +OnDeviceOnline(ctx, DeviceRef, at) error
+        +CloseOfflineAlerts(ctx, DeviceRef, Resolution, at) error
+        +OnBindingChanged(ctx, BindingChange) error
+        +OnRuleDeleted(ctx, tx, RuleID, at) error
+        +Acknowledge(ctx, CallContext, AlertID) (Alert, error)
+        +ResolveManually(ctx, CallContext, AlertID) (Alert, error)
+    }
+
+    class BreachEvent <<struct>> {
+        +TenantID : TenantID
+        +DeviceID : DeviceID
+        +SiteID : *SiteID
+        +RuleID : RuleID
+        +Metric : Metric
+        +Value : float64
+        +Threshold : float64
+        +Severity : Severity
+        +At : time.Time
+    }
+
+    interface IDGenerator <<port>> {
+        +NewAlertID() AlertID
+        --
+        ЕДИНСТВЕННЫЙ генератор
+        идентификатора тревоги во всей
+        системе (FR-22c). Служба доставки
+        получает его на вход и своего не
+        создаёт
+    }
+
+    interface Clock <<port>> {
+        +Now() time.Time
+        --
+        Порт, а не обращение к системным
+        часам: переходы зависят от
+        времени, и тест обязан им
+        управлять
+    }
+
+    class transactionalFlow <<sequence>> {
+        --
+        В ОДНОЙ транзакции:
+          1. repo.FindOpenByDedupKey(tx, key)
+          2. создать либо обновить тревогу
+             (repo.Save(tx, …))
+          3. state.Save(tx, …) — новая фаза
+             автомата оценки
+          4. repeat.Schedule(tx, …) либо
+             repeat.Cancel(tx, …)
+          5. outbox.Triggered(tx, …) либо
+             outbox.LifecycleChanged(tx, …)
+        COMMIT
+        --
+        Публикация в брокер — отдельным
+        процессом из исходящей таблицы
+        (13), а не шагом этой
+        последовательности
+    }
+
+    class txConsistencyRule <<rule>> {
+        --
+        Порт, который может быть частью
+        составной операции, принимает
+        транзакцию
+        --
+        **Исправление.** Прежде один и тот
+        же порт публикации вызывался в этом
+        файле без транзакции, а в 13 — с
+        транзакцией. Из двух описаний
+        реализуется одно, и при выборе
+        варианта без транзакции запись
+        события выходит за её пределы: это
+        двойная запись, дающая при отказе
+        либо тревогу без оповещения, либо
+        оповещение без тревоги.
+
+        Правило единообразно по сервису:
+        Save, Schedule, Cancel, Write,
+        Reset принимают транзакцию; чтение
+        для отображения — нет.
+    }
+
+    class manualCloseFlow <<sequence>> {
+        --
+        ResolveManually (FR-22d),
+        в одной транзакции:
+          1. repo.LockForUpdate(tx, alertID)
+          2. состояние уже RESOLVED →
+             вернуть как есть
+             (идемпотентность)
+          3. Resolve(MANUAL, at, actor)
+          4. repeat.Cancel(tx, alertID)
+          5. state.Reset(tx, ruleID, deviceID)
+          6. outbox.LifecycleChanged(tx, …)
+        COMMIT
+        --
+        Шаг 5 обязателен: без него автомат
+        оценки остаётся в фазе FIRING,
+        считает тревогу открытой, и
+        продолжающееся нарушение новой
+        тревоги НЕ создаст — правило молча
+        перестаёт работать
+    }
+
+    class siteFreshnessRule <<rule>> {
+        --
+        Площадка открытой тревоги
+        ОБНОВЛЯЕТСЯ при переносе устройства
+        --
+        **Исправление.** Прежняя редакция
+        фиксировала площадку на момент
+        срабатывания, тогда как модель прав
+        вычисляет доступ к тревоге через
+        ТЕКУЩУЮ площадку устройства. Два
+        разных источника истины давали
+        следующее: после переноса
+        устройства с площадки A на площадку
+        B пользователи A продолжали получать
+        напоминания, но при открытии тревоги
+        получали «не найдено», а
+        пользователи B тревогу открыть
+        могли, но оповещений по ней не
+        получали.
+
+        Единый источник истины — ТЕКУЩАЯ
+        площадка устройства. При обработке
+        события смены привязки площадка
+        всех ОТКРЫТЫХ тревог устройства
+        обновляется.
+
+        Момент срабатывания при этом не
+        теряется: площадка на момент
+        срабатывания сохраняется отдельным
+        столбцом и используется только в
+        журнале и отчётах, где нужна
+        историческая, а не текущая
+        принадлежность.
+
+        Альтернатива — заводить площадку
+        тревоги отдельным объектом в модели
+        прав — отвергнута: она удваивает
+        число проверяемых отношений и
+        требует поддерживать их
+        согласованными тем же событием, то
+        есть решает ту же задачу большей
+        ценой.
+    }
+
+    class offlineFlow <<sequence>> {
+        --
+        OnDeviceOffline: создать тревогу
+        СРАЗУ, без выдержки и без автомата
+        оценки — у неё нет правила (FR-23)
+
+        Закрытие открытых тревог о потере
+        связи:
+          устройство вернулось →
+            DEVICE_ONLINE
+          отвязано, сертификат отозван,
+          организация приостановлена →
+            DEVICE_UNBOUND
+        --
+        Без этих переходов тревога о потере
+        связи остаётся открытой навсегда и
+        бессрочно порождает напоминания
+    }
+
+    class ruleDeletedFlow <<rule>> {
+        --
+        Удаление правила закрывает его
+        открытые тревоги
+        основанием RULE_DELETED
+        --
+        Выполняется в транзакции удаления
+        правила — той же, где удаляется
+        состояние оценки.
+
+        Иначе тревога ссылается на
+        несуществующее правило: её нельзя
+        ни объяснить в интерфейсе (порог и
+        метрика читались из правила), ни
+        закрыть автоматически (критерий
+        возврата задан правилом).
+    }
+}
+
+package "порты" #FFF8E1 {
+    interface TxRunner <<port>> {
+        +InTenantTx(ctx, TenantID, fn func(tx) error) error
+    }
+    interface AlertRepository <<port>> {
+        +FindOpenByDedupKey(ctx, tx, DedupKey) (*Alert, error)
+        +LockForUpdate(ctx, tx, AlertID) (Alert, error)
+        +Save(ctx, tx, Alert) error
+        +CloseOpenByDevice(ctx, tx, DeviceID, Resolution, at) (int, error)
+        +RetargetOpenByDevice(ctx, tx, DeviceID, *SiteID) (int, error)
+    }
+    interface StateStore <<port>> {
+        +Save(ctx, tx, RuleID, DeviceID, EvaluationState) error
+        +Reset(ctx, tx, RuleID, DeviceID) error
+    }
+    interface RepeatScheduler <<port>> {
+        +Schedule(ctx, tx, AlertID, after time.Duration) error
+        +Cancel(ctx, tx, AlertID) error
+    }
+    interface AlertOutboxWriter <<port>> {
+        +Triggered(ctx, tx, Alert, repeatIndex int) error
+        +LifecycleChanged(ctx, tx, Alert, a Actor) error
+    }
+    interface Decider <<port>> {
+        +Decide(existing *Alert, ev BreachEvent) Action
+        --
+        Чистая функция решения; ввода-вывода
+        не выполняет (10)
+    }
+}
+
+LifecycleManager --> TxRunner
+LifecycleManager --> AlertRepository
+LifecycleManager --> StateStore
+LifecycleManager --> RepeatScheduler
+LifecycleManager --> AlertOutboxWriter
+LifecycleManager --> Decider
+LifecycleManager --> IDGenerator
+LifecycleManager --> Clock
+LifecycleManager ..> BreachEvent
+LifecycleManager ..> transactionalFlow
+LifecycleManager ..> txConsistencyRule
+LifecycleManager ..> manualCloseFlow
+LifecycleManager ..> siteFreshnessRule
+LifecycleManager ..> offlineFlow
+LifecycleManager ..> ruleDeletedFlow
+
+note right of LifecycleManager
+  Единственный владелец жизненного цикла
+  тревоги.
+
+  Подтверждение отменяет запланированные
+  напоминания (FR-29) — и это единственный
+  способ их прекратить, кроме закрытия.
+  Продолжающееся нарушение НЕ возвращает
+  подтверждённую тревогу в состояние
+  FIRING: иначе подтверждение не
+  выполняло бы своей функции.
+
+  Владение напоминаниями закреплено за
+  этим контекстом (решение Р-3), а не за
+  службой доставки: решение «напоминать
+  ли ещё» зависит от состояния тревоги, а
+  состояние тревоги живёт здесь.
+end note
+
+note bottom of transactionalFlow
+  Публикация события — ПОСЛЕ коммита,
+  отдельным процессом из исходящей
+  таблицы.
+
+  Прямая публикация до коммита даёт
+  оповещение о тревоге, которой в базе не
+  появилось (откат транзакции); после
+  коммита без исходящей таблицы — потерю
+  оповещения при отказе между коммитом и
+  публикацией.
+
+  Планировщик напоминаний хранит задания
+  в той же базе, поэтому шаг 4 входит в
+  транзакцию без распределённых
+  протоколов.
+end note
+
+note bottom of siteFreshnessRule
+  Проверяется TC-FR57-02: после переноса
+  устройства между площадками открытая
+  тревога видна пользователям НОВОЙ
+  площадки и им же уходят напоминания,
+  а пользователи прежней площадки
+  теряют и то и другое одновременно.
+
+  Одновременность здесь и есть суть
+  проверки: расхождение доступа и
+  адресации оповещений — тот дефект,
+  который правило устраняет.
+end note
+
+@enduml

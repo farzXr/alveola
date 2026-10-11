@@ -1,0 +1,184 @@
+' Level 4 — Device / Certificate Issuer
+' Пакет: internal/device/provisioning/app/pki
+'
+' Правки этой редакции:
+'   1. Проверка запроса на сертификат дополнена ПРОВЕРКОЙ ПОДПИСИ:
+'      без неё запрос можно составить с чужим открытым ключом, и
+'      сертификат будет выпущен на ключ, которым владеет не то
+'      устройство, что запрос прислало.
+'   2. В перечень состояний сертификата добавлено «ожидает
+'      замещения»: оно выставлялось при ротации, но в перечне
+'      отсутствовало.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Certificate Issuer (Device Provisioning)
+
+package "internal/device/app/pki" #E8F5E9 {
+
+    class Issuer <<struct>> {
+        -ca : CertificateAuthority
+        -repo : CertificateRepository
+        -maxLifetime : time.Duration
+        --
+        +Issue(ctx, IssueInput) (Certificate, error)
+        +Reissue(ctx, DeviceID, csr []byte) (Certificate, error)
+    }
+
+    class IssueInput <<struct>> {
+        +DeviceID : DeviceID
+        +SerialNumber : string
+        +CSR : []byte
+        --
+        +Validate() error
+        --
+        Проверка запроса на сертификат:
+        1. РАЗБОР и проверка ПОДПИСИ
+           запроса открытым ключом из
+           самого запроса;
+        2. алгоритм и длина ключа
+           (не короче P-256 либо
+           RSA-3072);
+        3. общее имя совпадает с
+           идентификатором устройства;
+        4. запрошенных расширений нет
+    }
+
+    class csrSignatureRule <<rule>> {
+        --
+        Подпись запроса проверяется
+        ОБЯЗАТЕЛЬНО
+        --
+        **Исправление.** Прежняя проверка
+        перечисляла алгоритм, длину ключа,
+        общее имя и отсутствие расширений —
+        всё, кроме подписи.
+
+        Запрос на сертификат подписан тем
+        закрытым ключом, которому
+        соответствует открытый ключ внутри
+        запроса. Проверка подписи — это
+        единственное доказательство, что
+        отправитель ВЛАДЕЕТ закрытым
+        ключом.
+
+        Без неё возможно следующее:
+        атакующий берёт открытый ключ
+        чужого устройства (он не секретен —
+        содержится в его сертификате),
+        составляет запрос с этим ключом и
+        своим общим именем, и платформа
+        выпускает сертификат на ключ,
+        которого у атакующего нет. Сам он
+        им воспользоваться не сможет, но
+        может получить сертификат для
+        устройства, чей ключ похищен
+        физически, в обход проверки кода
+        привязки.
+
+        Библиотечная функция проверки
+        подписи запроса существует
+        (CheckSignature), и пропуск её
+        вызова — типичная ошибка: разбор
+        запроса завершается успешно и без
+        неё.
+
+        Проверяется TC-FR14b-02: запрос с
+        подменённой подписью отклоняется.
+    }
+
+    class Certificate <<struct>> {
+        +CertificateID : uuid.UUID
+        +DeviceID : DeviceID
+        +SerialHex : string
+        +FingerprintSHA256 : string
+        +Status : CertStatus
+        +PEM : []byte
+        +IssuedAt : time.Time
+        +ExpiresAt : time.Time
+        --
+        Закрытого ключа НЕТ ни в типе,
+        ни в БД: он существует только
+        на устройстве
+    }
+
+    enum CertStatus <<enum>> {
+        StatusActive
+        StatusPendingSupersede
+        StatusSuperseded
+        StatusRevoked
+        StatusExpired
+        --
+        Переходы — 00-certificate-lifecycle
+        --
+        Состояние «ожидает замещения»
+        выставляется при ротации на время
+        окна перекрытия. Прежде оно
+        использовалось в описании ротации,
+        но в перечне отсутствовало — то
+        есть присваивалось значение,
+        которого нет
+    }
+
+    interface CertificateAuthority <<port>> {
+        +Sign(ctx, csr []byte, ttl time.Duration) ([]byte, error)
+        +Revoke(ctx, serialHex string, reason Reason) error
+        --
+        Реализация — клиент step-ca.
+        Собственная реализация УЦ
+        неприемлема
+    }
+
+    class lifetimeRule <<rule>> {
+        --
+        ttl = min(запрошенный, 90 дней)
+        --
+        Верхняя граница жёсткая (FR-17c):
+        длинный срок жизни сертификата
+        расширяет окно между компрометацией
+        и её автоматическим устранением
+    }
+
+    class cnRule <<rule>> {
+        --
+        CN сертификата = device_id
+        --
+        EMQX извлекает device_id из CN и
+        подставляет в сообщение. Несовпадение
+        CN с запрошенным device_id означало
+        бы выпуск сертификата на чужое
+        устройство
+    }
+}
+
+Issuer --> CertificateAuthority
+Issuer ..> IssueInput
+Issuer ..> Certificate
+Certificate --> CertStatus
+Issuer ..> lifetimeRule
+Issuer ..> cnRule
+IssueInput ..> csrSignatureRule
+
+note right of CertificateAuthority
+  Порт, а не прямой вызов step-ca.
+
+  Не ради подмены реализации —
+  собственный УЦ писать не будут, — а
+  ради тестируемости: интеграционные
+  тесты выпуска и отзыва не должны
+  требовать поднятого step-ca с
+  настоящим корневым ключом.
+end note
+
+note bottom of Certificate
+  Отсутствие поля с закрытым ключом —
+  не упущение, а инвариант.
+
+  Ключ генерируется на устройстве,
+  платформа получает только CSR.
+  Компрометация БД платформы не даёт
+  возможности выдавать себя за
+  устройство.
+end note
+
+@enduml

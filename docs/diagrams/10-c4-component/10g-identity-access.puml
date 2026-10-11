@@ -1,0 +1,93 @@
+' ============================================================
+' 10g. C4 (Level 3) - Component diagram: IDENTITY & ACCESS
+'
+' Контейнер намеренно ТОНКИЙ, и диаграмма это фиксирует: компонентов
+' здесь меньше, чем у любого другого сервиса, и так и должно быть.
+'
+' Главный риск этого контейнера — не сложность, а расползание.
+' Соблазн добавить «немного» хранения учётных данных (хеш пароля,
+' счётчик неудачных входов, собственную MFA) выглядит локальным
+' улучшением, но нарушает NFR-SEC-4: платформа не хранит пароли
+' ни в каком виде, включая хеши. Диаграмма показывает границу явно:
+' всё, что относится к проверке учётных данных, находится ЗА
+' пределами Container_Boundary.
+' ============================================================
+@startuml
+!include <C4/C4_Component>
+
+LAYOUT_TOP_DOWN()
+
+title C4 (Level 3) - Component diagram: Identity & Access
+
+Container_Ext(gateway, "API Gateway", "Go", "Профиль, роль в тенанте")
+System_Ext(idp, "Keycloak", "Внешний IdP, контур РФ", "ЕДИНСТВЕННОЕ хранилище учётных данных:\nпароли, MFA, федерация корпоративного SSO")
+Container_Ext(tenant_svc, "Tenant Management", "Go", "Членство в организации, роль, площадки")
+Container_Ext(notifications, "Notifications", "Go", "Запрос контактов получателей")
+Container_Ext(flagd, "flagd", "OpenFeature", "Включение SSO по тенанту")
+ContainerDb_Ext(pg, "PostgreSQL HA", "PostgreSQL 16, схема profiles", "Профили: idp_subject_id, email, отображаемое имя.\nУчётных данных НЕ содержит")
+Container_Ext(otel, "OpenTelemetry Collector", "OTel", "Трейсы, метрики, логи")
+
+Container_Boundary(ia, "Identity & Access") {
+
+    Component(grpcapi, "gRPC API", "Go, grpc-go", "GetProfile, ListProfiles, GetContactsForUsers.\nInterceptors: otel, x-tenant-id, двойная проверка организации")
+
+    Component(claims, "Claims Mapper", "Go", "Преобразует claims токена IdP во внутреннее представление:\nidp_subject_id → user_id, email, отображаемое имя.\n\nРоль в организации берётся НЕ отсюда: её владелец —\nTenant Management. Дублирование роли в двух местах создало бы\nвторой источник истины и расхождение при смене роли")
+
+    Component(provisioner, "Profile Provisioner", "Go", "Создаёт локальный профиль при первом входе (just-in-time)\nи обновляет его при изменении claims.\nЛокальный профиль — проекция, а не мастер-запись: при\nрасхождении с IdP выигрывает IdP")
+
+    Component(idpclient, "IdP Admin Client", "Go, OIDC + Admin API", "Операции, инициируемые платформой, но ИСПОЛНЯЕМЫЕ IdP:\nсоздание пользователя в управляемой области (realm) при принятии\nприглашения, инициирование сброса пароля (FR-6), отключение\nучётной записи при исключении из организации.\nПароль платформу не проходит ни на одном шаге")
+
+    Component(ssobroker, "SSO Broker Config", "Go", "Настройка федерации корпоративного SAML/OIDC-провайдера клиента\nв управляемый realm (FR-3). Включается feature-флагом\nПО ТЕНАНТУ, а не глобально: одна организация с некорректно\nнастроенным провайдером не должна ломать вход остальным.\n\nМодель — один realm с брокерингом, а не realm на организацию:\nпоследнее не масштабируется за несколько сотен клиентов")
+
+    Component(mfaguard, "MFA Claim Verifier", "Go", "Проверяет признак пройденной многофакторной аутентификации в\nтокене оператора техподдержки (FR-4).\nСаму MFA выполняет IdP — здесь только проверка того, что она\nбыла пройдена; без этого требование остаётся декларацией")
+
+    Component(repo, "Profile Repository", "Go, Bob + pgx/v5", "Схема profiles. Обращение — в явной транзакции с\nset_config('app.tenant_id', $1, true).\nСхема не содержит и не может содержать полей для учётных\nданных — это проверяется при ревью миграций")
+}
+
+' ================== СВЯЗИ ==================
+
+Rel(gateway, grpcapi, "Профиль пользователя", "gRPC (mTLS)")
+Rel(notifications, grpcapi, "Email и отображаемое имя получателей", "gRPC (mTLS)")
+Rel(grpcapi, claims, "Claims из проверенного токена", "in-process")
+Rel(claims, provisioner, "Профиль создать или обновить", "in-process")
+Rel(provisioner, repo, "Запись проекции профиля", "in-process")
+Rel(grpcapi, mfaguard, "Запрос от оператора техподдержки", "in-process")
+Rel(grpcapi, idpclient, "Создание учётной записи, сброс пароля, отключение", "in-process")
+Rel(idpclient, idp, "Admin API управляемой области (realm)", "HTTPS")
+Rel(claims, idp, "Метаданные провайдера, ключи подписи", "OIDC/JWKS")
+Rel(ssobroker, idp, "Регистрация внешнего провайдера тенанта", "Admin API")
+Rel(ssobroker, flagd, "Включён ли SSO для этого тенанта", "gRPC")
+Rel(grpcapi, tenant_svc, "Роль и членство в организации", "gRPC")
+Rel(repo, pg, "Схема profiles", "SQL/TCP")
+Rel(grpcapi, otel, "Трейсы и метрики", "OTLP")
+
+note right of ia
+  Почему компонентов так мало.
+
+  Это не упрощение диаграммы, а зафиксированная
+  граница ответственности. Контейнер обязан
+  остаться тонким: каждый компонент, добавляющий
+  сюда хранение или проверку учётных данных,
+  нарушает NFR-SEC-4 и переносит в периметр
+  платформы данные, которые она сознательно
+  не хранит.
+
+  Диаграмма служит и напоминанием об этом
+  ограничении при развитии сервиса.
+end note
+
+note right of claims
+  Роль в организации здесь НЕ хранится.
+
+  Claims токена содержат роль уровня организации
+  для быстрой проверки на Gateway, но источник
+  истины — Tenant Management. Появление второй
+  записи роли означало бы расхождение между тем,
+  что показано пользователю, и тем, что реально
+  применяется при проверке прав.
+end note
+
+UpdateRelStyle(idpclient, idp, $lineColor="red", $textColor="red")
+UpdateRelStyle(claims, idp, $lineColor="red", $textColor="red")
+
+@enduml

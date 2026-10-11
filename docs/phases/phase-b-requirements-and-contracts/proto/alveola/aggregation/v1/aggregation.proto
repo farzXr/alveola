@@ -1,0 +1,232 @@
+syntax = "proto3";
+
+package alveola.aggregation.v1;
+
+option go_package = "alveola/gen/alveola/aggregation/v1;aggregationv1";
+
+import "google/protobuf/timestamp.proto";
+import "alveola/common/v1/common.proto";
+
+// Telemetry Aggregation — текущие показания, история, агрегаты, выгрузка.
+//
+// Контракт отсутствовал, хотя FR-25 (история показаний) имеет приоритет
+// Must, а Gateway вызывает этот сервис на каждом экране графиков.
+service TelemetryAggregationService {
+  // Последние показания устройств организации (FR-25a). Основной экран
+  // продукта; без этого метода дашборд нереализуем.
+  rpc GetLatestReadings(GetLatestReadingsRequest) returns (GetLatestReadingsResponse);
+
+  // История показаний (FR-25). Разрешение задаётся вызывающим и НЕ
+  // понижается молча: запрос сырых показаний за период шире допустимого
+  // отвергается с указанием допустимой ширины окна. Молчаливое понижение
+  // приводило бы к тому, что клиент строит график, считая его сырым.
+  rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
+
+  // Выгрузка истории в объектное хранилище. Потоковый ответ: выгрузка за
+  // год по организации не помещается в одно сообщение gRPC, а предел
+  // размера сообщения по умолчанию составляет 4 МиБ.
+  //
+  // Исполнитель выгрузки ОДИН — этот сервис. Прежде экспорт был описан
+  // дважды: здесь как асинхронная операция без очереди и хранилища, и в
+  // планировщике как синхронный вызов; ни одно из описаний не указывало,
+  // кто пишет архив.
+  rpc ExportHistory(ExportHistoryRequest) returns (stream ExportHistoryResponse);
+
+  // ---- Шаги жизненного цикла данных (вызывает планировщик) ----
+
+  // Удаление показаний организации (FR-47). Идемпотентно.
+  rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
+
+  // Обновление срока хранения при смене тарифа: значение переписывается
+  // в колонке показаний, после чего время жизни строк пересчитывается
+  // (решение Р-7).
+  rpc UpdateRetention(UpdateRetentionRequest) returns (UpdateRetentionResponse);
+
+  // Пересчёт агрегатов за период. Требуется ТОЛЬКО после удалений
+  // (срабатывание срока хранения, удаление данных организации,
+  // понижение тарифа): материализованные представления являются
+  // триггером на вставку и обрабатывают опоздавшие показания наравне с
+  // остальными, но не видят удалений.
+  rpc RecalculateAggregates(RecalculateAggregatesRequest) returns (RecalculateAggregatesResponse);
+}
+
+enum Resolution {
+  RESOLUTION_UNSPECIFIED = 0;
+  RESOLUTION_RAW = 1;
+  RESOLUTION_HOUR = 2;
+  RESOLUTION_DAY = 3;
+}
+
+// Точка сырого показания.
+message RawPoint {
+  google.protobuf.Timestamp observed_at = 1;
+  double co2_ppm = 2;
+  double temperature_c = 3;
+  double humidity_pct = 4;
+  int32 aqi = 5;
+  alveola.common.v1.Metric aqi_dominant_metric = 6;
+  int32 aqi_formula_version = 7;
+}
+
+// Точка агрегата. Отдельный тип, а не тот же RawPoint с
+// необязательными полями: агрегат содержит среднее, максимум и число
+// показаний, и подмена одного другим в клиенте осталась бы незамеченной.
+message AggregatePoint {
+  // Начало интервала агрегирования.
+  google.protobuf.Timestamp bucket_start = 1;
+  AggregateValue co2_ppm = 2;
+  AggregateValue temperature_c = 3;
+  AggregateValue humidity_pct = 4;
+  AggregateValue aqi = 5;
+  // Число показаний в интервале. Необходимо для оценки полноты: без него
+  // час с одним показанием выглядит так же, как час с сто двадцатью.
+  int64 samples = 6;
+  int32 aqi_formula_version = 7;
+}
+
+message AggregateValue {
+  double avg = 1;
+  double max = 2;
+}
+
+message GetLatestReadingsRequest {
+  string tenant_id = 1;
+  repeated string device_ids = 2;
+  alveola.common.v1.SiteFilter site_filter = 3;
+}
+
+message LatestReading {
+  string device_id = 1;
+  string site_id = 2;
+  string room = 3;
+  RawPoint point = 4;
+  // true, если показание старше трёх интервалов передачи: значение есть,
+  // но текущее состояние помещения не отражает. Без признака дашборд
+  // показывает устаревшее значение как актуальное.
+  bool stale = 5;
+  int32 active_alert_count = 6;
+}
+
+message GetLatestReadingsResponse {
+  repeated LatestReading items = 1;
+}
+
+message GetHistoryRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  alveola.common.v1.TimeRange range = 3;
+  Resolution resolution = 4;
+  // Верхняя граница числа точек. При превышении возвращается
+  // INVALID_ARGUMENT с указанием допустимого разрешения, а не усечённый
+  // ряд: усечение без предупреждения даёт график, показывающий не тот
+  // период, который запрошен.
+  int32 max_points = 5;
+}
+
+message GetHistoryResponse {
+  string device_id = 1;
+  Resolution resolution = 2;
+  // Версии методики расчёта индекса, встреченные в запрошенном окне.
+  //
+  // МАССИВ, а не скаляр: окно может охватывать смену методики, и тогда
+  // одно значение его не описывает. Версия указывается также на каждой
+  // точке.
+  repeated int32 aqi_formula_versions = 3;
+  // false, если окно охватывает более одной версии методики: точки
+  // сопоставимы не полностью, и интерфейс отмечает границу смены.
+  bool comparable = 4;
+  // Начало периода, фактически доступного по тарифу. Заполняется, если
+  // запрошенное начало окна старше срока хранения.
+  //
+  // Обязательно при пустом ответе: пустой ряд без этого поля неотличим от
+  // «показаний не было», и пользователь считает, что устройство не
+  // работало, тогда как данные удалены по сроку хранения.
+  google.protobuf.Timestamp available_from = 5;
+  oneof points {
+    RawPointList raw = 6;
+    AggregatePointList aggregated = 7;
+  }
+}
+
+message RawPointList {
+  repeated RawPoint points = 1;
+}
+
+message AggregatePointList {
+  repeated AggregatePoint points = 1;
+}
+
+message ExportHistoryRequest {
+  string tenant_id = 1;
+  repeated string device_ids = 2;
+  alveola.common.v1.TimeRange range = 3;
+  Resolution resolution = 4;
+  // Ссылка на запрос на выгрузку: шаг привязан к запросу, иначе прогресс
+  // исполнения не наблюдаем (FR-48).
+  string data_request_id = 5;
+}
+
+message ExportHistoryResponse {
+  oneof chunk {
+    // Промежуточное сообщение: доля выполнения.
+    ExportProgress progress = 1;
+    // Завершающее сообщение: адрес архива в объектном хранилище и срок
+    // действия ссылки.
+    ExportResult result = 2;
+  }
+}
+
+message ExportProgress {
+  int64 rows_written = 1;
+  int32 percent = 2;
+}
+
+message ExportResult {
+  string object_uri = 1;
+  int64 size_bytes = 2;
+  string checksum_sha256 = 3;
+  google.protobuf.Timestamp url_expires_at = 4;
+}
+
+message PurgeTenantDataRequest {
+  string tenant_id = 1;
+  string data_request_id = 2;
+}
+
+message PurgeTenantDataResponse {
+  int64 deleted_readings = 1;
+  int64 deleted_hourly = 2;
+  int64 deleted_daily = 3;
+  // true, если удаление уже было выполнено ранее: шаг идемпотентен, так
+  // как сага повторяется при сбое.
+  bool already_purged = 4;
+}
+
+message UpdateRetentionRequest {
+  string tenant_id = 1;
+  int32 retention_days = 2;
+}
+
+message UpdateRetentionResponse {
+  int64 affected_rows = 1;
+  // true, если пересчёт времени жизни строк запущен и выполняется
+  // асинхронно: операция по объёму данных за пять лет не завершается в
+  // рамках вызова.
+  bool materialization_started = 2;
+}
+
+message RecalculateAggregatesRequest {
+  string tenant_id = 1;
+  alveola.common.v1.TimeRange range = 2;
+  Resolution resolution = 3;
+}
+
+message RecalculateAggregatesResponse {
+  int32 buckets_recalculated = 1;
+  // Пересчёт выполняется заменой партиции из временной таблицы, а не
+  // повторной вставкой: повторная вставка в агрегирующее хранилище
+  // СКЛАДЫВАЕТСЯ с существующим состоянием — число показаний удваивается,
+  // среднее смещается. Конструкции «вставить или заменить» в ClickHouse
+  // нет.
+  repeated string replaced_partitions = 2;
+}

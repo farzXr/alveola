@@ -1,0 +1,414 @@
+' ============================================================
+' 3. Диаграмма вариантов использования
+'
+' Четыре правила, определившие состав и связи:
+'
+'  1. Вариант использования даёт актору самостоятельный
+'     наблюдаемый результат. Внутренние шаги («валидация
+'     устройства», «расчёт AQI», «дедупликация», «проверка
+'     квоты», «обработка повторов и очереди неразобранных
+'     сообщений», «запись в журнал», «проверка ссылок на
+'     площадку») результата актору не дают и вариантами
+'     использования не являются — они описаны в спецификациях
+'     сценариев и на диаграммах последовательности уровня 4.
+'  2. Система не может быть актором самой себя. Инициатор
+'     обработки телеметрии — Устройство, инициатор работ по
+'     расписанию — Таймер.
+'  3. <<include>> — ОТ базового варианта К включаемому
+'     («базовый всегда использует включаемый»).
+'     <<extend>> — ОТ расширяющего К расширяемому
+'     («расширяющий иногда дополняет базовый»).
+'     Обобщение (--|>) — когда один вариант является
+'     частным случаем другого, а не точкой расширения.
+'  4. Пакеты соответствуют bounded contexts
+'     (06-ddd-bounded-contexts.puml), а не интерфейсным
+'     разделам: иначе диаграмма и SRS группируют
+'     функциональность по-разному.
+' ============================================================
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+skinparam usecaseFontSize 10
+skinparam actorFontSize 10
+title Диаграмма вариантов использования платформы Alveola
+
+' ==== Акторы ====
+actor "Незарегистрированный\nпосетитель" as Guest <<Неавторизованный>>
+actor "Наблюдатель\n(Viewer)" as Viewer
+actor "Дежурный\n(Operator)" as Duty
+actor "Администратор\nорганизации" as OrgAdmin
+actor "Владелец\nорганизации" as Owner
+actor "Сотрудник\nподдержки" as Support <<Сотрудник платформы>>
+actor "Устройство" as Device <<Физическое>>
+actor "Таймер" as Timer <<Время>>
+actor "Корпоративный IdP\nклиента" as IdP <<Внешняя система>>
+actor "Платёжный\nпровайдер" as Payments <<Внешняя система>>
+
+Duty     --|> Viewer
+OrgAdmin --|> Duty
+Owner    --|> OrgAdmin
+
+' ==== Identity & Access ====
+package "Идентификация и доступ" #E8F5E9 {
+    usecase "Регистрация организации" as UC_REG_ORG
+    usecase "Подтверждение адреса\nэлектронной почты" as UC_VERIFY_EMAIL
+    usecase "Приём приглашения\nв организацию" as UC_ACCEPT_INVITE
+    usecase "Вход в систему" as UC_LOGIN
+    usecase "Вход через корпоративный\nIdP организации" as UC_SSO
+    usecase "Многофакторная\nаутентификация" as UC_MFA
+    usecase "Выход из системы" as UC_LOGOUT
+    usecase "Восстановление доступа" as UC_RESET
+    usecase "Настройка федерации\nкорпоративного IdP" as UC_SSO_CONFIG
+    usecase "Управление правами\nсубъекта своих данных\n(выгрузка, удаление профиля)" as UC_SUBJECT_RIGHTS
+}
+
+' ==== Tenant Management ====
+package "Организация, площадки, тариф" #E0F7FA {
+    usecase "Приглашение сотрудника\nв организацию" as UC_INVITE
+    usecase "Исключение сотрудника" as UC_REMOVE_MEMBER
+    usecase "Назначение роли" as UC_ASSIGN_ROLE
+    usecase "Назначение роли\nна площадке" as UC_ASSIGN_SITE_ROLE
+    usecase "Создание и переименование\nплощадки" as UC_MANAGE_SITE
+    usecase "Удаление площадки" as UC_DELETE_SITE
+    usecase "Просмотр использования\nи квот" as UC_USAGE
+    usecase "Оформление подписки\nи оплата" as UC_SUBSCRIBE
+    usecase "Смена тарифа" as UC_CHANGE_PLAN
+    usecase "Выгрузка данных\nорганизации" as UC_EXPORT
+    usecase "Удаление данных\nорганизации" as UC_DELETE_DATA
+    usecase "Просмотр журнала действий\nв организации" as UC_ACTIVITY_LOG
+}
+
+' ==== Device Provisioning & Identity ====
+package "Устройства" #E3F2FD {
+    usecase "Первичный выпуск\nоперационного сертификата" as UC_PROVISION
+    usecase "Ротация сертификата" as UC_ROTATE_CERT
+    usecase "Отзыв сертификата\nустройства" as UC_REVOKE_CERT
+    usecase "Привязка устройства\nк организации" as UC_ADD_DEV
+    usecase "Отвязка устройства" as UC_DEL_DEV
+    usecase "Закрепление устройства\nза площадкой" as UC_ASSIGN_DEVICE_SITE
+    usecase "Изменение метаданных\nустройства" as UC_DEV_META
+    usecase "Обновление прошивки\nпо воздуху (OTA)" as UC_OTA
+}
+
+' ==== Device Runtime ====
+package "Состояние устройств" #E1F5FE {
+    usecase "Передача показаний" as UC_TELEM
+    usecase "Отправка heartbeat" as UC_HEARTBEAT
+    usecase "Изменение интервала\nпередачи показаний" as UC_SET_INTERVAL
+    usecase "Просмотр состояния\nподключения" as UC_DEV_STATUS
+}
+
+' ==== Telemetry & Monitoring ====
+package "Телеметрия и мониторинг" #FFE0B2 {
+    usecase "Просмотр текущих\nпоказаний и AQI" as UC_DASH
+    usecase "Просмотр истории\nпоказаний" as UC_HISTORY
+    usecase "Выгрузка истории\nпоказаний" as UC_EXPORT_HISTORY
+    usecase "Настройка порогового\nправила" as UC_THRESH
+    usecase "Обработка входящего\nпоказания" as UC_PROCESS
+    usecase "Регистрация тревоги" as UC_ALERT
+    usecase "Тревога о потере связи" as UC_ALERT_OFFLINE
+    usecase "Подтверждение тревоги" as UC_ACK
+    usecase "Ручное закрытие тревоги" as UC_RESOLVE
+    usecase "Напоминание о\nнеподтверждённой тревоге" as UC_REMIND
+    usecase "Просмотр журнала тревог" as UC_ALERT_LOG
+}
+
+' ==== Notifications ====
+package "Оповещения" #FFF3E0 {
+    usecase "Настройка каналов\nоповещений" as UC_NOTIF_CONF
+    usecase "Настройка режима\n«Не беспокоить»" as UC_DND_CONF
+    usecase "Доставка оповещения" as UC_SEND
+    usecase "Применение режима\n«Не беспокоить»" as UC_DND_APPLY
+    usecase "Переключение на\nрезервный канал" as UC_FAILOVER
+    usecase "Просмотр журнала\nдоставки" as UC_NOTIF_LOG
+}
+
+' ==== Platform Administration ====
+package "Администрирование платформы" #FCE4EC {
+    usecase "Просмотр организаций" as UC_ADMIN_ORGS
+    usecase "Блокировка организации" as UC_BLOCK_ORG
+    usecase "Снятие блокировки\nорганизации" as UC_UNBLOCK_ORG
+    usecase "Принудительная\nперепривязка устройства" as UC_FORCE_BIND
+    usecase "Перевыпуск кода\nпривязки" as UC_RESET_CLAIM
+    usecase "Диагностика устройства\nпо серийному номеру" as UC_DIAG_DEVICE
+    usecase "Индивидуальное расширение\nлимитов тарифа" as UC_LIMIT_OVERRIDE
+    usecase "Просмотр журнала\nадминистративных действий" as UC_AUDIT_LOG
+    usecase "Наблюдение за состоянием\nплатформы" as UC_PLATFORM_HEALTH
+}
+
+' ==== Scheduling & Data Lifecycle ====
+package "Регламентные работы" #F3E5F5 {
+    usecase "Удаление устаревших\nпоказаний" as UC_CLEAN
+    usecase "Агрегация показаний" as UC_AGG
+    usecase "Пересчёт агрегатов" as UC_RECALC
+    usecase "Проверка просроченных\nподписок" as UC_SUSPEND_SCAN
+}
+
+' ==== Связи акторов ====
+
+Guest --> UC_REG_ORG
+Guest --> UC_VERIFY_EMAIL
+Guest --> UC_ACCEPT_INVITE
+
+Viewer --> UC_LOGIN
+Viewer --> UC_LOGOUT
+Viewer --> UC_RESET
+Viewer --> UC_SUBJECT_RIGHTS
+Viewer --> UC_DASH
+Viewer --> UC_HISTORY
+Viewer --> UC_ALERT_LOG
+Viewer --> UC_DEV_STATUS
+Viewer --> UC_NOTIF_CONF
+Viewer --> UC_DND_CONF
+
+Duty --> UC_ACK
+Duty --> UC_RESOLVE
+
+OrgAdmin --> UC_INVITE
+OrgAdmin --> UC_MANAGE_SITE
+OrgAdmin --> UC_DELETE_SITE
+OrgAdmin --> UC_ADD_DEV
+OrgAdmin --> UC_DEL_DEV
+OrgAdmin --> UC_ASSIGN_DEVICE_SITE
+OrgAdmin --> UC_DEV_META
+OrgAdmin --> UC_SET_INTERVAL
+OrgAdmin --> UC_THRESH
+OrgAdmin --> UC_USAGE
+OrgAdmin --> UC_EXPORT_HISTORY
+OrgAdmin --> UC_NOTIF_LOG
+
+Owner --> UC_ASSIGN_ROLE
+Owner --> UC_ASSIGN_SITE_ROLE
+Owner --> UC_REMOVE_MEMBER
+Owner --> UC_SUBSCRIBE
+Owner --> UC_CHANGE_PLAN
+Owner --> UC_EXPORT
+Owner --> UC_DELETE_DATA
+Owner --> UC_ACTIVITY_LOG
+Owner --> UC_SSO_CONFIG
+
+Support --> UC_LOGIN
+Support --> UC_ADMIN_ORGS
+Support --> UC_BLOCK_ORG
+Support --> UC_UNBLOCK_ORG
+Support --> UC_FORCE_BIND
+Support --> UC_RESET_CLAIM
+Support --> UC_DIAG_DEVICE
+Support --> UC_LIMIT_OVERRIDE
+Support --> UC_AUDIT_LOG
+Support --> UC_PLATFORM_HEALTH
+
+Device --> UC_PROVISION
+Device --> UC_ROTATE_CERT
+Device --> UC_TELEM
+Device --> UC_HEARTBEAT
+Device --> UC_OTA
+
+Timer --> UC_CLEAN
+Timer --> UC_AGG
+Timer --> UC_SUSPEND_SCAN
+Timer --> UC_REMIND
+
+IdP --> UC_SSO
+Payments --> UC_SUBSCRIBE
+
+' ==== Отношения между вариантами использования ====
+
+' --- Обобщения: частный случай, а не точка расширения ---
+UC_ASSIGN_SITE_ROLE --|> UC_ASSIGN_ROLE
+' Назначение роли на площадке — частный случай назначения роли:
+' та же цель, тот же актор, отличается только область действия.
+' Точкой расширения это не является: расширение добавляет поведение
+' в определённой точке базового сценария, а здесь сценарий целиком
+' тот же с иным значением параметра.
+
+UC_ALERT_OFFLINE --|> UC_ALERT
+' Тревога о потере связи — частный случай регистрации тревоги
+' с иным источником (таймаут вместо показания) и без правила.
+
+' --- Включения ---
+UC_REG_ORG ..> UC_VERIFY_EMAIL : <<include>>
+UC_REG_ORG ..> UC_LOGIN : <<include>>
+' Регистрация организации завершается входом её владельца.
+
+UC_ACCEPT_INVITE ..> UC_LOGIN : <<include>>
+
+UC_INVITE ..> UC_ASSIGN_ROLE : <<include>>
+' Приглашение всегда содержит роль, с которой сотрудник войдёт.
+
+UC_PROCESS ..> UC_ALERT : <<extend>>
+' Тревога — не обязательный исход обработки показания: она
+' возникает лишь при нарушении правила.
+
+UC_ALERT ..> UC_SEND : <<include>>
+' Зарегистрированная тревога всегда влечёт доставку оповещения (BR-10).
+
+UC_REMIND ..> UC_SEND : <<include>>
+
+UC_DEL_DEV ..> UC_REVOKE_CERT : <<include>>
+' Отвязка обязательно отзывает сертификат (FR-17a): без этого
+' отключение скомпрометированного устройства остаётся декларацией.
+
+UC_FORCE_BIND ..> UC_REVOKE_CERT : <<include>>
+' Принудительная перепривязка также отзывает сертификат прежней
+' привязки (FR-17a, FR-34) — иначе устройство продолжает публиковать
+' показания в прежнюю организацию.
+
+UC_FORCE_BIND ..> UC_RESET_CLAIM : <<include>>
+' Прежний код привязки после перепривязки недействителен.
+
+UC_ADD_DEV ..> UC_PROVISION : <<include>>
+' Привязать можно только устройство с действующим операционным
+' сертификатом: до его выпуска устройство не идентифицируемо.
+
+UC_SET_INTERVAL ..> UC_DEV_STATUS : <<include>>
+' Изменение интервала — асинхронная команда; её результат наблюдается
+' как подтверждённое устройством значение.
+
+UC_TELEM ..> UC_PROCESS : <<include>>
+
+' --- Расширения ---
+UC_SSO ..> UC_LOGIN : <<extend>>
+' Вход через корпоративный IdP — необязательная альтернативная ветвь
+' входа, доступная на тарифе Enterprise.
+
+UC_MFA ..> UC_LOGIN : <<extend>>
+' Второй фактор требуется не всем: обязателен для сотрудников
+' платформы и для Owner, необязателен для прочих ролей.
+
+UC_ASSIGN_DEVICE_SITE ..> UC_ADD_DEV : <<extend>>
+' Закрепление за площадкой — необязательное продолжение привязки:
+' устройство может оставаться нераспределённым (FR-54).
+
+UC_ACK ..> UC_ALERT : <<extend>>
+UC_RESOLVE ..> UC_ALERT : <<extend>>
+' Подтверждение и ручное закрытие — необязательные продолжения
+' жизненного цикла тревоги.
+
+UC_DND_APPLY ..> UC_SEND : <<extend>>
+' Режим «Не беспокоить» — точка расширения доставки: он может
+' отложить или заменить канал доставки (FR-30).
+' Направление именно такое: расширяет ДОСТАВКУ. Обратная связь
+' («доставка расширяет режим») бессмысленна, а сама настройка
+' режима (UC_DND_CONF) — отдельный вариант использования актора.
+
+UC_FAILOVER ..> UC_SEND : <<extend>>
+' Переключение на резервный канал происходит только при исчерпании
+' попыток доставки по основному (FR-27b).
+
+UC_RECALC ..> UC_AGG : <<extend>>
+' Пересчёт — расширение штатной агрегации: он выполняется не всегда,
+' а только после удаления данных (срабатывание срока хранения,
+' исполнение запроса на удаление, понижение тарифа).
+' Направление стрелки — от расширяющего к расширяемому.
+
+UC_OTA ..> UC_PROVISION : <<extend>>
+
+' ==== Примечания ====
+
+note bottom of UC_PROVISION
+  Заводской сертификат прошивается в
+  устройство при производстве, до продажи;
+  он индивидуален для каждого устройства.
+  На его основе устройство получает
+  операционный сертификат.
+
+  Операционный сертификат удостоверяет
+  device_id и НЕ содержит tenant_id:
+  на этом шаге организация неизвестна.
+
+  Внутренние шаги, не являющиеся отдельными
+  вариантами использования: проверка
+  заводского сертификата, проверка подписи
+  запроса на сертификат, регистрация
+  в реестре устройств.
+end note
+
+note bottom of UC_ADD_DEV
+  Внутренние шаги: проверка кода привязки
+  с корпуса (FR-14), проверка квоты тарифа
+  (FR-15), резервирование квоты в той же
+  транзакции. Ни один из них не даёт
+  актору самостоятельного результата,
+  поэтому отдельными вариантами
+  использования не является.
+
+  Для перечисленных шагов, вместе с
+  разбором исходов «код неверен» и
+  «квота исчерпана», см. спецификацию
+  сценария UC_ADD_DEV в SA/09-use-cases.md.
+end note
+
+note bottom of UC_PROCESS
+  Внутренние шаги: разрешение tenant_id по
+  device_id (единственная точка в системе),
+  расчёт AQI, запись показания, публикация
+  валидированного потока, обработка
+  неразобранных сообщений.
+
+  Разрешение tenant_id — причина, по которой
+  регистрация тревоги невозможна раньше
+  обработки показания
+  (06-data-contracts.md, раздел 2).
+end note
+
+note bottom of UC_ALERT
+  Внутренние шаги: подавление повторной
+  тревоги по активному нарушению (FR-22a),
+  проверка длительности нарушения и
+  гистерезиса (FR-21a, FR-22b), фиксация
+  снимка правила и площадки.
+end note
+
+note bottom of UC_DELETE_SITE
+  Выделено из управления площадками
+  намеренно: проверка отсутствия ссылок
+  на площадку (FR-59) выполняется только
+  при удалении. Если бы создание,
+  переименование и удаление оставались
+  одним вариантом, включение проверки
+  читалось бы как «проверка выполняется
+  при каждом переименовании».
+end note
+
+note bottom of UC_ASSIGN_ROLE
+  Право на выдачу роли — одно для всей
+  платформы: organization.administer
+  (решение Р-5). Роль уровня площадки
+  права на выдачу ролей не даёт, иначе
+  администратор площадки повысил бы себя
+  до администратора организации.
+
+  Выдача и отзыв роли фиксируются в
+  журнале действий организации
+  (UC_ACTIVITY_LOG, FR-55) — это
+  внутренний шаг, не отдельный вариант
+  использования.
+end note
+
+note bottom of UC_LOGIN
+  Учётные данные проверяет Keycloak,
+  развёрнутый в контуре платформы.
+  Прикладные сервисы паролей не
+  обрабатывают.
+
+  Вход выполняется через IdP ВСЕГДА;
+  ветвление — между учётной записью в
+  управляемом realm платформы и
+  федерированным корпоративным IdP
+  клиента (UC_SSO).
+end note
+
+note bottom of UC_DIAG_DEVICE
+  Поиск устройства по серийному номеру
+  и просмотр его последних отказов —
+  сценарий, без которого принудительная
+  перепривязка (FR-34) невыполнима:
+  обратившийся называет серийный номер
+  с корпуса, а не device_id.
+
+  Код привязки сотруднику поддержки
+  НЕ показывается (модель угроз, T-77).
+end note
+
+@enduml

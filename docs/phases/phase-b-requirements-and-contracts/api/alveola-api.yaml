@@ -1,0 +1,4109 @@
+# Публичный REST-контракт платформы Alveola.
+#
+# Нормативный источник для генерации серверных заглушек (oapi-codegen,
+# генератор std-http-server) и клиентов веб- и мобильного приложения.
+# Расхождение спецификации и реализации является ошибкой сборки (О-4
+# технологического стека), а не дефектом в эксплуатации.
+#
+# Правила, действующие во всём документе:
+#
+#  1. Ресурс вне области действия пользователя — чужая организация либо
+#     недоступная площадка — даёт 404, а не 403 (FR-51). Ответ 403
+#     применяется только к ресурсам В области действия.
+#  2. Формат ошибок — RFC 9457; значение type берётся из закрытого
+#     каталога схемы Problem.
+#  3. operationId задан у каждой операции: из него генератор порождает
+#     имя метода интерфейса сервера.
+#  4. x-required-permission указывает право, проверяемое движком
+#     авторизации. Значение self означает «только свои данные».
+#  5. Изменяющие операции требуют заголовка Idempotency-Key; операции,
+#     где потеря чужого изменения незаметна, — ещё и If-Match.
+#  6. Три сервера различаются периметром: клиентский, устройств
+#     (взаимная аутентификация) и консоли поддержки.
+#
+# Лист регистрации изменений — в конце файла.
+
+openapi: 3.1.0
+info:
+  title: Alveola Public API
+  version: "1.3"
+  description: >
+    Публичный API платформы Alveola. Транспорт — только REST
+    (решение Р-1); GraphQL исключён из объёма.
+
+    Аутентификация: веб-клиент использует серверную сессию в куке
+    (схема bffSession), мобильное приложение и интеграции — токен
+    (bearerAuth), устройства — взаимную аутентификацию по сертификату
+    (deviceMTLS) на отдельном хосте.
+
+    Формат ошибок — RFC 9457 (application/problem+json); каталог
+    значений type приведён в схеме Problem и является частью контракта.
+
+    Разграничение доступа: решение принимается на каждый запрос с учётом
+    роли и области её действия (BR-28). Ресурс вне области действия
+    возвращает 404, а не 403 (FR-51).
+
+    Обзор политик контракта — 05-api-contracts-overview.md.
+  contact:
+    name: Alveola
+    url: https://alveola.ru
+  license:
+    name: Proprietary
+servers:
+  - url: https://api.alveola.ru/api/v1
+    description: >
+      Клиентский API. Обслуживает всё, кроме путей /devices/bootstrap,
+      /devices/certificate/rotate (см. сервер device) и /support/**
+      (см. сервер admin).
+  - url: https://device.alveola.ru/api/v1
+    description: >
+      Точка входа устройств (решение Р-9). Обслуживает ТОЛЬКО
+      /devices/bootstrap и /devices/certificate/rotate. Отдельный хост
+      необходим потому, что здесь требуется взаимная аутентификация по
+      сертификату в режиме passthrough: устройство предъявляет заводской
+      сертификат и токена не имеет, тогда как основной сервер
+      терминирует TLS и проверяет токен OIDC.
+  - url: https://admin.internal.alveola.ru/api/v1
+    description: >
+      Консоль поддержки платформы. Обслуживает ТОЛЬКО /support/**.
+      Доступ из внутренней сети либо через VPN, с взаимной
+      аутентификацией по сертификату и требованием второго фактора в
+      токене. Публикация административных путей на клиентском хосте
+      противоречила бы требованию отдельного периметра доступа
+      (08-threat-model-and-data-protection.md, T-71).
+
+security:
+  - bearerAuth: []
+  - bffSession: []
+
+x-status: draft
+# Спецификация не является опубликованным контрактом до релиза R2:
+# пути под /organizations/{orgId} введены после первоначальной редакции
+# при сохранении префикса /api/v1, что допустимо только до первого
+# публичного выпуска. К R2 версия фиксируется, и дальнейшие
+# несовместимые изменения потребуют /api/v2.
+
+tags:
+  - name: auth
+    description: Вход, выход, сессия, права субъекта своих данных
+  - name: telemetry
+    description: Текущие показания и история
+  - name: organizations
+  - name: members
+  - name: sites
+  - name: devices
+  - name: rules
+  - name: alerts
+  - name: notifications
+  - name: billing
+  - name: compliance
+  - name: support
+
+paths:
+  /organizations:
+    post:
+      operationId: createOrganization
+      x-required-permission: authenticated-without-organization
+      tags: [organizations]
+      summary: Регистрация новой организации (FR-1)
+      description: >
+        Вызывается **аутентифицированным** пользователем, у которого ещё
+        нет организации: токен обязателен, claim tenant_id в нём
+        отсутствует. Владельцем становится субъект токена (claim sub).
+
+        Анонимный вызов отвергнут по четырём причинам: поле ownerEmail
+        никак не связано с учётной записью, поэтому организацию можно
+        создать на чужой адрес; лимит частоты по организации к анониму
+        неприменим, из-за чего объявленные 429 и заголовки X-RateLimit-*
+        были нереализуемы; ключ идемпотентности Gateway включает
+        идентификаторы организации и пользователя, которых здесь нет;
+        предварительная регистрация с подтверждением адреса закрывает
+        заодно FR-5.
+
+        Тарифный план при создании фиксирован (trial) и в запросе не
+        передаётся: иначе платный тариф выбирался бы без оплаты.
+
+        Ответ 409 «организация с таким названием существует» заменён на
+        201: названия не уникальны глобально, а прежний ответ позволял
+        перебором узнавать названия организаций-клиентов.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OrganizationCreateRequest'
+      responses:
+        '201':
+          description: Организация создана со статусом pendingVerification
+          headers:
+            X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}:
+    get:
+      operationId: getOrganization
+      x-required-permission: organization.view
+      tags: [organizations]
+      summary: Получить информацию об организации
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Organization'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/usage:
+    get:
+      operationId: getUsage
+      x-required-permission: organization.view
+      tags: [organizations]
+      summary: Использование ресурсов относительно лимитов тарифа (FR-11, FR-12)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UsageReport'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/invitations:
+    get:
+      operationId: listInvitations
+      x-required-permission: organization.administer
+      tags: [members]
+      summary: Список активных приглашений
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvitationList'
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      operationId: createInvitation
+      x-required-permission: organization.administer
+      tags: [members]
+      summary: Пригласить пользователя в организацию (FR-7, FR-8)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationRequest'
+      responses:
+        '201':
+          description: Приглашение отправлено
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Превышен лимит пользователей по тарифу
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/invitations/{invitationId}:
+    delete:
+      operationId: revokeInvitation
+      x-required-permission: organization.administer
+      tags: [members]
+      summary: Отозвать приглашение
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - name: invitationId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Приглашение отозвано }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/members:
+    get:
+      operationId: listMembers
+      x-required-permission: organization.view
+      tags: [members]
+      summary: Список участников организации
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberList'
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/members/{userId}:
+    patch:
+      operationId: updateMemberRole
+      x-required-permission: organization.administer
+      tags: [members]
+      summary: Изменить роль участника (FR-8, FR-49)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/Role' }
+      responses:
+        '200':
+          description: Роль изменена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Нельзя понизить роль последнего Owner организации (FR-50)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      operationId: removeMember
+      x-required-permission: organization.administer
+      tags: [members]
+      summary: Исключить участника из организации (FR-49)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204': { description: Участник исключён }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Нельзя исключить последнего Owner организации (FR-50)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/sites:
+    get:
+      operationId: listSites
+      x-required-permission: organization.view
+      tags: [sites]
+      summary: Список площадок организации (FR-53)
+      description: >
+        Для носителя роли уровня площадки возвращаются только доступные
+        ему площадки (FR-10a). Область действия разрешается на стороне
+        платформы: роли уровня площадки в токене не передаются —
+        они изменчивы, а токен кэшируется клиентом
+        (05-api-contracts-overview.md, раздел 2.2).
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SiteList' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      operationId: createSite
+      x-required-permission: organization.administer
+      tags: [sites]
+      summary: Создать площадку (FR-53)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SiteRequest' }
+      responses:
+        '201':
+          description: Площадка создана
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Site' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: >
+            Площадка с таким именем уже есть в организации либо превышен
+            лимит площадок тарифа (14-pricing-model.md, раздел 2)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/sites/{siteId}:
+    get:
+      operationId: getSite
+      x-required-permission: site.view
+      tags: [sites]
+      summary: Получить площадку
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '200':
+          description: OK
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Site' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    patch:
+      operationId: updateSite
+      x-required-permission: site.administer
+      tags: [sites]
+      summary: Переименовать площадку (FR-53)
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/SiteId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SiteRequest' }
+      responses:
+        '200':
+          description: Площадка обновлена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Site' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      operationId: deleteSite
+      x-required-permission: organization.administer
+      tags: [sites]
+      summary: Удалить площадку (FR-59)
+      description: >
+        Каскадного удаления нет. Если на площадку есть ссылки —
+        закреплённые устройства или правила уровня площадки — операция
+        отклоняется с перечнем блокирующих ресурсов: без перечня Admin
+        не знает, что именно открепить. Выданные на площадку роли при
+        успешном удалении отзываются.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/SiteId'
+      responses:
+        '204': { description: Площадка удалена }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: На площадку есть ссылки — удаление запрещено (FR-59)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/SiteDeleteConflict' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/sites/{siteId}/members:
+    get:
+      operationId: listSiteRoles
+      x-required-permission: site.administer
+      tags: [sites]
+      summary: Роли, выданные на площадку (FR-55)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/SiteId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SiteRoleGrantList' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/sites/{siteId}/members/{userId}:
+    put:
+      operationId: grantSiteRole
+      x-required-permission: organization.administer
+      tags: [sites]
+      summary: Выдать пользователю роль на площадке (FR-55)
+      description: >
+        Пользователь может иметь разные роли на разных площадках.
+        Роль owner на площадку не назначается: ответственность за
+        биллинг и данные организации неделима по объектам (FR-60).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/SiteId'
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/SiteRole' }
+      responses:
+        '200':
+          description: Роль выдана или изменена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SiteRoleGrant' }
+        '400':
+          description: Попытка назначить роль owner на площадку (FR-60)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      operationId: revokeSiteRole
+      x-required-permission: organization.administer
+      tags: [sites]
+      summary: Отозвать роль пользователя на площадке (FR-55)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/SiteId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204': { description: Роль отозвана }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/devices/{deviceId}/site:
+    put:
+      operationId: assignDeviceToSite
+      x-required-permission: device.manage
+      tags: [devices, sites]
+      summary: Закрепить устройство за площадкой (FR-54)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [siteId]
+              properties:
+                siteId: { type: string }
+      responses:
+        '200':
+          description: Устройство закреплено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      operationId: detachDeviceFromSite
+      x-required-permission: device.manage
+      tags: [devices, sites]
+      summary: Открепить устройство от площадки (FR-54)
+      description: >
+        Устройство становится нераспределённым и доступно только ролям
+        уровня организации — умолчание сужает доступ, а не расширяет
+        его (FR-10a).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: Устройство откреплено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/devices:
+    get:
+      operationId: listDevices
+      x-required-permission: organization.view
+      tags: [devices]
+      summary: Список устройств организации
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/SiteIds'
+        - $ref: '#/components/parameters/IncludeUnassigned'
+      responses:
+        '200':
+          description: OK
+          headers:
+            X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+            X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceList'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      operationId: bindDevice
+      x-required-permission: organization.administer
+      tags: [devices]
+      summary: Привязать спровизионированное устройство к организации (FR-14, FR-15)
+      description: >
+        Требует серийный номер И код привязки (claim code) с корпуса
+        устройства. Серийный номер сам по себе секретом не является,
+        поэтому привязка только по нему позволила бы посторонней
+        организации присвоить чужое непривязанное устройство.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceBindRequest'
+      responses:
+        '201':
+          description: Устройство привязано
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: >
+            Устройство с таким серийным номером не найдено, уже привязано
+            к другой организации либо код привязки неверен. Все три случая
+            отдают одинаковый ответ намеренно — иначе перебор серийных
+            номеров позволил бы установить, какие устройства существуют и
+            какие свободны (FR-51).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: Превышен лимит устройств по тарифу
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '423':
+          description: Код привязки заблокирован после 5 неуспешных попыток (FR-14a)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/devices/{deviceId}:
+    get:
+      operationId: getDevice
+      x-required-permission: device.view
+      tags: [devices]
+      summary: Карточка устройства
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    patch:
+      operationId: updateDevice
+      x-required-permission: device.manage
+      tags: [devices]
+      summary: Изменить метаданные устройства (помещение, интервал опроса — FR-19)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                room: { type: string }
+                telemetryIntervalSec: { type: integer, minimum: 10, maximum: 3600 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      operationId: unbindDevice
+      x-required-permission: device.manage
+      tags: [devices]
+      summary: Отвязать устройство от организации (FR-17)
+      description: >
+        Отвязка отзывает операционный сертификат устройства, разрывает его
+        MQTT-сессию и перевыпускает код привязки (FR-17a, FR-14b).
+        Собранная телеметрия при этом сохраняется до истечения срока
+        хранения по тарифу.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '204': { description: Устройство отвязано, сертификат отозван }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/devices/{deviceId}/status:
+    get:
+      operationId: getDeviceStatus
+      x-required-permission: device.view
+      tags: [devices]
+      summary: Текущий статус устройства (FR-16)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceStatus'
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/devices/{deviceId}/telemetry/history:
+    get:
+      operationId: getTelemetryHistory
+      x-required-permission: device.view
+      tags: [devices]
+      summary: История телеметрии устройства (FR-25)
+      description: >
+        Разрешение выбирается параметром resolution и НЕ понижается
+        сервером молча: запрос raw с окном шире допустимого отвергается с
+        кодом 400 и указанием допустимой ширины. Молчаливое понижение
+        разрешения приводило бы к тому, что клиент строит график, считая
+        его сырым.
+
+        Ограничение на raw формулируется как ширина окна, а не как
+        давность данных: сырые показания доступны за любой период в
+        пределах срока хранения, но одним запросом — не более чем за
+        24 часа. Число точек ограничено параметром maxPoints
+        (по умолчанию 5000): без ограничения запрос за месяц с
+        интервалом 10 секунд возвращает около 260 тысяч точек.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: resolution
+          in: query
+          description: >
+            Гранулярность выборки. Для raw ширина окна (to − from) не более
+            24 часов; для hour — не более 90 суток; для day — в пределах
+            срока хранения тарифа.
+          schema: { type: string, enum: [raw, hour, day], default: hour }
+        - name: maxPoints
+          in: query
+          description: >
+            Верхняя граница числа точек в ответе. При превышении
+            возвращается 400 с указанием допустимого разрешения, а не
+            усечённый ряд: усечение без предупреждения даёт график,
+            показывающий не тот период, который запрошен.
+          schema: { type: integer, minimum: 1, maximum: 20000, default: 5000 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelemetryHistory'
+        '400':
+          description: >
+            Ширина окна превышает допустимую для выбранного разрешения либо
+            число точек превышает maxPoints. Тело содержит допустимое
+            разрешение и допустимую ширину окна, чтобы клиент мог
+            перезапросить, а не угадывать.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /devices/bootstrap:
+    post:
+      operationId: bootstrapDevice
+      tags: [devices]
+      summary: Bootstrap устройства — обмен заводского сертификата на операционный (FR-13)
+      description: >
+        Вызывается устройством напрямую по mTLS, не через пользовательский
+        токен. Выпускаемый сертификат удостоверяет только deviceId и не
+        содержит идентификатора организации: на этом этапе устройство ещё
+        не привязано (см. 06-data-contracts.md, раздел 2.1).
+      security:
+        - deviceMTLS: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeviceBootstrapRequest'
+      responses:
+        '200':
+          description: Операционный сертификат выпущен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceBootstrapResponse'
+        '401':
+          description: Заводской сертификат недействителен или отозван
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /devices/certificate/rotate:
+    post:
+      operationId: rotateDeviceCertificate
+      tags: [devices]
+      summary: Плановая ротация операционного сертификата (FR-17c)
+      description: >
+        Вызывается устройством с предъявлением ДЕЙСТВУЮЩЕГО операционного
+        сертификата. Идентичность берётся только из него; поля deviceId и
+        серийного номера текущего сертификата в теле отсутствуют — иначе
+        устройство могло бы запросить ротацию от имени другого.
+
+        Операция идемпотентна по ключу: повторный вызов после потери
+        ответа возвращает тот же выпущенный сертификат, а не отвергается.
+        Без этого устройство, не получившее ответ, теряет возможность
+        ротации до истечения срока.
+
+        Прежний сертификат остаётся действительным до подтверждения
+        применения нового (состояние PENDING_SUPERSEDE), после чего
+        вносится в список отзыва БЕЗ разрыва сессии и БЕЗ публикации
+        события смены привязки: плановая ротация происходит раз в 90 дней
+        у каждого устройства, и событие смены привязки при ней было бы
+        ложным.
+      security:
+        - deviceMTLS: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [csr]
+              properties:
+                csr:
+                  type: string
+                  format: byte
+                  description: >
+                    Новый запрос на сертификат (PKCS#10, PEM). Ротация без
+                    него невозможна: сертификат выпускается на новый ключ,
+                    а не на прежний, иначе смысл ротации теряется.
+      responses:
+        '200':
+          description: Новый сертификат выпущен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceBootstrapResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: Текущий сертификат отозван или истёк
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/rules:
+    get:
+      operationId: listRules
+      x-required-permission: organization.view
+      tags: [rules]
+      summary: Список пороговых правил (FR-52)
+      description: >
+        Фильтр по площадке опирается на effectiveSiteId правила: у правила
+        уровня устройства собственный siteId отсутствует, и фильтр по
+        siteId его бы не вернул — сотрудник с ролью на площадке не увидел
+        бы правил её же устройств.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - name: deviceId
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/SiteIds'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThresholdRuleList' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      operationId: createRule
+      x-required-permission: device.manage
+      tags: [rules]
+      summary: Настроить пороговое правило тревоги (FR-21, FR-21a, FR-24)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ThresholdRuleRequest'
+      responses:
+        '201':
+          description: Правило создано
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThresholdRule' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Превышен лимит правил на устройство по тарифу
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/rules/{ruleId}:
+    get:
+      operationId: getRule
+      x-required-permission: device.view
+      tags: [rules]
+      summary: Получить правило (FR-52)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/RuleId'
+      responses:
+        '200':
+          description: OK
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThresholdRule' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    patch:
+      operationId: updateRule
+      x-required-permission: device.manage
+      tags: [rules]
+      summary: Изменить правило (FR-52)
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/RuleId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ThresholdRuleUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ThresholdRule' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      operationId: deleteRule
+      x-required-permission: device.manage
+      tags: [rules]
+      summary: Удалить правило (FR-52)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/RuleId'
+      responses:
+        '204': { description: Правило удалено }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/alerts:
+    get:
+      operationId: listAlerts
+      x-required-permission: organization.view
+      tags: [alerts]
+      summary: Журнал тревог организации (FR-31)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - name: state
+          in: query
+          description: Фильтр по состоянию жизненного цикла тревоги (FR-22a)
+          schema:
+            type: array
+            items: { type: string, enum: [firing, acknowledged, resolved] }
+        - name: deviceId
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/SiteIds'
+        - $ref: '#/components/parameters/IncludeUnassigned'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AlertList'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/alerts/{alertId}:
+    get:
+      operationId: getAlert
+      x-required-permission: device.view
+      tags: [alerts]
+      summary: Карточка тревоги
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/AlertId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alert' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/alerts/{alertId}/ack:
+    post:
+      operationId: acknowledgeAlert
+      x-required-permission: device.acknowledge
+      tags: [alerts]
+      summary: Подтвердить тревогу (FR-29)
+      description: >
+        Переводит тревогу в состояние acknowledged и отменяет
+        запланированные напоминания по ней (FR-22a).
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/AlertId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Тревога подтверждена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alert' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Тревога уже разрешена
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/notifications/log:
+    get:
+      operationId: listNotificationDeliveries
+      x-required-permission: organization.view
+      tags: [notifications]
+      summary: Журнал отправленных уведомлений (FR-31)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - name: alertId
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/SiteIds'
+        - $ref: '#/components/parameters/IncludeUnassigned'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationLog' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/notifications/preferences:
+    get:
+      operationId: getNotificationPreferences
+      x-required-permission: self
+      tags: [notifications]
+      summary: Текущие настройки уведомлений пользователя (FR-28)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: OK
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferences' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    put:
+      operationId: updateNotificationPreferences
+      x-required-permission: self
+      tags: [notifications]
+      summary: Настроить каналы уведомлений и режим «Не беспокоить» (FR-28, FR-30)
+      parameters:
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferences'
+      responses:
+        '200':
+          description: Настройки сохранены
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreferences' }
+        '400':
+          description: Задано окно DND без часового пояса либо канал без подтверждённого контакта
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/notifications/channels:
+    get:
+      operationId: listContactChannels
+      x-required-permission: self
+      tags: [notifications]
+      summary: Контактные каналы пользователя — телефоны и push-токены (FR-28a)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactChannelList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      operationId: createContactChannel
+      x-required-permission: self
+      tags: [notifications]
+      summary: Добавить контактный канал; требует подтверждения владения (FR-28a)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, address]
+              properties:
+                channel: { type: string, enum: [push, sms] }
+                address:
+                  type: string
+                  description: Номер в формате E.164 для sms, токен устройства для push
+                pushProvider:
+                  type: string
+                  enum: [apns, fcm, rustore, webpush]
+                  description: >
+                    Обязателен при channel = push (FR-27a). Для sms
+                    должен отсутствовать. Выводить провайдера из
+                    формата токена нельзя — это неявно и ненадёжно.
+      responses:
+        '201':
+          description: Канал добавлен, отправлен код подтверждения
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactChannel' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/notifications/channels/{channelId}/verify:
+    post:
+      operationId: verifyContactChannel
+      x-required-permission: self
+      tags: [notifications]
+      summary: Подтвердить владение контактным каналом (FR-28a)
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+        - name: channelId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '200':
+          description: Канал подтверждён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ContactChannel' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/subscription:
+    get:
+      operationId: getSubscription
+      x-required-permission: organization.manage_billing
+      tags: [billing]
+      summary: Текущая подписка организации (FR-39)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    put:
+      operationId: changePlan
+      x-required-permission: organization.manage_billing
+      tags: [billing]
+      summary: Сменить тарифный план (FR-39, FR-44)
+      description: Доступно только роли Owner (FR-9).
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan]
+              properties:
+                plan: { type: string, enum: [basic, pro, enterprise] }
+      responses:
+        '200':
+          description: Тариф изменён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: >
+            Понижение тарифа невозможно: текущее потребление превышает
+            лимиты нового тарифа (FR-44). В detail перечислены ресурсы,
+            подлежащие удалению.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/invoices:
+    get:
+      operationId: listInvoices
+      x-required-permission: organization.manage_billing
+      tags: [billing]
+      summary: История списаний и платёжные документы (FR-41)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvoiceList' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/data-requests:
+    get:
+      operationId: listDataRequests
+      x-required-permission: organization.administer
+      tags: [compliance]
+      summary: Список запросов на выгрузку и удаление данных (FR-48)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/DataRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    post:
+      operationId: createDataRequest
+      x-required-permission: organization.manage_billing
+      tags: [compliance]
+      summary: Запросить выгрузку или удаление данных организации (FR-46, FR-47, NFR-COMPL-1)
+      description: Доступно только роли Owner. Срок исполнения — не более 30 дней.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind: { type: string, enum: [export, deletion] }
+                confirmationPhrase:
+                  type: string
+                  description: Обязательна для kind=deletion — защита от случайного вызова
+      responses:
+        '202':
+          description: Запрос принят в обработку
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/data-requests/{requestId}:
+    get:
+      operationId: getDataRequest
+      x-required-permission: organization.administer
+      tags: [compliance]
+      summary: Статус запроса на выгрузку/удаление (FR-48)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /support/organizations:
+    get:
+      operationId: supportListOrganizations
+      x-required-permission: platform:support
+      tags: [support]
+      summary: Список всех организаций платформы (FR-32)
+      description: >
+        Консоль техподдержки. Требует роли Support с пройденной MFA (FR-4).
+        Возвращает только метаданные организации — телеметрия и
+        персональные данные её пользователей здесь недоступны (BR-25).
+        Каждый вызов фиксируется в журнале аудита (FR-35).
+      # Требует область platform:support и подтверждённый второй фактор.
+      # Требование выражено машинно-читаемым x-required-permission выше:
+      # OpenAPI 3.1 допускает перечисление областей в требовании
+      # безопасности, но для схемы type: http они не типизированы, поэтому
+      # источником истины служит расширение.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/TenantStatus' }
+        - name: query
+          in: query
+          schema: { type: string }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportOrganizationList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /support/organizations/{orgId}/block:
+    post:
+      operationId: supportBlockOrganization
+      x-required-permission: platform:support
+      tags: [support]
+      summary: Заблокировать организацию за нарушение условий использования (FR-33)
+      description: >
+        Административная блокировка. Приостановка за неоплату выполняется
+        биллинговым процессом отдельным механизмом и здесь недоступна
+        (FR-43) — смешение этих двух случаев было бы неверным и с точки
+        зрения аудита, и с точки зрения прав вызова.
+      # Требует область platform:support и подтверждённый второй фактор.
+      # Требование выражено машинно-читаемым x-required-permission выше:
+      # OpenAPI 3.1 допускает перечисление областей в требовании
+      # безопасности, но для схемы type: http они не типизированы, поэтому
+      # источником истины служит расширение.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10 }
+      responses:
+        '200':
+          description: Организация заблокирована, действие записано в журнал аудита
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportOrganization' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /support/organizations/{orgId}/limit-override:
+    put:
+      operationId: supportSetLimitOverride
+      x-required-permission: platform:support
+      tags: [support]
+      summary: Индивидуальное расширение лимитов тарифа (FR-45)
+      # Требует область platform:support и подтверждённый второй фактор.
+      # Требование выражено машинно-читаемым x-required-permission выше:
+      # OpenAPI 3.1 допускает перечисление областей в требовании
+      # безопасности, но для схемы type: http они не типизированы, поэтому
+      # источником истины служит расширение.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomLimitOverride' }
+      responses:
+        '200':
+          description: Лимиты переопределены, действие записано в журнал аудита
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportOrganization' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /support/devices/{deviceId}/force-rebind:
+    post:
+      operationId: supportForceRebindDevice
+      x-required-permission: platform:support
+      tags: [support]
+      summary: Принудительно привязать устройство к организации (FR-34)
+      description: >
+        Отзывает сертификат прежней привязки и выпускает новый (FR-17a).
+        Обязательно фиксируется в журнале аудита с указанием оператора и
+        причины (FR-35).
+      # Требует область platform:support и подтверждённый второй фактор.
+      # Требование выражено машинно-читаемым x-required-permission выше:
+      # OpenAPI 3.1 допускает перечисление областей в требовании
+      # безопасности, но для схемы type: http они не типизированы, поэтому
+      # источником истины служит расширение.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [newOrgId, reason]
+              properties:
+                newOrgId: { type: string }
+                reason: { type: string, minLength: 10 }
+      responses:
+        '200':
+          description: Устройство перепривязано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Device' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /support/devices/{deviceId}/reset-claim-code:
+    post:
+      operationId: supportResetClaimCode
+      x-required-permission: platform:support
+      tags: [support]
+      summary: Разблокировать и перевыпустить код привязки устройства (FR-14a, FR-14b)
+      # Требует область platform:support и подтверждённый второй фактор.
+      # Требование выражено машинно-читаемым x-required-permission выше:
+      # OpenAPI 3.1 допускает перечисление областей в требовании
+      # безопасности, но для схемы type: http они не типизированы, поэтому
+      # источником истины служит расширение.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/DeviceId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10 }
+      responses:
+        '200':
+          description: Код привязки перевыпущен; возвращается один раз
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deviceId: { type: string }
+                  claimCode: { type: string }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /support/audit-log:
+    get:
+      operationId: supportListAuditLog
+      x-required-permission: platform:support
+      tags: [support]
+      summary: Журнал аудита административных действий (FR-35, NFR-AUD-1)
+      # Требует область platform:support и подтверждённый второй фактор.
+      # Требование выражено машинно-читаемым x-required-permission выше:
+      # OpenAPI 3.1 допускает перечисление областей в требовании
+      # безопасности, но для схемы type: http они не типизированы, поэтому
+      # источником истины служит расширение.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: orgId
+          in: query
+          schema: { type: string }
+        - name: operatorId
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditLogPage' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  # ========================================================================
+  # Аутентификация и сессия веб-клиента (FR-2, FR-6, UC_LOGIN, UC_LOGOUT)
+  # Раздел отсутствовал: контракт описывал защищённые пути, но не описывал,
+  # как клиент получает сессию, то есть был неполон для реализации.
+  # ========================================================================
+  /auth/login:
+    get:
+      operationId: startLogin
+      tags: [auth]
+      summary: Начать вход — перенаправление к провайдеру идентификации (FR-2)
+      security: []
+      parameters:
+        - name: returnTo
+          in: query
+          description: Относительный путь возврата после входа; абсолютные URI отклоняются
+          schema: { type: string, pattern: '^/[^/].*$' }
+        - name: idpAlias
+          in: query
+          description: >
+            Псевдоним корпоративного провайдера идентификации для входа
+            через федерацию (FR-3, тариф Enterprise). Отсутствие означает
+            вход через управляемый realm платформы.
+          schema: { type: string }
+      responses:
+        '302':
+          description: >
+            Перенаправление на страницу входа. Значения state, nonce и
+            code_verifier сохраняются на стороне сервера до создания
+            сессии; клиенту они не передаются.
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/callback:
+    get:
+      operationId: completeLogin
+      tags: [auth]
+      summary: Завершение входа — обмен кода на токен внутри периметра (FR-2)
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: true
+          schema: { type: string }
+        - name: state
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '302':
+          description: >
+            Сессия создана, кука __Host-sid установлена, выполнено
+            перенаправление на returnTo. Токен в браузер не передаётся.
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/logout:
+    post:
+      operationId: logout
+      tags: [auth]
+      summary: Выход из системы (UC_LOGOUT)
+      responses:
+        '204':
+          description: >
+            Серверная сессия удалена, кука очищена, выполнен выход у
+            провайдера идентификации (front-channel logout).
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /auth/password-reset:
+    post:
+      operationId: requestPasswordReset
+      tags: [auth]
+      summary: Запросить восстановление доступа (FR-6)
+      description: >
+        Запрос передаётся провайдеру идентификации, который и владеет
+        учётными данными. Ответ одинаков независимо от существования
+        учётной записи: иначе эндпоинт становится средством проверки
+        наличия адреса в системе.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '202': { description: Запрос принят (ответ не зависит от существования учётной записи) }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /me:
+    get:
+      operationId: getCurrentUser
+      x-required-permission: self
+      tags: [auth]
+      summary: Текущий пользователь, его организация и роль
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CurrentUser' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    delete:
+      operationId: deleteOwnProfile
+      x-required-permission: self
+      tags: [compliance]
+      summary: Удалить свой профиль — право субъекта персональных данных
+      description: >
+        Право субъекта на уничтожение своих данных. Отличается от FR-47
+        (удаление данных организации): здесь субъектом запроса является
+        сам пользователь, и срок исполнения определяется законом, а не
+        договором. Владелец организации удалить свой профиль этим
+        способом не может, пока он единственный владелец (FR-50).
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Запрос принят; профиль анонимизируется, каналы связи удаляются
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: Пользователь является единственным владельцем организации (FR-50)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /me/export:
+    post:
+      operationId: exportOwnData
+      x-required-permission: self
+      tags: [compliance]
+      summary: Запросить выгрузку своих персональных данных
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '202':
+          description: Запрос принят
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DataRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Приём приглашения (FR-7, Must)
+  # Существовал в gRPC, но не в REST — то есть обязательный сценарий был
+  # нереализуем через публичный интерфейс.
+  # ========================================================================
+  /invitations/{token}/accept:
+    post:
+      operationId: acceptInvitation
+      x-required-permission: self
+      tags: [members]
+      summary: Принять приглашение в организацию (FR-7)
+      description: >
+        Вызывается с токеном приглашения без контекста организации:
+        приглашённый ещё не является её участником. Требует
+        аутентифицированного пользователя (учётная запись создаётся при
+        первом входе), но НЕ требует claim tenant_id.
+
+        Ответ 404 отдаётся и для неверного, и для истёкшего, и для уже
+        использованного токена: различие подтверждало бы существование
+        приглашения.
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string, minLength: 32 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Приглашение принято, пользователь добавлен в организацию
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Пользователь уже состоит в другой организации
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Подписка и оплата (FR-39, Must)
+  # Прежде существовали только GET и PUT с одним полем plan: оформить
+  # подписку и оплатить её было невозможно.
+  # ========================================================================
+  /organizations/{orgId}/subscription/checkout:
+    post:
+      operationId: createSubscription
+      x-required-permission: organization.manage_billing
+      tags: [billing]
+      summary: Оформить подписку и получить ссылку на оплату (FR-39)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan, billingPeriod]
+              properties:
+                plan: { type: string, enum: [basic, pro, enterprise] }
+                billingPeriod: { type: string, enum: [monthly, annual] }
+                paymentMethod:
+                  type: string
+                  enum: [card, invoice]
+                  default: card
+                  description: >
+                    invoice — оплата по счёту и договору. Необходима для
+                    бюджетных учреждений: закупка по 44-ФЗ и 223-ФЗ
+                    исключает оплату картой (BR-1a).
+      responses:
+        '201':
+          description: Подписка создана в состоянии ожидания оплаты
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subscription]
+                properties:
+                  subscription: { $ref: '#/components/schemas/Subscription' }
+                  confirmationUrl:
+                    type: [string, 'null']
+                    format: uri
+                    description: >
+                      Страница подтверждения платежа у провайдера. null
+                      при paymentMethod = invoice: в этом случае
+                      выставляется счёт.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /organizations/{orgId}/subscription/cancel:
+    post:
+      operationId: cancelSubscription
+      x-required-permission: organization.manage_billing
+      tags: [billing]
+      summary: Отменить подписку по окончании оплаченного периода (FR-44)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Подписка отменена; сервис доступен до конца оплаченного периода
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /organizations/{orgId}/subscription/resume:
+    post:
+      operationId: resumeSubscription
+      x-required-permission: organization.manage_billing
+      tags: [billing]
+      summary: Возобновить отменённую подписку до окончания периода
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Подписка возобновлена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /billing/webhooks/{provider}:
+    post:
+      operationId: handleBillingWebhook
+      tags: [billing]
+      summary: Событие платёжного провайдера
+      description: >
+        Прежде уведомления провайдера шли напрямую во внутренний
+        компонент, минуя точку входа, без проверки подписи и без
+        идемпотентности. Обязательные требования к обработчику:
+
+        1. проверка подписи по HMAC либо перечень разрешённых адресов —
+           иначе любой может объявить подписку оплаченной;
+        2. таблица обработанных идентификаторов события: провайдеры
+           повторяют доставку, и повторная обработка события об успешном
+           списании сдвинула бы период оплаты дважды;
+        3. ответ 200 после ЗАПИСИ события, а не после его обработки:
+           длительная обработка приводит к повторной доставке.
+      security: []
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema: { type: string, enum: [yookassa, cloudpayments, tbank] }
+        - name: X-Signature
+          in: header
+          required: true
+          description: Подпись тела запроса ключом провайдера
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [eventId, type]
+              properties:
+                eventId: { type: string }
+                type: { type: string }
+      responses:
+        '200': { description: Событие принято к обработке }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401':
+          description: Подпись не прошла проверку
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Асинхронные команды устройству (FR-19, UC_CMD)
+  # PATCH /devices/{id} возвращал 200 с обновлённой карточкой, как будто
+  # интервал уже изменён, — тогда как устройство может быть офлайн.
+  # ========================================================================
+  /organizations/{orgId}/devices/{deviceId}/commands:
+    post:
+      operationId: createDeviceCommand
+      x-required-permission: device.manage
+      tags: [devices]
+      summary: Поставить команду устройству в очередь (FR-19)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceCommandRequest' }
+      responses:
+        '202':
+          description: >
+            Команда принята. Состояние accepted означает «поставлена в
+            очередь», а не «применена»: устройство может быть офлайн, и
+            команда доставляется при следующем подключении.
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceCommand' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    get:
+      operationId: listDeviceCommands
+      x-required-permission: device.view
+      tags: [devices]
+      summary: Команды устройства и их состояние
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceCommandList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /organizations/{orgId}/devices/{deviceId}/commands/{commandId}:
+    get:
+      operationId: getDeviceCommand
+      x-required-permission: device.view
+      tags: [devices]
+      summary: Состояние команды
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+        - name: commandId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceCommand' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Текущие показания и пакетное состояние устройств (UC_DASH, FR-25a)
+  # Дашборд — основной экран продукта, и эндпоинта для него не было.
+  # ========================================================================
+  /organizations/{orgId}/telemetry/latest:
+    get:
+      operationId: getLatestReadings
+      x-required-permission: organization.view
+      tags: [telemetry]
+      summary: Последние показания устройств организации (FR-25a)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/SiteIds'
+        - $ref: '#/components/parameters/IncludeUnassigned'
+        - name: deviceIds
+          in: query
+          schema:
+            type: array
+            items: { type: string, format: uuid }
+          style: form
+          explode: false
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LatestReadingList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /organizations/{orgId}/devices/status:
+    get:
+      operationId: getDevicesStatus
+      x-required-permission: organization.view
+      tags: [devices]
+      summary: Состояние подключения нескольких устройств одним запросом
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - name: deviceIds
+          in: query
+          schema:
+            type: array
+            items: { type: string, format: uuid }
+          style: form
+          explode: false
+        - $ref: '#/components/parameters/SiteIds'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceStatusList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Ручное закрытие тревоги (FR-22d) и удаление канала связи (FR-28a)
+  # Оба существовали в gRPC, но не в REST.
+  # ========================================================================
+  /organizations/{orgId}/alerts/{alertId}/resolve:
+    post:
+      operationId: resolveAlert
+      x-required-permission: device.acknowledge
+      tags: [alerts]
+      summary: Закрыть тревогу вручную (FR-22d)
+      description: >
+        Применяется, когда нарушение устранено способом, не наблюдаемым
+        по показаниям (устройство снято, помещение выведено из
+        эксплуатации). Состояние оценки правила при этом сбрасывается:
+        иначе продолжающееся нарушение не создаст новую тревогу, потому
+        что автомат оценки по-прежнему считает её открытой.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/AlertId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment: { type: string, minLength: 3, maxLength: 500 }
+      responses:
+        '200':
+          description: Тревога закрыта
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alert' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /organizations/{orgId}/notifications/channels/{channelId}:
+    delete:
+      operationId: removeContactChannel
+      x-required-permission: self
+      tags: [notifications]
+      summary: Удалить контактный канал (FR-28a)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - name: channelId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '204': { description: Канал удалён }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >
+            Канал является последним подтверждённым каналом доставки
+            критических оповещений; удаление оставило бы пользователя без
+            гарантированного канала (BR-12).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Журнал действий в организации (тариф Pro — просмотр, Enterprise — экспорт)
+  # В тарифной модели заявлен, в контракте отсутствовал: был только
+  # административный журнал платформы.
+  # ========================================================================
+  /organizations/{orgId}/audit-log:
+    get:
+      operationId: listActivityLog
+      x-required-permission: organization.administer
+      tags: [compliance]
+      summary: Журнал действий в организации (FR-55a)
+      description: >
+        Действия участников организации и автоматики: выдача и отзыв
+        ролей, изменение правил, привязка устройств, подтверждение
+        тревог. Административные действия сотрудников платформы в этот
+        журнал не входят — они в отдельном журнале, недоступном клиенту.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - name: actorUserId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: action
+          in: query
+          schema: { type: string }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ActivityLogPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/PlanFeatureUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Настройка федерации корпоративного IdP (FR-3, тариф Enterprise)
+  # ========================================================================
+  /organizations/{orgId}/sso:
+    get:
+      operationId: getSsoConfig
+      x-required-permission: organization.administer
+      tags: [organizations]
+      summary: Настройки федерации корпоративного провайдера идентификации (FR-3)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SsoConfig' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/PlanFeatureUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    put:
+      operationId: updateSsoConfig
+      x-required-permission: organization.administer
+      tags: [organizations]
+      summary: Изменить настройки федерации (FR-3)
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SsoConfigRequest' }
+      responses:
+        '200':
+          description: Настройки сохранены
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SsoConfig' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/PlanFeatureUnavailable' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Состояние платформы (FR-36) и служебные проверки
+  # ========================================================================
+  /status:
+    get:
+      operationId: getPlatformStatus
+      tags: [organizations]
+      summary: Состояние платформы и текущие инциденты (FR-36)
+      description: >
+        Сводка доступности и открытых инцидентов, одинаковая для всех
+        Заказчиков (BR-21). Подробные панели показателей доступны по
+        ссылке из ответа; сам этот эндпоинт от средств наблюдаемости не
+        зависит, иначе отказ наблюдаемости делал бы недоступной и сводку
+        о нём.
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlatformStatus' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Отзыв сертификата устройства — POST вместо DELETE с телом
+  # ========================================================================
+  /organizations/{orgId}/devices/{deviceId}/certificate/revoke:
+    post:
+      operationId: revokeDeviceCertificateByReason
+      x-required-permission: device.manage
+      tags: [devices]
+      summary: Отозвать сертификат устройства (FR-17a, BR-9)
+      description: >
+        Заменяет прежний DELETE с телом запроса: семантика DELETE тела не
+        предполагает, а причина отзыва обязательна и влияет на
+        последствия.
+
+        Причина compromised дополнительно вносит отпечаток заводского
+        сертификата в перечень запрещённых и переводит устройство в
+        состояние blocked: без этого устройство, у которого похищен и
+        заводской ключ, проходит первичный выпуск заново, и отзыв не
+        достигает цели (08-threat-model…, T-18c).
+
+        Значение superseded пользователю недоступно: плановая ротация
+        выполняется устройством и в этом интерфейсе не участвует.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/DeviceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason:
+                  type: string
+                  enum: [compromised, lost, decommissioned]
+      responses:
+        '200':
+          description: Сертификат отозван
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CertificateRevocation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  # ========================================================================
+  # Консоль поддержки: снятие блокировки и диагностика
+  # ========================================================================
+  /support/organizations/{orgId}/unblock:
+    post:
+      operationId: supportUnblockOrganization
+      x-required-permission: platform:support
+      tags: [support]
+      summary: Снять административную блокировку организации (FR-33)
+      description: >
+        Снимается только блокировка, наложенная административно.
+        Приостановка за неоплату этим вызовом не снимается и наоборот:
+        смешение привело бы к тому, что оплата снимала бы блокировку за
+        нарушение условий использования.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 10 }
+      responses:
+        '200':
+          description: Блокировка снята
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportOrganization' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Организация не находится в состоянии административной блокировки
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /support/devices:
+    get:
+      operationId: supportFindDevice
+      x-required-permission: platform:support
+      tags: [support]
+      summary: Найти устройство по серийному номеру (диагностика, FR-34)
+      description: >
+        Обратившийся называет серийный номер с корпуса, а не
+        идентификатор устройства, поэтому без этого сценария
+        принудительная перепривязка невыполнима.
+
+        Код привязки в ответе НЕ возвращается: он передаётся владельцу
+        вне канала поддержки (08-threat-model…, T-77).
+      parameters:
+        - name: serialNumber
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SupportDeviceView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Токен выдан Keycloak платформы. Claim tenant_id обязателен.
+        Claim role присутствует, но для авторизации НЕ используется: он
+        живёт до истечения токена, поэтому исключённый или пониженный
+        участник сохранял бы права. Решение о доступе принимает движок
+        авторизации на каждый запрос.
+
+        Для путей /support** дополнительно требуются область
+        platform:support и подтверждённый второй фактор: заявление
+        acr не ниже уровня многофакторной аутентификации либо amr,
+        содержащий и pwd, и otp (FR-4). Значение amr — массив; строки
+        вида "pwd+otp" в RFC 8176 не существует.
+
+        Применяется мобильным приложением (поток OAuth 2.0 с PKCE) и
+        служебными интеграциями. Веб-клиент использует bffSession.
+    bffSession:
+      type: apiKey
+      in: cookie
+      name: __Host-sid
+      description: >
+        Серверная сессия веб-клиента. Токен в браузер не передаётся:
+        доступный JavaScript токен превращает любую межсайтовую
+        инъекцию скрипта в полную компрометацию сессии. Gateway хранит
+        сессию и обменивает её на токен внутри периметра.
+
+        Атрибуты куки: HttpOnly, Secure, SameSite=Lax, Path=/, префикс
+        __Host- (привязка к точному хосту; без префикса кука доступна
+        поддоменам).
+
+        Для изменяющих методов обязательна защита от подделки запроса:
+        проверка заголовка Origin против списка разрешённых и
+        совпадение значения заголовка X-CSRF-Token со значением куки
+        __Host-csrf. SameSite=Lax сам по себе от подделки не защищает.
+    deviceMTLS:
+      # Требует OpenAPI >= 3.1
+      type: mutualTLS
+      description: >
+        Взаимная аутентификация по сертификату X.509. Для bootstrap
+        предъявляется заводской сертификат устройства, для ротации —
+        действующий операционный. Идентичность устройства берётся
+        ТОЛЬКО из предъявленного сертификата и никогда из тела запроса.
+
+  parameters:
+    OrgId:
+      name: orgId
+      in: path
+      required: true
+      description: >
+        Gateway сверяет это значение с tenant_id из токена; несовпадение
+        даёт 404, чтобы не подтверждать существование чужой организации
+        (FR-51).
+      schema: { type: string }
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema: { type: string }
+    SiteId:
+      name: siteId
+      in: path
+      required: true
+      description: >
+        Площадка вне области действия пользователя даёт 404, а не 403 —
+        по тому же основанию, что и ресурс чужой организации (FR-51).
+      schema: { type: string }
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      schema: { type: string }
+    AlertId:
+      name: alertId
+      in: path
+      required: true
+      schema: { type: string }
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema: { type: string }
+    Cursor:
+      name: cursor
+      in: query
+      schema: { type: string }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, default: 50, minimum: 1, maximum: 200 }
+    SiteIds:
+      name: siteIds
+      in: query
+      description: >
+        Фильтр по площадкам. Пустое значение означает «все площадки в
+        области действия пользователя». Без этого фильтра сотрудник с
+        ролью на одной площадке получал бы либо выборку по всей
+        организации, либо пустую (FR-57, FR-58).
+      schema:
+        type: array
+        items: { type: string, format: uuid }
+      style: form
+      explode: false
+    IncludeUnassigned:
+      name: includeUnassigned
+      in: query
+      description: >
+        Включать ли объекты нераспределённых устройств. Доступно только
+        роли уровня организации: для роли уровня площадки
+        нераспределённое устройство вне области действия (FR-10a).
+      schema: { type: boolean, default: false }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Значение ETag, полученное при чтении ресурса
+      schema: { type: string }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >
+        Обязателен для всех POST, создающих ресурс, и для операций смены
+        состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный
+        запрос с тем же ключом возвращает исходный результат и не создаёт
+        дубликат. Ключ хранится 24 часа.
+      schema: { type: string, format: uuid }
+
+  headers:
+    Location:
+      description: URI созданного либо принятого в обработку ресурса
+      schema: { type: string, format: uri-reference }
+    ETag:
+      description: >
+        Версия представления ресурса. Передаётся обратно в If-Match при
+        изменении, что исключает потерю чужого изменения.
+      schema: { type: string }
+    RateLimitLimit:
+      description: Предел запросов в окне для текущего тарифа
+      schema: { type: integer }
+    RateLimitRemaining:
+      description: Остаток запросов в текущем окне (политика 2.6)
+      schema: { type: integer }
+    RateLimitReset:
+      description: Unix-время сброса окна лимита
+      schema: { type: integer }
+    RetryAfter:
+      description: Через сколько секунд повторить запрос
+      schema: { type: integer }
+
+  responses:
+    Unauthorized:
+      description: Токен отсутствует, истёк или не прошёл проверку подписи
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: >
+        Ресурс входит в область действия пользователя, но его роль не
+        разрешает операцию. Для ресурсов вне области действия — чужая
+        организация либо недоступная площадка — возвращается 404,
+        а не 403 (FR-51).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: >
+        Ресурс не существует, принадлежит другой организации либо
+        находится на недоступной пользователю площадке. Все три случая
+        намеренно неразличимы — одинаковое тело, одинаковый type,
+        сопоставимое время ответа: ответ 403 подтвердил бы факт
+        существования ресурса, что и является утечкой (FR-51).
+        Третий случай наиболее уязвим к тайминг-атаке: проверка
+        доступности площадки обращается к движку авторизации и без
+        выравнивания заметно дороже ответа «ресурса нет».
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Конфликт (например, организация уже существует)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooManyRequests:
+      description: >
+        Превышен лимит частоты. Лимит применяется по организации (значение
+        из тарифа), а для анонимных путей — по адресу и подсети
+        обратившегося.
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+        X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
+        X-RateLimit-Remaining: { $ref: '#/components/headers/RateLimitRemaining' }
+        X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    BadRequest:
+      description: >
+        Запрос синтаксически некорректен: неразбираемое тело, неверный тип
+        значения, отсутствующий обязательный параметр запроса. Нарушение
+        смысловых ограничений даёт 422.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ValidationProblem:
+      description: >
+        Тело разобрано, но нарушает ограничения предметной области.
+        Перечень нарушений приводится с указанием конкретного поля.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ValidationProblem' }
+    PreconditionFailed:
+      description: >
+        Значение If-Match не совпадает с текущим ETag ресурса: ресурс
+        изменён другим запросом. Применяется к изменению правил, площадок
+        и настроек, где потеря чужого изменения незаметна.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PreconditionRequired:
+      description: >
+        Изменяющий запрос выполнен без заголовка If-Match, тогда как для
+        этого ресурса он обязателен.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PlanFeatureUnavailable:
+      description: >
+        Функция недоступна на текущем тарифе (роли на площадках,
+        канал SMS, федерация корпоративного провайдера идентификации,
+        экспорт журнала действий). Тип проблемы —
+        https://api.alveola.ru/problems/plan-feature-unavailable.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ServiceUnavailable:
+      description: >
+        Зависимость временно недоступна. Существенно для одного случая:
+        при недоступности движка авторизации Gateway отвечает 503 с
+        Retry-After, а НЕ 403 или 404 — иначе отказ инфраструктуры
+        неотличим от отсутствия доступа, не виден показателю ошибок 5xx,
+        и клиент вместо повтора считает, что права отобраны.
+      headers:
+        Retry-After: { $ref: '#/components/headers/RetryAfter' }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    CurrentUser:
+      type: object
+      required: [userId, email, organizationId, orgRole]
+      properties:
+        userId: { type: string, format: uuid }
+        email: { type: string, format: email }
+        displayName: { type: string }
+        organizationId: { type: string, format: uuid }
+        organizationName: { type: string }
+        orgRole:
+          $ref: '#/components/schemas/Role'
+          description: >
+            Роль уровня организации — ДЛЯ ОТОБРАЖЕНИЯ. Решение о доступе
+            принимается сервером на каждый запрос; клиент не должен
+            выводить доступность операции только из этого поля.
+        siteGrants:
+          type: array
+          description: Роли, выданные на отдельные площадки (BR-28)
+          items:
+            type: object
+            required: [siteId, role]
+            properties:
+              siteId: { type: string, format: uuid }
+              siteName: { type: string }
+              role: { $ref: '#/components/schemas/SiteRole' }
+        mfaEnabled: { type: boolean }
+        emailVerified: { type: boolean }
+
+    DeviceCommandRequest:
+      type: object
+      required: [kind]
+      discriminator:
+        propertyName: kind
+      properties:
+        kind:
+          type: string
+          enum: [setTelemetryInterval, requestDiagnostics, reboot]
+        telemetryIntervalSec:
+          type: integer
+          minimum: 10
+          maximum: 3600
+          description: Обязательно при kind = setTelemetryInterval
+
+    DeviceCommand:
+      type: object
+      required: [commandId, deviceId, kind, state, createdAt]
+      properties:
+        commandId: { type: string, format: uuid }
+        deviceId: { type: string, format: uuid }
+        kind: { type: string, enum: [setTelemetryInterval, requestDiagnostics, reboot] }
+        state:
+          type: string
+          enum: [accepted, published, applied, failed, expired]
+          description: >
+            accepted — поставлена в очередь; published — передана брокеру;
+            applied — устройство подтвердило применение; expired — не
+            доставлена за отведённое время.
+
+            Состояние applied достижимо только потому, что устройство
+            публикует подтверждение в devices/{deviceId}/commands/ack:
+            без топика подтверждений это состояние было бы недостижимо, и
+            интерфейс никогда не показал бы команду выполненной.
+        payload:
+          type: object
+          additionalProperties: true
+        failureReason: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        publishedAt: { type: [string, 'null'], format: date-time }
+        appliedAt: { type: [string, 'null'], format: date-time }
+        expiresAt: { type: string, format: date-time }
+
+    DeviceCommandList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DeviceCommand' }
+        nextCursor: { type: [string, 'null'] }
+
+    LatestReading:
+      type: object
+      required: [deviceId, observedAt, aqi, connectivity]
+      properties:
+        deviceId: { type: string, format: uuid }
+        siteId: { type: [string, 'null'], format: uuid }
+        room: { type: [string, 'null'] }
+        observedAt: { type: string, format: date-time }
+        co2Ppm: { type: number }
+        temperatureC: { type: number }
+        humidityPct: { type: number }
+        aqi: { type: integer, minimum: 0, maximum: 500 }
+        aqiCategory:
+          type: string
+          enum: [good, acceptable, unhealthyForSensitive, unhealthy, veryUnhealthy, hazardous]
+        aqiDominantMetric: { type: string, enum: [co2Ppm, temperatureC, humidityPct] }
+        aqiFormulaVersion: { type: integer }
+        stale:
+          type: boolean
+          description: >
+            true, если показание старше трёх интервалов передачи:
+            значение есть, но оно не отражает текущее состояние
+            помещения. Без этого признака дашборд показывает устаревшее
+            значение как актуальное.
+        activeAlertCount: { type: integer }
+        connectivity: { $ref: '#/components/schemas/DeviceStatus' }
+
+    LatestReadingList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/LatestReading' }
+
+    SsoConfigRequest:
+      type: object
+      required: [enabled, protocol, allowedEmailDomains]
+      properties:
+        enabled: { type: boolean }
+        protocol: { type: string, enum: [saml, oidc] }
+        metadataUrl: { type: [string, 'null'], format: uri }
+        allowedEmailDomains:
+          type: array
+          minItems: 1
+          items: { type: string }
+          description: >
+            Перечень доменов, адреса из которых принимаются от
+            федерированного провайдера. Обязателен: без него провайдер
+            организации может заявить адрес пользователя другой
+            организации (08-threat-model…, T-27).
+          examples: [["school42.ru"]]
+
+    SsoConfig:
+      allOf:
+        - $ref: '#/components/schemas/SsoConfigRequest'
+        - type: object
+          required: [idpAlias, loginUrl, status]
+          properties:
+            idpAlias:
+              type: string
+              description: >
+                Псевдоним провайдера в управляемом realm. Именно к нему
+                привязан идентификатор организации: он выставляется
+                фиксированным преобразователем на стороне платформы и
+                от провайдера прийти не может.
+            loginUrl: { type: string, format: uri }
+            status: { type: string, enum: [notConfigured, pendingVerification, active, error] }
+            lastError: { type: [string, 'null'] }
+
+    PlatformStatus:
+      type: object
+      required: [state, availability30d, incidents]
+      properties:
+        state: { type: string, enum: [operational, degraded, majorOutage, maintenance] }
+        availability30d:
+          type: number
+          description: Фактическая доступность за 30 суток, доля
+        maintenanceWindow:
+          type: [object, 'null']
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+            description: { type: string }
+        incidents:
+          type: array
+          items:
+            type: object
+            required: [id, severity, startedAt, summary]
+            properties:
+              id: { type: string }
+              severity: { type: string, enum: [sev1, sev2, sev3] }
+              startedAt: { type: string, format: date-time }
+              resolvedAt: { type: [string, 'null'], format: date-time }
+              summary: { type: string }
+        dashboardUrl: { type: [string, 'null'], format: uri }
+
+    ActivityLogEntry:
+      type: object
+      required: [id, actorType, action, targetType, occurredAt]
+      properties:
+        id: { type: string, format: uuid }
+        actorType:
+          type: string
+          enum: [user, system]
+          description: >
+            Пара actorType и actorId заменяет прежнее поле, которое
+            предполагало, что действие всегда совершает сотрудник
+            платформы. В журнал организации пишутся действия участников
+            и автоматики, но не сотрудников платформы.
+        actorId: { type: [string, 'null'] }
+        actorDisplayName: { type: [string, 'null'] }
+        action: { type: string, examples: ["site_role.granted"] }
+        targetType: { type: string, enum: [site, device, rule, alert, member, subscription, channel] }
+        targetId: { type: [string, 'null'] }
+        siteId: { type: [string, 'null'], format: uuid }
+        reasonCode: { type: [string, 'null'] }
+        occurredAt: { type: string, format: date-time }
+
+    ActivityLogPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ActivityLogEntry' }
+        nextCursor: { type: [string, 'null'] }
+
+    SupportDeviceView:
+      type: object
+      required: [deviceId, serialNumber, status]
+      properties:
+        deviceId: { type: string, format: uuid }
+        serialNumber: { type: string }
+        status: { type: string, enum: [provisioned, bound, unbound, blocked] }
+        organizationId: { type: [string, 'null'], format: uuid }
+        organizationName: { type: [string, 'null'] }
+        siteId: { type: [string, 'null'], format: uuid }
+        bindingGeneration: { type: integer, format: int64 }
+        claimLockedUntil: { type: [string, 'null'], format: date-time }
+        certificate:
+          type: object
+          properties:
+            serialHex: { type: [string, 'null'] }
+            status: { type: string, enum: [issued, active, revoked, expired, rotating] }
+            issuedAt: { type: [string, 'null'], format: date-time }
+            expiresAt: { type: [string, 'null'], format: date-time }
+            revocationReason: { type: [string, 'null'] }
+        lastSeenAt: { type: [string, 'null'], format: date-time }
+        recentFailures:
+          type: array
+          description: >
+            Последние отказы обработки показаний этого устройства: класс
+            отказа и время, без содержимого сообщения.
+          items:
+            type: object
+            properties:
+              failureClass: { type: string }
+              occurredAt: { type: string, format: date-time }
+              count: { type: integer }
+
+    Problem:
+      type: object
+      description: >
+        Формат ошибки по RFC 9457 (ранее RFC 7807). Каталог значений type
+        является частью контракта: клиент различает случаи по type, а не
+        разбором текста detail.
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+          enum:
+            - https://api.alveola.ru/problems/not-found
+            - https://api.alveola.ru/problems/forbidden
+            - https://api.alveola.ru/problems/unauthorized
+            - https://api.alveola.ru/problems/validation-failed
+            - https://api.alveola.ru/problems/bad-request
+            - https://api.alveola.ru/problems/conflict
+            - https://api.alveola.ru/problems/quota-exceeded
+            - https://api.alveola.ru/problems/plan-feature-unavailable
+            - https://api.alveola.ru/problems/rate-limited
+            - https://api.alveola.ru/problems/claim-locked
+            - https://api.alveola.ru/problems/authz-unavailable
+            - https://api.alveola.ru/problems/tenant-suspended
+            - https://api.alveola.ru/problems/tenant-blocked
+            - https://api.alveola.ru/problems/precondition-failed
+            - https://api.alveola.ru/problems/site-not-empty
+            - https://api.alveola.ru/problems/downgrade-blocked
+            - https://api.alveola.ru/problems/internal
+        title: { type: string }
+        status: { type: integer }
+        detail:
+          type: string
+          description: >
+            Пояснение для человека. Для ответа 404 текст одинаков во всех
+            неразличимых случаях (FR-51).
+        instance: { type: string }
+        traceId:
+          type: string
+          description: Идентификатор трассировки для обращения в поддержку
+
+    ValidationProblem:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [pointer, detail]
+                properties:
+                  pointer:
+                    type: string
+                    description: Указатель JSON Pointer на поле (RFC 6901)
+                    examples: ["/value"]
+                  detail: { type: string }
+                  code: { type: string, examples: ["out-of-range"] }
+
+    Role:
+      type: string
+      description: Роль уровня организации
+      enum: [owner, admin, operator, viewer]
+
+    SiteRole:
+      type: string
+      description: >
+        Роль уровня площадки. owner отсутствует намеренно:
+        ответственность за биллинг и данные организации неделима по
+        объектам (FR-60).
+      enum: [admin, operator, viewer]
+
+    Site:
+      type: object
+      required: [siteId, name, deviceCount]
+      properties:
+        siteId: { type: string }
+        name: { type: string, description: Уникально в пределах организации }
+        description: { type: string }
+        deviceCount:
+          type: integer
+          description: Справочно; ненулевое значение блокирует удаление (FR-59)
+        createdAt: { type: string, format: date-time }
+
+    SiteRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        description: { type: string }
+
+    SiteList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Site' }
+        nextCursor: { type: [string, 'null'] }
+
+    SiteRoleGrant:
+      type: object
+      required: [userId, role, grantedAt]
+      properties:
+        userId: { type: string }
+        email: { type: string, format: email }
+        siteId: { type: string }
+        role: { $ref: '#/components/schemas/SiteRole' }
+        grantedByUserId: { type: string }
+        grantedAt: { type: string, format: date-time }
+
+    SiteRoleGrantList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SiteRoleGrant' }
+
+    SiteDeleteConflict:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            blockingReferences:
+              type: array
+              description: >
+                Что именно удерживает площадку. Возвращается перечень,
+                а не счётчик: иначе Admin не знает, что открепить.
+              items:
+                type: object
+                properties:
+                  resourceType: { type: string, enum: [device, rule] }
+                  resourceId: { type: string }
+
+    TenantStatus:
+      type: string
+      enum:
+        - pendingVerification
+        - trial
+        - active
+        - suspendedNonPayment
+        - blockedAdmin
+        - pendingDeletion
+
+    OrganizationCreateRequest:
+      type: object
+      required: [name, ownerEmail]
+      properties:
+        name: { type: string }
+        ownerEmail: { type: string, format: email }
+        plan: { type: string, enum: [trial, basic, pro, enterprise], default: trial }
+
+    Organization:
+      type: object
+      required: [id, name, plan, status]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        plan: { type: string, enum: [trial, basic, pro, enterprise] }
+        status: { $ref: '#/components/schemas/TenantStatus' }
+        trialEndsAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    UsageReport:
+      type: object
+      required: [deviceCount, deviceLimit, userCount, userLimit, siteCount, siteLimit]
+      description: Лимит правил задаётся на устройство, а не на организацию (FR-24)
+      properties:
+        plan: { type: string, enum: [trial, basic, pro, enterprise] }
+        deviceCount: { type: integer }
+        deviceLimit: { type: integer }
+        rulesPerDeviceLimit: { type: integer }
+        maxRulesOnSingleDevice: { type: integer }
+        totalRuleCount: { type: integer }
+        userCount: { type: integer }
+        userLimit: { type: integer }
+        siteCount: { type: integer }
+        siteLimit: { type: integer }
+        historyRetentionDays: { type: integer }
+        limitsOverridden: { type: boolean }
+
+    InvitationRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email }
+        role:
+          allOf: [{ $ref: '#/components/schemas/Role' }]
+          default: viewer
+          description: По умолчанию наименее привилегированная роль (бизнес-правило BRD §4)
+
+    Invitation:
+      type: object
+      required: [id, email, role, status, expiresAt]
+      properties:
+        id: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: '#/components/schemas/Role' }
+        status: { type: string, enum: [pending, accepted, expired, revoked] }
+        expiresAt: { type: string, format: date-time }
+
+    InvitationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Invitation' }
+        nextCursor: { type: [string, 'null'] }
+
+    Member:
+      type: object
+      required: [userId, email, role, status]
+      properties:
+        userId: { type: string }
+        email: { type: string, format: email }
+        displayName: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        status: { type: string, enum: [active, invited, removed] }
+        joinedAt: { type: string, format: date-time }
+
+    MemberList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Member' }
+        nextCursor: { type: [string, 'null'] }
+
+    DeviceBindRequest:
+      type: object
+      required: [serialNumber, claimCode]
+      properties:
+        serialNumber: { type: string }
+        siteId:
+          type: [string, 'null']
+          format: uuid
+          description: >
+            Площадка, за которой устройство закрепляется сразу при
+            привязке. Существенно для администратора площадки: без этого
+            поля привязанное им устройство немедленно оказывается вне его
+            области действия (нераспределённые устройства доступны только
+            ролям уровня организации — FR-10a), и он не может продолжить
+            настройку.
+        claimCode:
+          type: string
+          description: >
+            Код привязки с корпуса устройства (QR-код). Одноразовый:
+            инвалидируется при успешной привязке и перевыпускается при
+            отвязке (FR-14b).
+        room: { type: string }
+
+    Device:
+      type: object
+      required: [deviceId, serialNumber, status, siteId, bindingGeneration]
+      properties:
+        deviceId: { type: string, format: uuid }
+        serialNumber: { type: string }
+        siteId:
+          type: [string, 'null']
+          description: >
+            Площадка устройства (FR-54). null — устройство
+            нераспределено и доступно только ролям уровня организации.
+        room:
+          type: string
+          description: >
+            Свободная подпись помещения внутри площадки. Деталь
+            отображения: на права не влияет — этим занимается siteId.
+        status: { type: string, enum: [provisioned, bound, unbound, blocked] }
+        connectivity:
+          allOf: [ { $ref: '#/components/schemas/DeviceStatus' } ]
+          description: >
+            Текущее состояние подключения. Включается в карточку и в
+            список, чтобы дашборд не выполнял отдельный запрос на
+            каждое устройство.
+        requestedTelemetryIntervalSec:
+          type: integer
+          minimum: 10
+          maximum: 3600
+          description: >
+            Запрошенное значение. Изменение выполняется асинхронной
+            командой (FR-19), поэтому желаемое и фактическое значения
+            разведены: одно поле означало бы, что изменение уже
+            применено, тогда как устройство может быть офлайн.
+        reportedTelemetryIntervalSec:
+          type: [integer, 'null']
+          description: Значение, подтверждённое устройством
+        bindingGeneration:
+          type: integer
+          format: int64
+          description: >
+            Монотонный счётчик привязок. Используется кэшем разрешения
+            устройства для отсечения устаревших записей.
+        firmwareVersion: { type: [string, 'null'] }
+        boundAt: { type: [string, 'null'], format: date-time }
+
+    DeviceBootstrapRequest:
+      type: object
+      description: >
+        Идентичность устройства берётся ТОЛЬКО из предъявленного
+        заводского сертификата (схема deviceMTLS). Полей serialNumber и
+        factoryCertificateId здесь нет намеренно: пока серийный номер
+        принимался из тела, владелец любого законного устройства мог
+        передать серийный номер чужого и получить сертификат с
+        CN = deviceId жертвы, после чего публиковать подложные показания в
+        её организацию (08-threat-model…, T-13). Сверка «CN совпадает с
+        запрошенным deviceId» дефект не закрывала: сравнивались два
+        значения, оба подконтрольные заявителю.
+      required: [csr]
+      properties:
+        csr:
+          type: string
+          format: byte
+          description: >
+            Запрос на сертификат в формате PEM (PKCS#10), сформированный
+            устройством: закрытый ключ устройство не покидает.
+
+            Сервер обязан проверить подпись запроса — она является
+            единственным доказательством владения закрытым ключом. Без
+            запроса на сертификат в контракте ответ содержал только
+            сертификат без ключа, то есть сертификат выпускался на ключ,
+            которого у устройства нет.
+
+    DeviceBootstrapResponse:
+      type: object
+      required: [deviceId, operationalCertificate, expiresAt, mqttEndpoint, telemetryTopic, heartbeatTopic, commandTopic]
+      properties:
+        deviceId: { type: string }
+        operationalCertificate: { type: string, description: "PEM-encoded X.509" }
+        expiresAt:
+          type: string
+          format: date-time
+          description: Не более 90 дней; требуется ротация до этой даты (FR-17c)
+        mqttEndpoint: { type: string }
+        telemetryTopic:
+          type: string
+          description: >
+            devices/{deviceId}/telemetry. Идентификатора организации в
+            топике нет: на момент выпуска она неизвестна.
+        heartbeatTopic:
+          type: string
+          description: >
+            devices/{deviceId}/heartbeat. Признак живости отделён от
+            потока показаний: иначе устройство с интервалом передачи
+            больше порога обнаружения переходило бы в offline и обратно
+            при каждом цикле (NFR-PERF-3).
+        commandTopic:
+          type: string
+          description: >
+            devices/{deviceId}/commands — топик, на который устройство
+            подписывается. Возвращается явно: иначе устройство не знает,
+            где ожидать команды (FR-19).
+        commandAckTopic:
+          type: string
+          description: >
+            devices/{deviceId}/commands/ack — подтверждение применения
+            команды. Без него состояние команды applied недостижимо.
+        heartbeatIntervalSec:
+          type: integer
+          default: 30
+
+    CertificateRevocation:
+      type: object
+      required: [deviceId, revokedSerials, revokedAt, effectiveAt]
+      properties:
+        deviceId: { type: string }
+        revokedSerials:
+          type: array
+          items: { type: string }
+        revokedAt: { type: string, format: date-time }
+        effectiveAt:
+          type: string
+          format: date-time
+          description: Момент гарантированной видимости отзыва брокером (NFR-SEC-5)
+        activeSessionTerminated: { type: boolean }
+
+    DeviceStatus:
+      type: object
+      required: [deviceId, status]
+      properties:
+        deviceId: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [online, offline, unknown]
+          description: >
+            unknown — состояние не определено: устройство ни разу не
+            подключалось либо индекс присутствия был утрачен и ещё не
+            засеян заново. Перечень из двух значений заставлял выдавать
+            offline вместо «неизвестно», то есть утверждать больше, чем
+            известно; при этом сам компонент состояние unknown различал.
+        reason:
+          type: string
+          enum: [heartbeatTimeout, cleanDisconnect, reconnect, certificateRevoked, deviceUnbound, tenantSuspended, unknown]
+        lastSeenAt: { type: [string, 'null'], format: date-time }
+        siteId: { type: [string, 'null'], format: uuid }
+
+    DeviceStatusList:
+      type: object
+      description: >
+        Пакетный ответ для дашборда: отдельный запрос состояния на каждое
+        устройство списка неприемлем по их числу.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/DeviceStatus' }
+
+    DeviceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Device' }
+        nextCursor: { type: [string, 'null'] }
+
+    TelemetryHistory:
+      type: object
+      required: [deviceId, resolution, aqiFormulaVersions, points]
+      properties:
+        deviceId: { type: string }
+        resolution: { type: string, enum: [raw, hour, day] }
+        aqiFormulaVersions:
+          type: array
+          items: { type: integer }
+          minItems: 1
+          description: >
+            Версии методики расчёта, встреченные в запрошенном окне.
+            Массив, а не скаляр: окно может охватывать смену методики, и
+            тогда одно значение его не описывает. Версия указывается
+            также на каждой точке (06-data-contracts.md, раздел 5.4).
+        comparable:
+          type: boolean
+          description: >
+            false, если окно охватывает более одной версии методики: точки
+            в этом случае сопоставимы не полностью, и интерфейс отмечает
+            границу смены.
+        availableFrom:
+          type: [string, 'null']
+          format: date-time
+          description: >
+            Начало периода, фактически доступного по тарифу. Заполняется,
+            если запрошенное начало окна старше срока хранения: пустой ряд
+            без этого поля неотличим от «данных не было».
+        points:
+          type: array
+          description: >
+            Схема точки зависит от resolution: для raw возвращается
+            измеренное значение, для hour и day — агрегат. Это разные
+            схемы, а не одна с необязательными полями.
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/RawPoint'
+              - $ref: '#/components/schemas/AggregatePoint'
+
+    RawPoint:
+      type: object
+      required: [timestamp, co2Ppm, temperatureC, humidityPct, aqi, aqiFormulaVersion]
+      properties:
+        timestamp: { type: string, format: date-time }
+        co2Ppm: { type: number }
+        temperatureC: { type: number }
+        humidityPct: { type: number }
+        aqi: { type: integer, minimum: 0, maximum: 500 }
+        aqiDominantMetric: { type: string, enum: [co2Ppm, temperatureC, humidityPct] }
+        aqiFormulaVersion: { type: integer }
+
+    AggregatePoint:
+      type: object
+      required: [timestamp, samples, aqiFormulaVersion]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          description: Начало интервала агрегирования (часа либо суток)
+        samples:
+          type: integer
+          description: >
+            Число показаний в интервале. Необходимо для оценки полноты:
+            без него час с одним показанием выглядит так же, как час с
+            сто двадцатью.
+        co2Ppm: { $ref: '#/components/schemas/AggregateValue' }
+        temperatureC: { $ref: '#/components/schemas/AggregateValue' }
+        humidityPct: { $ref: '#/components/schemas/AggregateValue' }
+        aqi: { $ref: '#/components/schemas/AggregateValue' }
+        aqiFormulaVersion: { type: integer }
+
+    AggregateValue:
+      type: object
+      required: [avg, max]
+      properties:
+        avg: { type: number }
+        max: { type: number }
+
+    ThresholdRuleRequest:
+      type: object
+      description: >
+        Правило относится либо к устройству, либо к площадке (FR-21c).
+        Разграничение выражено через oneOf и discriminator: без этого
+        клиент не может задать правило площадки, а сервер не может
+        отвергнуть заявку, указывающую и то и другое.
+      discriminator:
+        propertyName: scope
+        mapping:
+          device: '#/components/schemas/DeviceScopedRule'
+          site: '#/components/schemas/SiteScopedRule'
+      oneOf:
+        - $ref: '#/components/schemas/DeviceScopedRule'
+        - $ref: '#/components/schemas/SiteScopedRule'
+
+    ThresholdRuleCommon:
+      type: object
+      required: [metric, operator, value]
+      properties:
+        metric: { type: string, enum: [co2Ppm, temperatureC, humidityPct, aqi] }
+        operator: { type: string, enum: [gt, gte, lt, lte] }
+        value: { type: number }
+        hysteresisValue:
+          type: [number, 'null']
+          description: >
+            Значение возврата в единицах метрики. null означает «не
+            задано» и подставляет значение по умолчанию; ноль — законное
+            значение «возврат ровно на пороге», поэтому признаком
+            «не задано» он быть не может.
+
+            Значение по умолчанию зависит от оператора, а не выражается
+            одним процентом: для gt и gte это value − 0,05 × |value|,
+            для lt и lte — value + 0,05 × |value|. Формулировка «5 % от
+            value» без указания направления неоднозначна.
+
+            Инвариант: для gt и gte требуется hysteresisValue ≤ value,
+            для lt и lte — hysteresisValue ≥ value.
+          examples: [950]
+        forDurationSec:
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 86400
+          description: >
+            Длительность непрерывного нарушения до срабатывания. null —
+            значение по умолчанию 60. Значение 0 означает срабатывание по
+            первому же показанию и обрабатывается как отдельный случай:
+            иначе тревога возникает только на втором показании, то есть
+            через интервал передачи, что нарушает NFR-PERF-1.
+        repeatIntervalSec:
+          type: [integer, 'null']
+          minimum: 0
+          description: >
+            Период напоминания о неподтверждённой тревоге. null —
+            значение по умолчанию 900; 0 отключает напоминания.
+        severity: { type: [string, 'null'], enum: [info, warning, critical, null] }
+
+    DeviceScopedRule:
+      allOf:
+        - $ref: '#/components/schemas/ThresholdRuleCommon'
+        - type: object
+          required: [scope, deviceId]
+          properties:
+            scope: { type: string, enum: [device] }
+            deviceId: { type: string, format: uuid }
+
+    SiteScopedRule:
+      allOf:
+        - $ref: '#/components/schemas/ThresholdRuleCommon'
+        - type: object
+          required: [scope, siteId]
+          properties:
+            scope: { type: string, enum: [site] }
+            siteId:
+              type: string
+              format: uuid
+              description: >
+                Правило применяется ко всем устройствам площадки, для
+                которых нет собственного правила по той же метрике.
+
+    ThresholdRuleUpdate:
+      type: object
+      minProperties: 1
+      description: >
+        Частичное изменение: отсутствующее поле НЕ изменяется. Для
+        соответствующего вызова gRPC это означает обязательный
+        FieldMask — без него отсутствие логического поля неотличимо от
+        значения false, и частичное изменение выключило бы правило.
+      properties:
+        operator: { type: string, enum: [gt, gte, lt, lte] }
+        value: { type: number }
+        hysteresisValue: { type: [number, 'null'] }
+        forDurationSec: { type: [integer, 'null'], minimum: 0 }
+        repeatIntervalSec: { type: [integer, 'null'], minimum: 0 }
+        severity: { type: string, enum: [info, warning, critical] }
+        enabled: { type: boolean }
+
+    ThresholdRule:
+      allOf:
+        - $ref: '#/components/schemas/ThresholdRuleRequest'
+        - type: object
+          required: [id, enabled, createdAt, effectiveSiteId]
+          properties:
+            id: { type: string, format: uuid }
+            enabled: { type: boolean }
+            inherited:
+              type: boolean
+              description: >
+                true, если правило применено к устройству как правило
+                площадки, а не задано для него напрямую. Нужно, чтобы
+                интерфейс различал «правило устройства» и
+                «унаследованное от площадки».
+            effectiveSiteId:
+              type: [string, 'null']
+              format: uuid
+              description: >
+                Площадка, в области действия которой правило видно: для
+                правила площадки — она сама, для правила устройства —
+                текущая площадка устройства. Фильтрация по площадке
+                опирается на это поле: у правила устройства собственный
+                siteId отсутствует, и фильтр по siteId его бы не вернул.
+            createdAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+
+    ThresholdRuleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ThresholdRule' }
+        nextCursor: { type: [string, 'null'] }
+
+    Alert:
+      type: object
+      required: [id, deviceId, siteId, kind, state, severity, triggeredAt, repeatIndex]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Присвоен Monitoring & Rules при переходе в firing (FR-22c)
+        deviceId: { type: string, format: uuid }
+        siteId:
+          type: [string, 'null']
+          format: uuid
+          description: >
+            Площадка устройства на момент срабатывания — снимок (FR-57).
+            Необходима для фильтрации журнала тревог по площадке: без неё
+            сотрудник с ролью на одной площадке получает либо тревоги
+            всей организации, либо ничего.
+        ruleId: { type: [string, 'null'], description: null для тревог о потере связи }
+        kind: { type: string, enum: [thresholdBreach, deviceOffline] }
+        state: { type: string, enum: [firing, acknowledged, resolved] }
+        resolution:
+          type: [string, 'null']
+          enum: [recoveryConfirmed, manual, deviceOnline, deviceUnbound, ruleDeleted, null]
+          description: Заполняется при переходе в resolved
+        severity: { type: string, enum: [info, warning, critical] }
+        metric:
+          type: [string, 'null']
+          enum: [co2Ppm, temperatureC, humidityPct, aqi, null]
+          description: >
+            Метрика правила — снимок на момент срабатывания. Хранится в
+            самой тревоге: правило может быть изменено или удалено, и
+            тогда восстановить её по ruleId невозможно.
+        value: { type: [number, 'null'], description: Измеренное значение, вызвавшее срабатывание }
+        threshold: { type: [number, 'null'], description: Порог правила — снимок на момент срабатывания }
+        repeatIndex:
+          type: integer
+          description: >
+            Номер напоминания: 0 — первичное оповещение. Пара
+            (id, repeatIndex) является ключом идемпотентности доставки.
+        triggeredAt: { type: string, format: date-time }
+        acknowledgedAt: { type: [string, 'null'], format: date-time }
+        acknowledgedByUserId: { type: [string, 'null'], format: uuid }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        resolvedByUserId: { type: [string, 'null'], format: uuid }
+
+    AlertList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Alert' }
+        nextCursor: { type: [string, 'null'] }
+
+    NotificationDelivery:
+      type: object
+      required: [id, userId, channel, maskedAddress, status, attempt]
+      properties:
+        id: { type: string, format: uuid }
+        alertId:
+          type: [string, 'null']
+          format: uuid
+          description: null для системных уведомлений (приглашение, неудачное списание)
+        siteId:
+          type: [string, 'null']
+          format: uuid
+          description: Площадка тревоги — снимок; нужна для фильтрации журнала по площадке
+        repeatIndex: { type: integer }
+        userId: { type: string, format: uuid }
+        channel: { type: string, enum: [email, push, sms] }
+        maskedAddress: { type: string, examples: ["a***@example.com"] }
+        status: { type: string, enum: [queued, sent, delivered, failed, suppressed] }
+        suppressionReason:
+          type: [string, 'null']
+          enum: [dndWindow, channelNotVerified, channelRevoked, planDoesNotIncludeChannel, quotaExceeded, null]
+        failureReason: { type: [string, 'null'] }
+        attempt: { type: integer }
+        sentAt: { type: [string, 'null'], format: date-time }
+        deliveredAt: { type: [string, 'null'], format: date-time }
+
+    NotificationLog:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/NotificationDelivery' }
+        nextCursor: { type: [string, 'null'] }
+
+    NotificationPreferences:
+      type: object
+      required: [channels, criticalChannelDuringDnd]
+      properties:
+        channels:
+          type: array
+          items: { type: string, enum: [email, push, sms] }
+        doNotDisturb:
+          type: [object, 'null']
+          required: [from, to, timezone]
+          properties:
+            from:
+              type: string
+              pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+              description: >
+                Местное время «часы:минуты» в часовом поясе timezone.
+                Формат format: time по RFC 3339 здесь неприменим: он
+                требует смещения от UTC, а окно задаётся в местном
+                времени и должно сохраняться при переходе на летнее время.
+              examples: ["22:00"]
+            to:
+              type: string
+              pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+              examples: ["07:00"]
+            timezone:
+              type: string
+              description: >
+                Идентификатор IANA, например Europe/Moscow. Обязателен:
+                без него интервал «22:00–07:00» не имеет однозначного
+                смысла для пользователей в разных часовых поясах (FR-30).
+              examples: ["Europe/Moscow"]
+        criticalChannelDuringDnd:
+          type: string
+          enum: [email, sms, push]
+          default: email
+          description: >
+            Каким каналом доставлять КРИТИЧЕСКОЕ оповещение в окне «Не
+            беспокоить». Режим не подавляет критические оповещения ни при
+            какой настройке (FR-30a), поэтому выбирается канал, а не
+            признак «доставлять или нет».
+
+            Прежнее логическое поле criticalOverridesDnd позволяло
+            отключить доставку критических оповещений, что прямо
+            противоречило FR-30a; кроме того, обещанное значение по
+            умолчанию true в proto3 невыразимо — логическое поле там по
+            умолчанию false.
+
+    ContactChannel:
+      type: object
+      required: [id, channel, maskedAddress, verificationStatus]
+      properties:
+        id: { type: string, format: uuid }
+        channel: { type: string, enum: [email, push, sms] }
+        pushProvider:
+          type: [string, 'null']
+          enum: [apns, fcm, rustore, hms, webpush, null]
+          description: >
+            Провайдер доставки push (FR-27a); заполняется только при
+            channel = push. При наличии нескольких подтверждённых
+            токенов приоритет отдаётся провайдеру без трансграничной
+            передачи (webpush, rustore), трансграничный используется
+            как резервный — требование NFR-COMPL-2, реализованное как
+            поведение системы.
+        maskedAddress:
+          type: string
+          description: >
+            Адрес в замаскированном виде. Полное значение по API не
+            возвращается ни при каких условиях: оно хранится
+            зашифрованным и расшифровывается только адаптером канала в
+            момент отправки.
+          examples: ["+7 *** *** 12 34"]
+        verificationStatus: { type: string, enum: [pending, verified, revoked] }
+        consentVersion:
+          type: [string, 'null']
+          description: >
+            Версия согласия на обработку данных для этого канала.
+            Согласие собирает оператор персональных данных, то есть
+            организация-клиент, через интерфейс платформы; принятие
+            условий использования сервиса согласием не является
+            (08-threat-model…, раздел 5.1).
+        consentAt: { type: [string, 'null'], format: date-time }
+        verifiedAt: { type: [string, 'null'], format: date-time }
+
+    ContactChannelList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ContactChannel' }
+        nextCursor: { type: [string, 'null'] }
+
+    Subscription:
+      type: object
+      required: [id, plan, status, periodStart, periodEnd]
+      properties:
+        id: { type: string }
+        plan: { type: string, enum: [trial, basic, pro, enterprise] }
+        status: { type: string, enum: [active, pastDue, cancelled] }
+        provider: { type: string, enum: [yookassa, cloudpayments, tbank] }
+        billedDeviceCount: { type: integer }
+        periodStart: { type: string, format: date-time }
+        periodEnd: { type: string, format: date-time }
+        gracePeriodEndsAt: { type: [string, 'null'], format: date-time }
+
+    Invoice:
+      type: object
+      required: [id, amountMinorUnits, currency, status, periodStart, periodEnd]
+      properties:
+        id: { type: string }
+        amountMinorUnits: { type: integer, description: Сумма в копейках }
+        currency: { type: string, examples: ["RUB"] }
+        status: { type: string, enum: [paid, pending, failed] }
+        deviceCount: { type: integer }
+        periodStart: { type: string, format: date-time }
+        periodEnd: { type: string, format: date-time }
+        documentUri: { type: [string, 'null'], format: uri }
+
+    InvoiceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Invoice' }
+        nextCursor: { type: [string, 'null'] }
+
+    DataRequest:
+      type: object
+      required: [id, kind, status, requestedAt, dueAt]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [export, deletion] }
+        status: { type: string, enum: [pending, inProgress, ready, completed, failed] }
+        requestedAt: { type: string, format: date-time }
+        dueAt:
+          type: string
+          format: date-time
+          description: requestedAt + 30 дней (NFR-COMPL-1)
+        exportUri: { type: [string, 'null'], format: uri }
+        completedAt: { type: [string, 'null'], format: date-time }
+
+    CustomLimitOverride:
+      type: object
+      required: [reason]
+      properties:
+        deviceLimit: { type: integer }
+        rulesPerDeviceLimit: { type: integer }
+        userLimit: { type: integer }
+        historyRetentionDays: { type: integer }
+        reason: { type: string, minLength: 10 }
+        expiresAt: { type: string, format: date-time }
+
+    SupportOrganization:
+      type: object
+      required: [id, name, plan, status]
+      description: Метаданные организации для техподдержки, без данных её пользователей (BR-25)
+      properties:
+        id: { type: string }
+        name: { type: string }
+        plan: { type: string, enum: [trial, basic, pro, enterprise] }
+        status: { $ref: '#/components/schemas/TenantStatus' }
+        deviceCount: { type: integer }
+        userCount: { type: integer }
+        limitsOverridden: { type: boolean }
+        createdAt: { type: string, format: date-time }
+
+    SupportOrganizationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/SupportOrganization' }
+        nextCursor: { type: [string, 'null'] }
+
+    AuditLogEntry:
+      type: object
+      required: [id, actorType, action, targetType, occurredAt]
+      properties:
+        id: { type: string }
+        orgId: { type: string }
+        orgName:
+          type: [string, 'null']
+          description: >
+            Название организации на момент действия. Журнал переживает
+            удаление организации, поэтому ссылки на неё нет
+            (06-data-contracts.md, раздел 4.1). После удаления данных
+            организации значение становится недоступным: оно хранится
+            зашифрованным её ключом, а ключ при удалении уничтожается —
+            обезличивание неизменяемой записи достижимо только так.
+        actorType:
+          type: string
+          enum: [platformOperator]
+          description: >
+            В административном журнале актором всегда является сотрудник
+            платформы. Действия участников организации и автоматики — в
+            отдельном журнале /organizations/{orgId}/audit-log: совмещение
+            их в одной таблице несовместимо одновременно с требованием
+            неизменяемости и с требованием обезличивания при удалении
+            данных организации.
+        actorId: { type: string }
+        action: { type: string }
+        targetType: { type: string }
+        targetId: { type: string }
+        reasonCode:
+          type: string
+          description: >
+            Код основания из закрытого перечня вместо свободного текста:
+            произвольная строка позволяла внести в неизменяемую запись
+            персональные данные, которые затем невозможно обезличить.
+        occurredAt: { type: string, format: date-time }
+        outcome: { type: string, enum: [succeeded, failed] }
+
+    AuditLogPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/AuditLogEntry' }
+        nextCursor: { type: [string, 'null'] }
+
+# ============================================================================
+# Лист регистрации изменений
+# ============================================================================
+# v1.0  Первая редакция.
+#
+# v1.1  Версия спецификации поднята до 3.1.0 (схема безопасности
+#       type: mutualTLS существует только с 3.1). Ресурсы организации
+#       переведены под /organizations/{orgId}/**. Доступ к чужому ресурсу
+#       даёт 404, а не 403. Добавлены смена роли и исключение участника,
+#       работа с правилами, консоль поддержки, подписка и счета, выгрузка и
+#       удаление данных, отзыв сертификата, контактные каналы. Привязка
+#       устройства требует кода привязки.
+#
+# v1.2  Добавлены площадки, роли уровня площадки, закрепление устройства за
+#       площадкой. Правило 403/404 обобщено до области действия. Введены
+#       pushProvider у контактного канала и число площадок в отчёте об
+#       использовании.
+#
+# v1.3  operationId у всех операций; общие ответы 400, 401, 403, 404, 422,
+#       429, 503; required у всех объектных схем; каталог значений type в
+#       схеме Problem (RFC 9457) и схема ValidationProblem.
+#       Три сервера вместо одного: клиентский, устройств и консоли
+#       поддержки (решение Р-9; вынос /support на отдельный хост).
+#       Схема безопасности bffSession для веб-клиента.
+#       Добавлены отсутствовавшие обязательные сценарии: приём приглашения,
+#       вход и выход, восстановление доступа, сведения о текущем
+#       пользователе, права субъекта персональных данных, оформление
+#       подписки с оплатой, отмена и возобновление, уведомление платёжного
+#       провайдера, асинхронные команды устройству, текущие показания,
+#       пакетное состояние устройств, ручное закрытие тревоги, удаление
+#       контактного канала, журнал действий в организации, настройка
+#       федерации провайдера идентификации, состояние платформы, снятие
+#       блокировки организации, диагностика устройства по серийному номеру.
+#       Запрос на сертификат (CSR) введён в bootstrap и ротацию; поля
+#       serialNumber и factoryCertificateId удалены из тела: идентичность
+#       берётся только из предъявленного сертификата.
+#       DELETE .../certificate с телом заменён на POST .../certificate/revoke.
+#       Правило получило область действия (устройство либо площадка) через
+#       oneOf с discriminator; частичное изменение выражено явно.
+#       У тревоги появились siteId, metric, threshold, repeatIndex и
+#       resolution; у журнала доставки — siteId, userId, repeatIndex.
+#       У устройства разведены запрошенный и подтверждённый интервал
+#       передачи; добавлены состояние подключения и версия привязки.
+#       Состояние устройства дополнено значением unknown.
+#       criticalOverridesDnd заменён на criticalChannelDuringDnd: логическое
+#       поле позволяло отключить доставку критических оповещений вопреки
+#       FR-30a и было невыразимо в proto3.
+#       История: версии методики массивом, раздельные схемы точки для сырых
+#       и агрегированных данных, ограничение ширины окна и числа точек
+#       вместо молчаливого понижения разрешения.
+#       Фильтры по площадке в списках устройств, правил, тревог и журнала
+#       доставки; пагинация у всех списков; Location у 201 и 202; ETag и
+#       If-Match у изменяемых ресурсов; x-required-permission у всех
+#       операций; ответ 403 plan-feature-unavailable для функций, не
+#       входящих в тариф.
+#       Регистрация организации переведена с анонимного вызова на вызов
+#       аутентифицированным пользователем без организации.

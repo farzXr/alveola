@@ -1,0 +1,109 @@
+' Level 4 — Tenant Management / gRPC API
+' Пакет: internal/tenant/adapter/grpcin
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — gRPC API (Tenant Management)
+
+package "gen/tenantv1 (СГЕНЕРИРОВАНО)" #ECEFF1 {
+    interface TenantServiceServer <<generated>> {
+        +CreateTenant / GetTenant / ListTenants
+        +CheckDeviceQuota / CheckRuleQuota
+        +CheckUserQuota / CheckSiteQuota / GetUsageReport
+        +InviteUser / AcceptInvitation / AssignRole / RemoveMember
+        +CreateSite / RenameSite / GetSite / ListSites / DeleteSite
+        +GrantSiteRole / RevokeSiteRole / ListSiteRoles
+        +GetEffectiveScope
+        +GetSubscription / ChangePlan / ListInvoices
+        +SuspendForNonPayment / ReinstateTenant
+        +BlockTenant / UnblockTenant / SetCustomLimitOverride
+        +RequestDataExport / RequestDataDeletion / GetDataRequest
+    }
+}
+
+package "internal/tenant/adapter/grpcin" #E8F5E9 {
+
+    class Server <<struct>> {
+        -sites : *sites.Manager
+        -roles : *siteroles.Manager
+        -scope : *scope.Resolver
+        -quota : *quota.Service
+        -members : *members.Manager
+        -billing : *billing.Manager
+        -datareq : *datareq.Manager
+        --
+        Реализует TenantServiceServer
+    }
+
+    class callerPolicy <<table>> {
+        --
+        GetSite, Check*Quota
+          вызывают Device Identity и
+          Monitoring & Rules — служебные
+          методы, доступны сервисам
+
+        BlockTenant, SetCustomLimitOverride
+          ТОЛЬКО Platform Admin & Audit;
+          требуют support_operator_id
+
+        SuspendForNonPayment
+          ТОЛЬКО биллинговый процесс;
+          support_operator_id ЗАПРЕЩЁН
+        --
+        Разграничение закрыто allow-list'ом
+        вызовов в service mesh, а не
+        проверкой роли внутри метода
+    }
+
+    class Interceptors <<functions>> {
+        +Tracing() / Logging() / Recovery()
+        +TenantRequired()
+        +ActorRequired()
+        --
+        ActorRequired проверяет наличие
+        идентификатора инициатора для
+        операций, подлежащих аудиту
+    }
+
+    class StatusMapper <<struct>> {
+        ErrSiteNotFound       → NotFound
+        ErrSiteHasReferences  → FailedPrecondition
+        ErrOwnerOnSite        → InvalidArgument
+        ErrLastOwner          → FailedPrecondition
+        ErrQuotaExceeded      → ResourceExhausted
+        ErrDuplicateSiteName  → AlreadyExists
+    }
+}
+
+Server ..|> TenantServiceServer
+Server --> StatusMapper
+Server ..> callerPolicy
+Interceptors ..> Server
+
+note right of callerPolicy
+  Третья строка — не формальность.
+
+  Приостановка за неоплату и
+  административная блокировка разведены
+  на разные методы именно потому, что
+  подстановка фиктивного
+  support_operator_id автоматическим
+  процессом означала бы фальсификацию
+  журнала аудита (FR-43 против FR-33).
+
+  Метод, требующий оператора, не должен
+  быть вызываем процессом, у которого
+  оператора нет.
+end note
+
+note bottom of StatusMapper
+  ErrSiteNotFound возвращается и для
+  площадки ЧУЖОЙ организации.
+
+  Различать «нет такой» и «есть, но не
+  ваша» нельзя: перебором составляется
+  карта площадок других организаций
+  (FR-51).
+end note
+
+@enduml

@@ -1,0 +1,313 @@
+' ============================================================
+' 9b. C4 (Level 2b) — контейнеры: данные, обмен сообщениями,
+' наблюдаемость и контур доверия
+'
+' Разворачивает свёрнутые блоки диаграммы 2a в полный набор
+' контейнеров. Прикладные сервисы показаны свёрнуто — важны
+' только их связи с инфраструктурой.
+'
+' Состав приведён в соответствие с планом развёртывания:
+' добавлены удостоверяющий центр устройств, объектное
+' хранилище, хранилище секретов, служба признаков
+' функциональности, базы данных Keycloak и движка авторизации,
+' менеджер оповещений — прежде они присутствовали на уровне 3
+' и в плане развёртывания, но отсутствовали на уровне 2, из-за
+' чего утверждение «план развёртывания соответствует уровню 2»
+' было неверным.
+' ============================================================
+@startuml
+!include <C4/C4_Container>
+
+LAYOUT_TOP_DOWN()
+LAYOUT_WITH_LEGEND()
+
+title C4 (Level 2b) — данные, обмен сообщениями, наблюдаемость, контур доверия
+
+System_Ext(device, "Устройство ESP32", "см. 2a")
+System_Ext(client_idp, "Корпоративный IdP клиента", "см. 2a")
+
+System_Boundary(platform, "Alveola — платформа мониторинга качества воздуха") {
+
+    ' ---------- ПРИКЛАДНЫЕ СЕРВИСЫ (свёрнуто) ----------
+    Container(gateway, "API Gateway", "Go", "см. 2a")
+    Container(identity_svc, "Identity & Access", "Go", "см. 2a")
+    Container(tenant_svc, "Tenant Management", "Go", "см. 2a")
+    Container(outbox_pubs, "Публикаторы отношений", "Go, 2 экземпляра", "см. 2a: отдельные развёртывания для типов organization/site и device")
+    Container(provisioning_svc, "Device Provisioning", "Go", "см. 2a")
+    Container(device_identity_svc, "Device Identity & Registry", "Go", "см. 2a")
+    Container(device_runtime_svc, "Device Runtime", "Go", "см. 2a")
+    Container(telemetry_ingestion_svc, "Telemetry Ingestion", "Go", "см. 2a")
+    Container(ch_sink, "Запись показаний", "Go", "см. 2a: отдельная группа потребителей")
+    Container(telemetry_aggregation_svc, "Telemetry Aggregation", "Go", "см. 2a")
+    Container(monitoring_rules_svc, "Monitoring & Rules", "Go", "см. 2a")
+    Container(notifications_svc, "Notifications", "Go", "см. 2a")
+    Container(platform_admin_svc, "Platform Admin & Audit", "Go", "см. 2a")
+    Container(scheduler, "Scheduling & Data Lifecycle", "Go, Deployment с river", "см. 2a — Deployment, не CronJob (решение Р-2)")
+
+    ' ---------- ОБМЕН СООБЩЕНИЯМИ ----------
+    Container(mqtt_cluster, "Брокер MQTT", "EMQX, 3 узла (лицензионное ограничение — ОВ-8)", "Приём показаний от устройств по mTLS, доставка команд.\nАутентификация по клиентскому сертификату, проверка по списку отзыва с обновлением кэша не реже 30 с.\nACL по device_id из Common Name: ограничивает И публикацию в свой топик показаний, И подписку на свой топик команд.\nОграничение частоты — на устройство (не на организацию: brokeru tenant_id неизвестен)")
+    Container(kafka_connect, "Мост MQTT → Kafka", "Kafka Connect, stream-reactor MQTT Source, ≥ 2 воркера", "Передача потока показаний в шину; обогащение не выполняет — организация здесь ещё неизвестна.\nОбязательна общая подписка ($share) — иначе несколько задач дают дубли.\nНепереигрываем: его отказ означает безвозвратную потерю показаний, поэтому один воркер недопустим")
+    Container(kafka, "Шина событий", "Apache Kafka 4.x в режиме KRaft, RF=3", "Топики: telemetry.raw.v1 (12 партиций), telemetry.validated.v1 (12), device.presence.v1 (6),\ndevice.status.changed.v1 (6), device.binding.changed.v1 (6), tenant.status.changed.v1 (6),\nalerts.events.v1 (6, ключ alert_id), notifications.requested.v1 (6) и по одной очереди неразобранных сообщений на каждый.\nacks=all, min.insync.replicas=2, идемпотентная публикация, сжатие zstd")
+    Container(schema_registry, "Реестр схем", "Apicurio Registry", "Контракты Avro; режим совместимости FULL_TRANSITIVE.\nОтклоняет регистрацию несовместимой схемы; конкретное сообщение отклоняет десериализатор потребителя")
+    Container(rabbitmq, "Очередь оповещений", "RabbitMQ 4.x, quorum queues, 3 узла", "Единственная область применения — исходящие оповещения.\nДве рабочие очереди с выделенными пулами потребителей вместо приоритетов внутри одной (решение Р-12):\nquorum-очереди не поддерживают x-max-priority.\nЛестница retry-очередей с фиксированным временем жизни и стратегия dead-lettering at-least-once")
+
+    ' ---------- КОНТУР ДОВЕРИЯ ----------
+    Container(keycloak, "Keycloak", "Keycloak 26", "см. 2a. Два realm; собственная база данных")
+    Container(authz, "Движок авторизации", "Permify", "см. 2a. Собственная база данных отношений")
+    Container(step_ca, "Удостоверяющий центр устройств", "smallstep/step-ca", "Промежуточный центр со сроком 1 год; корневой ключ офлайн.\nСписок отзыва публикуется по HTTP; респондера OCSP в открытой редакции нет — отзыв проверяется по списку")
+    Container(secrets, "Хранилище секретов", "OpenBao", "Реквизиты провайдеров, материал удостоверяющего центра, ключи шифрования данных организаций и журнала аудита.\nПри перезапуске требует распечатывания — до него не поднимается ни один сервис")
+    Container(flags, "Служба признаков функциональности", "flagd", "Включение функций по организации")
+
+    ' ---------- ХРАНИЛИЩА ----------
+    ContainerDb(postgres_cluster, "Кластер PostgreSQL", "PostgreSQL 17, оператор CloudNativePG: 1 главный + 2 реплики", "Схемы: profiles, tenants, devices, rules, notifications, audit, scheduler, platform.\nRow Level Security по организации с FORCE и WITH CHECK; атрибут BYPASSRLS не выдан НИ ОДНОЙ роли.\nСлужебные доступы — по реестру с узким предикатом на каждую операцию")
+    ContainerDb(pg_keycloak, "База данных Keycloak", "PostgreSQL", "Учётные записи и хеши паролей. Входит в контур обработки персональных данных и в план резервного копирования")
+    ContainerDb(pg_authz, "База данных движка авторизации", "PostgreSQL", "Кортежи отношений. Восстанавливается пересборкой из источника истины, а не из резервной копии")
+    ContainerDb(clickhouse_cluster, "Кластер ClickHouse", "ClickHouse 25.3 LTS, 2 шарда × 2 реплики", "Показания и агрегаты: readings, readings_hourly, readings_daily и распределённые таблицы над каждой.\nПартиционирование по месяцу (не по организации: иначе пакет со данными более сотни организаций отвергается).\nМеханизм ReplacingMergeTree; время жизни строки — по колонке срока хранения (решение Р-7)")
+    ContainerDb(redis, "Redis", "Redis 8 в режиме Sentinel: 1 главный + 2 ведомых", "Пять независимых ролей: кэш разрешения устройства, кэш решений авторизации, счётчики частоты,\nключи идемпотентности (кроме денежных операций), сессии BFF, индекс присутствия устройств.\nПоследствия отказа различаются по роли — 13a-technology-stack.md, раздел 11.5")
+    ContainerDb(object_storage, "Объектное хранилище", "S3-совместимое, с версионированием и блокировкой объектов", "Архивы выгрузок данных (FR-46), подписанные образы прошивок, резервные копии и архив журнала предзаписи.\nМежрегиональная репликация — предпосылка восстановления при отказе региона")
+
+    ' ---------- НАБЛЮДАЕМОСТЬ ----------
+    Container(otel, "OpenTelemetry Collector", "OTel Collector", "Приём метрик, спанов и журналов со всех сервисов.\nВыборка только tail-based: приложения отправляют все спаны, решение о сохранении принимается по собранному трейсу.\nProcessor вырезает персональные данные и значения показаний из атрибутов")
+    Container(prometheus, "Prometheus и Grafana", "Prometheus 3.x, Grafana 11.x", "Метрики, панели показателей, вычисление скорости расходования бюджета ошибок")
+    Container(alertmanager, "Менеджер оповещений", "Alertmanager", "Маршрутизация оповещений дежурному и вызов по реестру из каталога SLO.\nПрисутствовал в плане развёртывания, но отсутствовал на уровне 2")
+    Container(tempo, "Grafana Tempo", "Хранилище трейсов", "Сквозная трассировка. Контекст передаётся в заголовках сообщений — без него трейс рвётся на брокере")
+    Container(loki, "Grafana Loki", "Хранилище журналов", "Операционные журналы, корреляция с трейсами.\nЖурнал аудита сюда не попадает — он неизменяем и хранится в PostgreSQL")
+    Container(jmx_exporter, "Экспортёр метрик брокеров", "JMX Exporter, sidecar", "Kafka и брокер MQTT метрики по протоколу OTLP не отдают: требуется отдельный экспортёр")
+}
+
+' ================== СВЯЗИ: ПУТЬ ПОКАЗАНИЯ ==================
+Rel(device, mqtt_cluster, "Публикует показания и heartbeat, подписывается на команды", "MQTT/TLS")
+Rel(mqtt_cluster, kafka_connect, "Поток показаний через общую подписку", "MQTT")
+Rel(kafka_connect, kafka, "Публикация в telemetry.raw.v1, ключ device_id", "протокол Kafka")
+Rel(mqtt_cluster, kafka_connect, "События подключения и отключения клиента", "webhook → MQTT")
+Rel(kafka_connect, schema_registry, "Идентификатор схемы при сериализации", "REST")
+Rel(kafka, telemetry_ingestion_svc, "telemetry.raw.v1", "протокол Kafka")
+Rel(telemetry_ingestion_svc, kafka, "telemetry.validated.v1 и очередь неразобранных сообщений", "протокол Kafka")
+Rel(kafka, ch_sink, "telemetry.validated.v1, отдельная группа потребителей", "протокол Kafka")
+Rel(ch_sink, clickhouse_cluster, "Пакетная запись; смещение фиксируется после подтверждения вставки", "нативный протокол")
+Rel(kafka, monitoring_rules_svc, "telemetry.validated.v1, device.status.changed.v1, device.binding.changed.v1", "протокол Kafka")
+Rel(monitoring_rules_svc, kafka, "alerts.events.v1, ключ alert_id", "протокол Kafka")
+Rel(kafka, notifications_svc, "alerts.events.v1, notifications.requested.v1", "протокол Kafka")
+Rel(notifications_svc, rabbitmq, "Задания на доставку: критические — в отдельную очередь с выделенным пулом", "AMQP")
+Rel(rabbitmq, notifications_svc, "Потребление заданий; исчерпавшие попытки — в очередь неразобранных", "AMQP")
+
+' ================== СВЯЗИ: ПРОЧИЕ ТОПИКИ ==================
+Rel(kafka, device_runtime_svc, "device.presence.v1, telemetry.validated.v1 как признак живости, device.binding.changed.v1", "протокол Kafka")
+Rel(device_runtime_svc, kafka, "device.status.changed.v1", "протокол Kafka")
+Rel(device_identity_svc, kafka, "device.binding.changed.v1", "протокол Kafka")
+Rel(kafka, device_identity_svc, "tenant.status.changed.v1 — денормализация статуса организации", "протокол Kafka")
+Rel(tenant_svc, kafka, "tenant.status.changed.v1, notifications.requested.v1", "протокол Kafka")
+Rel(kafka, scheduler, "Запросы на выгрузку и удаление данных", "протокол Kafka")
+Rel(kafka, platform_admin_svc, "События для журнала действий в организациях", "протокол Kafka")
+Rel(telemetry_ingestion_svc, schema_registry, "Схемы событий", "REST")
+Rel(monitoring_rules_svc, schema_registry, "Схемы событий", "REST")
+Rel(notifications_svc, schema_registry, "Схемы событий", "REST")
+Rel(device_identity_svc, schema_registry, "Схемы событий", "REST")
+Rel(device_runtime_svc, schema_registry, "Схемы событий", "REST")
+Rel(tenant_svc, schema_registry, "Схемы событий", "REST")
+
+' ================== СВЯЗИ: КОНТУР ДОВЕРИЯ ==================
+Rel(gateway, keycloak, "Обмен кода на токен, ключи проверки подписи", "OIDC / JWKS")
+Rel(identity_svc, keycloak, "Учётные записи, федерация", "Admin REST API")
+Rel(keycloak, client_idp, "Брокеринг", "SAML / OIDC")
+Rel(keycloak, pg_keycloak, "Учётные записи", "SQL")
+Rel(gateway, authz, "Проверка доступа", "gRPC")
+Rel(notifications_svc, authz, "Отбор получателей по области действия", "gRPC")
+Rel(outbox_pubs, authz, "Запись отношений, разрешена только этим развёртываниям", "gRPC")
+Rel(authz, pg_authz, "Кортежи отношений", "SQL")
+Rel(provisioning_svc, step_ca, "Выпуск, ротация, отзыв; публикация списка отзыва", "HTTPS API")
+Rel(mqtt_cluster, step_ca, "Загрузка списка отзыва: брокер сам его забирает, а не получает", "HTTP")
+Rel(provisioning_svc, mqtt_cluster, "Бан идентификатора клиента и разрыв сессии при отзыве", "HTTP API брокера")
+Rel(device_runtime_svc, mqtt_cluster, "Публикация команды устройству", "HTTP API брокера")
+Rel(tenant_svc, secrets, "Ключи платёжного провайдера, ключи шифрования", "HTTPS")
+Rel(notifications_svc, secrets, "Реквизиты провайдеров доставки, ключ HMAC адресов", "HTTPS")
+Rel(provisioning_svc, secrets, "Реквизиты удостоверяющего центра, ключ HMAC кодов привязки", "HTTPS")
+Rel(platform_admin_svc, secrets, "Ключи шифрования журнала аудита", "HTTPS")
+Rel(gateway, flags, "Признаки функциональности по организации", "gRPC")
+Rel(identity_svc, flags, "Признак доступности федерации у организации", "gRPC")
+
+' ================== СВЯЗИ: ХРАНИЛИЩА ==================
+Rel(identity_svc, postgres_cluster, "Схема profiles", "SQL")
+Rel(tenant_svc, postgres_cluster, "Схема tenants, включая outbox", "SQL")
+Rel(outbox_pubs, postgres_cluster, "Чтение и отметка записей tenants.outbox и devices.outbox", "SQL")
+Rel(provisioning_svc, postgres_cluster, "Схема devices: сертификаты и коды привязки", "SQL")
+Rel(device_identity_svc, postgres_cluster, "Схема devices: устройства и outbox", "SQL")
+Rel(monitoring_rules_svc, postgres_cluster, "Схема rules: правила, тревоги, состояние оценки, outbox, задания напоминаний", "SQL")
+Rel(notifications_svc, postgres_cluster, "Схема notifications", "SQL")
+Rel(platform_admin_svc, postgres_cluster, "Схема audit: только вставка и чтение", "SQL")
+Rel(scheduler, postgres_cluster, "Схема scheduler: задания и прогоны", "SQL")
+Rel(gateway, postgres_cluster, "Ключи идемпотентности денежных операций", "SQL")
+Rel(telemetry_ingestion_svc, redis, "Кэш разрешения устройства с проверкой версии привязки", "Redis")
+Rel(device_runtime_svc, redis, "Индекс присутствия и состояние устройств; атомарная смена состояния скриптом Lua", "Redis")
+Rel(gateway, redis, "Сессии BFF, решения авторизации, счётчики частоты, ключи идемпотентности", "Redis")
+Rel(telemetry_aggregation_svc, clickhouse_cluster, "Чтение через распределённые таблицы", "нативный протокол")
+Rel(scheduler, clickhouse_cluster, "Удаление устаревших показаний, обновление срока хранения, пересчёт агрегатов заменой партиции", "нативный протокол")
+Rel(telemetry_aggregation_svc, object_storage, "Запись архива выгрузки истории", "S3")
+Rel(scheduler, object_storage, "Запись архивов выгрузок, срок действия ссылок", "S3")
+Rel(device, object_storage, "Загрузка подписанного образа прошивки", "HTTPS")
+Rel(postgres_cluster, object_storage, "Архив журнала предзаписи и снимки", "S3")
+Rel(clickhouse_cluster, object_storage, "Снимки", "S3")
+
+' ================== СВЯЗИ: НАБЛЮДАЕМОСТЬ ==================
+Rel(gateway, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(identity_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(tenant_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(outbox_pubs, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(provisioning_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(device_identity_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(device_runtime_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(telemetry_ingestion_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(ch_sink, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(telemetry_aggregation_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(monitoring_rules_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(notifications_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(platform_admin_svc, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(scheduler, otel, "Метрики, спаны, журналы", "OTLP")
+Rel(kafka, jmx_exporter, "Метрики брокера и отставания групп потребителей", "JMX")
+Rel(mqtt_cluster, jmx_exporter, "Метрики брокера, подключений и отказов аутентификации", "HTTP")
+Rel(rabbitmq, jmx_exporter, "Метрики брокера и глубины очередей", "HTTP")
+Rel(jmx_exporter, prometheus, "Сбор метрик", "HTTP")
+Rel(postgres_cluster, prometheus, "Метрики экземпляров, отставания репликации, переключений", "HTTP")
+Rel(clickhouse_cluster, prometheus, "Метрики, свежесть агрегатов", "HTTP")
+Rel(redis, prometheus, "Метрики", "HTTP")
+Rel(step_ca, prometheus, "Срок до истечения промежуточного центра", "HTTP")
+Rel(secrets, prometheus, "Состояние распечатывания", "HTTP")
+Rel(otel, prometheus, "Экспорт метрик", "OTLP")
+Rel(otel, tempo, "Экспорт трейсов после выборки", "OTLP")
+Rel(otel, loki, "Экспорт журналов", "OTLP")
+Rel(prometheus, alertmanager, "Сработавшие правила", "HTTP")
+Rel(alertmanager, platform_admin_svc, "Оповещения по показателям платформы", "webhook")
+Rel(prometheus, tempo, "Переход от опорной точки метрики к трейсу", "HTTP")
+Rel(tempo, loki, "Переход от трейса к журналам", "HTTP")
+
+' ================== ПРИМЕЧАНИЯ ==================
+note right of kafka
+  Число партиций у потоков показаний — 12,
+  не 1. При одной партиции работает один
+  потребитель, а масштабирование по
+  отставанию группы и выкат на долю трафика
+  становятся бессмысленными.
+
+  Формулировка «партиционирование по
+  организации» неточна: ключ содержит
+  организацию и устройство, поэтому
+  устройства одной организации попадают в
+  разные партиции — именно это и требуется.
+  Гарантируется порядок в пределах
+  устройства.
+end note
+
+note right of mqtt_cluster
+  Ограничение частоты задаётся **на
+  устройство**. Группировать по организации
+  на брокере невозможно: по замыслу изоляции
+  он оперирует только device_id из Common
+  Name и организации не знает.
+
+  Частоту ограничивает механизм limiter, а
+  не ACL: ACL решает, разрешена ли
+  публикация в топик.
+
+  Кластеризация зависит от лицензии (ОВ-8):
+  начиная с версии 5.9 кластер требует
+  коммерческой лицензии, и от этого зависит
+  расчёт надёжности MQTT-звена.
+end note
+
+note right of postgres_cluster
+  Атрибут BYPASSRLS не выдан ни одной роли,
+  включая роль платформенного
+  администратора. Прежняя редакция
+  противоречила сама себе: в одном месте
+  утверждалось отсутствие BYPASSRLS, в
+  другом он выдавался администратору.
+
+  Служебные операции, невыполнимые под общей
+  политикой (привязка устройства, публикация
+  outbox, разрешение устройства, обход
+  реестра организаций фоновым заданием,
+  приём приглашения), закрыты реестром
+  служебных доступов: у каждой — своя роль,
+  свой узкий предикат и свой тест
+  (tenant-isolation.md, раздел 5).
+end note
+
+note right of redis
+  Режим — **Sentinel**, а не Cluster: это
+  взаимоисключающие режимы, и прежняя запись
+  «Sentinel / Cluster» не задавала
+  конфигурацию. Шардирование не требуется, а
+  Cluster усложняет атомарные операции с
+  несколькими ключами, на которых построена
+  смена состояния устройства.
+
+  Потеря Redis не одинакова по последствиям
+  для пяти его ролей: для кэшей это
+  деградация, для сессий BFF — разлогин всех
+  пользователей, для ключей идемпотентности
+  денежных операций — недопустима, поэтому
+  они хранятся в PostgreSQL.
+end note
+
+note right of rabbitmq
+  Приоритет реализован **топологией**, а не
+  аргументом очереди: quorum-очереди не
+  поддерживают x-max-priority, а classic
+  mirrored в ветке 4.x удалены. Обгон
+  критических оповещений достигается тем,
+  что их потребители не заняты обычным
+  трафиком (решение Р-12).
+
+  Плагин отложенной доставки не применяется:
+  он хранит сообщения на одном узле без
+  репликации, что снимает ту гарантию, ради
+  которой выбраны quorum-очереди.
+end note
+
+note right of kafka_connect
+  Слабейшее звено конвейера приёма:
+  непереигрываем, поэтому его отказ означает
+  безвозвратную потерю показаний за время
+  отказа, а не отложенную обработку.
+
+  Отсюда: минимум два воркера, оповещение на
+  состояние коннектора и отдельный
+  показатель сохранности —
+  сверка «принято брокером ↔ прирост
+  смещения в шине».
+end note
+
+note right of otel
+  Выборка трейсов — только tail-based.
+  Head-выборка в приложении несовместима с
+  обещанием «сохраняются все трейсы с
+  ошибками»: отброшенный приложением трейс
+  до Collector не доходит.
+
+  Соответствие показателям задержки
+  измеряется гистограммами Prometheus, а не
+  трейсами: по выборке перцентиль смещён.
+end note
+
+note as N_COLORS
+  **Значение цвета связей**
+
+  <back:#C8E6C9>зелёный</back> — путь показания от устройства
+  до оповещения.
+  <back:#FFE0B2>оранжевый</back> — очередь оповещений.
+  <back:#FFCDD2>красный</back> — доступ к журналу аудита.
+end note
+
+UpdateRelStyle(device, mqtt_cluster, $lineColor="green", $textColor="green")
+UpdateRelStyle(mqtt_cluster, kafka_connect, $lineColor="green", $textColor="green")
+UpdateRelStyle(kafka_connect, kafka, $lineColor="green", $textColor="green")
+UpdateRelStyle(kafka, telemetry_ingestion_svc, $lineColor="green", $textColor="green")
+UpdateRelStyle(telemetry_ingestion_svc, kafka, $lineColor="green", $textColor="green")
+UpdateRelStyle(kafka, monitoring_rules_svc, $lineColor="green", $textColor="green")
+UpdateRelStyle(monitoring_rules_svc, kafka, $lineColor="green", $textColor="green")
+UpdateRelStyle(kafka, notifications_svc, $lineColor="green", $textColor="green")
+UpdateRelStyle(notifications_svc, rabbitmq, $lineColor="orange", $textColor="orange")
+UpdateRelStyle(rabbitmq, notifications_svc, $lineColor="orange", $textColor="orange")
+UpdateRelStyle(platform_admin_svc, postgres_cluster, $lineColor="red", $textColor="red")
+
+@enduml

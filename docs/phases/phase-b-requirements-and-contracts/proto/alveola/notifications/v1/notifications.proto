@@ -1,0 +1,408 @@
+syntax = "proto3";
+
+package alveola.notifications.v1;
+
+option go_package = "alveola/gen/alveola/notifications/v1;notificationsv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/field_mask.proto";
+import "alveola/common/v1/common.proto";
+
+// Notifications — доставка оповещений.
+//
+// Контекст НЕ владеет состоянием тревоги и не подтверждает её: это
+// делает Monitoring & Rules (решение Р-4). Напоминания по
+// неподтверждённым тревогам планирует тоже он (решение Р-3): напоминание
+// требует проверки актуальности состояния тревоги в момент отправки, а
+// состояние здесь недоступно.
+//
+// Заголовок x-tenant-id обязателен для всех методов.
+//
+// Методы DispatchAlert и HandleAlertLifecycleChange исключены из
+// сервиса: обработка событий тревог выполняется потребителем топика
+// внутри модуля, и объявление их как RPC создавало бы доступный из сети
+// путь отправки оповещения от имени произвольной тревоги. Их сигнатуры
+// описаны как внутренние порты в
+// docs/diagrams/11-c4-code/10d-notifications/.
+
+service NotificationsService {
+  // ---- Системные уведомления ----
+
+  // Уведомления, не связанные с тревогой: письмо-приглашение (FR-7),
+  // сообщение владельцу о неудачном списании (FR-43), код подтверждения
+  // канала связи (FR-28), готовность выгрузки, предупреждение о
+  // сокращении срока хранения при понижении тарифа.
+  //
+  // Метод введён потому, что единственным входом контекста были события
+  // тревог, и перечисленные требования были нереализуемы: отправить
+  // письмо-приглашение было некому.
+  //
+  // Системные уведомления обходят настройки «Не беспокоить» и
+  // предпочтения каналов: адресат и канал заданы в запросе.
+  rpc SendSystemNotification(SendSystemNotificationRequest) returns (SendSystemNotificationResponse);
+
+  // ---- Журнал доставки ----
+  rpc GetNotificationLog(GetNotificationLogRequest) returns (GetNotificationLogResponse);
+
+  // ---- Предпочтения и контактные каналы ----
+  rpc GetChannelPreferences(GetChannelPreferencesRequest) returns (GetChannelPreferencesResponse);
+  rpc SetChannelPreferences(SetChannelPreferencesRequest) returns (SetChannelPreferencesResponse);
+
+  rpc AddContactChannel(AddContactChannelRequest) returns (AddContactChannelResponse);
+  rpc VerifyContactChannel(VerifyContactChannelRequest) returns (VerifyContactChannelResponse);
+  rpc ListContactChannels(ListContactChannelsRequest) returns (ListContactChannelsResponse);
+  rpc RemoveContactChannel(RemoveContactChannelRequest) returns (RemoveContactChannelResponse);
+}
+
+// Провайдер доставки push (FR-27a, добавлено в v1.2). Заполняется
+// только для CHANNEL_PUSH.
+//
+// Введён потому, что канал push не имеет единственной реализации:
+// для Android существует доменный провайдер (RuStore Push), для веба
+// и PWA — собственный сервер Web Push, и только для iOS альтернативы
+// APNs нет. Без явного поля выбор провайдера пришлось бы выводить из
+// формата токена — неявно и ненадёжно.
+//
+// Приоритет доставки: при наличии у пользователя нескольких
+// подтверждённых токенов используется провайдер БЕЗ трансграничной
+// передачи (PUSH_PROVIDER_WEBPUSH, PUSH_PROVIDER_RUSTORE), а
+// трансграничный — как резервный. Это обязательство поведения
+// системы по NFR-COMPL-2, а не рекомендация
+// (08-threat-model-and-data-protection.md, раздел 2.6).
+enum PushProvider {
+  PUSH_PROVIDER_UNSPECIFIED = 0;
+  PUSH_PROVIDER_APNS        = 1; // iOS, вне РФ — альтернативы нет
+  PUSH_PROVIDER_FCM         = 2; // Android с сервисами Google, вне РФ — резервный
+  PUSH_PROVIDER_RUSTORE     = 3; // Android, юрисдикция РФ — приоритетный
+  PUSH_PROVIDER_WEBPUSH     = 4; // браузер и PWA, собственный сервер (VAPID)
+}
+
+enum DeliveryStatus {
+  DELIVERY_STATUS_UNSPECIFIED = 0;
+  DELIVERY_STATUS_QUEUED      = 1;
+  DELIVERY_STATUS_SENT        = 2;
+  DELIVERY_STATUS_DELIVERED   = 3;
+  DELIVERY_STATUS_FAILED      = 4;
+  DELIVERY_STATUS_SUPPRESSED  = 5; // подавлено режимом «Не беспокоить»
+}
+
+enum VerificationStatus {
+  VERIFICATION_STATUS_UNSPECIFIED = 0;
+  VERIFICATION_STATUS_PENDING     = 1;
+  VERIFICATION_STATUS_VERIFIED    = 2;
+  VERIFICATION_STATUS_REVOKED     = 3;
+}
+
+// ---- Доставка ----
+
+message DispatchAlertRequest {
+  // Присвоен Monitoring & Rules. Notifications его НЕ генерирует.
+  string alert_id = 1;
+  string tenant_id = 2;
+  string device_id = 3;
+  // Площадка устройства (FR-57). Notifications отбирает получателей по
+  // области действия: пользователь с ролью только на другой площадке
+  // не получает оповещение (FR-58). Без этого ограничение доступа
+  // обходится через канал доставки — скрытое в интерфейсе устройство
+  // раскрывалось бы в письме о тревоге.
+  // Пусто — устройство нераспределено: получателями являются только
+  // носители ролей уровня организации.
+  string site_id = 14;
+  string rule_id = 4;   // пусто для тревог о потере связи
+  alveola.common.v1.AlertKind kind = 5;
+  alveola.common.v1.Severity severity = 6;
+  alveola.common.v1.Metric metric = 7;
+  double value = 8;
+  double threshold = 9;
+  google.protobuf.Timestamp triggered_at = 10;
+  // Ключ ПОДАВЛЕНИЯ ПОВТОРНОЙ ТРЕВОГИ, принадлежащий Monitoring & Rules.
+  // Ключом идемпотентности доставки он НЕ является: он одинаков у всех
+  // напоминаний одной тревоги и у нового инцидента после закрытия, и
+  // подавление по нему гасило бы и напоминания, и повторные инциденты.
+  // Ключ идемпотентности доставки — пара (alert_id, repeat_index).
+  string dedup_key = 11;
+  int32 repeat_index = 12; // 0 — первичное оповещение, >0 — напоминание
+}
+
+message DispatchAlertResponse {
+  // Поля alert_id здесь намеренно нет: ответ доставки не создаёт тревогу.
+  repeated DeliveryAttempt attempts = 1;
+}
+
+message DeliveryAttempt {
+  string delivery_id = 1;
+  string user_id = 2;
+  alveola.common.v1.Channel channel = 3;
+  DeliveryStatus status = 4;
+  SuppressionReason suppression_reason = 5;
+  string failure_reason = 6;
+}
+
+message AlertLifecycleChangeRequest {
+  string alert_id = 1;
+  string tenant_id = 2;
+  alveola.common.v1.AlertState state = 3;
+  google.protobuf.Timestamp changed_at = 4;
+}
+
+message AlertLifecycleChangeResponse {
+  // Сколько запланированных напоминаний было отменено этим переходом
+  int32 cancelled_reminders = 1;
+}
+
+// ---- Журнал доставки (FR-31) ----
+
+message NotificationDelivery {
+  string delivery_id = 1;
+  string tenant_id = 2;
+  string alert_id = 3;
+  string user_id = 4;
+  alveola.common.v1.Channel channel = 5;
+  // Адрес маскируется при выдаче наружу (a***@example.com, +7***4567)
+  string masked_address = 6;
+  DeliveryStatus status = 7;
+  string provider_message_id = 8;
+  string failure_reason = 9;
+  int32 attempt = 10;
+  google.protobuf.Timestamp sent_at = 11;
+  google.protobuf.Timestamp delivered_at = 12;
+}
+
+message GetNotificationLogRequest {
+  string tenant_id = 1;
+  string alert_id = 2; // пусто = все
+  string user_id = 3;
+  // Фильтр по площадке (FR-58). Без него сотрудник с ролью на одной
+  // площадке получает журнал доставки по всей организации.
+  alveola.common.v1.SiteFilter site_filter = 4;
+  alveola.common.v1.TimeRange range = 5;
+  alveola.common.v1.PageRequest page = 6;
+
+  reserved 7;
+  reserved "cursor", "limit";
+}
+
+message NotificationLogPage {
+  repeated NotificationDelivery deliveries = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+// ---- Предпочтения ----
+
+message GetChannelPreferencesRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+}
+
+message SetChannelPreferencesRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  ChannelPreferences preferences = 3;
+  // Частичное изменение. Обязателен: без маски отсутствие перечня
+  // каналов неотличимо от «отключить все каналы».
+  google.protobuf.FieldMask update_mask = 4;
+  string idempotency_key = 5;
+
+  reserved 6 to 10;
+  reserved "channels", "do_not_disturb_from", "do_not_disturb_to",
+           "do_not_disturb_timezone", "critical_overrides_dnd";
+}
+
+message ChannelPreferences {
+  string tenant_id = 1;
+  string user_id = 2;
+  repeated alveola.common.v1.Channel channels = 3;
+  DoNotDisturbWindow do_not_disturb = 4;
+
+  // Каким каналом доставлять КРИТИЧЕСКОЕ оповещение в окне «Не
+  // беспокоить».
+  //
+  // Заменяет логическое поле critical_overrides_dnd по двум причинам.
+  // Первая: логическое поле позволяло ОТКЛЮЧИТЬ доставку критических
+  // оповещений, что прямо противоречит FR-30a — режим не должен их
+  // подавлять ни при какой настройке. Вторая: обещанное значение по
+  // умолчанию true в proto3 невыразимо, поскольку логическое поле по
+  // умолчанию false, то есть контракт обещал поведение, которого не
+  // описывал.
+  //
+  // Пользователь выбирает не «доставлять или нет», а КАКИМ каналом.
+  // Значение CHANNEL_UNSPECIFIED трактуется как CHANNEL_EMAIL.
+  alveola.common.v1.Channel critical_channel_during_dnd = 5;
+
+  reserved 6 to 10;
+  reserved "do_not_disturb_from", "do_not_disturb_to",
+           "do_not_disturb_timezone", "critical_overrides_dnd";
+}
+
+message DoNotDisturbWindow {
+  // Местное время «ЧЧ:ММ» в часовом поясе timezone. Не формат RFC 3339:
+  // тот требует смещения от UTC, а окно задаётся в местном времени и
+  // должно сохраняться при переходе на летнее время.
+  string from = 1;
+  string to = 2;
+  // Обязателен. Без часового пояса интервал «22:00–07:00» не имеет
+  // однозначного смысла: пользователи одной организации могут находиться
+  // в разных зонах. Формат — идентификатор IANA, например Europe/Moscow.
+  string timezone = 3;
+}
+
+// ---- Контактные каналы (FR-28a) ----
+
+message ContactChannel {
+  string channel_id = 1;
+  string tenant_id = 2;
+  string user_id = 3;
+  alveola.common.v1.Channel channel = 4;
+  // Адрес в замаскированном виде. Полное значение по контракту не
+  // возвращается ни при каких условиях: оно хранится зашифрованным
+  // ключом организации и расшифровывается только адаптером канала в
+  // момент отправки.
+  string masked_address = 5;
+  VerificationStatus verification_status = 6;
+  google.protobuf.Timestamp verified_at = 7;
+  // Заполняется только при channel = CHANNEL_PUSH (FR-27a, FR-28a).
+  alveola.common.v1.PushProvider push_provider = 8;
+  // Версия согласия на обработку данных для этого канала. Согласие
+  // собирает оператор персональных данных, то есть организация-клиент;
+  // принятие условий использования сервиса согласием не является.
+  string consent_version = 9;
+  google.protobuf.Timestamp consent_at = 10;
+}
+
+message AddContactChannelRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  alveola.common.v1.Channel channel = 3;
+  // Телефон в E.164 для SMS, токен устройства для push.
+  // Email берётся из профиля IdP и здесь не задаётся.
+  string address = 4;
+  // Обязателен при channel = CHANNEL_PUSH; для остальных каналов
+  // должен быть не задан — иначе INVALID_ARGUMENT.
+  alveola.common.v1.PushProvider push_provider = 5;
+  // Версия согласия, предъявленного пользователю при включении канала.
+  // Обязательна: без неё невозможно подтвердить, на какую редакцию
+  // условий получено согласие.
+  string consent_version = 6;
+  string idempotency_key = 7;
+}
+
+message VerifyContactChannelRequest {
+  string channel_id = 1;
+  string tenant_id = 2;
+  string verification_code = 3;
+}
+
+message ListContactChannelsRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  alveola.common.v1.PageRequest page = 3;
+}
+
+message ContactChannelList {
+  repeated ContactChannel channels = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+message RemoveContactChannelRequest {
+  string channel_id = 1;
+  string tenant_id = 2;
+  string user_id = 3;
+}
+
+message RemoveContactChannelResponse {
+  bool removed = 1;
+}
+
+// ============================================================
+// Обёртки ответов: по одному типу на метод (buf lint, набор STANDARD)
+// ============================================================
+
+// Псевдоним: содержимое совпадает с NotificationLogPage.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message GetNotificationLogResponse {
+  NotificationLogPage result = 1;
+}
+
+message GetChannelPreferencesResponse {
+  ChannelPreferences preferences = 1;
+}
+
+message SetChannelPreferencesResponse {
+  ChannelPreferences preferences = 1;
+}
+
+message AddContactChannelResponse {
+  ContactChannel channel = 1;
+}
+
+message VerifyContactChannelResponse {
+  ContactChannel channel = 1;
+}
+
+// Псевдоним: содержимое совпадает с ContactChannelList.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListContactChannelsResponse {
+  ContactChannelList result = 1;
+}
+
+enum SuppressionReason {
+  SUPPRESSION_REASON_UNSPECIFIED = 0;
+  SUPPRESSION_REASON_DND_WINDOW = 1;
+  SUPPRESSION_REASON_CHANNEL_NOT_VERIFIED = 2;
+  SUPPRESSION_REASON_CHANNEL_REVOKED = 3;
+  // Канал не входит в тариф организации (решение Р-6: SMS доступен на
+  // Pro и Enterprise).
+  SUPPRESSION_REASON_PLAN_DOES_NOT_INCLUDE_CHANNEL = 4;
+  SUPPRESSION_REASON_QUOTA_EXCEEDED = 5;
+  // Получатель вне области действия: устройство на недоступной ему
+  // площадке (FR-58).
+  SUPPRESSION_REASON_OUT_OF_SCOPE = 6;
+}
+
+enum SystemTemplate {
+  SYSTEM_TEMPLATE_UNSPECIFIED = 0;
+  SYSTEM_TEMPLATE_INVITATION = 1;
+  SYSTEM_TEMPLATE_PAYMENT_FAILED = 2;
+  SYSTEM_TEMPLATE_SUBSCRIPTION_SUSPENDED = 3;
+  SYSTEM_TEMPLATE_CHANNEL_VERIFICATION = 4;
+  SYSTEM_TEMPLATE_DATA_EXPORT_READY = 5;
+  SYSTEM_TEMPLATE_RETENTION_DOWNGRADE_WARNING = 6;
+  // Предупреждение о предстоящей остановке приёма показаний за неоплату.
+  // Отправляется за N дней до остановки: остановка мониторинга без
+  // предупреждения в школе или стационаре недопустима.
+  SYSTEM_TEMPLATE_SUSPENSION_WARNING = 7;
+}
+
+message SendSystemNotificationRequest {
+  // Ключ идемпотентности доставки.
+  string request_id = 1;
+  string tenant_id = 2;
+  SystemTemplate template = 3;
+  oneof recipient {
+    // Получатель — существующий пользователь.
+    string user_id = 4;
+    // Получатель задан адресом: применяется для приглашения, у которого
+    // пользователя ещё нет в системе.
+    DirectRecipient direct = 5;
+  }
+  // Подстановки шаблона. Персональные данные сверх адреса сюда не
+  // помещаются: значения попадают во внешний канал и в журнал.
+  map<string, string> params = 6;
+}
+
+message DirectRecipient {
+  alveola.common.v1.Channel channel = 1;
+  string address = 2;
+}
+
+message SendSystemNotificationResponse {
+  string delivery_id = 1;
+  // true, если запрос с таким request_id уже был обработан.
+  bool duplicate = 2;
+}

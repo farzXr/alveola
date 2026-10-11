@@ -1,0 +1,115 @@
+' Level 4 — Scheduler / Job Queue Client
+' Пакет: internal/platform/jobs
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Job Queue Client (Scheduler)
+
+package "internal/platform/jobs" #E8F5E9 {
+
+    interface Enqueuer <<port>> {
+        +Enqueue(ctx, tx pgx.Tx, j Job) error
+        +EnqueueAt(ctx, tx pgx.Tx, j Job, at time.Time) error
+        --
+        Принимает tx: задание ставится
+        в очередь в ТОЙ ЖЕ транзакции,
+        что доменное изменение
+    }
+
+    interface Worker <<port>> {
+        +Work(ctx, j Job) error
+        +Kind() string
+    }
+
+    class Client <<struct>> {
+        -river : *river.Client
+        -workers : map[string]Worker
+        --
+        +Register(w Worker)
+        +Enqueue(ctx, tx, Job) error
+        +Run(ctx context.Context) error
+    }
+
+    class Job <<struct>> {
+        +Kind : string
+        +Args : json.RawMessage
+        +MaxAttempts : int
+        +Priority : int
+        --
+        Args сериализуются: задание
+        переживает перезапуск пода
+    }
+
+    class RetryPolicy <<struct>> {
+        +MaxAttempts : int
+        +Backoff : BackoffFunc
+        --
+        Экспоненциально с джиттером.
+        Исчерпание попыток → задание
+        в состояние discarded с
+        сохранением, а не удалением
+    }
+
+    class transactionalRule <<rule>> {
+        --
+        Задание в PostgreSQL, в той же
+        БД, что домен
+        --
+        Постановка задания и доменное
+        изменение атомарны БЕЗ
+        распределённых транзакций.
+
+        Очередь в Redis (asynq) этого
+        не дала бы: появилось бы окно,
+        где запрос на удаление данных
+        создан, а задание не
+        поставлено — то есть FR-47
+        не будет исполнен и никто
+        не узнает
+    }
+
+    class durabilityRule <<rule>> {
+        --
+        Задания переживают перезапуск
+        пода
+        --
+        time.AfterFunc и cron в памяти
+        процесса теряют всё
+        запланированное при деплое.
+
+        При выкатах несколько раз в
+        день фоновые работы не
+        выполнялись бы никогда
+    }
+}
+
+Client ..|> Enqueuer
+Client --> Worker
+Client ..> Job
+Client *-- RetryPolicy
+Client ..> transactionalRule
+Client ..> durabilityRule
+
+note right of transactionalRule
+  Тот же приём, что transactional
+  outbox (10e/05): обязательный
+  аргумент tx делает нетранзакционную
+  постановку задания невыразимой.
+
+  Разница в назначении: outbox
+  публикует наружу, очередь заданий
+  планирует работу внутри.
+end note
+
+note bottom of Client
+  Выбор river (PostgreSQL) вместо
+  asynq (Redis) продиктован именно
+  транзакционностью, а не
+  производительностью.
+
+  Объём заданий здесь мал: единицы
+  в минуту (13a-technology-stack,
+  раздел 5).
+end note
+
+@enduml

@@ -1,0 +1,143 @@
+' Level 4 — Identity & Access / IdP Admin Client
+' Пакет: internal/identity/adapter/idp
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — IdP Admin Client (Identity & Access)
+
+package "internal/identity/adapter/idp" #E8F5E9 {
+
+    interface Provisioner <<port>> {
+        +CreateUser(ctx, CreateUserInput) (subject string, error)
+        +TriggerPasswordReset(ctx, subject string) error
+        +DisableUser(ctx, subject string) error
+        +EnableUser(ctx, subject string) error
+    }
+
+    class KeycloakAdmin <<struct>> {
+        -base : string
+        -realm : string
+        -creds : ClientCredentials
+        -http : *http.Client
+        -token : *tokenCache
+        --
+        Реализует Provisioner
+    }
+
+    class CreateUserInput <<struct>> {
+        +Email : string
+        +DisplayName : string
+        +EmailVerified : bool
+        --
+        Пароля НЕТ.
+
+        Пользователь задаёт его сам по
+        ссылке, которую присылает IdP:
+        платформа пароль не принимает,
+        не передаёт и не видит (NFR-SEC-4)
+    }
+
+    class ClientCredentials <<struct>> {
+        +ClientID : string
+        +ClientSecret : Secret
+        --
+        Секрет из Vault. Сервисная учётная
+        запись с минимальным набором
+        admin-ролей: manage-users в одном
+        realm, не realm-admin
+    }
+
+    class tokenCache <<struct>> {
+        -tok : Secret
+        -exp : time.Time
+        -mu : sync.Mutex
+        --
+        Административный токен кэшируется
+        до истечения: получение токена на
+        каждый вызов УДВАИВАЕТ число
+        обращений к поставщику
+        идентичности.
+        --
+        Прежде было сказано «утраивает».
+        Арифметика: без кэша каждая
+        операция — два обращения (получить
+        токен, выполнить операцию) вместо
+        одного, то есть ровно вдвое.
+        Утроение получилось бы, если бы
+        токен запрашивался дважды на
+        операцию, а этого не происходит.
+        --
+        Обновление начинается заранее (при
+        остатке менее 30 секунд), а не по
+        факту отказа: иначе первый вызов
+        после истечения получает отказ и
+        повторяется, и задержка операции
+        удваивается именно в тот момент,
+        когда её меньше всего ждут
+    }
+
+    class idempotencyRule <<rule>> {
+        --
+        Создание при существующей почте
+          → вернуть существующий субъект,
+            НЕ ошибку
+        Отключение уже отключённого
+          → успех
+        Удаление отсутствующего
+          → успех
+        --
+        Операции вызываются из потоков
+        с повторами (принятие
+        приглашения, исключение
+        участника). Неидемпотентность
+        превратила бы повтор в отказ
+    }
+
+    class passwordNeverRule <<rule>> {
+        --
+        Пароль не проходит через
+        платформу НИ НА ОДНОМ шаге:
+        ни при создании, ни при сбросе,
+        ни при входе
+        --
+        TriggerPasswordReset только
+        ИНИЦИИРУЕТ процедуру; письмо
+        со ссылкой отправляет IdP,
+        новый пароль пользователь
+        вводит на его странице (FR-6)
+    }
+}
+
+KeycloakAdmin ..|> Provisioner
+KeycloakAdmin *-- ClientCredentials
+KeycloakAdmin *-- tokenCache
+Provisioner ..> CreateUserInput
+KeycloakAdmin ..> idempotencyRule
+KeycloakAdmin ..> passwordNeverRule
+
+note right of passwordNeverRule
+  Граница, ради фиксации которой
+  контейнер и остаётся тонким.
+
+  Метод «сменить пароль», принимающий
+  пароль, выглядел бы естественно и
+  добавил бы удобства. Он же означал бы,
+  что пароль проходит через логи, трейсы
+  и память процессов платформы —
+  прямое нарушение NFR-SEC-4.
+end note
+
+note bottom of ClientCredentials
+  Права сервисной учётной записи
+  ограничены manage-users в одном
+  realm.
+
+  realm-admin позволил бы изменять
+  конфигурацию потоков аутентификации
+  и требования к паролям — то есть
+  ослабить проверки, за которые IdP
+  и отвечает (чек-лист приёмки IdP,
+  NFR-SEC-4).
+end note
+
+@enduml

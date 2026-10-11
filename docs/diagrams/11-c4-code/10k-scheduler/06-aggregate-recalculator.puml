@@ -1,0 +1,122 @@
+' Level 4 — Scheduler / Aggregate Recalculator
+' Пакет: internal/scheduler/app/aggregates
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Aggregate Recalculator (Scheduler)
+
+package "internal/scheduler/app/aggregates" #E8F5E9 {
+
+    class Recalculator <<struct>> {
+        -ch : ClickHouseAdmin
+        -reporter : *report.Reporter
+        -lookback : time.Duration
+        --
+        +RecalcHourly(ctx) (Stats, error)
+        +RecalcDaily(ctx) (Stats, error)
+        +RecalcRange(ctx, TenantID, from, until time.Time) error
+        +DetectDrift(ctx) ([]Drift, error)
+    }
+
+    class Drift <<struct>> {
+        +TenantID : TenantID
+        +Bucket : time.Time
+        +RawCount : int64
+        +AggCount : int64
+        --
+        Расхождение между сырыми данными
+        и агрегатом
+    }
+
+    class lookbackRule <<rule>> {
+        --
+        Пересчитывается не только
+        последний час, но окно lookback
+        (по умолчанию 3 часа)
+        --
+        Сообщение может прийти с
+        задержкой: устройство было
+        offline и отправило накопленное,
+        либо переигран DLQ.
+
+        Пересчёт только текущего часа
+        оставил бы такие данные вне
+        агрегатов навсегда
+    }
+
+    class idempotentRule <<rule>> {
+        --
+        Пересчёт ИДЕМПОТЕНТЕН:
+        INSERT ... ON конфликт заменить
+        либо удаление bucket перед
+        вставкой
+        --
+        Повторный запуск при
+        неопределённом исходе
+        предыдущего не должен удваивать
+        значения
+    }
+
+    class driftDetection <<rule>> {
+        --
+        DetectDrift сравнивает
+        count(сырые) и count(агрегат)
+        по случайной выборке окон
+        --
+        Расхождение означает пропущенный
+        пересчёт либо частично
+        применённую мутацию.
+
+        Внеплановый запуск пересчёта —
+        штатная процедура рунбука
+        (раздел 4), и она опирается
+        на эту проверку
+    }
+
+    class notMaterializedViewRule <<rationale>> {
+        --
+        Почему не полагаемся только на
+        материализованные представления
+        ClickHouse
+        --
+        MV обновляются при ВСТАВКЕ и
+        не видят ни удалений по TTL,
+        ни данных, доставленных задним
+        числом.
+
+        MV остаются основным механизмом;
+        этот компонент — коррекция
+        расхождений
+    }
+}
+
+Recalculator ..> Drift
+Recalculator ..> lookbackRule
+Recalculator ..> idempotentRule
+Recalculator ..> driftDetection
+Recalculator ..> notMaterializedViewRule
+
+note right of lookbackRule
+  Данные, пришедшие задним числом, —
+  не редкость, а норма для IoT.
+
+  Устройство на объекте с нестабильным
+  интернетом накапливает показания
+  и отправляет пачкой при
+  восстановлении связи. Агрегат за
+  прошедший час обязан их учесть.
+end note
+
+note bottom of driftDetection
+  Расхождение агрегата с сырыми
+  данными проявляется для
+  пользователя как «график показывает
+  не то, что было».
+
+  Обнаруживать это по обращению
+  клиента — худший из возможных
+  способов, отсюда регулярная
+  выборочная сверка.
+end note
+
+@enduml

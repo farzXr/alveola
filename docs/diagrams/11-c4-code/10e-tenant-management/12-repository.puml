@@ -1,0 +1,173 @@
+' Level 4 — Tenant Management / Repository
+' Пакет: internal/tenant/adapter/repo
+'
+' Правка этой редакции: порты объявлены в пакетах-ПОТРЕБИТЕЛЯХ
+' (app/*), а не рядом с реализацией. Объявление порта в пакете
+' адаптера переворачивает направление зависимостей: прикладной слой
+' начинает импортировать адаптер, и подстановка другой реализации
+' требует правки прикладного кода — ровно того, чего порт должен
+' избегать. Ниже интерфейсы показаны для полноты картины с указанием
+' пакета, в котором они ОБЪЯВЛЕНЫ.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Repository (Tenant Management)
+
+package "порты, объявленные в пакетах-потребителях" #FFF8E1 {
+
+    interface SiteRepository <<port>> {
+        +Save(ctx, tx, Site) error
+        +SetStatus(ctx, tx, SiteID, SiteStatus, at) error
+        +Get(ctx, SiteID) (Site, error)
+        +List(ctx, Page) ([]Site, string, error)
+        +Delete(ctx, tx, SiteID) error
+        +RevokeSiteRoles(ctx, tx, SiteID) (int, error)
+        +CountByTenant(ctx, tx) (int, error)
+        --
+        Объявлен в app/sites
+    }
+
+    interface SiteRoleRepository <<port>> {
+        +Upsert(ctx, tx, SiteRoleGrant) error
+        +Delete(ctx, tx, UserID, SiteID) error
+        +DeleteBySite(ctx, tx, SiteID) error
+        +DeleteByUser(ctx, tx, UserID) error
+        +ByUser(ctx, UserID) ([]SiteRoleGrant, error)
+        +BySite(ctx, SiteID) ([]SiteRoleGrant, error)
+        --
+        Объявлен в app/siteroles
+    }
+
+    interface MemberRepository <<port>> {
+        --
+        Объявлен в app/members
+    }
+    interface SubscriptionRepository <<port>> {
+        --
+        Объявлен в app/subscriptions
+    }
+    interface DataRequestRepository <<port>> {
+        --
+        Объявлен в app/datareq
+    }
+    interface CounterRepository <<port>> {
+        +Counts(ctx, tx) (Counts, error)
+        --
+        Объявлен в app/quota.
+        Один запрос вместо четырёх:
+        устройства, правила, пользователи,
+        площадки считаются вместе для
+        отчёта об использовании
+    }
+
+    interface SiteRefCounts <<port>> {
+        +CountsForSite(ctx, tx, SiteID) (Counts, error)
+        +ApplyBindingChange(ctx, tx, BindingChange) error
+        +ApplyRuleChange(ctx, tx, RuleChange) error
+        --
+        Объявлен в app/sites.
+        Проекция ссылок на площадку,
+        обновляемая событиями (02)
+    }
+
+    class noTenantArgRule <<rule>> {
+        --
+        Организация НЕ передаётся
+        аргументом ни в одном методе
+        --
+        Она задана параметром соединения и
+        применяется политикой изоляции
+        строк.
+
+        Аргумент был бы вторым источником
+        истины: при расхождении между
+        аргументом и параметром соединения
+        политика ничего не заметит — она
+        фильтрует по параметру. Запрос
+        вернёт пустой результат вместо
+        ошибки, и дефект проявится как
+        «данные пропали», а не как отказ.
+
+        Прежде организация передавалась
+        аргументом в большинстве методов.
+    }
+}
+
+package "internal/tenant/adapter/repo" #E8F5E9 {
+
+    class PGRepo <<struct>> {
+        -pool : *pg.Pool
+        -q : *models.Queries
+        --
+        Реализует все порты выше.
+        Методы, которые могут быть частью
+        составной операции, принимают
+        транзакцию; методы чтения для
+        отображения открывают её сами
+        через pool.InTenantTx
+    }
+
+    class compositeKeys <<constraint>> {
+        --
+        USER_SITE_ROLES:
+          FK (tenant_id, user_id)
+             → USERS
+          FK (tenant_id, site_id)
+             → SITES
+        --
+        Композитные ключи, а не простые:
+        без tenant_id в ключе роль можно
+        выдать на площадку ЧУЖОЙ
+        организации — прямое нарушение
+        BR-4 при формально корректном FK
+    }
+
+    class rlsNote <<note-type>> {
+        --
+        Все таблицы схемы tenants:
+        ENABLE + FORCE ROW LEVEL SECURITY,
+        политика с USING и WITH CHECK
+        (см. ../00-cross-cutting/tenant-isolation.md)
+    }
+}
+
+PGRepo ..|> SiteRepository
+PGRepo ..|> SiteRoleRepository
+PGRepo ..|> MemberRepository
+PGRepo ..|> SubscriptionRepository
+PGRepo ..|> DataRequestRepository
+PGRepo ..|> CounterRepository
+PGRepo ..> compositeKeys
+PGRepo ..> rlsNote
+
+note right of compositeKeys
+  Единственное место комплекта, где
+  внешние ключи КОМПОЗИТНЫЕ.
+
+  Обе таблицы — SITES и USERS — живут
+  в одной схеме tenants, поэтому ключ
+  возможен (в отличие от DEVICES.site_id,
+  где схемы разных владельцев).
+
+  Раз возможен — обязан включать
+  tenant_id: простой FK на site_id
+  позволил бы выдать роль на площадку
+  другой организации.
+end note
+
+note bottom of PGRepo
+  Методы записи принимают tx, чтения —
+  нет.
+
+  Асимметрия намеренная: запись почти
+  всегда входит в транзакцию вместе с
+  записью в outbox, чтение — нет.
+  Требовать tx у чтения означало бы
+  открывать транзакцию ради одного
+  SELECT в каждом вызывающем месте.
+end note
+
+PGRepo ..> noTenantArgRule
+PGRepo ..|> SiteRefCounts
+
+@enduml

@@ -1,0 +1,104 @@
+' Level 4 — Tenant Management / Non-Payment Suspender
+' Пакет: internal/tenant/app/billing
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Non-Payment Suspender (Tenant Management)
+
+package "internal/tenant/app/billing" #E8F5E9 {
+
+    class Suspender <<struct>> {
+        -repo : SubscriptionRepository
+        -tenants : TenantRepository
+        -notify : NotifyPort
+        -clock : Clock
+        --
+        +OnChargeFailed(ctx, TenantID, Event) error
+        +SuspendExpired(ctx) error
+        +Reinstate(ctx, TenantID) error
+        --
+        НИ ОДИН метод не принимает
+        support_operator_id — его здесь
+        просто неоткуда взять
+    }
+
+    class gracePeriod <<rule>> {
+        --
+        Неуспешное списание
+          → уведомить Owner
+          → GracePeriodEndsAt = now + 15 дней
+        По истечении без оплаты
+          → TENANT_STATUS_SUSPENDED_NONPAYMENT
+        Поступление оплаты
+          → Reinstate, статус ACTIVE
+        --
+        Обратимо (FR-43)
+    }
+
+    class suspensionEffect <<table>> {
+        --
+        ПРИОСТАНАВЛИВАЕТСЯ:
+          приём телеметрии
+        СОХРАНЯЕТСЯ:
+          доступ к данным,
+          выгрузка по 152-ФЗ,
+          журнал аудита
+        --
+        Приостановка — не блокировка
+        доступа к собственным данным:
+        право на выгрузку (FR-46)
+        не зависит от оплаты
+    }
+
+    class separationRule <<rule>> {
+        --
+        SuspendForNonPayment ≠ BlockTenant
+        --
+        Разные методы, разные права
+        вызова, разные статусы:
+        SUSPENDED_NONPAYMENT против
+        BLOCKED_ADMIN.
+
+        Административная блокировка
+        требует support_operator_id и
+        записи в журнал аудита;
+        автоматическая приостановка —
+        нет, и НЕ ДОЛЖНА его
+        подставлять
+    }
+}
+
+Suspender ..> gracePeriod
+Suspender ..> suspensionEffect
+Suspender ..> separationRule
+
+note right of separationRule
+  Почему это отдельный компонент,
+  а не флаг в BlockTenant.
+
+  Подстановка фиктивного
+  support_operator_id автоматическим
+  процессом означала бы фальсификацию
+  журнала аудита: в нём появилась бы
+  запись о действии сотрудника,
+  которого не было (FR-43 против FR-33).
+
+  Журнал аудита — свидетельство
+  действий людей. Автомат в нём
+  фигурировать не должен.
+end note
+
+note bottom of Suspender
+  Отсутствие параметра
+  support_operator_id в сигнатурах —
+  не упущение, а способ сделать
+  фальсификацию невыразимой.
+
+  Разграничение дополнительно закрыто
+  allow-list'ом вызовов в service mesh:
+  биллинговый процесс физически не
+  может вызвать BlockTenant
+  (TC-FR43-01).
+end note
+
+@enduml

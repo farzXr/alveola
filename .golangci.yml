@@ -1,0 +1,253 @@
+# Конфигурация golangci-lint.
+#
+# Файл входит в комплект документации как проектное решение, а не как
+# служебная настройка: правила границ модулей (раздел depguard) —
+# единственное, что делает архитектурное соглашение
+# «модуль доступен только через port» проверяемым. Соглашение, которое
+# нельзя нарушить незаметно, соглашением не является.
+#
+# Обоснование каждого правила — в
+# docs/diagrams/11-c4-code/00-cross-cutting/go-module-structure.md.
+#
+# Блоки «<модуль>-internals» порождаются скриптом
+# scripts/gen-depguard.sh из фактической раскладки каталогов internal/.
+# Править их вручную не нужно: CI сверяет их с раскладкой и блокирует
+# слияние при расхождении. Причина — не аккуратность, а молчаливость
+# расхождения: отсутствующий блок не является ошибкой конфигурации, он
+# просто не проверяет ничего, и новый модуль оказывается без границы.
+
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  enable:
+    - depguard
+    - errcheck
+    - govet
+    - staticcheck
+    - ineffassign
+    - unused
+    - bodyclose
+    - contextcheck
+    - errorlint
+    - gosec
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - copyloopvar
+    - nilerr
+    - exhaustive
+
+linters-settings:
+  # Проверка полноты разбора перечислений. Включена намеренно: перечни
+  # состояний тревоги, причин смены состояния устройства и классов
+  # отказа расширяются, и молча не обработанное новое значение — самый
+  # частый способ получить «ничего не произошло» вместо ошибки.
+  exhaustive:
+    default-signifies-exhaustive: false
+
+  gosec:
+    excludes: []
+    # G112 (Slowloris) не отключается: обязательность
+    # ReadHeaderTimeout — часть решения по HTTP-серверу
+    # (13a-technology-stack.md, раздел 3.1).
+
+  errcheck:
+    check-type-assertions: true
+    check-blank: true
+
+  depguard:
+    rules:
+      # --- BEGIN GENERATED depguard modules (scripts/gen-depguard.sh) ---
+      admin-internals:
+        files:
+          - '**/internal/**'
+          - '!**/internal/admin/**'
+        deny:
+          - pkg: alveola/internal/admin/app
+            desc: >
+              Внутренности модуля admin недоступны извне. Разрешён только
+              alveola/internal/admin/port.
+          - pkg: alveola/internal/admin/domain
+            desc: >
+              То же для доменного слоя admin.
+          - pkg: alveola/internal/admin/adapter
+            desc: >
+              То же для адаптеров admin. Подстановка реализации
+              выполняется в cmd/, а не импортом адаптера потребителем.
+      device-internals:
+        files:
+          - '**/internal/**'
+          - '!**/internal/device/**'
+        deny:
+          - pkg: alveola/internal/device/app
+            desc: >
+              Внутренности модуля device недоступны извне. Разрешён только
+              alveola/internal/device/port.
+          - pkg: alveola/internal/device/domain
+            desc: >
+              То же для доменного слоя device.
+          - pkg: alveola/internal/device/adapter
+            desc: >
+              То же для адаптеров device. Подстановка реализации
+              выполняется в cmd/, а не импортом адаптера потребителем.
+      identity-internals:
+        files:
+          - '**/internal/**'
+          - '!**/internal/identity/**'
+        deny:
+          - pkg: alveola/internal/identity/app
+            desc: >
+              Внутренности модуля identity недоступны извне. Разрешён только
+              alveola/internal/identity/port.
+          - pkg: alveola/internal/identity/domain
+            desc: >
+              То же для доменного слоя identity.
+          - pkg: alveola/internal/identity/adapter
+            desc: >
+              То же для адаптеров identity. Подстановка реализации
+              выполняется в cmd/, а не импортом адаптера потребителем.
+      monitoring-internals:
+        files:
+          - '**/internal/**'
+          - '!**/internal/monitoring/**'
+        deny:
+          - pkg: alveola/internal/monitoring/app
+            desc: >
+              Внутренности модуля monitoring недоступны извне. Разрешён только
+              alveola/internal/monitoring/port.
+          - pkg: alveola/internal/monitoring/domain
+            desc: >
+              То же для доменного слоя monitoring.
+          - pkg: alveola/internal/monitoring/adapter
+            desc: >
+              То же для адаптеров monitoring. Подстановка реализации
+              выполняется в cmd/, а не импортом адаптера потребителем.
+      notification-internals:
+        files:
+          - '**/internal/**'
+          - '!**/internal/notification/**'
+        deny:
+          - pkg: alveola/internal/notification/app
+            desc: >
+              Внутренности модуля notification недоступны извне. Разрешён только
+              alveola/internal/notification/port.
+          - pkg: alveola/internal/notification/domain
+            desc: >
+              То же для доменного слоя notification.
+          - pkg: alveola/internal/notification/adapter
+            desc: >
+              То же для адаптеров notification. Подстановка реализации
+              выполняется в cmd/, а не импортом адаптера потребителем.
+      scheduler-internals:
+        files:
+          - '**/internal/**'
+          - '!**/internal/scheduler/**'
+        deny:
+          - pkg: alveola/internal/scheduler/app
+            desc: >
+              Внутренности модуля scheduler недоступны извне. Разрешён только
+              alveola/internal/scheduler/port.
+          - pkg: alveola/internal/scheduler/domain
+            desc: >
+              То же для доменного слоя scheduler.
+          - pkg: alveola/internal/scheduler/adapter
+            desc: >
+              То же для адаптеров scheduler. Подстановка реализации
+              выполняется в cmd/, а не импортом адаптера потребителем.
+      telemetry-internals:
+        files:
+          - '**/internal/**'
+          - '!**/internal/telemetry/**'
+        deny:
+          - pkg: alveola/internal/telemetry/app
+            desc: >
+              Внутренности модуля telemetry недоступны извне. Разрешён только
+              alveola/internal/telemetry/port.
+          - pkg: alveola/internal/telemetry/domain
+            desc: >
+              То же для доменного слоя telemetry.
+          - pkg: alveola/internal/telemetry/adapter
+            desc: >
+              То же для адаптеров telemetry. Подстановка реализации
+              выполняется в cmd/, а не импортом адаптера потребителем.
+      tenant-internals:
+        files:
+          - '**/internal/**'
+          - '!**/internal/tenant/**'
+        deny:
+          - pkg: alveola/internal/tenant/app
+            desc: >
+              Внутренности модуля tenant недоступны извне. Разрешён только
+              alveola/internal/tenant/port.
+          - pkg: alveola/internal/tenant/domain
+            desc: >
+              То же для доменного слоя tenant.
+          - pkg: alveola/internal/tenant/adapter
+            desc: >
+              То же для адаптеров tenant. Подстановка реализации
+              выполняется в cmd/, а не импортом адаптера потребителем.
+      # --- END GENERATED depguard modules ---
+
+      # Домен не знает об инфраструктуре — одно правило на все модули.
+      # Вложенные контексты (device/provisioning, telemetry/ingestion)
+      # покрыты вторым шаблоном.
+      domain-purity:
+        files:
+          - '**/internal/*/domain/**'
+          - '**/internal/*/*/domain/**'
+        deny:
+          - pkg: alveola/internal/platform/pg
+            desc: Доменный слой не знает о базе данных.
+          - pkg: alveola/internal/platform/ch
+            desc: Доменный слой не знает об аналитическом хранилище.
+          - pkg: alveola/internal/platform/msgbus
+            desc: Доменный слой не знает о шине сообщений.
+          - pkg: github.com/jackc/pgx
+            desc: >
+              Транзакция не передаётся в домен. Единица работы — в app:
+              иначе исчерпывающая проверка доменных правил требует базы
+              данных.
+          - pkg: github.com/twmb/franz-go
+            desc: Доменный слой не знает о брокере сообщений.
+          - pkg: github.com/redis/go-redis
+            desc: Доменный слой не знает о кэше.
+
+      # platform не зависит от модулей: иначе общая инфраструктура
+      # начинает знать о предметной области, и порядок сборки
+      # перестаёт быть определённым.
+      platform-purity:
+        files:
+          - '**/internal/platform/**'
+        deny:
+          - pkg: alveola/internal/
+            desc: >
+              Общая инфраструктура не импортирует модули. Требуется
+              интерфейс в platform и реализация в модуле.
+
+      # Порождённый код не импортируется доменом и прикладным слоем:
+      # структуры запросов и ответов — деталь транспорта.
+      generated-in-adapters-only:
+        files:
+          - '**/internal/*/app/**'
+          - '**/internal/*/domain/**'
+          - '**/internal/*/*/app/**'
+          - '**/internal/*/*/domain/**'
+        deny:
+          - pkg: alveola/gen/
+            desc: >
+              Порождённые из контракта типы используются только в
+              адаптерах. Прикладной и доменный слой работают со своими
+              значениями — иначе смена контракта становится правкой
+              доменного кода.
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  # Новых замечаний быть не должно: перечень линтеров подобран так,
+  # чтобы чистая сборка была достижима, а не так, чтобы её приходилось
+  # объявлять исключениями.
+  exclude-use-default: false

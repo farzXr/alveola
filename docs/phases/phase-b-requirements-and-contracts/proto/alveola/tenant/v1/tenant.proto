@@ -1,0 +1,1088 @@
+syntax = "proto3";
+
+package alveola.tenant.v1;
+
+option go_package = "alveola/gen/alveola/tenant/v1;tenantv1";
+
+import "google/protobuf/timestamp.proto";
+import "google/protobuf/field_mask.proto";
+import "alveola/common/v1/common.proto";
+
+// Tenant Management — организации, площадки, участники, роли, тариф,
+// подписка, запросы на выгрузку и удаление данных.
+//
+// Владелец таблиц площадок и ролей на них, то есть ИСТОЧНИК ИСТИНЫ для
+// графа прав: движок авторизации получает отношения отсюда через
+// транзакционный outbox и собственной моделью прав не владеет.
+//
+// Заголовок x-tenant-id обязателен для всех методов, КРОМЕ следующих, где
+// организация либо неизвестна по построению, либо вызов выполняется
+// поперёк организаций: CreateTenant, AcceptInvitation, ListTenants.
+// Перечень нормативен и совпадает с 05-api-contracts-overview.md.
+//
+// GetSite вызывается Device Identity и Monitoring & Rules при закреплении
+// устройства за площадкой и создании правила площадки. Это замена
+// внешнему ключу: площадки живут в схеме tenants, устройства — в схеме
+// devices, и ключ между ними пересёк бы границу владения данными
+// (06-data-contracts.md, раздел 4.1.1).
+
+service TenantService {
+  // ---- Организация ----
+  rpc CreateTenant(CreateTenantRequest) returns (CreateTenantResponse);
+  rpc GetTenant(GetTenantRequest) returns (GetTenantResponse);
+  rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse); // только Platform Admin (FR-32)
+
+  // ---- Квоты ----
+  rpc CheckDeviceQuota(CheckDeviceQuotaRequest) returns (CheckDeviceQuotaResponse);
+  // Устарел: квоту правил считает Monitoring & Rules (решение Р-11).
+  // Сохранён для совместимости до R2 и возвращает UNIMPLEMENTED.
+  rpc CheckRuleQuota(CheckRuleQuotaRequest) returns (CheckRuleQuotaResponse);
+  rpc CheckUserQuota(CheckUserQuotaRequest) returns (CheckUserQuotaResponse);
+  rpc CheckSiteQuota(CheckSiteQuotaRequest) returns (CheckSiteQuotaResponse);
+  rpc GetUsageReport(GetUsageReportRequest) returns (GetUsageReportResponse);
+
+  // ---- Пользователи и роли ----
+  rpc InviteUser(InviteUserRequest) returns (InviteUserResponse);
+  rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse);
+  rpc RevokeInvitation(RevokeInvitationRequest) returns (RevokeInvitationResponse);
+  rpc ListMembers(ListMembersRequest) returns (ListMembersResponse);
+  rpc AssignRole(AssignRoleRequest) returns (AssignRoleResponse);
+  rpc RemoveMember(RemoveMemberRequest) returns (RemoveMemberResponse);
+
+  // ---- Площадки (BR-28, FR-53…FR-60) ----
+
+  rpc CreateSite(CreateSiteRequest) returns (CreateSiteResponse);
+  rpc RenameSite(RenameSiteRequest) returns (RenameSiteResponse);
+  rpc ListSites(ListSitesRequest) returns (ListSitesResponse);
+
+  // Вызывается другими сервисами перед сохранением ссылки на площадку.
+  // Возвращает NOT_FOUND, если площадка не существует ЛИБО принадлежит
+  // другой организации — коды неразличимы (FR-51).
+  rpc GetSite(GetSiteRequest) returns (GetSiteResponse);
+
+  // Удаление запрещено, пока на площадку есть ссылки (FR-59):
+  // FAILED_PRECONDITION с перечнем блокирующих ресурсов. Каскадного
+  // удаления нет — устройство без площадки становится нераспределённым
+  // только по явному решению Admin.
+  rpc DeleteSite(DeleteSiteRequest) returns (DeleteSiteResponse);
+
+  // ---- Роли уровня площадки ----
+
+  // Роль ROLE_OWNER на площадку не назначается: ответственность за
+  // биллинг и данные организации неделима по объектам (FR-60).
+  // Попытка — INVALID_ARGUMENT.
+  rpc GrantSiteRole(GrantSiteRoleRequest) returns (GrantSiteRoleResponse);
+  rpc RevokeSiteRole(RevokeSiteRoleRequest) returns (RevokeSiteRoleResponse);
+  rpc ListSiteRoles(ListSiteRolesRequest) returns (ListSiteRolesResponse);
+
+  // Эффективная область действия пользователя: роль уровня организации и
+  // перечень площадок с ролями.
+  //
+  // ТОЛЬКО ДЛЯ ОТОБРАЖЕНИЯ в интерфейсе («у вас доступ к площадкам A и
+  // B»). Решение о доступе по нему принимать запрещено: единственной
+  // точкой принятия решения является движок авторизации (NFR-SEC-7), а
+  // вторая точка неизбежно разойдётся с первой. Прежняя формулировка
+  // «используется при первичном разрешении доступа» эту вторую точку и
+  // создавала.
+  rpc GetEffectiveScope(GetEffectiveScopeRequest) returns (GetEffectiveScopeResponse);
+
+  // Числовые лимиты тарифа организации. Вызывается Monitoring & Rules
+  // вместо CheckRuleQuota: эффективный набор правил устройства вне
+  // владельца схемы rules не вычислим, поэтому лимит отдаёт Tenant, а
+  // считает M&R под консультативной блокировкой в той же транзакции,
+  // что и вставка правила (решение Р-11).
+  rpc GetPlanLimits(GetPlanLimitsRequest) returns (GetPlanLimitsResponse);
+
+  // Оформление подписки с оплатой (FR-39). Прежде существовали только
+  // чтение и смена тарифа, то есть оформить и оплатить подписку было
+  // невозможно.
+  rpc CreateSubscription(CreateSubscriptionRequest) returns (CreateSubscriptionResponse);
+  rpc CancelSubscription(CancelSubscriptionRequest) returns (CancelSubscriptionResponse);
+  rpc ResumeSubscription(ResumeSubscriptionRequest) returns (ResumeSubscriptionResponse);
+
+  // Событие платёжного провайдера. Обработчик обязан проверить подпись и
+  // отсечь повтор по идентификатору события: провайдеры повторяют
+  // доставку, и повторная обработка успешного списания сдвинула бы
+  // период оплаты дважды (FR-43).
+  rpc HandlePaymentEvent(HandlePaymentEventRequest) returns (HandlePaymentEventResponse);
+
+  // Перечень приглашений и запросов на выгрузку и удаление данных.
+  // Отсутствовали, хотя соответствующие экраны предусмотрены.
+  rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
+  rpc ListDataRequests(ListDataRequestsRequest) returns (ListDataRequestsResponse);
+  rpc UpdateDataRequestStatus(UpdateDataRequestStatusRequest) returns (UpdateDataRequestStatusResponse);
+  rpc GetRetentionPolicy(GetRetentionPolicyRequest) returns (GetRetentionPolicyResponse);
+
+  // Настройка федерации корпоративного провайдера идентификации (FR-3).
+  rpc GetSsoConfig(GetSsoConfigRequest) returns (GetSsoConfigResponse);
+  rpc UpdateSsoConfig(UpdateSsoConfigRequest) returns (UpdateSsoConfigResponse);
+
+  // ---- Подписка и биллинг (BR-15) ----
+  rpc GetSubscription(GetSubscriptionRequest) returns (GetSubscriptionResponse);
+  rpc ChangePlan(ChangePlanRequest) returns (ChangePlanResponse);
+  rpc ListInvoices(ListInvoicesRequest) returns (ListInvoicesResponse);
+
+  // Автоматическая приостановка за неоплату (FR-43). Вызывается биллинговым
+  // процессом, НЕ требует support_operator_id и обратима при поступлении
+  // оплаты. Отличается от BlockTenant и по смыслу, и по праву вызова.
+  rpc SuspendForNonPayment(SuspendForNonPaymentRequest) returns (SuspendForNonPaymentResponse);
+  rpc ReinstateTenant(ReinstateTenantRequest) returns (ReinstateTenantResponse);
+
+  // ---- Административные операции (только Platform Admin & Audit) ----
+
+  // Блокировка за нарушение условий использования (FR-33).
+  rpc BlockTenant(BlockTenantRequest) returns (BlockTenantResponse);
+  rpc UnblockTenant(UnblockTenantRequest) returns (UnblockTenantResponse);
+  // Индивидуальное расширение лимитов (FR-45).
+  rpc SetCustomLimitOverride(SetCustomLimitOverrideRequest) returns (SetCustomLimitOverrideResponse);
+
+  // ---- Права субъекта данных (152-ФЗ, FR-46…FR-48) ----
+  rpc RequestDataExport(RequestDataExportRequest) returns (RequestDataExportResponse);
+  rpc RequestDataDeletion(RequestDataDeletionRequest) returns (RequestDataDeletionResponse);
+  rpc GetDataRequest(GetDataRequestRequest) returns (GetDataRequestResponse);
+}
+
+// Статус организации. В v1.0 существовал только boolean blocked, который
+// не мог выразить ни пробный период, ни ожидание подтверждения email,
+// ни приостановку за неоплату.
+enum TenantStatus {
+  TENANT_STATUS_UNSPECIFIED          = 0;
+  TENANT_STATUS_PENDING_VERIFICATION = 1; // email владельца не подтверждён (FR-5)
+  TENANT_STATUS_TRIAL                = 2; // пробный период (FR-42)
+  TENANT_STATUS_ACTIVE               = 3;
+  TENANT_STATUS_SUSPENDED_NONPAYMENT = 4; // автоматически, обратимо (FR-43)
+  TENANT_STATUS_BLOCKED_ADMIN        = 5; // решение Platform Admin (FR-33)
+  TENANT_STATUS_PENDING_DELETION     = 6; // отмена подписки, 30 дней до удаления
+}
+
+// Индивидуальное расширение лимитов (14-pricing-model.md, раздел 4).
+message CustomLimitOverride {
+  // Значение 0 означает «не переопределён»; ноль как законный лимит не
+  // используется — лимит 0 выражается отказом в функции, а не нулём.
+  int32 device_limit = 1;
+  int32 rules_per_device_limit = 2;
+  int32 user_limit = 3;
+  int32 history_retention_days = 4;
+  int32 site_limit = 5;
+  string reason_code = 6;
+  alveola.common.v1.Actor granted_by = 7;
+  // ОБЯЗАТЕЛЕН. Бессрочное расширение лимитов означает, что тариф для
+  // этой организации перестаёт действовать, а причина расширения
+  // забывается вместе со сменой сотрудника поддержки. По истечении срока
+  // действуют лимиты тарифа.
+  google.protobuf.Timestamp expires_at = 8;
+
+  reserved 9;
+  reserved "granted_by_operator_id";
+}
+
+message Tenant {
+  string tenant_id = 1;
+  string name = 2;
+  alveola.common.v1.Plan plan = 3;
+  TenantStatus status = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp trial_ends_at = 6;
+  CustomLimitOverride custom_limit_override = 7;
+  // Заполняется при переходе в PENDING_DELETION (BR-20, 30 дней)
+  google.protobuf.Timestamp deletion_scheduled_at = 8;
+  string status_reason = 9;
+}
+
+message CreateTenantRequest {
+  string name = 1;
+  string owner_email = 2;
+  alveola.common.v1.Plan plan = 3; // по умолчанию PLAN_TRIAL
+  string idempotency_key = 4;
+}
+
+message GetTenantRequest {
+  string tenant_id = 1;
+}
+
+message ListTenantsRequest {
+  string support_operator_id = 1; // обязателен для аудита (FR-35)
+  repeated TenantStatus statuses = 2;
+  string query = 3;
+  string cursor = 4;
+  int32 limit = 5;
+}
+
+message TenantPage {
+  repeated Tenant tenants = 1;
+  string next_cursor = 2;
+}
+
+// ---- Квоты ----
+
+message CheckDeviceQuotaRequest {
+  string tenant_id = 1;
+  int32 requested_additional_devices = 2;
+}
+
+// Лимит правил задан НА УСТРОЙСТВО, поэтому device_id обязателен.
+message CheckRuleQuotaRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+  int32 requested_additional_rules = 3;
+}
+
+message CheckUserQuotaRequest {
+  string tenant_id = 1;
+  int32 requested_additional_users = 2;
+}
+
+message QuotaCheckResponse {
+  bool allowed = 1;
+  int32 current_count = 2;
+  int32 limit = 3;
+  // true, если лимит взят из custom_limit_override, а не из тарифа
+  bool limit_overridden = 4;
+  // Доля использования, по которой Gateway решает, показывать ли
+  // предупреждение «80% лимита» (FR-12)
+  double utilization = 5;
+}
+
+message GetUsageReportRequest {
+  string tenant_id = 1;
+}
+
+message UsageReport {
+  string tenant_id = 1;
+  alveola.common.v1.Plan plan = 2;
+  int32 device_count = 3;
+  int32 device_limit = 4;
+  // Лимит правил — на устройство; агрегаты по организации приводятся
+  // отдельно и лимитом не являются
+  int32 rules_per_device_limit = 5;
+  int32 max_rules_on_single_device = 6;
+  int32 total_rule_count = 7;
+  int32 user_count = 8;
+  int32 user_limit = 9;
+  int32 history_retention_days = 10;
+  bool limits_overridden = 11;
+  int32 site_count = 12;
+  int32 site_limit = 13;
+}
+
+// ---- Пользователи и роли ----
+
+message InviteUserRequest {
+  string tenant_id = 1;
+  string email = 2;
+  alveola.common.v1.OrgRole role = 3; // по умолчанию ROLE_VIEWER (принцип наименьших привилегий)
+  string invited_by_user_id = 4;
+  string idempotency_key = 5;
+}
+
+message Invitation {
+  string invitation_id = 1;
+  string tenant_id = 2;
+  string email = 3;
+  alveola.common.v1.OrgRole role = 4;
+  InvitationStatus status = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  google.protobuf.Timestamp accepted_at = 7;
+}
+
+message AcceptInvitationRequest {
+  string invitation_token = 1; // сравнивается с хешем, сам токен не хранится
+  string idp_subject_id = 2;
+}
+
+message RevokeInvitationRequest {
+  string invitation_id = 1;
+  string tenant_id = 2;
+  string revoked_by_user_id = 3;
+}
+
+message RevokeInvitationResponse {
+  bool revoked = 1;
+}
+
+message Membership {
+  string tenant_id = 1;
+  string user_id = 2;
+  string email = 3;
+  alveola.common.v1.OrgRole role = 4;
+  MembershipStatus status = 5;
+  google.protobuf.Timestamp joined_at = 6;
+}
+
+message ListMembersRequest {
+  string tenant_id = 1;
+  string cursor = 2;
+  int32 limit = 3;
+}
+
+message MembershipList {
+  repeated Membership members = 1;
+  string next_cursor = 2;
+}
+
+message AssignRoleRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  alveola.common.v1.OrgRole role = 3;
+  string changed_by_user_id = 4; // для аудита, BR-19
+}
+
+// ============================================================
+// Площадки и область действия роли (BR-28, FR-53…FR-60)
+// ============================================================
+
+message Site {
+  string site_id = 1;
+  string tenant_id = 2;
+  string name = 3;         // уникально в пределах организации
+  string description = 4;
+  int32 device_count = 5;  // справочно; блокирует удаление (FR-59)
+  google.protobuf.Timestamp created_at = 6;
+}
+
+message CreateSiteRequest {
+  string tenant_id = 1;
+  string name = 2;
+  string description = 3;
+  string created_by_user_id = 4;
+}
+
+message RenameSiteRequest {
+  string tenant_id = 1;
+  string site_id = 2;
+  string name = 3;
+  string changed_by_user_id = 4;
+}
+
+message GetSiteRequest {
+  string tenant_id = 1;
+  string site_id = 2;
+}
+
+message ListSitesRequest {
+  string tenant_id = 1;
+  string cursor = 2;
+  int32 limit = 3;
+  // Если задан, возвращаются только площадки, доступные пользователю
+  // (FR-10a). Пустое значение допустимо лишь для ролей уровня
+  // организации и для внутренних вызовов.
+  string for_user_id = 4;
+}
+
+message SitePage {
+  repeated Site sites = 1;
+  string next_cursor = 2;
+}
+
+message DeleteSiteRequest {
+  string tenant_id = 1;
+  string site_id = 2;
+  string deleted_by_user_id = 3;
+}
+
+message DeleteSiteResponse {
+  bool deleted = 1;
+  // Заполняется при FAILED_PRECONDITION: что именно блокирует удаление.
+  // Возвращается перечень, а не только счётчик, — иначе Admin не знает,
+  // что открепить (FR-59).
+  repeated BlockingReference blocking_references = 2;
+}
+
+message BlockingReference {
+  string resource_type = 1; // DEVICE | RULE
+  string resource_id = 2;
+  string owner_service = 3; // кто держит ссылку
+}
+
+message SiteRoleGrant {
+  string grant_id = 1;
+  string tenant_id = 2;
+  string user_id = 3;
+  string site_id = 4;
+  // Отдельный тип, а не общая роль организации: общий тип позволял бы
+  // передать ORG_ROLE_OWNER, и запрет FR-60 приходилось бы проверять в
+  // коде вместо типа.
+  alveola.common.v1.SiteRole role = 5;
+  string granted_by_user_id = 6; // FR-55, аудит
+  google.protobuf.Timestamp granted_at = 7;
+}
+
+message GrantSiteRoleRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  string site_id = 3;
+  alveola.common.v1.SiteRole role = 4;
+  string granted_by_user_id = 5;
+}
+
+message RevokeSiteRoleRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  string site_id = 3;
+  string revoked_by_user_id = 4;
+}
+
+message RevokeSiteRoleResponse {
+  bool revoked = 1;
+}
+
+message ListSiteRolesRequest {
+  string tenant_id = 1;
+  // Ровно одно из двух: роли пользователя по всем площадкам либо
+  // все пользователи одной площадки.
+  string user_id = 2;
+  string site_id = 3;
+}
+
+message SiteRoleGrantList {
+  repeated SiteRoleGrant grants = 1;
+}
+
+message CheckSiteQuotaRequest {
+  string tenant_id = 1;
+}
+
+message GetEffectiveScopeRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+}
+
+// Эффективная область действия. Пустой site_grants при
+// org_role = ROLE_UNSPECIFIED означает отсутствие доступа —
+// умолчание сужает права, а не расширяет (NFR-SEC-7).
+message EffectiveScope {
+  string tenant_id = 1;
+  string user_id = 2;
+  alveola.common.v1.OrgRole org_role = 3;
+  repeated SiteRoleGrant site_grants = 4;
+  // true — область действия охватывает организацию целиком, включая
+  // нераспределённые устройства (FR-10a)
+  bool org_wide = 5;
+}
+
+message RemoveMemberRequest {
+  string tenant_id = 1;
+  string user_id = 2;
+  string removed_by_user_id = 3;
+}
+
+message RemoveMemberResponse {
+  bool removed = 1;
+  // FAILED_PRECONDITION, если это последний Owner организации (FR-50)
+}
+
+// ---- Подписка ----
+
+enum PaymentProvider {
+  PAYMENT_PROVIDER_UNSPECIFIED = 0;
+  PAYMENT_PROVIDER_YOOKASSA = 1;
+  PAYMENT_PROVIDER_CLOUDPAYMENTS = 2;
+  PAYMENT_PROVIDER_TBANK = 3;
+  // Оплата по счёту: провайдер не участвует.
+  PAYMENT_PROVIDER_NONE = 4;
+}
+
+message Subscription {
+  string subscription_id = 1;
+  string tenant_id = 2;
+  alveola.common.v1.Plan plan = 3;
+  PaymentProvider provider = 4;
+  string provider_subscription_id = 5;
+  SubscriptionStatus status = 6;
+  int32 billed_device_count = 7;
+  google.protobuf.Timestamp period_start = 8;
+  google.protobuf.Timestamp period_end = 9;
+  google.protobuf.Timestamp grace_period_ends_at = 10;
+}
+
+message GetSubscriptionRequest {
+  string tenant_id = 1;
+}
+
+message ChangePlanRequest {
+  string tenant_id = 1;
+  alveola.common.v1.Plan new_plan = 2;
+  string changed_by_user_id = 3; // только Owner (FR-9)
+}
+
+message ChangePlanResponse {
+  Subscription subscription = 1;
+  // При понижении тарифа: ресурсы, не укладывающиеся в новые лимиты
+  // (FR-44). Пока перечень непуст, смена тарифа не выполняется.
+  //
+  // Структурированный перечень вместо строк и двух счётчиков: клиенту
+  // требуется показать, ЧТО именно мешает и в каком объёме, а прежние
+  // excess_devices и excess_users не покрывали ни площадки, ни правила,
+  // ни сокращение срока хранения.
+  repeated ExcessResource blocking = 2;
+  // Предупреждение, не блокирующее смену: при понижении тарифа
+  // сокращается срок хранения показаний, и часть истории станет
+  // недоступной (14-pricing-model.md). Требует явного подтверждения
+  // пользователем.
+  RetentionReduction retention_warning = 3;
+
+  reserved 4, 5;
+  reserved "excess_devices", "excess_users";
+}
+
+message ExcessResource {
+  ExcessResourceKind kind = 1;
+  int32 current = 2;
+  int32 limit_on_new_plan = 3;
+  // Идентификаторы конкретных ресурсов, которые предлагается удалить:
+  // без них пользователь знает число, но не знает, что именно выбрать.
+  repeated string sample_ids = 4;
+}
+
+enum ExcessResourceKind {
+  EXCESS_RESOURCE_KIND_UNSPECIFIED = 0;
+  EXCESS_RESOURCE_KIND_DEVICES = 1;
+  EXCESS_RESOURCE_KIND_USERS = 2;
+  EXCESS_RESOURCE_KIND_SITES = 3;
+  EXCESS_RESOURCE_KIND_RULES_PER_DEVICE = 4;
+  EXCESS_RESOURCE_KIND_SITE_ROLES = 5;
+  EXCESS_RESOURCE_KIND_CHANNELS = 6;
+}
+
+message RetentionReduction {
+  int32 current_days = 1;
+  int32 new_days = 2;
+  // Объём показаний, которые станут недоступны после смены тарифа.
+  int64 affected_readings_estimate = 3;
+}
+
+message ListInvoicesRequest {
+  string tenant_id = 1;
+  alveola.common.v1.PageRequest page = 2;
+
+  reserved 3;
+  reserved "limit";
+}
+
+message Invoice {
+  string invoice_id = 1;
+  string tenant_id = 2;
+  int64 amount_minor_units = 3; // копейки
+  string currency = 4;          // RUB
+  InvoiceStatus status = 5;
+  int32 device_count = 6;
+  google.protobuf.Timestamp period_start = 7;
+  google.protobuf.Timestamp period_end = 8;
+  string document_uri = 9;
+}
+
+message InvoicePage {
+  repeated Invoice invoices = 1;
+  string next_cursor = 2;
+}
+
+message SuspendForNonPaymentRequest {
+  string tenant_id = 1;
+  string subscription_id = 2;
+  string failure_reason = 3;
+  // Вызывается автоматическим процессом; поля support_operator_id
+  // здесь нет намеренно — это не административное действие (FR-43)
+}
+
+message ReinstateTenantRequest {
+  string tenant_id = 1;
+  string reason = 2;
+}
+
+// ---- Административные операции ----
+
+message BlockTenantRequest {
+  string tenant_id = 1;
+  string reason = 2;
+  string support_operator_id = 3; // обязателен для записи в audit-схему (FR-35)
+}
+
+message UnblockTenantRequest {
+  string tenant_id = 1;
+  string reason = 2;
+  string support_operator_id = 3;
+}
+
+message SetCustomLimitOverrideRequest {
+  string tenant_id = 1;
+  CustomLimitOverride override = 2;
+  string support_operator_id = 3; // обязателен для аудита (FR-35, FR-45)
+}
+
+// ---- Права субъекта данных ----
+
+message DataRequest {
+  string request_id = 1;
+  string tenant_id = 2;
+  DataRequestKind kind = 3;
+  DataRequestStatus status = 4;
+  string export_uri = 5;
+  google.protobuf.Timestamp requested_at = 6;
+  // Срок исполнения. Для запроса ОРГАНИЗАЦИИ (FR-46, FR-47) — 30 дней,
+  // и это договорный срок. Для запроса СУБЪЕКТА персональных данных
+  // законный срок иной и короче; такие запросы приходят через отдельный
+  // путь (/me/export, DELETE /me) и имеют собственный срок.
+  google.protobuf.Timestamp due_at = 7;
+  google.protobuf.Timestamp completed_at = 8;
+  // Кто запросил. Для запроса субъекта — он сам, для запроса
+  // организации — её владелец.
+  alveola.common.v1.Actor requested_by = 9;
+  string failure_reason = 10;
+  // Прогресс саги удаления: шаги по владельцам данных. Нужен потому, что
+  // удаление затрагивает семь схем и объектное хранилище, и частичное
+  // исполнение должно быть наблюдаемым.
+  repeated DeletionStep steps = 11;
+}
+
+message DeletionStep {
+  string owner = 1;
+  DeletionStepStatus status = 2;
+  google.protobuf.Timestamp completed_at = 3;
+  string failure_reason = 4;
+}
+
+enum DeletionStepStatus {
+  DELETION_STEP_STATUS_UNSPECIFIED = 0;
+  DELETION_STEP_STATUS_PENDING = 1;
+  DELETION_STEP_STATUS_DONE = 2;
+  DELETION_STEP_STATUS_FAILED = 3;
+  // Шаг неприменим: например, у организации не было выгрузок в
+  // объектном хранилище.
+  DELETION_STEP_STATUS_SKIPPED = 4;
+}
+
+message RequestDataExportRequest {
+  string tenant_id = 1;
+  string requested_by_user_id = 2; // только Owner
+}
+
+message RequestDataDeletionRequest {
+  string tenant_id = 1;
+  string requested_by_user_id = 2; // только Owner
+  string confirmation_phrase = 3;  // защита от случайного вызова
+}
+
+message GetDataRequestRequest {
+  string request_id = 1;
+  string tenant_id = 2;
+}
+
+// ============================================================
+// Обёртки ответов: по одному типу на метод (buf lint, набор STANDARD)
+// ============================================================
+
+message CreateTenantResponse {
+  Tenant tenant = 1;
+}
+
+message GetTenantResponse {
+  Tenant tenant = 1;
+}
+
+// Псевдоним: содержимое совпадает с TenantPage.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListTenantsResponse {
+  TenantPage result = 1;
+}
+
+// Псевдоним: содержимое совпадает с QuotaCheckResponse.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message CheckDeviceQuotaResponse {
+  QuotaCheckResponse result = 1;
+}
+
+// Псевдоним: содержимое совпадает с QuotaCheckResponse.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message CheckRuleQuotaResponse {
+  QuotaCheckResponse result = 1;
+}
+
+// Псевдоним: содержимое совпадает с QuotaCheckResponse.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message CheckUserQuotaResponse {
+  QuotaCheckResponse result = 1;
+}
+
+// Псевдоним: содержимое совпадает с QuotaCheckResponse.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message CheckSiteQuotaResponse {
+  QuotaCheckResponse result = 1;
+}
+
+message GetUsageReportResponse {
+  UsageReport usage = 1;
+}
+
+message InviteUserResponse {
+  Invitation invitation = 1;
+}
+
+message AcceptInvitationResponse {
+  Membership membership = 1;
+}
+
+// Псевдоним: содержимое совпадает с MembershipList.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListMembersResponse {
+  MembershipList result = 1;
+}
+
+message AssignRoleResponse {
+  Membership membership = 1;
+}
+
+message CreateSiteResponse {
+  Site site = 1;
+}
+
+message RenameSiteResponse {
+  Site site = 1;
+}
+
+// Псевдоним: содержимое совпадает с SitePage.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListSitesResponse {
+  SitePage result = 1;
+}
+
+message GetSiteResponse {
+  Site site = 1;
+}
+
+message GrantSiteRoleResponse {
+  SiteRoleGrant grant = 1;
+}
+
+// Псевдоним: содержимое совпадает с SiteRoleGrantList.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListSiteRolesResponse {
+  SiteRoleGrantList result = 1;
+}
+
+message GetEffectiveScopeResponse {
+  EffectiveScope scope = 1;
+}
+
+message GetSubscriptionResponse {
+  Subscription subscription = 1;
+}
+
+// Псевдоним: содержимое совпадает с InvoicePage.
+// Отдельный тип введён потому, что набор STANDARD требует
+// уникальной пары сообщений на метод: переиспользование одного
+// ответа несколькими методами делает несовместимым любое
+// уточнение ответа одного из них.
+message ListInvoicesResponse {
+  InvoicePage result = 1;
+}
+
+message SuspendForNonPaymentResponse {
+  Tenant tenant = 1;
+}
+
+message ReinstateTenantResponse {
+  Tenant tenant = 1;
+}
+
+message BlockTenantResponse {
+  Tenant tenant = 1;
+}
+
+message UnblockTenantResponse {
+  Tenant tenant = 1;
+}
+
+message SetCustomLimitOverrideResponse {
+  Tenant tenant = 1;
+}
+
+message RequestDataExportResponse {
+  DataRequest request = 1;
+}
+
+message RequestDataDeletionResponse {
+  DataRequest request = 1;
+}
+
+message GetDataRequestResponse {
+  DataRequest request = 1;
+}
+
+// ============================================================
+// Перечисления, прежде выраженные строками
+// ============================================================
+//
+// Строка вместо перечисления означает, что опечатка или несовпадение
+// регистра обнаруживаются не при сборке, а в эксплуатации, и что каждый
+// вызывающий заводит собственный набор допустимых значений.
+
+enum InvitationStatus {
+  INVITATION_STATUS_UNSPECIFIED = 0;
+  INVITATION_STATUS_PENDING = 1;
+  INVITATION_STATUS_ACCEPTED = 2;
+  INVITATION_STATUS_EXPIRED = 3;
+  INVITATION_STATUS_REVOKED = 4;
+}
+
+enum MembershipStatus {
+  MEMBERSHIP_STATUS_UNSPECIFIED = 0;
+  MEMBERSHIP_STATUS_INVITED = 1;
+  MEMBERSHIP_STATUS_ACTIVE = 2;
+  MEMBERSHIP_STATUS_REMOVED = 3;
+}
+
+enum SubscriptionStatus {
+  SUBSCRIPTION_STATUS_UNSPECIFIED = 0;
+  // Ожидает первой оплаты. Состояние введено потому, что автоматический
+  // перевод с пробного на платный тариф без платёжного метода делал
+  // подписку «активной», тогда как списывать было не с чего.
+  SUBSCRIPTION_STATUS_PENDING_PAYMENT = 1;
+  SUBSCRIPTION_STATUS_ACTIVE = 2;
+  SUBSCRIPTION_STATUS_PAST_DUE = 3;
+  SUBSCRIPTION_STATUS_CANCELLED = 4;
+}
+
+enum InvoiceStatus {
+  INVOICE_STATUS_UNSPECIFIED = 0;
+  INVOICE_STATUS_PENDING = 1;
+  INVOICE_STATUS_PAID = 2;
+  INVOICE_STATUS_FAILED = 3;
+  INVOICE_STATUS_REFUNDED = 4;
+}
+
+enum DataRequestKind {
+  DATA_REQUEST_KIND_UNSPECIFIED = 0;
+  DATA_REQUEST_KIND_EXPORT = 1;
+  DATA_REQUEST_KIND_DELETION = 2;
+}
+
+enum DataRequestStatus {
+  DATA_REQUEST_STATUS_UNSPECIFIED = 0;
+  DATA_REQUEST_STATUS_PENDING = 1;
+  DATA_REQUEST_STATUS_IN_PROGRESS = 2;
+  // Выгрузка готова, ссылка доступна. К удалению не применяется.
+  DATA_REQUEST_STATUS_READY = 3;
+  // Исполнено полностью. Для удаления это терминальное состояние;
+  // запись самого запроса при удалении данных организации НЕ удаляется,
+  // иначе статус исполнения по FR-48 после исполнения перестаёт быть
+  // наблюдаемым.
+  DATA_REQUEST_STATUS_COMPLETED = 4;
+  DATA_REQUEST_STATUS_FAILED = 5;
+}
+
+enum PaymentMethod {
+  PAYMENT_METHOD_UNSPECIFIED = 0;
+  PAYMENT_METHOD_CARD = 1;
+  // Оплата по счёту и договору. Необходима для бюджетных учреждений:
+  // закупка по 44-ФЗ и 223-ФЗ исключает оплату картой (BR-1a).
+  PAYMENT_METHOD_INVOICE = 2;
+}
+
+enum BillingPeriod {
+  BILLING_PERIOD_UNSPECIFIED = 0;
+  BILLING_PERIOD_MONTHLY = 1;
+  BILLING_PERIOD_ANNUAL = 2;
+}
+
+enum SsoStatus {
+  SSO_STATUS_UNSPECIFIED = 0;
+  SSO_STATUS_NOT_CONFIGURED = 1;
+  SSO_STATUS_PENDING_VERIFICATION = 2;
+  SSO_STATUS_ACTIVE = 3;
+  SSO_STATUS_ERROR = 4;
+}
+
+// ============================================================
+// Лимиты тарифа (решение Р-11)
+// ============================================================
+
+message GetPlanLimitsRequest {
+  string tenant_id = 1;
+}
+
+message GetPlanLimitsResponse {
+  alveola.common.v1.Plan plan = 1;
+  int32 device_limit = 2;
+  int32 rules_per_device_limit = 3;
+  int32 user_limit = 4;
+  int32 site_limit = 5;
+  int32 history_retention_days = 6;
+  repeated alveola.common.v1.Channel available_channels = 7;
+  int32 sms_quota_per_month = 8;
+  // true, если действует индивидуальное расширение лимитов, и оно ещё не
+  // истекло. Срок действия расширения учитывается ЗДЕСЬ: вызывающему
+  // возвращается уже эффективное значение, а не базовое плюс отдельное
+  // переопределение, которое он мог бы применить с истёкшим сроком.
+  bool limits_overridden = 9;
+  google.protobuf.Timestamp override_expires_at = 10;
+}
+
+// ============================================================
+// Подписка с оплатой
+// ============================================================
+
+message CreateSubscriptionRequest {
+  string tenant_id = 1;
+  alveola.common.v1.Plan plan = 2;
+  BillingPeriod billing_period = 3;
+  PaymentMethod payment_method = 4;
+  string idempotency_key = 5;
+}
+
+message CreateSubscriptionResponse {
+  Subscription subscription = 1;
+  // Страница подтверждения платежа у провайдера. Пусто при оплате по
+  // счёту: в этом случае выставляется счёт.
+  string confirmation_url = 2;
+}
+
+message CancelSubscriptionRequest {
+  string tenant_id = 1;
+  string reason_code = 2;
+  string idempotency_key = 3;
+}
+
+message CancelSubscriptionResponse {
+  Subscription subscription = 1;
+}
+
+message ResumeSubscriptionRequest {
+  string tenant_id = 1;
+  string idempotency_key = 2;
+}
+
+message ResumeSubscriptionResponse {
+  Subscription subscription = 1;
+}
+
+message HandlePaymentEventRequest {
+  string provider = 1;
+  // Идентификатор события у провайдера. Ключ идемпотентности: повторная
+  // доставка обязана быть отсечена по нему.
+  string event_id = 2;
+  string event_type = 3;
+  string provider_subscription_id = 4;
+  bytes raw_payload = 5;
+  // Подпись тела, проверяемая до любой обработки.
+  bytes signature = 6;
+}
+
+message HandlePaymentEventResponse {
+  // true, если событие уже было обработано ранее и повторно не
+  // применялось.
+  bool duplicate = 1;
+}
+
+// ============================================================
+// Перечни, прежде отсутствовавшие
+// ============================================================
+
+message ListInvitationsRequest {
+  string tenant_id = 1;
+  repeated InvitationStatus statuses = 2;
+  alveola.common.v1.PageRequest page = 3;
+}
+
+message ListInvitationsResponse {
+  repeated Invitation invitations = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+message ListDataRequestsRequest {
+  string tenant_id = 1;
+  repeated DataRequestStatus statuses = 2;
+  alveola.common.v1.PageRequest page = 3;
+}
+
+message ListDataRequestsResponse {
+  repeated DataRequest requests = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+message UpdateDataRequestStatusRequest {
+  string tenant_id = 1;
+  string request_id = 2;
+  DataRequestStatus status = 3;
+  // Заполняется при переходе в READY для выгрузки.
+  string export_uri = 4;
+  string failure_reason = 5;
+  alveola.common.v1.Actor actor = 6;
+}
+
+message UpdateDataRequestStatusResponse {
+  DataRequest request = 1;
+}
+
+message GetRetentionPolicyRequest {
+  string tenant_id = 1;
+}
+
+message GetRetentionPolicyResponse {
+  // Эффективный срок хранения показаний с учётом расширения лимитов.
+  int32 history_retention_days = 1;
+  google.protobuf.Timestamp effective_from = 2;
+}
+
+// ============================================================
+// Федерация провайдера идентификации
+// ============================================================
+
+message GetSsoConfigRequest {
+  string tenant_id = 1;
+}
+
+message SsoConfig {
+  bool enabled = 1;
+  string protocol = 2;
+  string metadata_url = 3;
+  // Перечень доменов, адреса из которых принимаются от федерированного
+  // провайдера. Обязателен: без него провайдер одной организации может
+  // заявить адрес пользователя другой.
+  repeated string allowed_email_domains = 4;
+  // Псевдоним провайдера в управляемом realm. Именно к нему привязан
+  // идентификатор организации: он выставляется фиксированным
+  // преобразователем на стороне платформы и от провайдера прийти не может.
+  string idp_alias = 5;
+  string login_url = 6;
+  SsoStatus status = 7;
+  string last_error = 8;
+}
+
+message GetSsoConfigResponse {
+  SsoConfig config = 1;
+}
+
+message UpdateSsoConfigRequest {
+  string tenant_id = 1;
+  SsoConfig config = 2;
+  google.protobuf.FieldMask update_mask = 3;
+  string idempotency_key = 4;
+}
+
+message UpdateSsoConfigResponse {
+  SsoConfig config = 1;
+}

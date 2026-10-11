@@ -1,0 +1,134 @@
+' Level 4 — Notifications / Delivery Log Writer
+' Пакет: internal/notification/adapter/repo
+'
+' Правка этой редакции: порт объявлен в пакете-ПОТРЕБИТЕЛЕ
+' (app/delivery), а не здесь. Объявление порта в пакете адаптера
+' переворачивает направление зависимостей: прикладной слой начинает
+' импортировать адаптер, то есть подстановка другой реализации
+' требует правки прикладного кода — ровно того, чего порт должен
+' избегать. То же исправление применено во всех файлах уровня 4,
+' где порт был объявлен рядом с реализацией.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Delivery Log Writer (Notifications)
+
+package "internal/notification/app/delivery (порт)" #FFF8E1 {
+
+    interface LogWriter <<port>> {
+        +Record(ctx, DeliveryRecord) error
+        --
+        Объявлен ЗДЕСЬ — в пакете, который
+        им пользуется
+    }
+
+    interface LogReader <<port>> {
+        +List(ctx, Filter) ([]DeliveryRecord, string, error)
+        --
+        Чтение отделено от записи: читает
+        интерфейсный адаптер, пишет
+        обработчик доставки, и права у них
+        разные
+    }
+}
+
+package "internal/notification/adapter/repo" #E8F5E9 {
+
+    class PGLogRepo <<struct>> {
+        -pool : *pg.Pool
+        --
+        Реализует оба порта.
+        Через pool.InTenantTx
+        (см. ../00-cross-cutting/tenant-isolation.md)
+        --
+        Организация в аргументах не
+        передаётся: она задана параметром
+        соединения и применяется политикой
+        изоляции строк
+    }
+
+    class DeliveryRecord <<struct>> {
+        +DeliveryID : uuid.UUID
+        +TenantID : TenantID
+        +AlertID : AlertID
+        +ChannelID : ChannelID
+        +Channel : Channel
+        +PushProvider : *PushProvider
+        +MaskedAddress : string
+        +Status : DeliveryStatus
+        +ProviderMessageID : *string
+        +FailureReason : *string
+        +Attempt : int
+        +SentAt : *time.Time
+        +DeliveredAt : *time.Time
+        --
+        MaskedAddress, НЕ Address:
+        номер и push-токен — персональные
+        данные и в журнал целиком
+        не пишутся
+    }
+
+    enum DeliveryStatus <<enum>> {
+        StatusQueued
+        StatusSent
+        StatusDelivered
+        StatusFailed
+        StatusSuppressed
+        --
+        Suppressed — подавлено окном
+        «Не беспокоить» (FR-30).
+        Отдельный статус, а не отсутствие
+        записи
+    }
+
+    class suppressedRule <<rule>> {
+        --
+        Подавление ФИКСИРУЕТСЯ записью
+        --
+        Без неё разбор жалобы «оповещение
+        не пришло» упирается в пустоту:
+        неотличимо «подавлено по правилу»
+        от «потеряно при сбое»
+    }
+
+    class deliveriesTable <<table>> {
+        --
+        notifications.notification_deliveries
+        --
+        RLS: ENABLE + FORCE,
+        USING + WITH CHECK по tenant_id
+        Индекс по (tenant_id, alert_id)
+        и (tenant_id, sent_at DESC)
+    }
+}
+
+PGLogRepo ..|> LogWriter
+PGLogRepo ..|> LogReader
+PGLogRepo ..> DeliveryRecord
+DeliveryRecord --> DeliveryStatus
+PGLogRepo ..> suppressedRule
+PGLogRepo ..> deliveriesTable
+
+note right of DeliveryRecord
+  PushProvider в записи — не
+  избыточность.
+
+  Без него при разборе «почему
+  оповещение шло 40 секунд» невозможно
+  отличить деградацию FCM от
+  деградации RuStore, и SLO
+  «доля доставок через доменного
+  провайдера» (Каталог SLO, 12)
+  не вычисляется.
+end note
+
+note bottom of deliveriesTable
+  Журнал доставки — данные ОРГАНИЗАЦИИ
+  (FR-31), в отличие от журнала аудита.
+
+  Поэтому он под RLS, удаляется вместе
+  с организацией по FR-47 и не имеет
+  ограничений на UPDATE.
+end note
+
+@enduml

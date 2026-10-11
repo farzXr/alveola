@@ -1,0 +1,165 @@
+' Level 4 — Identity & Access / Profile Repository
+' Пакет: internal/identity/adapter/repo
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Profile Repository (Identity & Access)
+
+package "internal/identity/adapter/repo" #E8F5E9 {
+
+    interface ProfileRepository <<port>> {
+        +BySubject(ctx, idpSubjectID string) (Profile, error)
+        +Get(ctx, TenantID, UserID) (Profile, error)
+        +Many(ctx, TenantID, []UserID) ([]Profile, error)
+        +Upsert(ctx, tx, Profile) error
+        +Disable(ctx, tx, TenantID, UserID) error
+        +DeleteByTenant(ctx, tx, TenantID) error
+    }
+
+    class PGProfileRepo <<struct>> {
+        -pool : *pg.Pool
+        --
+        Через pool.InTenantTx, кроме
+        BySubject (см. ниже)
+    }
+
+    class profilesTable <<table>> {
+        --
+        profiles.profiles
+        --
+        user_id uuid PK
+        tenant_id uuid NOT NULL
+        idp_subject_id text UNIQUE NOT NULL
+        email citext
+        email_verified boolean NOT NULL
+                       DEFAULT false
+        display_name text
+        status text NOT NULL
+        anonymized_at timestamptz
+        created_at, synced_at timestamptz
+        --
+        RLS: ENABLE + FORCE,
+        USING + WITH CHECK по tenant_id
+        --
+        Почта объявлена допускающей
+        отсутствие значения: после
+        обезличивания она затирается, а
+        строка сохраняется — на
+        идентификатор ссылается журнал
+        аудита, и удаление строки сделало
+        бы прошлые записи журнала
+        неразрешимыми.
+        --
+        Признак подтверждения почты
+        добавлен: правило отображения
+        утверждений (02) им оперировало, а
+        колонки не было
+    }
+
+    class anonymizeRule <<rule>> {
+        --
+        Обезличивание затирает почту, имя
+        и отображаемое имя одним
+        запросом, в переданной транзакции
+        --
+        Выполняется при исключении
+        участника и при удалении
+        организации (FR-47).
+
+        Запрос обновления, а не удаление
+        строки: идентификатор субъекта
+        сохраняется. Различие
+        существенно — журнал аудита
+        неизменяем (FR-46), и удаление
+        строки профиля оставило бы в нём
+        ссылки, которые нельзя разрешить
+        ни в имя, ни в отметку
+        «обезличен».
+
+        Идентификатор субъекта у
+        поставщика идентичности при этом
+        НЕ затирается: по нему
+        выполняется отключение учётной
+        записи, и без него связать
+        профиль с учётной записью
+        невозможно. Сам он персональных
+        данных не содержит — это
+        случайное значение.
+    }
+
+    class forbiddenColumns <<constraint>> {
+        --
+        Схема НЕ СОДЕРЖИТ и не может
+        содержать:
+          password, password_hash,
+          salt, mfa_secret,
+          failed_login_attempts,
+          recovery_token
+        --
+        Проверяется при ревью миграций
+        как отдельный пункт чек-листа:
+        появление любой из этих колонок
+        означает нарушение NFR-SEC-4
+    }
+
+    class bySubjectException <<rule>> {
+        --
+        BySubject вызывается ДО
+        определения тенанта (при первом
+        входе) и выполняется от роли с
+        доступом к колонкам
+        (idp_subject_id, user_id,
+         tenant_id)
+        --
+        Тот же приём, что для
+        ValidateDevice (10f/10):
+        когда tenant_id неизвестен,
+        изоляцию обеспечивает
+        ограничение прав роли, а не RLS
+    }
+
+    class deleteByTenantRule <<rule>> {
+        --
+        DeleteByTenant вызывается при
+        исполнении FR-47 (удаление
+        данных организации)
+        --
+        Профили удаляются ПОЛНОСТЬЮ,
+        в отличие от журнала аудита,
+        который сохраняется обезличенно
+    }
+}
+
+PGProfileRepo ..|> ProfileRepository
+PGProfileRepo ..> profilesTable
+profilesTable ..> forbiddenColumns
+PGProfileRepo ..> anonymizeRule
+PGProfileRepo ..> bySubjectException
+PGProfileRepo ..> deleteByTenantRule
+
+note right of forbiddenColumns
+  Список запрещённых колонок — часть
+  документации схемы, а не подразумеваемое.
+
+  Требование «не хранить пароли»
+  нарушается не злым умыслом, а
+  добавлением поля «для удобства»
+  при решении смежной задачи.
+  Явный перечень в чек-листе ревью
+  миграций делает такое добавление
+  заметным.
+end note
+
+note bottom of bySubjectException
+  Второе (и последнее) место комплекта,
+  где RLS неприменима по существу
+  задачи.
+
+  Оба случая — разрешение
+  идентификатора в тенант: для
+  устройства (10f/10) и для
+  пользователя (здесь). Оба закрыты
+  ограничением прав роли на колонки.
+end note
+
+@enduml

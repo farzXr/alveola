@@ -1,0 +1,186 @@
+' Level 4 — Device / Device Repository
+' Пакет: internal/device/identity/adapter/repo
+'
+' Правки этой редакции:
+'   1. Порты объявлены в пакетах-ПОТРЕБИТЕЛЯХ, а не рядом с
+'      реализацией: объявление порта в пакете адаптера
+'      переворачивает направление зависимостей.
+'   2. Организация не передаётся аргументом там, где действует
+'      политика изоляции строк: аргумент был бы вторым источником
+'      истины, а расхождение политика не поймает — она фильтрует по
+'      параметру соединения.
+'   3. Поиск по серийному номеру выделен особо: он выполняется БЕЗ
+'      организации и потому требует отдельного обоснования.
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Device Repository (Device Identity)
+
+package "порты, объявленные в пакетах-потребителях" #FFF8E1 {
+
+    interface DeviceRepository <<port>> {
+        +Get(ctx, DeviceID) (Device, error)
+        +List(ctx, Filter) ([]Device, string, error)
+        +ListBySite(ctx, SiteID, Page) ([]Device, string, error)
+        +Save(ctx, tx, Device) error
+        +CountByTenant(ctx, tx) (int, error)
+        --
+        Объявлен в provisioning/app/binding.
+        Организация не передаётся: она
+        задана параметром соединения
+    }
+
+    interface UnscopedDeviceLookup <<port>> {
+        +BySerial(ctx, serial string) (DeviceHead, error)
+        --
+        Объявлен в provisioning/app/claim.
+        --
+        Поиск БЕЗ организации — отдельный
+        порт, а не метод предыдущего.
+        Причина: первичный выпуск и
+        привязка выполняются, когда
+        организация ещё не определена, и
+        этот единственный случай не должен
+        давать остальному коду
+        возможность обойти изоляцию.
+        --
+        Возвращает УРЕЗАННОЕ значение
+        (идентификатор, состояние,
+        блокировка), а не полную запись
+        устройства: сведения о чужой
+        организации отсюда получить нельзя
+    }
+
+    interface CertificateRepository <<port>> {
+        --
+        Объявлен в provisioning/app/pki
+    }
+    interface ClaimRepository <<port>> {
+        --
+        Объявлен в provisioning/app/claim
+    }
+
+    interface ValidationRepository <<port>> {
+        +Resolve(ctx, DeviceID) (Resolution, error)
+        +ResolveBatch(ctx, []DeviceID) (map[DeviceID]Resolution, error)
+        --
+        Объявлен в identity/app/validate.
+        ОТДЕЛЬНЫЙ порт и отдельная роль
+        базы данных (см. ниже)
+    }
+
+    interface BoundDeviceLister <<port>> {
+        +ListBoundForShards(ctx, shards []int) ([]DeviceRef, error)
+        --
+        Для засева индекса обхода в Device
+        Runtime (10h/03). Выполняется под
+        служебным доступом И-8, читающим
+        привязанные устройства всех
+        организаций, и возвращает только
+        идентификатор, организацию,
+        площадку и шард
+    }
+}
+
+package "internal/device/identity/adapter/repo" #E8F5E9 {
+
+    class PGDeviceRepo <<struct>> {
+        -pool : *pg.Pool
+        --
+        Через pool.InTenantTx:
+        set_config('app.tenant_id', $1, true)
+    }
+
+    class PGUnscopedRepo <<struct>> {
+        -pool : *pg.UnscopedPool
+        --
+        ОТДЕЛЬНЫЙ пул с ролью привязки
+        (доступ И-1 в реестре служебных
+        доступов): она видит ТОЛЬКО
+        непривязанные устройства.
+        --
+        Отдельный пул, а не отдельный
+        метод в общем: роль задаётся при
+        подключении, и переключать её
+        внутри соединения означало бы
+        оставлять расширенные права на
+        соединении, возвращённом в пул
+    }
+
+    class PGValidationRepo <<struct>> {
+        -pool : *pg.ValidatorPool
+        --
+        ОТДЕЛЬНЫЙ пул с ролью
+        alveola_validator
+    }
+
+    class validatorRole <<db>> {
+        --
+        GRANT SELECT (device_id, tenant_id,
+              site_id, room, status)
+          ON devices.devices
+          TO alveola_validator;
+        GRANT SELECT (device_id, status,
+              expires_at, revoked_at)
+          ON devices.device_certificates
+          TO alveola_validator;
+        --
+        Права на КОЛОНКИ, не на таблицу.
+        BYPASSRLS отсутствует
+    }
+
+    class bySerialRule <<rule>> {
+        --
+        BySerial НЕ принимает tenant_id
+        --
+        Используется при привязке, когда
+        организация ещё не связана с
+        устройством. Возвращает только
+        device_id и признак привязки;
+        полные данные — через Get с
+        tenant-контекстом
+    }
+}
+
+PGDeviceRepo ..|> DeviceRepository
+PGDeviceRepo ..|> CertificateRepository
+PGDeviceRepo ..|> ClaimRepository
+PGUnscopedRepo ..|> UnscopedDeviceLookup
+PGValidationRepo ..|> ValidationRepository
+PGValidationRepo ..|> BoundDeviceLister
+PGValidationRepo ..> validatorRole
+
+note right of validatorRole
+  Второй пул соединений и вторая роль
+  БД — цена того, что ValidateDevice
+  работает без tenant-контекста.
+
+  Обычная роль сервиса имеет доступ ко
+  всем колонкам и полагается на RLS.
+  Здесь RLS неприменима (tenant_id
+  определяется этим же запросом),
+  поэтому изоляция обеспечивается
+  ограничением прав на КОЛОНКИ.
+
+  Роль физически не может прочитать
+  ничего, кроме минимума для
+  разрешения тенанта.
+end note
+
+note bottom of bySerialRule
+  Два метода поиска — не дублирование.
+
+  Get требует tenant-контекст и
+  возвращает всё. BySerial работает
+  без него и возвращает минимум,
+  потому что вызывается ДО того, как
+  устройство связано с организацией.
+
+  Смешение в один метод с
+  необязательным tenant_id привело бы
+  к вызовам без контекста там, где он
+  доступен, — то есть к обходу RLS
+  по невнимательности.
+end note
+
+@enduml

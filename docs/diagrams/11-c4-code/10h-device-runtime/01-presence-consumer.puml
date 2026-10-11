@@ -1,0 +1,112 @@
+' Level 4 — Device Runtime / Presence Consumer
+' Пакет: internal/device/runtime/adapter/bus
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Presence Consumer (Device Runtime)
+
+package "internal/device/runtime/adapter/bus" #E8F5E9 {
+
+    class PresenceConsumer <<struct>> {
+        -cl : *kgo.Client
+        -tracker : LivenessPort
+        --
+        +Run(ctx context.Context) error
+        -handle(ctx, e PresenceEvent) error
+    }
+
+    class PresenceEvent <<struct>> {
+        +DeviceID : DeviceID
+        +Kind : PresenceKind
+        +ClientID : string
+        +At : time.Time
+        --
+        Источник — хуки EMQX
+        (client.connected /
+         client.disconnected), поступающие
+        через Kafka либо webhook
+    }
+
+    enum PresenceKind <<enum>> {
+        Connected
+        DisconnectedClean
+        DisconnectedAbnormal
+        LastWillPublished
+        --
+        Разделение обязательно:
+        чистое отключение НЕ требует
+        ожидания таймаута, аварийное —
+        требует
+    }
+
+    class cleanVsAbnormal <<table>> {
+        --
+        Connected
+          → статус Online, немедленно
+        DisconnectedClean
+          → статус Offline, немедленно,
+            reason = CLEAN_DISCONNECT,
+            тревоги НЕТ
+        DisconnectedAbnormal /
+        LastWillPublished
+          → НЕ менять статус сразу:
+            ждать окна таймаута (04)
+    }
+
+    class abnormalDelayRule <<rule>> {
+        --
+        Аварийный разрыв не даёт
+        мгновенного Offline
+        --
+        Устройство на нестабильном Wi-Fi
+        переподключается за секунды.
+        Немедленная фиксация Offline
+        породила бы тревогу о потере
+        связи при каждом микросбое сети —
+        то есть шум, из-за которого
+        настоящую потерю перестанут
+        замечать (BR-24)
+    }
+}
+
+package "объявлено в соседних файлах" #ECEFF1 {
+    interface LivenessPort <<port>> {
+        --
+        Объявление — 02 (Liveness Tracker).
+        Здесь показана только зависимость
+    }
+}
+
+PresenceConsumer --> LivenessPort
+PresenceConsumer ..> PresenceEvent
+PresenceEvent --> PresenceKind
+PresenceConsumer ..> cleanVsAbnormal
+PresenceConsumer ..> abnormalDelayRule
+
+note right of cleanVsAbnormal
+  Чистое отключение — это устройство,
+  которое сообщило о завершении
+  сессии: перезагрузка по команде,
+  плановое обслуживание, обновление
+  прошивки.
+
+  Тревога о нём была бы оповещением
+  о штатном действии. Различение
+  возможно только здесь: на уровне
+  таймаута оба случая выглядят
+  одинаково — устройство молчит.
+end note
+
+note bottom of PresenceConsumer
+  Presence-события дополняют, но не
+  заменяют отслеживание по телеметрии
+  (02).
+
+  Устройство может держать MQTT-сессию
+  и при этом перестать публиковать
+  показания — сбой датчика при
+  работающем сетевом стеке. Присутствие
+  в брокере есть, данных нет.
+end note
+
+@enduml

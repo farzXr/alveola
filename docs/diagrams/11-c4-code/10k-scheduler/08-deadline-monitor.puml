@@ -1,0 +1,116 @@
+' Level 4 — Scheduler / Deadline Monitor
+' Пакет: internal/scheduler/app/datareq
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Deadline Monitor (Scheduler)
+
+package "internal/scheduler/app/datareq" #E8F5E9 {
+
+    class Monitor <<struct>> {
+        -tenant : DataRequestPort
+        -reporter : *report.Reporter
+        -warnAt : []time.Duration
+        -clock : Clock
+        --
+        +Check(ctx) ([]AtRisk, error)
+    }
+
+    class AtRisk <<struct>> {
+        +RequestID : uuid.UUID
+        +TenantID : TenantID
+        +Kind : RequestKind
+        +DueAt : time.Time
+        +Remaining : time.Duration
+        +Severity : RiskSeverity
+    }
+
+    enum RiskSeverity <<enum>> {
+        RiskWarning
+        RiskCritical
+        RiskBreached
+        --
+        Breached — срок УЖЕ нарушен:
+        отдельный уровень, потому что
+        действие другое (уведомить
+        ответственного за соответствие,
+        не инженера)
+    }
+
+    class thresholds <<table>> {
+        --
+        осталось 7 суток  → Warning
+        осталось 2 суток  → Critical
+        срок прошёл       → Breached
+        --
+        Пороги в СУТКАХ, не в процентах:
+        30-дневный срок фиксирован
+        законом (NFR-COMPL-1), и
+        7 дней — это реальный запас
+        на ручное вмешательство
+    }
+
+    class whyNeeded <<rationale>> {
+        --
+        Без этого компонента провал
+        30-дневного срока обнаруживается
+        ПО ЖАЛОБЕ субъекта данных
+        --
+        Запрос мог не исполниться по
+        техническим причинам: задание
+        отброшено после исчерпания
+        попыток, очередь занята
+        очисткой, объектное хранилище
+        недоступно.
+
+        Во всех случаях запись остаётся
+        в статусе InProgress и молчит
+    }
+
+    class regulatoryRule <<rule>> {
+        --
+        Нарушение срока имеет
+        РЕГУЛЯТОРНЫЕ последствия,
+        а не пользовательские
+        --
+        Отсюда отдельный алерт с
+        адресатом, отличным от
+        дежурного инженера, и
+        включение показателя в
+        отчётность по соответствию
+    }
+}
+
+Monitor ..> AtRisk
+AtRisk --> RiskSeverity
+Monitor ..> thresholds
+Monitor ..> whyNeeded
+Monitor ..> regulatoryRule
+
+note right of whyNeeded
+  Компонент существует не ради
+  функциональности, а ради
+  наблюдаемости нормативного
+  обязательства.
+
+  Отдельная ресурсная квота namespace
+  scheduler не даёт фоновым задачам
+  вытеснить онлайн-нагрузку; этот
+  монитор не даёт обратного — тихо
+  пропустить срок по 152-ФЗ, потому
+  что очередь была занята очисткой
+  телеметрии.
+end note
+
+note bottom of thresholds
+  Три уровня вместо двух.
+
+  «Приближается» и «нарушен» требуют
+  разных действий: первое —
+  инженерное вмешательство, второе —
+  фиксация инцидента соответствия и,
+  возможно, уведомление регулятора
+  (модель угроз, 2.5).
+end note
+
+@enduml

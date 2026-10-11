@@ -1,0 +1,310 @@
+syntax = "proto3";
+
+package alveola.admin.v1;
+
+option go_package = "alveola/gen/alveola/admin/v1;adminv1";
+
+import "google/protobuf/timestamp.proto";
+import "alveola/common/v1/common.proto";
+
+// Platform Administration & Audit.
+//
+// Контракт отсутствовал, хотя консоль поддержки и журналы описаны на
+// уровне 3 двенадцатью компонентами.
+//
+// Два журнала, а не один. Прежняя единственная таблица предполагала, что
+// любое записываемое действие совершает сотрудник платформы (поле с
+// идентификатором оператора), — и при этом в неё же требовалось писать
+// действия владельца организации по выдаче прав (FR-55), задания
+// планировщика и оповещения средств наблюдаемости. Совместить это с
+// требованиями неизменяемости и обезличивания при удалении данных
+// организации не удаётся.
+service PlatformAdminService {
+  // ---- Административный журнал (FR-35) ----
+
+  // Запись действия сотрудника платформы. Вызывается точкой входа
+  // консоли поддержки НАПРЯМУЮ, а не прикладными сервисами.
+  rpc RecordAdminAction(RecordAdminActionRequest) returns (RecordAdminActionResponse);
+
+  // Двухфазная запись длительной операции: начало и результат.
+  //
+  // Без неё длительная административная операция либо не попадает в
+  // журнал до завершения (и обрывается без следа), либо попадает дважды
+  // без связи между записями.
+  rpc BeginAdminAction(BeginAdminActionRequest) returns (BeginAdminActionResponse);
+  rpc CompleteAdminAction(CompleteAdminActionRequest) returns (CompleteAdminActionResponse);
+
+  rpc QueryAdminLog(QueryAdminLogRequest) returns (QueryAdminLogResponse);
+
+  // ---- Журнал действий в организациях (FR-55a) ----
+
+  // Запись события от владельца данных. Вызывается потребителем событий
+  // из outbox владельца, а не самим владельцем напрямую: межсхемная
+  // запись запрещена, а требование «аудит в той же транзакции» для записи
+  // в чужую схему невыполнимо.
+  rpc RecordActivity(RecordActivityRequest) returns (RecordActivityResponse);
+
+  // Чтение журнала организацией. Доступно на тарифах Pro и Enterprise.
+  //
+  // Метод НЕ проходит через перехватчики, требующие идентификатора
+  // оператора платформы: иначе клиентское чтение своего журнала
+  // отвергалось бы как административный вызов без оператора.
+  rpc QueryActivityLog(QueryActivityLogRequest) returns (QueryActivityLogResponse);
+
+  // ---- Наблюдение за платформой ----
+
+  // Приём оповещения от средств наблюдаемости. Отдельный метод, потому
+  // что источник находится в другом пространстве имён и вызов не имеет
+  // ни организации, ни оператора.
+  rpc RecordPlatformAlert(RecordPlatformAlertRequest) returns (RecordPlatformAlertResponse);
+
+  // Сводка состояния платформы для клиентов (FR-36). Одинакова для всех
+  // организаций (BR-21).
+  rpc GetPlatformStatus(GetPlatformStatusRequest) returns (GetPlatformStatusResponse);
+
+  // Отчёт о выполнении регламентных работ. Вызывается планировщиком.
+  rpc RecordScheduledRun(RecordScheduledRunRequest) returns (RecordScheduledRunResponse);
+}
+
+enum AdminAction {
+  ADMIN_ACTION_UNSPECIFIED = 0;
+  ADMIN_ACTION_TENANT_BLOCKED = 1;
+  ADMIN_ACTION_TENANT_UNBLOCKED = 2;
+  ADMIN_ACTION_LIMIT_OVERRIDE_SET = 3;
+  ADMIN_ACTION_DEVICE_FORCE_REBOUND = 4;
+  ADMIN_ACTION_CLAIM_CODE_RESET = 5;
+  ADMIN_ACTION_CERTIFICATE_REVOKED = 6;
+  // Чтение клиентских данных сотрудником платформы.
+  //
+  // Фиксируется наравне с изменениями: требование «весь доступ
+  // аудируется» несовместимо с утверждением «аудит просмотров не
+  // ведётся», и противоречие устранено в пользу более строгого варианта.
+  ADMIN_ACTION_CLIENT_DATA_VIEWED = 7;
+}
+
+enum ActivityAction {
+  ACTIVITY_ACTION_UNSPECIFIED = 0;
+  ACTIVITY_ACTION_ROLE_GRANTED = 1;
+  ACTIVITY_ACTION_ROLE_REVOKED = 2;
+  ACTIVITY_ACTION_SITE_ROLE_GRANTED = 3;
+  ACTIVITY_ACTION_SITE_ROLE_REVOKED = 4;
+  ACTIVITY_ACTION_MEMBER_INVITED = 5;
+  ACTIVITY_ACTION_MEMBER_REMOVED = 6;
+  ACTIVITY_ACTION_DEVICE_BOUND = 7;
+  ACTIVITY_ACTION_DEVICE_UNBOUND = 8;
+  ACTIVITY_ACTION_DEVICE_SITE_CHANGED = 9;
+  ACTIVITY_ACTION_RULE_CREATED = 10;
+  ACTIVITY_ACTION_RULE_UPDATED = 11;
+  ACTIVITY_ACTION_RULE_DELETED = 12;
+  ACTIVITY_ACTION_ALERT_ACKNOWLEDGED = 13;
+  ACTIVITY_ACTION_ALERT_RESOLVED = 14;
+  ACTIVITY_ACTION_PLAN_CHANGED = 15;
+  ACTIVITY_ACTION_DATA_EXPORT_REQUESTED = 16;
+  ACTIVITY_ACTION_DATA_DELETION_REQUESTED = 17;
+  ACTIVITY_ACTION_RETENTION_CLEANUP = 18;
+}
+
+enum ActionPhase {
+  ACTION_PHASE_UNSPECIFIED = 0;
+  ACTION_PHASE_SINGLE = 1;
+  ACTION_PHASE_BEGIN = 2;
+  ACTION_PHASE_COMPLETE = 3;
+}
+
+enum ActionOutcome {
+  ACTION_OUTCOME_UNSPECIFIED = 0;
+  ACTION_OUTCOME_SUCCEEDED = 1;
+  ACTION_OUTCOME_FAILED = 2;
+}
+
+enum PlatformState {
+  PLATFORM_STATE_UNSPECIFIED = 0;
+  PLATFORM_STATE_OPERATIONAL = 1;
+  PLATFORM_STATE_DEGRADED = 2;
+  PLATFORM_STATE_MAJOR_OUTAGE = 3;
+  PLATFORM_STATE_MAINTENANCE = 4;
+}
+
+// ---- Административный журнал ----
+
+message AdminLogEntry {
+  string audit_id = 1;
+  string tenant_id = 2;
+  // Название организации на момент действия. После удаления данных
+  // организации становится нечитаемым: значение хранится зашифрованным её
+  // ключом, а ключ при удалении уничтожается. Обезличивание
+  // НЕИЗМЕНЯЕМОЙ записи достижимо только так — изменить запись
+  // невозможно, поскольку изменение и удаление запрещены и правами, и
+  // триггером.
+  string tenant_name = 3;
+  alveola.common.v1.Actor actor = 4;
+  AdminAction action = 5;
+  string target_type = 6;
+  string target_id = 7;
+  // Код основания из закрытого перечня вместо свободного текста:
+  // произвольная строка позволяла внести в неизменяемую запись
+  // персональные данные, которые затем невозможно обезличить.
+  string reason_code = 8;
+  ActionPhase phase = 9;
+  // Связывает записи начала и завершения одной операции.
+  string correlation_id = 10;
+  ActionOutcome outcome = 11;
+  google.protobuf.Timestamp occurred_at = 12;
+}
+
+message RecordAdminActionRequest {
+  string tenant_id = 1;
+  alveola.common.v1.Actor actor = 2;
+  AdminAction action = 3;
+  string target_type = 4;
+  string target_id = 5;
+  string reason_code = 6;
+  ActionOutcome outcome = 7;
+  string idempotency_key = 8;
+}
+
+message RecordAdminActionResponse {
+  string audit_id = 1;
+}
+
+message BeginAdminActionRequest {
+  string tenant_id = 1;
+  alveola.common.v1.Actor actor = 2;
+  AdminAction action = 3;
+  string target_type = 4;
+  string target_id = 5;
+  string reason_code = 6;
+}
+
+message BeginAdminActionResponse {
+  string correlation_id = 1;
+}
+
+message CompleteAdminActionRequest {
+  string correlation_id = 1;
+  ActionOutcome outcome = 2;
+  string failure_reason = 3;
+}
+
+message CompleteAdminActionResponse {
+  string audit_id = 1;
+}
+
+message QueryAdminLogRequest {
+  // Пусто — по всем организациям. Допустимо только для сотрудников
+  // платформы: у них tenant-контекста нет по существу их роли.
+  string tenant_id = 1;
+  repeated AdminAction actions = 2;
+  string actor_id = 3;
+  alveola.common.v1.TimeRange range = 4;
+  alveola.common.v1.PageRequest page = 5;
+}
+
+message QueryAdminLogResponse {
+  repeated AdminLogEntry entries = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+// ---- Журнал действий в организациях ----
+
+message ActivityLogEntry {
+  string activity_id = 1;
+  string tenant_id = 2;
+  alveola.common.v1.Actor actor = 3;
+  ActivityAction action = 4;
+  string target_type = 5;
+  string target_id = 6;
+  string site_id = 7;
+  string reason_code = 8;
+  google.protobuf.Timestamp occurred_at = 9;
+}
+
+message RecordActivityRequest {
+  // Идентификатор события из конверта сообщения. Ключ идемпотентности:
+  // при повторной доставке запись не дублируется.
+  string event_id = 1;
+  ActivityLogEntry entry = 2;
+}
+
+message RecordActivityResponse {
+  bool duplicate = 1;
+}
+
+message QueryActivityLogRequest {
+  string tenant_id = 1;
+  repeated ActivityAction actions = 2;
+  string actor_user_id = 3;
+  alveola.common.v1.SiteFilter site_filter = 4;
+  alveola.common.v1.TimeRange range = 5;
+  alveola.common.v1.PageRequest page = 6;
+}
+
+message QueryActivityLogResponse {
+  repeated ActivityLogEntry entries = 1;
+  alveola.common.v1.PageResponse page = 2;
+}
+
+// ---- Наблюдение за платформой ----
+
+message RecordPlatformAlertRequest {
+  string alert_name = 1;
+  string severity = 2;
+  string summary = 3;
+  map<string, string> labels = 4;
+  google.protobuf.Timestamp started_at = 5;
+  google.protobuf.Timestamp resolved_at = 6;
+}
+
+message RecordPlatformAlertResponse {
+  string incident_id = 1;
+}
+
+message GetPlatformStatusRequest {}
+
+message GetPlatformStatusResponse {
+  PlatformState state = 1;
+  // Фактическая доступность за 30 суток, доля.
+  double availability_30d = 2;
+  MaintenanceWindow maintenance = 3;
+  repeated PlatformIncident incidents = 4;
+  string dashboard_url = 5;
+}
+
+message MaintenanceWindow {
+  google.protobuf.Timestamp from = 1;
+  google.protobuf.Timestamp to = 2;
+  string description = 3;
+  // true, если в окне сохраняется доставка критических оповещений.
+  // Поле обязательно: обслуживание без этой гарантии засчитывается как
+  // простой, поэтому свойство должно быть наблюдаемым клиентом.
+  bool critical_delivery_preserved = 4;
+}
+
+message PlatformIncident {
+  string incident_id = 1;
+  string severity = 2;
+  string summary = 3;
+  google.protobuf.Timestamp started_at = 4;
+  google.protobuf.Timestamp resolved_at = 5;
+}
+
+message RecordScheduledRunRequest {
+  string job_name = 1;
+  // Пусто для заданий, выполняемых по всем организациям.
+  string tenant_id = 2;
+  ActionOutcome outcome = 3;
+  google.protobuf.Timestamp started_at = 4;
+  google.protobuf.Timestamp finished_at = 5;
+  string failure_reason = 6;
+  // Номер попытки задания. Служит ограждающим маркером: экземпляр с
+  // номером меньше последнего записанного не имеет права писать во
+  // внешние хранилища — так обнаруживается «зомби»-экземпляр, потерявший
+  // лидерство, но продолжающий работу.
+  int32 attempt = 7;
+}
+
+message RecordScheduledRunResponse {
+  string run_id = 1;
+  // false, если попытка устарела: вызывающий обязан прекратить работу.
+  bool accepted = 2;
+}

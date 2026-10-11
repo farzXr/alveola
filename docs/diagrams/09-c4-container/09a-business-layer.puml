@@ -1,0 +1,334 @@
+' ============================================================
+' 9a. C4 (Level 2a) — контейнеры: прикладной слой
+'
+' Диаграмма разделена на две части (9a и 9b) из-за числа узлов:
+' здесь — клиенты, точки входа и прикладные сервисы с их
+' взаимными вызовами; инфраструктура (брокеры, хранилища,
+' наблюдаемость) показана свёрнуто и раскрыта на 9b.
+'
+' Соответствие bounded contexts — 06-ddd-bounded-contexts.puml
+' (двенадцать контекстов, решение Р-10).
+' ============================================================
+@startuml
+!include <C4/C4_Container>
+
+LAYOUT_TOP_DOWN()
+LAYOUT_WITH_LEGEND()
+
+title C4 (Level 2a) — контейнеры: прикладной слой (инфраструктура — на 2b)
+
+' ================== ЛЮДИ ==================
+Person(guest, "Незарегистрированный посетитель", "Регистрирует организацию, принимает приглашение")
+Person(user, "Сотрудник организации", "Owner, Admin, Operator или Viewer")
+Person(support, "Сотрудник поддержки платформы", "Отдельный периметр доступа")
+
+' ================== ВНЕШНИЕ СИСТЕМЫ ==================
+' Провайдеры выбраны с учётом юрисдикции РФ (152-ФЗ). Подробнее —
+' 08-threat-model-and-data-protection.md, раздел 5.7.
+System_Ext(device, "Устройство ESP32", "Датчик, сертификат X.509")
+System_Ext(client_idp, "Корпоративный IdP клиента", "SAML / OIDC, федерация через брокеринг (FR-3)")
+System_Ext(email_system, "Провайдер электронной почты", "Unisender / Sendsay / собственный релей SMTP (РФ)")
+System_Ext(push_ru, "RuStore Push", "Единственный канал push без трансграничной передачи — приоритет 0")
+System_Ext(push_ext, "Push-сервисы вне РФ", "APNs (iOS), FCM (Android), push-сервисы браузеров для Web Push.\nПередаётся только псевдонимный идентификатор подписки")
+System_Ext(sms_system, "SMS-агрегатор", "SMS Aero / Devino (РФ). Тарифы Pro и Enterprise")
+System_Ext(billing_system, "Платёжный провайдер", "ЮKassa / CloudPayments / Т-Касса (РФ)")
+
+' ================== ГРАНИЦА СИСТЕМЫ ==================
+System_Boundary(platform, "Alveola — платформа мониторинга качества воздуха") {
+
+    ' ---------- КЛИЕНТСКИЕ ПРИЛОЖЕНИЯ ----------
+    Container(web_app, "Веб-приложение", "React SPA (TypeScript), режим установки на домашний экран (PWA)", "Дашборд, история, управление устройствами и правилами, административная консоль.\nТокен клиенту не выдаётся: сессия в куке __Host-sid (BFF на Gateway).\nУстанавливаемый режим и Web Push дают мобильный доступ на R0–R1 — это тот же артефакт, не отдельный контейнер")
+    Container(mobile_app, "Мобильное приложение (с R2)", "React Native / Expo", "Дашборд, графики, оповещения.\nОбщие с вебом типы и клиент API, порождённые из alveola-api.yaml, и доменная логика; UI не переиспользуется.\nАутентификация — OAuth 2.0 с PKCE и хранением токена в защищённом хранилище платформы: куки BFF в нативном приложении неприменимы")
+
+    ' ---------- ТОЧКИ ВХОДА ----------
+    Container(gateway, "API Gateway", "Go, net/http", "Единственная точка входа для клиентов: проверка токена, сессия BFF, ограничение частоты,\nконтекст организации и разрешение области действия на каждый запрос.\nТолько REST по OpenAPI 3.1 (решение Р-1)")
+    Container(admin_gateway, "Точка входа консоли поддержки", "Go, net/http", "Отдельный хост admin.internal.alveola.ru за VPN и mTLS, отдельная спецификация,\nтребование второго фактора по acr токена.\nВыделена из общего Gateway: административные функции не должны иметь ту же поверхность атаки, что клиентские")
+    Container(device_gateway, "Точка входа устройств", "Ingress с mTLS passthrough", "Отдельный хост device.alveola.ru для выпуска и ротации сертификата (решение Р-9):\nустройство предъявляет заводской сертификат и токена не имеет, поэтому общий Gateway для него неприменим")
+
+    ' ---------- КОНТУР ДОВЕРИЯ ----------
+    Container(keycloak, "Keycloak", "Keycloak 26, развёрнут в контуре платформы", "Провайдер идентификации: учётные записи, второй фактор, брокеринг корпоративного IdP.\nДва realm: alveola (клиенты) и alveola-platform (сотрудники).\nСобственный контейнер, не внешняя система (решение Р-8)")
+    Container(authz, "Движок авторизации", "Permify", "Единственная точка решения о доступе к конкретному ресурсу с учётом площадки (BR-28, NFR-SEC-7).\nРежим fail-closed с ответом 503. Отношениями не владеет — получает их через outbox.\nRLS по tenant_id этим не отменяется")
+    Container(step_ca, "Удостоверяющий центр устройств", "smallstep/step-ca", "Выпуск, ротация и отзыв операционных сертификатов, публикация списка отзыва.\nКорневой ключ хранится офлайн; в работе — промежуточный центр со сроком 1 год")
+    Container(secrets, "Хранилище секретов", "OpenBao", "Ключи провайдеров, материал удостоверяющего центра, ключи шифрования данных организаций")
+    Container(flags, "Служба признаков функциональности", "OpenFeature + flagd", "Включение функций по организации: федерация IdP, аварийная блокировка операции")
+
+    ' ---------- ПРИКЛАДНЫЕ СЕРВИСЫ ----------
+    Container(identity_svc, "Identity & Access", "Go", "Слой над провайдером идентификации: профили, настройка федерации, проверка второго фактора.\nРолями внутри организации НЕ владеет")
+    Container(tenant_svc, "Tenant Management", "Go", "Организации, тарифы, лимиты, приглашения, участники, площадки и роли на них,\nподписка. Владелец таблиц площадок и ролей — источник истины для графа прав")
+    Container(tenant_outbox_pub, "Публикатор отношений организаций", "Go", "Отдельный экземпляр с собственным сервисным аккаунтом: единственный, кому разрешена запись\nотношений типов organization и site. Выделен потому, что сетевая политика не различает\nни компоненты внутри пода, ни методы gRPC")
+    Container(provisioning_svc, "Device Provisioning", "Go", "Выпуск, ротация и отзыв сертификатов устройств, коды привязки, список отзыва")
+    Container(device_identity_svc, "Device Identity & Registry", "Go", "Метаданные устройства, привязка к организации и площадке,\nразрешение device_id в организацию для потока показаний")
+    Container(device_outbox_pub, "Публикатор отношений устройств", "Go", "То же назначение, что у публикатора отношений организаций, для типа device")
+    Container(device_runtime_svc, "Device Runtime", "Go", "Состояние подключения, heartbeat, асинхронные команды устройству.\nКоманды публикуются через HTTP API брокера, не через MQTT-подключение сервиса")
+    Container(telemetry_ingestion_svc, "Telemetry Ingestion", "Go", "Приём, проверка принадлежности, расчёт сводного индекса, публикация валидированного потока")
+    Container(ch_sink, "Запись показаний в аналитическое хранилище", "Go", "Отдельная группа потребителей валидированного потока: смещение фиксируется только после\nподтверждённой вставки. Выделена из конвейера приёма, иначе падение пода теряет буфер")
+    Container(telemetry_aggregation_svc, "Telemetry Aggregation", "Go", "Запросы истории, часовые и суточные агрегаты, выгрузка истории")
+    Container(monitoring_rules_svc, "Monitoring & Rules", "Go", "Пороговые правила, оценка нарушений, жизненный цикл тревоги: состояние, подавление повторов,\nгистерезис, подтверждение, напоминания (решения Р-3, Р-4)")
+    Container(notifications_svc, "Notifications", "Go", "Контактные каналы, предпочтения, режим «Не беспокоить», маршрутизация и доставка.\nТревоги не создаёт и их состоянием не владеет")
+    Container(platform_admin_svc, "Platform Admin & Audit", "Go", "Управление организациями, принудительные операции, журнал административных действий\nи журнал действий в организациях")
+    Container(scheduler, "Scheduling & Data Lifecycle", "Go, задания river в PostgreSQL", "Удаление устаревших показаний по сроку тарифа, пересчёт агрегатов,\nисполнение запросов на выгрузку и удаление данных (FR-46, FR-47).\nDeployment с периодическими заданиями river и выбором лидера через Lease, не CronJob (решение Р-2)")
+
+    ' ---------- ИНФРАСТРУКТУРА КАК ЧЁРНЫЙ ЯЩИК ----------
+    Container(messaging_layer, "Обмен сообщениями", "EMQX + Kafka + RabbitMQ (см. 2b)", "Приём показаний от устройств, событийная шина, очередь оповещений")
+    Container(data_layer, "Хранилища данных", "PostgreSQL / ClickHouse / Redis / S3 (см. 2b)", "Реляционные схемы, аналитическое хранилище, кэш и сессии, архивы выгрузок")
+    Container(observability_layer, "Наблюдаемость", "OTel Collector + Prometheus / Grafana / Tempo / Loki (см. 2b)", "Метрики, трассировка, журналы, оповещения по показателям")
+}
+
+' ================== СВЯЗИ: КЛИЕНТЫ ==================
+Rel(guest, web_app, "Регистрирует организацию, принимает приглашение", "HTTPS")
+Rel(user, web_app, "Работа с платформой", "HTTPS")
+Rel(user, mobile_app, "Мобильный доступ с R2", "HTTPS")
+Rel(web_app, gateway, "REST по OpenAPI 3.1, сессия в куке", "HTTPS")
+Rel(mobile_app, gateway, "REST по OpenAPI 3.1, токен OAuth 2.0", "HTTPS")
+Rel(support, admin_gateway, "Консоль поддержки", "HTTPS через VPN, mTLS")
+
+' ================== СВЯЗИ: АУТЕНТИФИКАЦИЯ ==================
+Rel(user, keycloak, "Ввод учётных данных и второго фактора", "HTTPS, OIDC")
+Rel(keycloak, client_idp, "Перенаправление аутентификации при федерации", "SAML / OIDC")
+Rel(gateway, keycloak, "Обмен кода на токен, обновление и завершение сессии, получение ключей проверки подписи", "OIDC / JWKS")
+Rel(admin_gateway, keycloak, "То же для realm alveola-platform", "OIDC / JWKS")
+Rel(identity_svc, keycloak, "Создание и отключение учётной записи, чтение профиля, настройка федерации", "Admin REST API")
+
+' ================== СВЯЗИ: АВТОРИЗАЦИЯ ==================
+Rel(gateway, authz, "Проверка доступа к ресурсу и перечень доступных площадок на каждый запрос.\nРоль организации в токене для авторизации НЕ используется: иначе исключённый Owner сохранял бы права до истечения токена", "gRPC")
+Rel(admin_gateway, authz, "Проверка области платформенных прав", "gRPC")
+Rel(notifications_svc, authz, "Отбор получателей по области действия: оповещение об устройстве недоступной площадки не доставляется (FR-58).\nПри недоступности движка доставка выполняется получателям с ролями уровня организации", "gRPC")
+Rel(tenant_outbox_pub, authz, "Запись отношений организаций и площадок", "gRPC")
+Rel(device_outbox_pub, authz, "Запись отношений устройств", "gRPC")
+
+' ================== СВЯЗИ: GATEWAY → СЕРВИСЫ ==================
+Rel(gateway, identity_svc, "Профиль, права субъекта своих данных, настройка федерации", "gRPC (mTLS)")
+Rel(gateway, tenant_svc, "Организация, тариф, площадки, участники, роли, подписка", "gRPC (mTLS)")
+Rel(gateway, device_identity_svc, "Устройства: список, привязка, отвязка, метаданные, площадка", "gRPC (mTLS)")
+Rel(gateway, device_runtime_svc, "Состояние подключения, асинхронные команды", "gRPC (mTLS)")
+Rel(gateway, telemetry_aggregation_svc, "Текущие показания, история, выгрузка", "gRPC (mTLS)")
+Rel(gateway, monitoring_rules_svc, "Правила, тревоги, подтверждение, ручное закрытие", "gRPC (mTLS)")
+Rel(gateway, notifications_svc, "Каналы связи, предпочтения, журнал доставки", "gRPC (mTLS)")
+Rel(gateway, flags, "Признаки функциональности по организации", "gRPC")
+Rel(admin_gateway, platform_admin_svc, "Административные операции и журнал", "gRPC (mTLS)")
+
+' ================== СВЯЗИ: МЕЖСЕРВИСНЫЕ ==================
+Rel(identity_svc, tenant_svc, "Членство и роль в организации при первом входе и приёме приглашения", "gRPC (mTLS)")
+Rel(tenant_svc, identity_svc, "Создание и отключение учётной записи при приглашении и исключении участника", "gRPC (mTLS)")
+Rel(device_identity_svc, tenant_svc, "Квота устройств при привязке; проверка существования и принадлежности площадки", "gRPC (mTLS)")
+Rel(monitoring_rules_svc, tenant_svc, "Числовой лимит тарифа на число правил; проверка площадки при создании правила площадки (решение Р-11)", "gRPC (mTLS)")
+Rel(telemetry_aggregation_svc, tenant_svc, "Срок хранения истории по тарифу", "gRPC (mTLS)")
+Rel(notifications_svc, tenant_svc, "Состав доступных каналов по тарифу", "gRPC (mTLS)")
+Rel(notifications_svc, identity_svc, "Соответствие user_id и профиля получателя", "gRPC (mTLS)")
+Rel(device_runtime_svc, device_identity_svc, "Метаданные устройства: организация, площадка, интервал", "gRPC (mTLS)")
+Rel(telemetry_ingestion_svc, device_identity_svc, "Разрешение device_id в организацию, площадку и срок хранения (кэш 60 с с проверкой версии привязки)", "gRPC (mTLS)")
+Rel(telemetry_aggregation_svc, device_identity_svc, "Соответствие device_id и метаданных при выдаче истории", "gRPC (mTLS)")
+Rel(provisioning_svc, device_identity_svc, "Регистрация выпущенного сертификата", "in-process (R0–R1) / gRPC (R2)")
+Rel(device_identity_svc, provisioning_svc, "Задание на отзыв сертификата при отвязке и перепривязке (через outbox)", "in-process (R0–R1) / gRPC (R2)")
+Rel(platform_admin_svc, tenant_svc, "Блокировка и снятие блокировки организации, переопределение лимитов", "gRPC (mTLS)")
+Rel(platform_admin_svc, device_identity_svc, "Принудительная перепривязка, перевыпуск кода привязки, диагностика по серийному номеру", "gRPC (mTLS)")
+Rel(scheduler, telemetry_aggregation_svc, "Удаление устаревших показаний, пересчёт агрегатов, выгрузка истории", "gRPC (mTLS)")
+Rel(scheduler, device_identity_svc, "Отвязка устройств при удалении данных организации", "gRPC (mTLS)")
+Rel(scheduler, monitoring_rules_svc, "Удаление правил и тревог при удалении данных организации", "gRPC (mTLS)")
+Rel(scheduler, notifications_svc, "Удаление каналов связи и журнала доставки", "gRPC (mTLS)")
+Rel(scheduler, identity_svc, "Удаление профилей и учётных записей", "gRPC (mTLS)")
+Rel(scheduler, tenant_svc, "Приостановка просроченных подписок, состояние запросов на выгрузку и удаление", "gRPC (mTLS)")
+
+' ================== СВЯЗИ: УСТРОЙСТВО ==================
+Rel(device, device_gateway, "Первичный выпуск и ротация операционного сертификата", "HTTPS/mTLS")
+Rel(device_gateway, provisioning_svc, "Запрос на сертификат", "HTTPS")
+Rel(provisioning_svc, step_ca, "Выпуск и отзыв сертификата, публикация списка отзыва", "HTTPS API")
+Rel(provisioning_svc, messaging_layer, "Бан идентификатора клиента при отзыве, принудительный разрыв сессии, обновление списка отзыва", "HTTP API брокера")
+Rel(device, messaging_layer, "Показания и heartbeat в devices/{device_id}/telemetry", "MQTT/TLS")
+Rel(messaging_layer, device, "Команды в devices/{device_id}/commands", "MQTT/TLS")
+Rel(device_runtime_svc, messaging_layer, "Публикация команды устройству", "HTTP API брокера")
+Rel(device, data_layer, "Загрузка подписанного образа прошивки (OTA)", "HTTPS")
+
+' ================== СВЯЗИ: ШИНА ==================
+Rel(messaging_layer, telemetry_ingestion_svc, "Поток telemetry.raw", "Kafka")
+Rel(telemetry_ingestion_svc, messaging_layer, "Публикация telemetry.validated", "Kafka")
+Rel(messaging_layer, ch_sink, "Поток telemetry.validated", "Kafka")
+Rel(messaging_layer, device_runtime_svc, "События подключения и отключения клиента; поток telemetry.validated как признак живости;\nсобытие смены привязки", "Kafka")
+Rel(device_runtime_svc, messaging_layer, "Публикация смены состояния подключения", "Kafka")
+Rel(messaging_layer, monitoring_rules_svc, "Поток telemetry.validated; смена состояния подключения; смена привязки", "Kafka")
+Rel(monitoring_rules_svc, messaging_layer, "События тревоги в alerts.events; задания оповещений в очередь", "Kafka + AMQP")
+Rel(messaging_layer, notifications_svc, "События тревоги; задания из очереди; запросы системных уведомлений", "Kafka + AMQP")
+Rel(messaging_layer, device_identity_svc, "Смена статуса организации", "Kafka")
+Rel(device_identity_svc, messaging_layer, "Публикация смены привязки устройства", "Kafka")
+Rel(tenant_svc, messaging_layer, "Публикация смены статуса организации и запросов системных уведомлений", "Kafka")
+Rel(messaging_layer, scheduler, "Запросы на выгрузку и удаление данных", "Kafka")
+Rel(messaging_layer, platform_admin_svc, "События для журнала действий в организациях", "Kafka")
+Rel(telemetry_ingestion_svc, messaging_layer, "Схемы событий", "Schema Registry")
+Rel(monitoring_rules_svc, messaging_layer, "Схемы событий", "Schema Registry")
+Rel(notifications_svc, messaging_layer, "Схемы событий", "Schema Registry")
+
+' ================== СВЯЗИ: ХРАНИЛИЩА ==================
+Rel(identity_svc, data_layer, "Схема profiles", "SQL")
+Rel(tenant_svc, data_layer, "Схема tenants: организации, участники, приглашения, площадки, роли, подписки, outbox", "SQL")
+Rel(tenant_outbox_pub, data_layer, "Чтение и отметка записей tenants.outbox", "SQL")
+Rel(provisioning_svc, data_layer, "Схема devices: коды привязки, сертификаты", "SQL")
+Rel(device_identity_svc, data_layer, "Схема devices: устройства, outbox", "SQL")
+Rel(device_outbox_pub, data_layer, "Чтение и отметка записей devices.outbox", "SQL")
+Rel(monitoring_rules_svc, data_layer, "Схема rules: правила, тревоги, состояние оценки, outbox, задания напоминаний", "SQL")
+Rel(notifications_svc, data_layer, "Схема notifications: каналы, предпочтения, журнал доставки", "SQL")
+Rel(platform_admin_svc, data_layer, "Схема audit: журнал административных действий и журнал действий в организациях (только вставка и чтение)", "SQL")
+Rel(scheduler, data_layer, "Схема scheduler: задания и прогоны; удаление показаний и агрегатов; запись архивов выгрузок", "SQL + нативный протокол + S3")
+Rel(device_runtime_svc, data_layer, "Индекс присутствия и состояние устройств (Redis)", "Redis")
+Rel(gateway, data_layer, "Сессии BFF, решения авторизации, счётчики частоты, ключи идемпотентности (Redis); ключи денежных операций (PostgreSQL)", "Redis + SQL")
+Rel(ch_sink, data_layer, "Пакетная запись показаний (ClickHouse)", "нативный протокол")
+Rel(telemetry_aggregation_svc, data_layer, "Чтение показаний и агрегатов через распределённые таблицы (ClickHouse); запись архива выгрузки (S3)", "нативный протокол + S3")
+Rel(keycloak, data_layer, "Собственная база данных", "SQL")
+Rel(authz, data_layer, "Собственная база данных отношений", "SQL")
+
+' ================== СВЯЗИ: СЕКРЕТЫ И НАБЛЮДАЕМОСТЬ ==================
+Rel(tenant_svc, secrets, "Ключи платёжного провайдера, ключ шифрования данных организации", "HTTPS")
+Rel(notifications_svc, secrets, "Реквизиты провайдеров доставки, ключ HMAC адресов", "HTTPS")
+Rel(provisioning_svc, secrets, "Реквизиты удостоверяющего центра, ключ HMAC кодов привязки", "HTTPS")
+Rel(platform_admin_svc, secrets, "Ключи шифрования журнала аудита", "HTTPS")
+Rel(gateway, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(admin_gateway, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(identity_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(tenant_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(provisioning_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(device_identity_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(device_runtime_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(telemetry_ingestion_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(ch_sink, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(telemetry_aggregation_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(monitoring_rules_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(notifications_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(platform_admin_svc, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(scheduler, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(tenant_outbox_pub, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(device_outbox_pub, observability_layer, "Метрики, трассировка, журналы", "OTLP")
+Rel(observability_layer, platform_admin_svc, "Оповещения по показателям платформы", "webhook")
+
+' ================== СВЯЗИ: ВНЕШНИЙ МИР ==================
+Rel(tenant_svc, billing_system, "Создание подписки, рекуррентное списание", "HTTPS API")
+Rel(billing_system, gateway, "Событие платежа с подписью", "webhook, HTTPS")
+Rel(notifications_svc, email_system, "Письма", "SMTP / API")
+Rel(notifications_svc, push_ru, "Push — приоритетный канал при наличии токена", "RuStore Push API")
+Rel(notifications_svc, push_ext, "Push — когда канала в юрисдикции РФ нет либо как резервный", "APNs / FCM / RFC 8030")
+Rel(notifications_svc, sms_system, "SMS", "SMS API")
+
+' ================== ПРИМЕЧАНИЯ ==================
+note right of keycloak
+  Собственный контейнер, а не внешняя система
+  (решение Р-8): Alveola его разворачивает,
+  обновляет и резервирует, и отвечает за его
+  доступность перед клиентом.
+
+  Учётные данные хранятся здесь и в прикладные
+  сервисы не попадают. Формулировка «хеш пароля
+  не попадает в периметр платформы» неверна:
+  Keycloak находится в периметре. Верно:
+  прикладные сервисы паролей не обрабатывают.
+end note
+
+note right of telemetry_ingestion_svc
+  Единственная точка разрешения организации по
+  device_id и единственная точка расчёта
+  сводного индекса (решение Р-4).
+
+  Monitoring & Rules получает уже
+  валидированный поток — тревогу невозможно
+  вызвать показаниями непривязанного
+  устройства.
+end note
+
+note right of authz
+  Единственная точка решения о доступе.
+  Альтернатива — обход графа «пользователь →
+  площадка → устройство» в каждом из двенадцати
+  контекстов: двенадцать реализаций одного
+  правила при цене ошибки в виде нарушения BR-4.
+
+  Три слоя не заменяют друг друга:
+  Keycloak — кто ты, движок — что тебе можно с
+  этим ресурсом, RLS — страховка по организации.
+
+  Отношения записываются только двумя
+  выделенными публикаторами: запись
+  ограничивается политикой уровня L7 по методу
+  gRPC, а не сетевой политикой — последняя не
+  различает методы одного порта.
+end note
+
+note right of monitoring_rules_svc
+  Владеет жизненным циклом тревоги целиком:
+  идентификатор, состояние, подавление
+  повторов, гистерезис, подтверждение и
+  напоминания (решения Р-3 и Р-4).
+
+  Notifications доставляет и ничего не решает;
+  Scheduler к напоминаниям о тревогах
+  отношения не имеет — они планируются
+  собственной очередью заданий в схеме rules,
+  где транзакционная связь с тревогой
+  достижима.
+end note
+
+note right of scheduler
+  Deployment с периодическими заданиями river
+  и выбором лидера через Lease Kubernetes
+  (решение Р-2).
+
+  CronJob отвергнут: он не принимает
+  ad-hoc задания, а запрос на выгрузку или
+  удаление данных приходит в произвольный
+  момент и должен попадать в очередь в той же
+  транзакции, что запись запроса.
+end note
+
+note right of device_gateway
+  Отдельная точка входа, а не общий Gateway
+  (решение Р-9): Gateway терминирует TLS и
+  проверяет токен OIDC, тогда как устройство
+  предъявляет клиентский сертификат и токена
+  не имеет. Пропуск сертификата до
+  приложения требует режима passthrough,
+  несовместимого с остальными функциями
+  Gateway.
+end note
+
+note right of web_app
+  Установка на домашний экран — режим того же
+  артефакта, а не отдельный контейнер.
+  Прежняя редакция показывала PWA отдельным
+  контейнером, что удваивало клиентский слой
+  без разницы в коде и развёртывании.
+end note
+
+' ================== ЦВЕТ СВЯЗЕЙ ==================
+' Значение цвета раскрывается легендой (LAYOUT_WITH_LEGEND).
+UpdateRelStyle(gateway, authz, $lineColor="purple", $textColor="purple")
+UpdateRelStyle(admin_gateway, authz, $lineColor="purple", $textColor="purple")
+UpdateRelStyle(notifications_svc, authz, $lineColor="purple", $textColor="purple")
+UpdateRelStyle(tenant_outbox_pub, authz, $lineColor="purple", $textColor="purple")
+UpdateRelStyle(device_outbox_pub, authz, $lineColor="purple", $textColor="purple")
+UpdateRelStyle(device, messaging_layer, $lineColor="green", $textColor="green")
+UpdateRelStyle(messaging_layer, telemetry_ingestion_svc, $lineColor="green", $textColor="green")
+UpdateRelStyle(telemetry_ingestion_svc, messaging_layer, $lineColor="green", $textColor="green")
+UpdateRelStyle(messaging_layer, monitoring_rules_svc, $lineColor="green", $textColor="green")
+UpdateRelStyle(monitoring_rules_svc, messaging_layer, $lineColor="green", $textColor="green")
+UpdateRelStyle(messaging_layer, notifications_svc, $lineColor="green", $textColor="green")
+UpdateRelStyle(support, admin_gateway, $lineColor="red", $textColor="red")
+UpdateRelStyle(admin_gateway, platform_admin_svc, $lineColor="red", $textColor="red")
+UpdateRelStyle(platform_admin_svc, data_layer, $lineColor="red", $textColor="red")
+
+note as N_COLORS
+  **Значение цвета связей**
+
+  <back:#E1BEE7>фиолетовый</back> — обращения к движку
+  авторизации: проверка доступа и запись
+  отношений. Выделены потому, что образуют
+  критический путь каждого запроса и
+  единственную точку решения о доступе.
+
+  <back:#C8E6C9>зелёный</back> — путь показания от устройства
+  до тревоги: звенья, входящие в бюджет
+  NFR-PERF-1 и NFR-PERF-2.
+
+  <back:#FFCDD2>красный</back> — административный доступ к
+  данным клиентов: связи, требующие
+  обязательной записи в журнал аудита.
+
+  Остальные связи — обычные прикладные вызовы.
+end note
+
+@enduml

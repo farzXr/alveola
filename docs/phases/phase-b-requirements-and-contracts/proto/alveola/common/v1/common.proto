@@ -1,0 +1,198 @@
+syntax = "proto3";
+
+package alveola.common.v1;
+
+option go_package = "alveola/gen/alveola/common/v1;commonv1";
+
+// Общие типы для всех контрактов платформы.
+//
+// Пакет введён потому, что одни и те же понятия — метрика, уровень
+// критичности, канал доставки, класс отказа, роль — использовались в
+// четырёх файлах, причём часть из них строками. Строка вместо
+// перечисления означает, что несовпадение регистра или опечатка
+// обнаруживаются не при сборке, а в эксплуатации, и что каждый сервис
+// заводит собственный набор допустимых значений.
+//
+// Правило: символ 0 каждого перечисления — UNSPECIFIED. Это требование
+// buf в наборе STANDARD и одновременно условие совместимости: в proto3
+// отсутствующее значение неотличимо от нулевого.
+
+// Метрика, измеряемая устройством, либо производный индекс.
+enum Metric {
+  METRIC_UNSPECIFIED = 0;
+  METRIC_CO2_PPM = 1;
+  METRIC_TEMPERATURE_C = 2;
+  METRIC_HUMIDITY_PCT = 3;
+  METRIC_AQI = 4;
+}
+
+// Оператор сравнения порогового правила.
+//
+// Имена значений содержат префикс COMPARISON_OPERATOR_: набор STANDARD
+// требует, чтобы значение перечисления начиналось с имени перечисления в
+// верхнем регистре. Прежние имена вида OP_GT этому не соответствовали и,
+// кроме того, в C++-области видимости могли столкнуться с OP_ из другого
+// перечисления — в proto2/proto3 значения перечисления не ограничены
+// областью самого перечисления.
+enum ComparisonOperator {
+  COMPARISON_OPERATOR_UNSPECIFIED = 0;
+  COMPARISON_OPERATOR_GT = 1;
+  COMPARISON_OPERATOR_GTE = 2;
+  COMPARISON_OPERATOR_LT = 3;
+  COMPARISON_OPERATOR_LTE = 4;
+}
+
+// Уровень критичности тревоги и оповещения.
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_WARNING = 2;
+  SEVERITY_CRITICAL = 3;
+}
+
+// Вид тревоги.
+enum AlertKind {
+  ALERT_KIND_UNSPECIFIED = 0;
+  ALERT_KIND_THRESHOLD_BREACH = 1;
+  ALERT_KIND_DEVICE_OFFLINE = 2;
+}
+
+// Состояние тревоги.
+enum AlertState {
+  ALERT_STATE_UNSPECIFIED = 0;
+  ALERT_STATE_FIRING = 1;
+  ALERT_STATE_ACKNOWLEDGED = 2;
+  ALERT_STATE_RESOLVED = 3;
+}
+
+// Основание закрытия тревоги.
+enum AlertResolution {
+  ALERT_RESOLUTION_UNSPECIFIED = 0;
+  ALERT_RESOLUTION_RECOVERY_CONFIRMED = 1;
+  ALERT_RESOLUTION_MANUAL = 2;
+  ALERT_RESOLUTION_DEVICE_ONLINE = 3;
+  ALERT_RESOLUTION_DEVICE_UNBOUND = 4;
+  ALERT_RESOLUTION_RULE_DELETED = 5;
+}
+
+// Канал доставки оповещения.
+enum Channel {
+  CHANNEL_UNSPECIFIED = 0;
+  CHANNEL_EMAIL = 1;
+  CHANNEL_PUSH = 2;
+  CHANNEL_SMS = 3;
+}
+
+// Провайдер доставки push. Приоритет 0 — CHANNEL-провайдер без
+// трансграничной передачи (RuStore Push).
+enum PushProvider {
+  PUSH_PROVIDER_UNSPECIFIED = 0;
+  PUSH_PROVIDER_APNS = 1;
+  PUSH_PROVIDER_FCM = 2;
+  PUSH_PROVIDER_RUSTORE = 3;
+  PUSH_PROVIDER_WEBPUSH = 4;
+  PUSH_PROVIDER_HMS = 5;
+}
+
+// Роль уровня организации.
+enum OrgRole {
+  ORG_ROLE_UNSPECIFIED = 0;
+  ORG_ROLE_OWNER = 1;
+  ORG_ROLE_ADMIN = 2;
+  ORG_ROLE_OPERATOR = 3;
+  ORG_ROLE_VIEWER = 4;
+}
+
+// Роль уровня площадки. Значение OWNER отсутствует намеренно:
+// ответственность за биллинг и данные организации неделима по объектам
+// (FR-60). Отдельное перечисление, а не переиспользование OrgRole,
+// именно поэтому: общий тип позволял бы передать ORG_ROLE_OWNER в
+// запросе выдачи роли на площадке, и запрет приходилось бы проверять в
+// коде вместо типа.
+enum SiteRole {
+  SITE_ROLE_UNSPECIFIED = 0;
+  SITE_ROLE_ADMIN = 1;
+  SITE_ROLE_OPERATOR = 2;
+  SITE_ROLE_VIEWER = 3;
+}
+
+// Тарифный план.
+enum Plan {
+  PLAN_UNSPECIFIED = 0;
+  PLAN_TRIAL = 1;
+  PLAN_BASIC = 2;
+  PLAN_PRO = 3;
+  PLAN_ENTERPRISE = 4;
+}
+
+// Класс отказа обработки сообщения. Перечень ЕДИНЫЙ для всех сервисов:
+// частные наборы в контрактах отдельных сервисов приводили к тому, что
+// один и тот же отказ классифицировался по-разному, и правило «что
+// переигрывать, а что нет» становилось неоднозначным.
+// Соответствует Avro-перечислению FailureClass (06-data-contracts.md).
+enum FailureClass {
+  FAILURE_CLASS_UNSPECIFIED = 0;
+  FAILURE_CLASS_SCHEMA_INVALID = 1;
+  FAILURE_CLASS_DEVICE_UNKNOWN = 2;
+  FAILURE_CLASS_DEVICE_UNBOUND = 3;
+  FAILURE_CLASS_DEVICE_BLOCKED = 4;
+  FAILURE_CLASS_CERT_REVOKED = 5;
+  FAILURE_CLASS_CERT_EXPIRED = 6;
+  FAILURE_CLASS_TENANT_BLOCKED = 7;
+  FAILURE_CLASS_TENANT_SUSPENDED = 8;
+  FAILURE_CLASS_RULE_SET_UNAVAILABLE = 9;
+  FAILURE_CLASS_DOWNSTREAM_UNAVAILABLE = 10;
+  FAILURE_CLASS_PERSIST_FAILED = 11;
+  FAILURE_CLASS_OTHER = 12;
+}
+
+// Актор действия для журналов. Введён вместо поля, предполагавшего, что
+// действие всегда совершает сотрудник платформы.
+enum ActorType {
+  ACTOR_TYPE_UNSPECIFIED = 0;
+  ACTOR_TYPE_PLATFORM_OPERATOR = 1;
+  ACTOR_TYPE_USER = 2;
+  ACTOR_TYPE_SYSTEM = 3;
+}
+
+// Кто инициировал операцию. Заменяет строковое поле requested_by, в
+// котором хранился «идентификатор пользователя либо оператора
+// поддержки»: по значению нельзя было определить, кто именно, и запись в
+// журнал теряла тип актора.
+message Actor {
+  ActorType type = 1;
+  oneof id {
+    string user_id = 2;
+    string support_operator_id = 3;
+    // Имя задания для ACTOR_TYPE_SYSTEM: «ttl-cleanup», «suspend-scan».
+    string system_job = 4;
+  }
+}
+
+// Параметры постраничного обхода. Единый вид для всех списков.
+message PageRequest {
+  string cursor = 1;
+  // Не более 200; 0 означает значение по умолчанию 50.
+  int32 limit = 2;
+}
+
+message PageResponse {
+  string next_cursor = 1;
+}
+
+// Область действия запроса по площадкам. Применяется в каждом
+// list-методе: без неё сотрудник с ролью на одной площадке получает
+// либо выборку по всей организации, либо пустую (FR-57, FR-58).
+message SiteFilter {
+  // Пустой перечень — все площадки в области действия вызывающего.
+  repeated string site_ids = 1;
+  // Включать ли объекты нераспределённых устройств. Доступно только
+  // роли уровня организации (FR-10a).
+  bool include_unassigned = 2;
+}
+
+// Интервал времени. Границы полуоткрыты: [from, to).
+message TimeRange {
+  string from = 1;
+  string to = 2;
+}

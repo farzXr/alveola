@@ -1,0 +1,112 @@
+' Level 4 — Tenant Management / Outbox Writer
+' Пакет: internal/platform/outbox
+' Последовательность целиком — ../00-cross-cutting/transactional-outbox.puml
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Outbox Writer (Tenant Management)
+
+package "internal/platform/outbox" #E8F5E9 {
+
+    interface Writer <<port>> {
+        +Enqueue(ctx, tx pgx.Tx, m Message) error
+        --
+        Принимает tx ОБЯЗАТЕЛЬНО.
+        Метода без транзакции не
+        существует — иначе запись прав
+        могла бы уйти отдельно от
+        доменного изменения
+    }
+
+    class PGWriter <<struct>> {
+        --
+        +Enqueue(ctx, tx, Message) error
+    }
+
+    class Message <<struct>> {
+        +ID : uuid.UUID
+        +TenantID : TenantID
+        +Kind : Kind
+        +Priority : uint8
+        +Payload : json.RawMessage
+        +CreatedAt : time.Time
+        --
+        PublishedAt заполняет публикатор
+    }
+
+    enum Kind <<enum>> {
+        KindRelationWrite
+        KindRelationDelete
+        KindDomainEvent
+        --
+        RelationDelete публикуется с
+        ПОВЫШЕННЫМ приоритетом: отзыв
+        прав должен применяться раньше
+        выдачи
+    }
+
+    class RelationPayload <<struct>> {
+        +Entity : string
+        +EntityID : string
+        +Relation : string
+        +SubjectType : string
+        +SubjectID : string
+        --
+        Пример: site / S-42 / admin /
+                user / U-7
+        Соответствует схеме отношений
+        (../00-cross-cutting/authorization-model.md)
+    }
+
+    class outboxTable <<table>> {
+        --
+        tenants.outbox
+        --
+        id uuid PK
+        tenant_id uuid NOT NULL
+        kind text NOT NULL
+        priority smallint NOT NULL
+        payload jsonb NOT NULL
+        created_at timestamptz NOT NULL
+        published_at timestamptz
+        --
+        INDEX (published_at, priority DESC,
+               created_at)
+        WHERE published_at IS NULL
+    }
+}
+
+PGWriter ..|> Writer
+Writer ..> Message
+Message --> Kind
+Message *-- RelationPayload
+PGWriter ..> outboxTable
+
+note right of Writer
+  Сигнатура — весь смысл компонента.
+
+  Обязательный аргумент tx делает
+  невозможной запись в outbox вне
+  транзакции доменного изменения:
+  компилятор требует транзакцию,
+  а значит «забыть» её нельзя.
+
+  Это тот случай, когда правило
+  обеспечивается типом, а не ревью.
+end note
+
+note bottom of outboxTable
+  Частичный индекс по
+  published_at IS NULL.
+
+  Таблица растёт: опубликованные записи
+  не удаляются сразу (нужны для разбора
+  инцидентов). Без частичного индекса
+  публикатор сканировал бы всю историю
+  на каждой итерации.
+
+  Очистка старых записей — отдельное
+  задание Scheduler.
+end note
+
+@enduml

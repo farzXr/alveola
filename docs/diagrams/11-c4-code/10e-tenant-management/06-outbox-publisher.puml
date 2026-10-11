@@ -1,0 +1,107 @@
+' Level 4 — Tenant Management / Outbox Publisher
+' Пакет: internal/platform/outbox
+' Последовательность целиком — ../00-cross-cutting/transactional-outbox.puml
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Outbox Publisher (Tenant Management)
+
+package "internal/platform/outbox" #E8F5E9 {
+
+    class Publisher <<struct>> {
+        -pool : *pg.Pool
+        -authz : RelationSink
+        -bus : EventSink
+        -batch : int
+        -interval : time.Duration
+        --
+        +Run(ctx context.Context) error
+        -claim(ctx) ([]Message, error)
+        -publish(ctx, Message) error
+        -markPublished(ctx, []uuid.UUID) error
+    }
+
+    class claimQuery <<sql>> {
+        --
+        SELECT * FROM tenants.outbox
+        WHERE published_at IS NULL
+        ORDER BY priority DESC, created_at
+        LIMIT $1
+        FOR UPDATE SKIP LOCKED
+        --
+        SKIP LOCKED: несколько реплик
+        публикатора не берут одну запись.
+
+        ORDER BY priority DESC: отзыв прав
+        публикуется раньше выдачи
+    }
+
+    interface RelationSink <<port>> {
+        +Write(ctx, RelationPayload) error
+        +Delete(ctx, RelationPayload) error
+        --
+        R0–R1: встроенная библиотека
+        R1+:   gRPC-клиент Permify
+    }
+
+    interface EventSink <<port>> {
+        +Publish(ctx, topic string, payload []byte) error
+    }
+
+    class idempotency <<rule>> {
+        --
+        Запись отношения ИДЕМПОТЕНТНА:
+        повторное применение того же
+        факта состояния не меняет
+        --
+        Отсюда at-least-once, а не
+        exactly-once: последнее
+        недостижимо, а идемпотентность
+        делает его ненужным.
+
+        Падение между publish и
+        markPublished приводит к
+        повторной отправке — безвредной
+    }
+
+    class Metrics <<struct>> {
+        +PendingAge : metric.Float64ObservableGauge
+        +PublishLatency : metric.Float64Histogram
+        +Failures : metric.Int64Counter
+        --
+        PendingAge — возраст старейшей
+        неопубликованной записи.
+        SLO: ≤ 5 секунд
+    }
+}
+
+Publisher --> RelationSink
+Publisher --> EventSink
+Publisher *-- Metrics
+Publisher ..> claimQuery
+Publisher ..> idempotency
+
+note right of Publisher
+  ЕДИНСТВЕННЫЙ компонент с правом
+  записи в движок авторизации.
+
+  Запрет для остальных закрыт network
+  policy namespace identity, а не
+  соглашением в документе: прикладной
+  код физически не может обратиться
+  к движку на запись
+  (модель угроз, раздел 1.7).
+end note
+
+note bottom of Metrics
+  PendingAge важнее числа записей.
+
+  Тысяча записей, публикуемых за
+  секунду, — норма. Одна запись
+  возрастом десять минут означает,
+  что права разошлись с доменом и
+  пользователь не получает доступ,
+  который ему выдали.
+end note
+
+@enduml

@@ -1,0 +1,115 @@
+' Level 4 — Telemetry Aggregation / Resolution Selector
+' Пакет: internal/telemetry/aggregation/domain/query
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Resolution Selector (Telemetry Aggregation)
+
+package "internal/telemetry/aggregation/domain/query" #E8F5E9 {
+
+    class Selector <<struct>> {
+        -maxPoints : int
+        --
+        +Select(w Window, deviceCount int) Plan
+        --
+        Чистая функция от длины периода
+        и числа устройств
+    }
+
+    class Plan <<value object>> {
+        +Resolution : Resolution
+        +Source : Source
+        +EstimatedPoints : int
+        +Downsample : bool
+    }
+
+    enum Resolution <<enum>> {
+        ResolutionRaw
+        ResolutionHour
+        ResolutionDay
+    }
+
+    enum Source <<enum>> {
+        SourceReadings
+        SourceHourlyAgg
+        SourceDailyAgg
+        --
+        Материализованные представления
+        ClickHouse (06-data-contracts, 4.4)
+    }
+
+    class selectionTable <<table>> {
+        --
+        период ≤ 24 ч   → Raw
+        период ≤ 31 сут → Hour
+        период  > 31 сут → Day
+        --
+        Порог по ЧИСЛУ ТОЧЕК, а не
+        только по длине: 20 устройств
+        за сутки в сыром виде — это
+        20 × 2880 = 57 600 точек.
+
+        При превышении maxPoints
+        разрешение понижается на шаг
+    }
+
+    class pointMath <<note-type>> {
+        --
+        интервал 30 с ⇒
+          сутки  ≈ 2 880 точек/устройство
+          месяц  ≈ 86 400
+          год    ≈ 1 051 200
+        --
+        Годовой запрос в сыром виде —
+        миллион точек на серию. График
+        их не отобразит, браузер не
+        отрисует, а кластер потратит
+        секунды на выборку
+    }
+
+    class explicitOverride <<rule>> {
+        --
+        Клиент может запросить
+        разрешение явно, но не выше
+        допустимого для периода
+        --
+        Экспорт (08) вправе требовать
+        сырые данные за месяц: отчёт
+        читает не человек. Но и там
+        действует верхняя граница —
+        через постраничное чтение
+    }
+}
+
+Selector ..> Plan : возвращает
+Plan --> Resolution
+Plan --> Source
+Selector ..> selectionTable
+Selector ..> pointMath
+Selector ..> explicitOverride
+
+note right of selectionTable
+  Решение принимается ДО построения
+  запроса и влияет на выбор
+  источника: сырые показания либо
+  одно из материализованных
+  представлений.
+
+  Агрегаты пересчитываются Scheduler
+  (10k/06) — именно ради этого
+  выбора они и существуют.
+end note
+
+note bottom of pointMath
+  Расчёт приведён в диаграмме
+  намеренно.
+
+  «Понизить разрешение для длинных
+  периодов» звучит как оптимизация,
+  которую можно отложить. Числа
+  показывают, что без неё функция
+  просмотра истории за год
+  неработоспособна в принципе.
+end note
+
+@enduml

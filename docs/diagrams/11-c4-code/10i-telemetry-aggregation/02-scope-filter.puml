@@ -1,0 +1,114 @@
+' Level 4 — Telemetry Aggregation / Scope Filter
+' Пакет: internal/telemetry/aggregation/app/scope
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Scope Filter (Telemetry Aggregation)
+
+package "internal/telemetry/aggregation/app/scope" #E8F5E9 {
+
+    class Filter <<struct>> {
+        -devices : DeviceLookup
+        --
+        +Apply(ctx, TenantID, req HistoryRequest) (Scoped, error)
+    }
+
+    class Scoped <<struct>> {
+        +DeviceIDs : []DeviceID
+        +Empty : bool
+        --
+        Empty=true → пустой результат
+        БЕЗ обращения к ClickHouse
+    }
+
+    interface DeviceLookup <<port>> {
+        +ByTenant(ctx, TenantID, sites authz.SiteScope) ([]DeviceID, error)
+        --
+        Клиент Device Identity.
+        Возвращает устройства доступных
+        площадок
+    }
+
+    class applyAlgorithm <<algorithm>> {
+        --
+        if scope.OrgWide:
+            allowed := все устройства
+                       тенанта
+        else if len(scope.SiteIDs)==0:
+            return Scoped{Empty:true}
+        else:
+            allowed := устройства
+                       доступных площадок
+                       (site_id ∈ SiteIDs)
+
+        result := req.DeviceIDs ∩ allowed
+        --
+        Пересечение, а не проверка:
+        запрошенное устройство вне
+        области действия просто
+        исчезает из выборки
+    }
+
+    class notFoundRule <<rule>> {
+        --
+        Запрошено ОДНО устройство и оно
+        вне области действия
+          → NotFound, НЕ пустой ряд
+        --
+        Пустой ряд означал бы «данных
+        нет» и отличался бы от ответа
+        для несуществующего устройства.
+
+        Различие раскрывает
+        существование устройства на
+        недоступной площадке (FR-51)
+    }
+
+    class unassignedRule <<rule>> {
+        --
+        site_id IS NULL
+          → доступно только при
+            scope.OrgWide
+        --
+        Нераспределённые устройства
+        невидимы ролям уровня площадки
+        (FR-10a)
+    }
+}
+
+Filter --> DeviceLookup
+Filter ..> Scoped
+Filter ..> applyAlgorithm
+Filter ..> notFoundRule
+Filter ..> unassignedRule
+
+note right of notFoundRule
+  Разница между «ничего не нашлось»
+  и «нельзя смотреть» здесь особенно
+  коварна.
+
+  Для СПИСКА устройств пустой результат
+  корректен: пользователь видит те,
+  что ему доступны. Для ТОЧЕЧНОГО
+  запроса истории одного устройства
+  пустой ряд — это утечка: он
+  отличается от ответа для
+  несуществующего идентификатора.
+end note
+
+note bottom of applyAlgorithm
+  Фильтрация ДО обращения к ClickHouse,
+  а не предикатом в запросе.
+
+  ClickHouse не знает о площадках:
+  site_id есть в строках, но
+  сопоставление «пользователь →
+  доступные площадки» живёт в
+  PostgreSQL и движке авторизации.
+
+  Передать в аналитическое хранилище
+  список из тысячи device_id дешевле,
+  чем реплицировать туда модель прав.
+end note
+
+@enduml

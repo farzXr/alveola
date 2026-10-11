@@ -1,0 +1,135 @@
+' Level 4 — Identity & Access / Profile Provisioner
+' Пакет: internal/identity/app/profiles
+@startuml
+skinparam classAttributeIconSize 0
+hide empty members
+title Level 4 — Profile Provisioner (Identity & Access)
+
+package "internal/identity/app/profiles" #E8F5E9 {
+
+    class Provisioner <<struct>> {
+        -repo : ProfileRepository
+        -mapper : *claims.Mapper
+        -clock : Clock
+        --
+        +EnsureProfile(ctx, IdPClaims) (Profile, error)
+        +Refresh(ctx, IdPClaims) (Profile, error)
+        +Disable(ctx, tx, UserID) error
+    }
+
+    class Profile <<struct>> {
+        +UserID : UserID
+        +TenantID : TenantID
+        +IdPSubjectID : string
+        +Email : string
+        +EmailVerified : bool
+        +DisplayName : string
+        +Status : ProfileStatus
+        +CreatedAt : time.Time
+        +SyncedAt : time.Time
+        --
+        Отметка сверки — когда последний
+        раз сверялись с утверждениями
+        токена.
+        --
+        Признак подтверждения почты
+        добавлен: правило отображения
+        утверждений (02) им оперировало, а
+        в модели его не было — значение
+        некуда записать
+    }
+
+    enum ProfileStatus <<enum>> {
+        StatusActive
+        StatusDisabled
+        StatusAnonymized
+        --
+        «Обезличен» — конечное состояние
+        после исключения участника либо
+        удаления организации (FR-47):
+        персональные данные затёрты,
+        идентификатор сохранён для
+        разрешения ссылок из журнала
+        аудита
+    }
+
+    class jitRule <<rule>> {
+        --
+        Just-in-time provisioning:
+        профиль создаётся при ПЕРВОМ
+        входе, а не при приглашении
+        --
+        Приглашение (Tenant Management)
+        создаёт членство; профиль
+        появляется, когда пользователь
+        реально вошёл.
+
+        Иначе платформа хранила бы
+        персональные данные людей,
+        которые не приняли приглашение
+        и согласия не давали
+    }
+
+    class projectionRule <<rule>> {
+        --
+        Локальный профиль — ПРОЕКЦИЯ,
+        а не мастер-запись.
+        При расхождении с IdP
+        выигрывает IdP
+        --
+        Refresh перезаписывает email и
+        имя из claims при каждом входе.
+        Редактирование профиля в
+        платформе не предусмотрено:
+        оно создало бы расхождение,
+        которое следующий вход затрёт
+    }
+
+    class idempotencyRule <<rule>> {
+        --
+        EnsureProfile идемпотентен по
+        idp_subject_id
+        --
+        UPSERT по UNIQUE(idp_subject_id).
+        Параллельные входы одного
+        пользователя с двух устройств
+        иначе создали бы два профиля
+    }
+}
+
+Provisioner ..> Profile
+Profile --> ProfileStatus
+Provisioner ..> jitRule
+Provisioner ..> projectionRule
+Provisioner ..> idempotencyRule
+
+note right of projectionRule
+  Направление синхронизации — только
+  из IdP в платформу.
+
+  Обратное (изменение email в
+  платформе → запись в IdP) выглядит
+  удобным, но означало бы, что
+  платформа управляет учётной записью,
+  то есть частично берёт на себя
+  ответственность, делегированную
+  по NFR-SEC-4.
+
+  Исключение — операции, явно
+  инициируемые платформой и
+  ИСПОЛНЯЕМЫЕ IdP (04): создание,
+  сброс пароля, отключение.
+end note
+
+note bottom of jitRule
+  Побочный эффект, важный для 152-ФЗ:
+  объём хранимых персональных данных
+  минимален по построению.
+
+  Приглашённый, но не вошедший
+  пользователь существует только как
+  email в таблице приглашений с
+  ограниченным сроком жизни.
+end note
+
+@enduml
