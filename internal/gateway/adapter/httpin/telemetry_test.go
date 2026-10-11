@@ -17,20 +17,26 @@ import (
 
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/gateway/app/tenantctx"
 	"alveola/internal/platform/authn"
+	"alveola/internal/platform/clock"
 	"alveola/internal/platform/testkit"
 	"alveola/internal/telemetry/aggregation/port"
 	"alveola/internal/telemetry/aggregation/port/mocks"
+	tenantport "alveola/internal/tenant/port"
+	tenantmocks "alveola/internal/tenant/port/mocks"
 )
 
 type env struct {
-	srv  *httptest.Server
-	idp  *testkit.OIDCProvider
-	port *mocks.TelemetryAggregation
+	srv     *httptest.Server
+	idp     *testkit.OIDCProvider
+	port    *mocks.TelemetryAggregation
+	tenants *tenantmocks.Tenant
 }
 
 // newEnv — маршруты Gateway на собственном mux с настоящей проверкой
-// токенов (authn) и порт текущих показаний — мок.
+// токенов (authn) и контекстом организации (tenantctx); порты текущих
+// показаний и организаций — моки. Любая организация — на пробном периоде.
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	idp := testkit.OIDC(t)
@@ -39,11 +45,21 @@ func newEnv(t *testing.T) *env {
 	logger := slog.New(slog.DiscardHandler)
 	pw := problem.New(logger)
 	agg := mocks.NewTelemetryAggregation(t)
+	tenants := tenantmocks.NewTenant(t)
+	tenants.EXPECT().GetTenant(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error) {
+			return tenantport.GetTenantResponse{Tenant: tenantport.TenantInfo{
+				TenantID: req.TenantID, Name: "Школа № 42", Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial,
+			}}, nil
+		}).Maybe()
 	mux := http.NewServeMux()
-	httpin.Register(mux, httpin.NewServer(agg), pw, logger, authn.Middleware(a, pw, authn.RealmClient))
+	httpin.Register(mux, httpin.NewServer(agg, tenants), pw, logger, httpin.Options{
+		Auth:   authn.Middleware(a, pw, authn.RealmClient),
+		Tenant: tenantctx.NewBinder(tenants, clock.System{}, time.Minute).Middleware(pw),
+	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, idp: idp, port: agg}
+	return &env{srv: srv, idp: idp, port: agg, tenants: tenants}
 }
 
 func (e *env) get(t *testing.T, path, token string) (int, http.Header, []byte) {
@@ -172,7 +188,8 @@ func TestGetLatestReadings_Params(t *testing.T) {
 func TestUnimplementedOperation(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
-	status, h, body := e.get(t, "/api/v1/me", e.idp.Token(t, uuid.New(), uuid.New()))
+	tenant := uuid.New()
+	status, h, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/audit-log", e.idp.Token(t, uuid.New(), tenant))
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Equal(t, "application/problem+json", h.Get("Content-Type"))
 	assert.Contains(t, string(body), "not-found")

@@ -41,6 +41,13 @@ const (
 	// формат значения параметра, неразбираемое тело (ответ BadRequest
 	// контракта, R0.3.7). Нарушение смысловых ограничений — Invalid (422).
 	BadRequest
+	// TenantSuspended — организация приостановлена за неоплату либо
+	// ожидает удаления: изменяющие операции не выполняются, чтение и
+	// оплата доступны (10a/05-tenant-context.puml, statusCheckRule; R0.4.2).
+	TenantSuspended
+	// TenantBlocked — организация заблокирована администратором платформы
+	// (FR-33): операции не выполняются, кроме выгрузки собственных данных.
+	TenantBlocked
 )
 
 // kinds — единственная таблица отображения (00-conventions.md, раздел 8).
@@ -60,6 +67,8 @@ var kinds = [...]struct {
 	RateLimited:     {"RateLimited", http.StatusTooManyRequests, codes.ResourceExhausted},
 	Unavailable:     {"Unavailable", http.StatusServiceUnavailable, codes.Unavailable},
 	BadRequest:      {"BadRequest", http.StatusBadRequest, codes.InvalidArgument},
+	TenantSuspended: {"TenantSuspended", http.StatusForbidden, codes.PermissionDenied},
+	TenantBlocked:   {"TenantBlocked", http.StatusForbidden, codes.PermissionDenied},
 }
 
 func (k Kind) valid() bool { return int(k) < len(kinds) }

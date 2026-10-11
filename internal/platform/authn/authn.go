@@ -213,13 +213,18 @@ func unverifiedIssuer(raw string) (string, error) {
 // claims — утверждения токена Keycloak, которые читает платформа
 // (05-api-contracts-overview.md, раздел 2.5).
 type claims struct {
-	Subject     string   `json:"sub"`
-	TenantID    string   `json:"tenant_id"`
-	Role        string   `json:"role"`
-	ACR         string   `json:"acr"`
-	AMR         []string `json:"amr"`
-	AuthTime    int64    `json:"auth_time"`
-	RealmAccess struct {
+	Subject string `json:"sub"`
+	// Email, EmailVerified, Name — утверждения областей email и profile:
+	// кто это (R0.4.2: GET /me, подтверждение адреса владельца, FR-5).
+	Email         string   `json:"email"`
+	EmailVerified bool     `json:"email_verified"`
+	Name          string   `json:"name"`
+	TenantID      string   `json:"tenant_id"`
+	Role          string   `json:"role"`
+	ACR           string   `json:"acr"`
+	AMR           []string `json:"amr"`
+	AuthTime      int64    `json:"auth_time"`
+	RealmAccess   struct {
 		Roles []string `json:"roles"`
 	} `json:"realm_access"`
 }
@@ -234,12 +239,15 @@ func principalOf(kind Realm, token *oidc.IDToken) (Principal, error) {
 		return Principal{}, errors.New("authn: sub — не UUID учётной записи Keycloak")
 	}
 	p := Principal{
-		Realm:     kind,
-		Subject:   c.Subject,
-		UserID:    userID,
-		ACR:       c.ACR,
-		AMR:       c.AMR,
-		ExpiresAt: token.Expiry,
+		Realm:         kind,
+		Subject:       c.Subject,
+		UserID:        userID,
+		Email:         c.Email,
+		EmailVerified: c.EmailVerified,
+		Name:          c.Name,
+		ACR:           c.ACR,
+		AMR:           c.AMR,
+		ExpiresAt:     token.Expiry,
 	}
 	if c.AuthTime > 0 {
 		p.AuthTime = time.Unix(c.AuthTime, 0).UTC()

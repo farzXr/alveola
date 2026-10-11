@@ -41,6 +41,14 @@ type Principal struct {
 	// Keycloak (sub у Keycloak — UUID, в том числе у пользователей,
 	// пришедших через брокеринг).
 	UserID uuid.UUID
+	// Email — адрес учётной записи (утверждение email).
+	Email string
+	// EmailVerified — адрес подтверждён в Keycloak (email_verified). По
+	// нему организация владельца выходит из ожидания подтверждения (FR-5,
+	// R0.4.3); подтверждает адрес только поставщик идентичности.
+	EmailVerified bool
+	// Name — отображаемое имя (утверждение name).
+	Name string
 	// TenantID — утверждение tenant_id: единственный источник контекста
 	// организации (00-conventions.md, раздел 9). uuid.Nil — пользователь
 	// ещё без организации (POST /organizations,

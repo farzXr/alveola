@@ -1,35 +1,174 @@
-package tenantctx
+package tenantctx_test
 
 import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/gateway/app/tenantctx"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
+	"alveola/internal/platform/clock"
+	tenantport "alveola/internal/tenant/port"
+	"alveola/internal/tenant/port/mocks"
 )
 
-func TestBind(t *testing.T) {
-	t.Parallel()
-	tenant, user := uuid.New(), uuid.New()
-	ctx := authn.WithPrincipal(t.Context(), authn.Principal{Realm: authn.RealmClient, TenantID: tenant, UserID: user})
+type env struct {
+	tenants *mocks.Tenant
+	clock   *clock.Fake
+	binder  *tenantctx.Binder
+	mux     *http.ServeMux
+	got     *tenantctx.Context
+}
 
-	tc, err := Bind(ctx, tenant.String())
-	require.NoError(t, err)
-	assert.Equal(t, Context{TenantID: tenant, UserID: user}, tc)
+// newEnv — маршрут с {orgId} за Middleware; обработчик запоминает
+// контекст организации.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	e := &env{tenants: mocks.NewTenant(t), clock: clock.NewFake(time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC))}
+	e.binder = tenantctx.NewBinder(e.tenants, e.clock, time.Minute)
+	pw := problem.New(slog.New(slog.DiscardHandler))
+	handler := e.binder.Middleware(pw)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, ok := tenantctx.FromContext(r.Context())
+		if ok {
+			e.got = &c
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	e.mux = http.NewServeMux()
+	e.mux.Handle("GET /api/v1/organizations/{orgId}/devices", handler)
+	e.mux.Handle("POST /api/v1/organizations/{orgId}/devices", handler)
+	e.mux.Handle("POST /api/v1/organizations/{orgId}/data-requests", handler)
+	e.mux.Handle("GET /api/v1/me", handler)
+	return e
+}
 
-	// Чужая, неразбираемая, пустая — неразличимо NotFound (FR-51).
-	for _, org := range []string{uuid.NewString(), "не-uuid", ""} {
-		_, err := Bind(ctx, org)
-		assert.True(t, apperr.Is(err, apperr.NotFound), org)
+func (e *env) do(t *testing.T, method, path string, p *authn.Principal) int {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), method, path, http.NoBody)
+	if p != nil {
+		r = r.WithContext(authn.WithPrincipal(r.Context(), *p))
 	}
-	// Субъект без организации (сотрудник платформы, новый пользователь).
-	noTenant := authn.WithPrincipal(t.Context(), authn.Principal{Realm: authn.RealmPlatform, UserID: user})
-	_, err = Bind(noTenant, uuid.Nil.String())
-	assert.True(t, apperr.Is(err, apperr.NotFound), "uuid.Nil не совпадает ни с чем")
+	rec := httptest.NewRecorder()
+	e.mux.ServeHTTP(rec, r)
+	return rec.Code
+}
 
-	_, err = Bind(t.Context(), tenant.String())
-	assert.True(t, apperr.Is(err, apperr.Unauthenticated), "без субъекта")
+func (e *env) tenant(id uuid.UUID, status tenantport.Status) {
+	e.tenants.EXPECT().GetTenant(mock.Anything, tenantport.GetTenantRequest{TenantID: id}).Return(tenantport.GetTenantResponse{
+		Tenant: tenantport.TenantInfo{TenantID: id, Name: "Школа", Plan: tenantport.PlanTrial, Status: status},
+	}, nil).Once()
+}
+
+// Своя организация: контекст с состоянием и тарифом; маршрут без {orgId}
+// проходит без обращения к модулю tenant.
+func TestMiddleware_OwnOrganization(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, user := uuid.New(), uuid.New()
+	p := &authn.Principal{Realm: authn.RealmClient, TenantID: tenant, UserID: user}
+	e.tenant(tenant, tenantport.StatusTrial)
+	assert.Equal(t, http.StatusNoContent, e.do(t, http.MethodGet, "/api/v1/organizations/"+tenant.String()+"/devices", p))
+	require.NotNil(t, e.got)
+	assert.Equal(t, tenantctx.Context{TenantID: tenant, UserID: user, Status: tenantport.StatusTrial, Plan: tenantport.PlanTrial}, *e.got)
+
+	e.got = nil
+	assert.Equal(t, http.StatusNoContent, e.do(t, http.MethodGet, "/api/v1/me", p))
+	assert.Nil(t, e.got, "без {orgId} контекста организации нет")
+}
+
+// Чужая, неразбираемая организация и субъект без организации — 404 без
+// обращения к модулю tenant (FR-51).
+func TestMiddleware_ForeignOrganizationIsNotFound(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant := uuid.New()
+	p := &authn.Principal{Realm: authn.RealmClient, TenantID: tenant, UserID: uuid.New()}
+	for _, org := range []string{uuid.NewString(), "не-uuid"} {
+		assert.Equal(t, http.StatusNotFound, e.do(t, http.MethodGet, "/api/v1/organizations/"+org+"/devices", p), org)
+	}
+	noTenant := &authn.Principal{Realm: authn.RealmClient, UserID: uuid.New()}
+	assert.Equal(t, http.StatusNotFound, e.do(t, http.MethodGet, "/api/v1/organizations/"+uuid.Nil.String()+"/devices", noTenant))
+	assert.Equal(t, http.StatusUnauthorized, e.do(t, http.MethodGet, "/api/v1/organizations/"+tenant.String()+"/devices", nil))
+}
+
+// Состояние кэшируется на срок кэша; Invalidate сбрасывает его сразу.
+func TestMiddleware_StatusCache(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant := uuid.New()
+	p := &authn.Principal{Realm: authn.RealmClient, TenantID: tenant, UserID: uuid.New()}
+	path := "/api/v1/organizations/" + tenant.String() + "/devices"
+	e.tenant(tenant, tenantport.StatusActive)
+	assert.Equal(t, http.StatusNoContent, e.do(t, http.MethodPost, path, p))
+	assert.Equal(t, http.StatusNoContent, e.do(t, http.MethodPost, path, p), "из кэша: порт вызван один раз")
+
+	e.clock.Advance(time.Minute)
+	e.tenant(tenant, tenantport.StatusBlockedAdmin)
+	assert.Equal(t, http.StatusForbidden, e.do(t, http.MethodPost, path, p), "после срока кэша — новое состояние")
+
+	e.binder.Invalidate(tenant)
+	e.tenant(tenant, tenantport.StatusActive)
+	assert.Equal(t, http.StatusNoContent, e.do(t, http.MethodPost, path, p), "после Invalidate — сразу")
+}
+
+// Недоступный модуль tenant — 503, а не обслуживание без проверки
+// состояния и не отказ в доступе.
+func TestMiddleware_TenantsUnavailable(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant := uuid.New()
+	e.tenants.EXPECT().GetTenant(mock.Anything, mock.Anything).Return(tenantport.GetTenantResponse{}, errors.New("pg down")).Once()
+	p := &authn.Principal{Realm: authn.RealmClient, TenantID: tenant, UserID: uuid.New()}
+	assert.Equal(t, http.StatusServiceUnavailable, e.do(t, http.MethodGet, "/api/v1/organizations/"+tenant.String()+"/devices", p))
+}
+
+// Поведение по состояниям (10a/05, statusCheckRule).
+func TestCheckStatus(t *testing.T) {
+	t.Parallel()
+	const devices = "POST /api/v1/organizations/{orgId}/devices"
+	const export = "POST /api/v1/organizations/{orgId}/data-requests"
+	cases := []struct {
+		status  tenantport.Status
+		method  string
+		pattern string
+		want    apperr.Kind // Internal — разрешено
+	}{
+		{tenantport.StatusPendingVerification, http.MethodPost, devices, apperr.Internal},
+		{tenantport.StatusTrial, http.MethodPost, devices, apperr.Internal},
+		{tenantport.StatusActive, http.MethodDelete, devices, apperr.Internal},
+		{tenantport.StatusSuspendedNonpayment, http.MethodGet, devices, apperr.Internal},
+		{tenantport.StatusSuspendedNonpayment, http.MethodPost, devices, apperr.TenantSuspended},
+		{tenantport.StatusPendingDeletion, http.MethodPatch, devices, apperr.TenantSuspended},
+		{tenantport.StatusBlockedAdmin, http.MethodGet, devices, apperr.TenantBlocked},
+		{tenantport.StatusBlockedAdmin, http.MethodPost, export, apperr.Internal},
+		{tenantport.Status("UNKNOWN"), http.MethodGet, devices, apperr.TenantBlocked},
+	}
+	for _, tc := range cases {
+		err := tenantctx.CheckStatus(tc.status, tc.method, tc.pattern)
+		if tc.want == apperr.Internal {
+			assert.NoError(t, err, "%s %s", tc.status, tc.method)
+			continue
+		}
+		assert.True(t, apperr.Is(err, tc.want), "%s %s: %v", tc.status, tc.method, err)
+	}
+}
+
+func TestRequire(t *testing.T) {
+	t.Parallel()
+	_, err := tenantctx.Require(t.Context())
+	assert.True(t, apperr.Is(err, apperr.NotFound))
+	c := tenantctx.Context{TenantID: uuid.New()}
+	got, err := tenantctx.Require(tenantctx.WithContext(t.Context(), c))
+	require.NoError(t, err)
+	assert.Equal(t, c, got)
 }

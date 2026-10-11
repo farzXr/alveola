@@ -93,9 +93,20 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	telemetryAggregation := newTelemetryAggregation(conn)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, telemetryAggregation)
+	universalClient, cleanup4 := newRedis(cfg, health)
+	manager, err := newSessions(cfg, universalClient, cipher, authenticator, clock, logger)
 	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	tenant := newTenants(pool, clock)
+	telemetryAggregation := newTelemetryAggregation(conn)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, clock, telemetryAggregation)
+	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -103,6 +114,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	supportServer, err := newSupportServer(cfg, telemetry, problemWriter)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -122,6 +134,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Ops:           opsServer,
 	}
 	return app, func() {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()

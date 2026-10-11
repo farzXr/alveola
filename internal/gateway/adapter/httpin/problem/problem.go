@@ -73,6 +73,8 @@ var templates = map[apperr.Kind]template{
 	apperr.Unavailable:     {"authz-unavailable", "Сервис временно недоступен", "Повторите запрос позже."},
 	apperr.Internal:        {"internal", "Внутренняя ошибка", "Произошла внутренняя ошибка."},
 	apperr.BadRequest:      {"bad-request", "Некорректный запрос", "Неверный формат параметра или тела запроса."},
+	apperr.TenantSuspended: {"tenant-suspended", "Организация приостановлена", "Изменения недоступны до возобновления обслуживания."},
+	apperr.TenantBlocked:   {"tenant-blocked", "Организация заблокирована", "Обслуживание организации заблокировано."},
 }
 
 // Mapper формирует ответ об ошибке.

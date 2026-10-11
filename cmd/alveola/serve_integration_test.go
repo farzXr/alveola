@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -94,6 +95,10 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_OIDC__CLIENT_ID", oidc.ClientID)
 	t.Setenv("ALVEOLA_OIDC__PLATFORM_ISSUER_URL", oidc.PlatformIssuerURL)
 	t.Setenv("ALVEOLA_OIDC__PLATFORM_CLIENT_ID", oidc.PlatformClientID)
+	// Хранилище сессий BFF (R0.4.2): входит в проверку готовности.
+	rdb := testkit.Redis(t)
+	t.Setenv("ALVEOLA_REDIS__ADDR", rdb.Addr)
+	t.Setenv("ALVEOLA_REDIS__DB", strconv.Itoa(rdb.DB))
 	return a
 }
 
@@ -342,8 +347,9 @@ func TestRun_MigrateRequiresOwnerDSN(t *testing.T) {
 	assert.Contains(t, err.Error(), "pg.migrate_dsn не задан")
 }
 
-// Готовность зависит от базы: /readyz перечисляет проверку postgres.
-func TestRun_ReadinessIncludesPostgres(t *testing.T) {
+// Готовность зависит от базы и хранилища сессий: /readyz перечисляет
+// проверки postgres и redis.
+func TestRun_ReadinessIncludesPostgresAndRedis(t *testing.T) {
 	a := setEnv(t)
 	done := startRun(t, a)
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+a.ops+"/readyz", http.NoBody)
@@ -353,7 +359,7 @@ func TestRun_ReadinessIncludesPostgres(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, resp.Body.Close())
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"status":"ready","checks":{"postgres":"ok"}}`, string(body))
+	assert.JSONEq(t, `{"status":"ready","checks":{"postgres":"ok","redis":"ok"}}`, string(body), "хранилище сессий BFF — с R0.4.2")
 
 	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
 	require.NoError(t, <-done)

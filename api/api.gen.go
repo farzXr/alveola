@@ -2063,7 +2063,7 @@ type ContactChannelList struct {
 	NextCursor *string          `json:"nextCursor,omitempty"`
 }
 
-// CurrentUser defines model for CurrentUser.
+// CurrentUser Пользователь, ещё не состоящий в организации (учётная запись создана, организация не зарегистрирована и приглашение не принято), получает ответ без organizationId, organizationName и orgRole: ему доступны только регистрация организации (createOrganization) и приём приглашения.
 type CurrentUser struct {
 	DisplayName   *string             `json:"displayName,omitempty"`
 	Email         openapi_types.Email `json:"email"`
@@ -2071,9 +2071,11 @@ type CurrentUser struct {
 	MfaEnabled    *bool               `json:"mfaEnabled,omitempty"`
 
 	// OrgRole Роль уровня организации
-	OrgRole          Role               `json:"orgRole"`
-	OrganizationId   openapi_types.UUID `json:"organizationId"`
-	OrganizationName *string            `json:"organizationName,omitempty"`
+	OrgRole *Role `json:"orgRole,omitempty"`
+
+	// OrganizationId Отсутствует у пользователя без организации
+	OrganizationId   *openapi_types.UUID `json:"organizationId,omitempty"`
+	OrganizationName *string             `json:"organizationName,omitempty"`
 
 	// SiteGrants Роли, выданные на отдельные площадки (BR-28)
 	SiteGrants *[]struct {

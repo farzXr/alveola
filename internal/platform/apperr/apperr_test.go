@@ -29,6 +29,8 @@ func TestKind_Mapping(t *testing.T) {
 		{Unavailable, http.StatusServiceUnavailable, codes.Unavailable},
 		{Internal, http.StatusInternalServerError, codes.Internal},
 		{BadRequest, http.StatusBadRequest, codes.InvalidArgument},
+		{TenantSuspended, http.StatusForbidden, codes.PermissionDenied},
+		{TenantBlocked, http.StatusForbidden, codes.PermissionDenied},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.http, tc.kind.HTTPStatus(), tc.kind.String())

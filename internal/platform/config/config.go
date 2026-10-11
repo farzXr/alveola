@@ -33,16 +33,18 @@ const (
 // они нужны (00-conventions.md, раздел 5, таблица разделов), — в эту
 // структуру, в defaults(), в .env.example и в таблицу соглашений.
 type Config struct {
-	App    App    `koanf:"app"`
-	HTTP   HTTP   `koanf:"http"`
-	Log    Log    `koanf:"log"`
-	OTel   OTel   `koanf:"otel"`
-	PG     PG     `koanf:"pg"`
-	Crypto Crypto `koanf:"crypto"`
-	OIDC   OIDC   `koanf:"oidc"`
-	MQTT   MQTT   `koanf:"mqtt"`
-	CH     CH     `koanf:"ch"`
-	SMTP   SMTP   `koanf:"smtp"`
+	App     App     `koanf:"app"`
+	HTTP    HTTP    `koanf:"http"`
+	Log     Log     `koanf:"log"`
+	OTel    OTel    `koanf:"otel"`
+	PG      PG      `koanf:"pg"`
+	Crypto  Crypto  `koanf:"crypto"`
+	OIDC    OIDC    `koanf:"oidc"`
+	MQTT    MQTT    `koanf:"mqtt"`
+	CH      CH      `koanf:"ch"`
+	SMTP    SMTP    `koanf:"smtp"`
+	Redis   Redis   `koanf:"redis"`
+	Session Session `koanf:"session"`
 }
 
 // App — сведения о процессе.
@@ -134,9 +136,9 @@ type Crypto struct {
 // OIDC — области Keycloak, токены которых принимает платформа
 // (13a-technology-stack.md, раздел 6.1; platform/authn, R0.2.13):
 // управляемая область пользователей организаций и отдельная область
-// alveola-platform сотрудников платформы. Секреты клиентов
-// (client_secret, platform_client_secret) и redirect_url добавляет вход
-// через BFF (R0.4.1, R0.4.2).
+// alveola-platform сотрудников платформы. Вход веб-клиента через BFF
+// (R0.4.2) — конфиденциальный клиент области клиентов: client_secret и
+// redirect_url.
 type OIDC struct {
 	// IssuerURL — издатель области клиентов:
 	// http://localhost:8180/realms/alveola. Пусто — токены области не
@@ -148,6 +150,45 @@ type OIDC struct {
 	PlatformIssuerURL string `koanf:"platform_issuer_url" validate:"omitempty,url,nefield=IssuerURL"`
 	// PlatformClientID — адресат токенов области сотрудников.
 	PlatformClientID string `koanf:"platform_client_id" validate:"required_with=PlatformIssuerURL"`
+	// ClientSecret — секрет клиента client_id для обмена кода авторизации
+	// и обновления токенов BFF (R0.4.2). Совпадает с KC_BFF_CLIENT_SECRET
+	// области (deploy/keycloak).
+	ClientSecret Secret `koanf:"client_secret" validate:"required_with=RedirectURL"`
+	// RedirectURL — адрес возврата после входа: внешний адрес
+	// /api/v1/auth/callback (в dev — через прокси Vite,
+	// http://localhost:5173/api/v1/auth/callback). Зарегистрирован в
+	// клиенте области. Пусто — вход через BFF выключен: остаётся только
+	// токен в заголовке (bearerAuth).
+	RedirectURL string `koanf:"redirect_url" validate:"required_with=ClientSecret,omitempty,url"`
+}
+
+// Redis — хранилище серверных сессий BFF и ключей идемпотентности
+// (13a-technology-stack.md, раздел 11.5). Режим Sentinel кластера — R2.
+type Redis struct {
+	// Addr — host:port.
+	Addr     string `koanf:"addr" validate:"required,hostname_port"`
+	Password Secret `koanf:"password"`
+	// DB — номер логической базы.
+	DB int `koanf:"db" validate:"gte=0,lte=15"`
+}
+
+// Session — серверная сессия веб-клиента (схема bffSession контракта;
+// 10a/03-bff-session-manager.puml).
+type Session struct {
+	// CookieName — кука идентификатора сессии: __Host-sid (контракт).
+	// Префикс __Host- требует Secure и запрещает атрибут Domain: кука не
+	// принимается с поддомена.
+	CookieName string `koanf:"cookie_name" validate:"required"`
+	// TTL — предельный срок сессии от входа: по его истечении нужен новый
+	// вход, даже если пользователь активен. Не больше
+	// ssoSessionMaxLifespan области (10 ч).
+	TTL time.Duration `koanf:"ttl" validate:"gt=0,lte=10h"`
+	// Secure — атрибут Secure кук сессии и CSRF. false допустим только в
+	// dev (crossRules) и только вместе с именами без префикса __Host-:
+	// браузер отбрасывает куку __Host- без Secure. http://localhost
+	// браузеры считают безопасным источником, поэтому в dev через
+	// http://localhost:5173 достаточно значения по умолчанию.
+	Secure bool `koanf:"secure"`
 }
 
 // MQTT — брокер EMQX (13a-technology-stack.md, раздел 4.3). Подписчик
@@ -262,6 +303,11 @@ func defaults() map[string]any {
 		"smtp.from":                "noreply@alveola.local",
 		"smtp.tls":                 "none",
 		"smtp.alert_recipient":     "alerts@alveola.local",
+		"redis.addr":               "localhost:6379",
+		"redis.db":                 0,
+		"session.cookie_name":      "__Host-sid",
+		"session.ttl":              "8h",
+		"session.secure":           true,
 	}
 }
 

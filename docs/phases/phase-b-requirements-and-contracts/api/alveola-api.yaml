@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.1"
+  version: "1.3.2"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -2868,12 +2868,21 @@ components:
   schemas:
     CurrentUser:
       type: object
-      required: [userId, email, organizationId, orgRole]
+      description: >
+        Пользователь, ещё не состоящий в организации (учётная запись
+        создана, организация не зарегистрирована и приглашение не
+        принято), получает ответ без organizationId, organizationName и
+        orgRole: ему доступны только регистрация организации
+        (createOrganization) и приём приглашения.
+      required: [userId, email]
       properties:
         userId: { type: string, format: uuid }
         email: { type: string, format: email }
         displayName: { type: string }
-        organizationId: { type: string, format: uuid }
+        organizationId:
+          type: string
+          format: uuid
+          description: Отсутствует у пользователя без организации
         organizationName: { type: string }
         orgRole:
           $ref: '#/components/schemas/Role'
@@ -2881,6 +2890,7 @@ components:
             Роль уровня организации — ДЛЯ ОТОБРАЖЕНИЯ. Решение о доступе
             принимается сервером на каждый запрос; клиент не должен
             выводить доступность операции только из этого поля.
+            Отсутствует у пользователя без организации.
         siteGrants:
           type: array
           description: Роли, выданные на отдельные площадки (BR-28)
@@ -4113,3 +4123,10 @@ components:
 #       unbindDevice появлялось лишнее свойство «сертификат отозван»
 #       (ошибка oas3-schema в spectral), у поля value тревоги — лишнее
 #       ключевое слово схемы. Найдено шагом 1 конвейера (R0.1.5).
+#
+# v1.3.2 CurrentUser: organizationId и orgRole необязательны. Регистрация
+#       организации выполняется аутентифицированным пользователем без
+#       организации (createOrganization, authenticated-without-organization),
+#       а getCurrentUser — единственный способ клиента узнать состояние
+#       сессии; с обязательными полями ответ для такого пользователя был
+#       невыразим (R0.4.2).

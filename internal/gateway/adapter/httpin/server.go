@@ -7,6 +7,7 @@ package httpin
 import (
 	"alveola/api"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
+	tenantport "alveola/internal/tenant/port"
 )
 
 // Server — обработчики операций клиентского API. Встраивает
@@ -17,11 +18,12 @@ import (
 type Server struct {
 	Unimplemented
 	telemetry aggregationport.TelemetryAggregation
+	tenants   tenantport.Tenant
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
 
 // NewServer собирает обработчики над портами модулей.
-func NewServer(telemetry aggregationport.TelemetryAggregation) *Server {
-	return &Server{telemetry: telemetry}
+func NewServer(telemetry aggregationport.TelemetryAggregation, tenants tenantport.Tenant) *Server {
+	return &Server{telemetry: telemetry, tenants: tenants}
 }

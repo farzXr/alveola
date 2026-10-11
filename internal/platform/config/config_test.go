@@ -52,6 +52,12 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "localhost:1025", cfg.SMTP.Addr, "Mailpit локального окружения")
 	assert.Equal(t, "none", cfg.SMTP.TLS)
 	assert.Equal(t, "alerts@alveola.local", cfg.SMTP.AlertRecipient)
+	assert.Equal(t, "localhost:6379", cfg.Redis.Addr)
+	assert.Equal(t, 0, cfg.Redis.DB)
+	assert.Equal(t, "__Host-sid", cfg.Session.CookieName, "кука сессии контракта (bffSession)")
+	assert.Equal(t, 8*time.Hour, cfg.Session.TTL)
+	assert.True(t, cfg.Session.Secure)
+	assert.Empty(t, cfg.OIDC.RedirectURL, "вход через BFF выключен, пока адрес возврата не задан")
 }
 
 // Секрет из конфигурации не попадает в сообщение об ошибке валидации.
@@ -143,6 +149,13 @@ func TestLoad_FailFast(t *testing.T) {
 		{"отправитель не адрес почты", []string{"ALVEOLA_SMTP__FROM=alveola"}, true, "smtp.from: ожидается адрес электронной почты"},
 		{"режим TLS", []string{"ALVEOLA_SMTP__TLS=ssl"}, true, "smtp.tls: допустимые значения: none starttls tls"},
 		{"SMTP без шифрования в prod", []string{"ALVEOLA_APP__ENV=prod", "ALVEOLA_SMTP__TLS=none"}, true, "smtp.tls: в prod допустимы starttls и tls"},
+		{"адрес Redis без порта", []string{"ALVEOLA_REDIS__ADDR=redis"}, true, "redis.addr: ожидается адрес вида host:port"},
+		{"номер базы Redis", []string{"ALVEOLA_REDIS__DB=16"}, true, "redis.db: должно быть не больше 15"},
+		{"срок сессии больше 10 ч", []string{"ALVEOLA_SESSION__TTL=12h"}, true, "session.ttl: должно быть не больше 10h"},
+		{"кука без Secure вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_SESSION__SECURE=false", "ALVEOLA_SESSION__COOKIE_NAME=sid"}, true, "session.secure: false допустимо только в dev"},
+		{"кука __Host- без Secure", []string{"ALVEOLA_SESSION__SECURE=false"}, true, "session.cookie_name: имя с префиксом __Host- требует session.secure=true"},
+		{"адрес возврата без секрета", []string{"ALVEOLA_OIDC__REDIRECT_URL=http://localhost:5173/api/v1/auth/callback"}, true, "oidc.client_secret: обязательное значение, если задано RedirectURL"},
+		{"секрет без адреса возврата", []string{"ALVEOLA_OIDC__CLIENT_SECRET=s"}, true, "oidc.redirect_url: обязательное значение, если задано ClientSecret"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -210,4 +223,7 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.NotEmpty(t, cfg.MQTT.Password.Reveal())
 	assert.NotEmpty(t, cfg.CH.Password.Reveal())
 	assert.Equal(t, "localhost:1025", cfg.SMTP.Addr)
+	assert.NotEmpty(t, cfg.OIDC.ClientSecret.Reveal())
+	assert.Equal(t, "http://localhost:5173/api/v1/auth/callback", cfg.OIDC.RedirectURL, "вход через прокси Vite")
+	assert.Equal(t, "localhost:6379", cfg.Redis.Addr)
 }

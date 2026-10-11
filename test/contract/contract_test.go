@@ -6,9 +6,11 @@
 // make test-contract (нужен Docker).
 //
 // Gateway поднимается в процессе теста теми же функциями, что в
-// приложении (httpin.Register, authn.Middleware, problem.Mapper), порты
-// модулей — моки: проверяется соответствие HTTP-ответов контракту, а не
-// хранилище (его проверяют интеграционные тесты модулей). Schemathesis
+// приложении (httpin.Register, session.Middleware, authn.Middleware,
+// tenantctx, problem.Mapper), порты модулей — моки: проверяется
+// соответствие HTTP-ответов контракту, а не хранилище (его проверяют
+// интеграционные тесты модулей). Сессии BFF — в Redis testkit, поставщик
+// идентичности — testkit.OIDC. Schemathesis
 // работает в контейнере и обращается к тесту через туннель
 // testcontainers (host.testcontainers.internal).
 package contract
@@ -27,6 +29,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -35,11 +38,32 @@ import (
 
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/gateway/adapter/oidcclient"
+	"alveola/internal/gateway/adapter/sessionstore"
+	"alveola/internal/gateway/app/session"
+	"alveola/internal/gateway/app/tenantctx"
 	"alveola/internal/platform/authn"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/testkit"
 	"alveola/internal/telemetry/aggregation/port"
 	"alveola/internal/telemetry/aggregation/port/mocks"
+	tenantport "alveola/internal/tenant/port"
+	tenantmocks "alveola/internal/tenant/port/mocks"
 )
+
+// operations — реализованные операции, которые проверяет Schemathesis.
+// Задача, реализующая операцию, дописывает её сюда и в schemathesis.toml.
+//
+// startLogin (R0.4.2) не проверяется: ответ — 302 на страницу входа
+// поставщика идентичности, Schemathesis следует перенаправлению, а
+// поставщик процесса теста из контейнера недоступен (запрет
+// перенаправлений — --max-redirects 0 — Schemathesis считает ошибкой
+// сети). Ответ startLogin проверяют интеграционные тесты BFF
+// (internal/gateway/adapter/httpin, US-103): код 302, Location, PKCE, 400
+// на абсолютный returnTo.
+var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -64,11 +88,11 @@ func repoRoot(t *testing.T) string {
 	}
 }
 
+func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
+
 func TestSchemathesis(t *testing.T) {
 	root := repoRoot(t)
 	idp := testkit.OIDC(t)
-	a, err := authn.New(idp.Config())
-	require.NoError(t, err)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	pw := problem.New(logger)
 
@@ -86,17 +110,46 @@ func TestSchemathesis(t *testing.T) {
 					AQIFormulaVersion: 1}},
 			}}, nil
 		}).Maybe()
+	tenants := tenantmocks.NewTenant(t)
+	tenants.EXPECT().GetTenant(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error) {
+			return tenantport.GetTenantResponse{Tenant: tenantport.TenantInfo{
+				TenantID: req.TenantID, Name: "Школа", Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial,
+			}}, nil
+		}).Maybe()
 
-	mux := http.NewServeMux()
-	httpin.Register(mux, httpin.NewServer(agg), pw, logger, authn.Middleware(a, pw, authn.RealmClient))
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // остановка — Close ниже
-	t.Cleanup(func() { assert.NoError(t, srv.Close()) })
 	addr, ok := ln.Addr().(*net.TCPAddr)
 	require.True(t, ok)
 	hostPort := addr.Port
+	base := "http://" + testcontainers.HostInternal + ":" + strconv.Itoa(hostPort)
+
+	// Вход через BFF: адрес возврата — адрес Gateway, каким его видит
+	// Schemathesis; обмен кода поставщик отвергает (400 completeLogin).
+	oidcCfg := idp.BFFConfig(base + httpin.BaseURL + "/auth/callback")
+	a, err := authn.New(oidcCfg)
+	require.NoError(t, err)
+	exchanger, err := oidcclient.New(oidcCfg, nil)
+	require.NoError(t, err)
+	rdb := redis.NewClient(testkit.Redis(t).Options())
+	t.Cleanup(func() { assert.NoError(t, rdb.Close()) })
+	cipher, err := crypto.New([]byte("0123456789abcdef0123456789abcdef"))
+	require.NoError(t, err)
+	sessions := session.NewManager(sessionstore.New(rdb, cipher), exchanger, a, clock.System{}, time.Hour, logger)
+	cookies := session.NewCookies(config.Session{CookieName: "__Host-sid", TTL: time.Hour, Secure: true})
+	bff := httpin.NewBFF(sessions, cookies, pw)
+
+	mux := http.NewServeMux()
+	httpin.Register(mux, httpin.NewServer(agg, tenants), pw, logger, httpin.Options{
+		Auth:   session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
+		Tenant: tenantctx.NewBinder(tenants, clock.System{}, time.Minute).Middleware(pw),
+		Public: bff.Public(),
+		Custom: bff.Custom(),
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // остановка — Close ниже
+	t.Cleanup(func() { assert.NoError(t, srv.Close()) })
 
 	token := idp.Token(t, uuid.New(), tenant)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
@@ -132,21 +185,24 @@ func TestSchemathesis(t *testing.T) {
 		"negative": {"--mode", "negative", "--exclude-checks", "status_code_conformance"},
 	}
 	for _, name := range []string{"positive", "negative"} {
-		cmd := append([]string{
+		cmd := []string{
 			"env", "ALVEOLA_CONTRACT_ORG_ID=" + tenant.String(),
 			"schemathesis", "--no-color", "--config-file", "/spec/schemathesis.toml",
 			"run", "/spec/alveola-api.yaml",
-			"--url", "http://" + testcontainers.HostInternal + ":" + strconv.Itoa(hostPort) + httpin.BaseURL,
-			"--include-operation-id", "getLatestReadings",
+			"--url", base + httpin.BaseURL,
 			"--header", "Authorization: Bearer " + token,
 			"--max-examples", "50",
-		}, passes[name]...)
+		}
+		for _, op := range operations {
+			cmd = append(cmd, "--include-operation-id", op)
+		}
+		cmd = append(cmd, passes[name]...)
 		code, r, err := c.Exec(ctx, cmd, tcexec.Multiplexed())
 		require.NoError(t, err)
 		out, err := io.ReadAll(r)
 		require.NoError(t, err)
 		t.Logf("проход %s:\n%s", name, strings.TrimSpace(string(out)))
 		require.Equal(t, 0, code, "проход %s: Schemathesis нашёл расхождения с контрактом (вывод выше)", name)
-		assert.Contains(t, string(out), "Tested: 1", name)
+		assert.Contains(t, string(out), "Tested: "+strconv.Itoa(len(operations)), name)
 	}
 }

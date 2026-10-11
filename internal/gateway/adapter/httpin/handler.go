@@ -15,24 +15,44 @@ import (
 // 00-conventions.md, раздел 14).
 const BaseURL = "/api/v1"
 
+// Options — обёртки и собственные обработчики маршрутов (Register).
+type Options struct {
+	// Auth — аутентификация операций с security контракта: токен в
+	// заголовке либо сессия BFF (session.Middleware, R0.4.2).
+	Auth httpx.Middleware
+	// Tenant — контекст организации (tenantctx.Binder.Middleware) после
+	// аутентификации; действует на маршруты с {orgId}. nil — без него.
+	Tenant httpx.Middleware
+	// Public — обработчики операций без аутентификации (security: []):
+	// шаблон маршрута («GET /api/v1/auth/login») → обработчик. Регистрируются
+	// вместо порождённых и без Auth.
+	Public map[string]http.Handler
+	// Custom — обработчики операций с аутентификацией, которым строгий
+	// ответ не подходит (кука в ответе: выход BFF). Регистрируются вместо
+	// порождённых, обёрнутые в Auth.
+	Custom map[string]http.Handler
+}
+
 // Register регистрирует маршруты всех операций контракта на mux.
 //
 // Маршруты ложатся прямо в mux слушателя, а не во вложенный: httpx.Trace
 // берёт шаблон маршрута у mux слушателя (r.Pattern), и спан получает имя
 // «GET /api/v1/organizations/{orgId}/telemetry/latest», а не префикса.
 //
-// auth оборачивает обработчик каждой операции ДО разбора параметров:
+// Auth оборачивает обработчик каждой операции ДО разбора параметров:
 // генератор применяет собственные Middlewares уже после разбора, и
 // запрос без токена с неверным параметром получал бы 422 вместо 401 —
 // неаутентифицированный клиент узнавал бы правила валидации. Поэтому
-// обёртка ставится при регистрации (authMux).
+// обёртка ставится при регистрации (authMux). Операции входа BFF и
+// восстановления доступа (security: [] контракта) аутентификации не
+// требуют и регистрируются из Options.Public без неё (R0.4.2).
 //
 // Ошибки — единственным ProblemWriter (00-conventions.md, раздел 8):
 // неразбираемый параметр или тело — apperr.BadRequest (400 bad-request:
 // «синтаксически некорректен», ответ BadRequest контракта), ошибка
 // обработчика — по её виду; нереализованная операция — NotFound с
 // предупреждением в журнале.
-func Register(mux *http.ServeMux, si api.StrictServerInterface, pw httpx.ProblemWriter, logger *slog.Logger, auth httpx.Middleware) {
+func Register(mux *http.ServeMux, si api.StrictServerInterface, pw httpx.ProblemWriter, logger *slog.Logger, opts Options) {
 	strict := api.NewStrictHandlerWithOptions(si, nil, api.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			pw.Write(w, r, apperr.Wrap(apperr.BadRequest, err))
@@ -47,7 +67,7 @@ func Register(mux *http.ServeMux, si api.StrictServerInterface, pw httpx.Problem
 	})
 	api.HandlerWithOptions(strict, api.StdHTTPServerOptions{
 		BaseURL:    BaseURL,
-		BaseRouter: authMux{mux: mux, auth: auth},
+		BaseRouter: authMux{mux: mux, opts: opts},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			pw.Write(w, r, apperr.Wrap(apperr.BadRequest, err))
 		},
@@ -55,14 +75,27 @@ func Register(mux *http.ServeMux, si api.StrictServerInterface, pw httpx.Problem
 }
 
 // authMux — api.ServeMux, который регистрирует каждый маршрут в mux
-// слушателя обёрнутым в auth.
+// слушателя обёрнутым в Auth (и Tenant), а маршруты из Options.Public и
+// Options.Custom — их обработчиками вместо порождённых.
 type authMux struct {
 	mux  *http.ServeMux
-	auth httpx.Middleware
+	opts Options
 }
 
 func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
-	m.mux.Handle(pattern, m.auth(dropEmptyQuery(http.HandlerFunc(h))))
+	if public, ok := m.opts.Public[pattern]; ok {
+		m.mux.Handle(pattern, dropEmptyQuery(public))
+		return
+	}
+	var next http.Handler = http.HandlerFunc(h)
+	if custom, ok := m.opts.Custom[pattern]; ok {
+		next = custom
+	}
+	next = dropEmptyQuery(next)
+	if m.opts.Tenant != nil {
+		next = m.opts.Tenant(next)
+	}
+	m.mux.Handle(pattern, m.opts.Auth(next))
 }
 
 // dropEmptyQuery убирает из запроса параметры с пустым значением

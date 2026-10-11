@@ -44,3 +44,10 @@ packages:
   alveola/internal/notification/adapter/email:
     interfaces:
       Transport:
+  # Порты сессий BFF (R0.4.2): вход, обновление и выход проверяются без
+  # Redis и Keycloak.
+  alveola/internal/gateway/app/session:
+    interfaces:
+      Store:
+      OIDC:
+      Verifier:

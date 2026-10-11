@@ -118,6 +118,17 @@ func (c Config) crossRules() []string {
 	if c.App.Env == "prod" && c.SMTP.TLS == "none" {
 		problems = append(problems, "smtp.tls: в prod допустимы starttls и tls")
 	}
+	// Кука сессии без Secure уходит по открытому соединению; вне dev — только
+	// Secure. Имя с префиксом __Host- браузер без Secure не примет вовсе, и
+	// вход «молча» не работал бы.
+	if !c.Session.Secure {
+		if c.App.Env != "dev" {
+			problems = append(problems, "session.secure: false допустимо только в dev")
+		}
+		if strings.HasPrefix(c.Session.CookieName, "__Host-") {
+			problems = append(problems, "session.cookie_name: имя с префиксом __Host- требует session.secure=true")
+		}
+	}
 	return problems
 }
 

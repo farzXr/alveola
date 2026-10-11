@@ -23,3 +23,17 @@ deterministic = true
 [[operations]]
 include-operation-id = "getLatestReadings"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# GET /me и выход через BFF (R0.4.2): logout с токеном в заголовке — 204
+# (серверной сессии нет, удалять нечего); getCurrentUser — субъект из
+# токена. Для них переопределений нет — действуют все проверки. startLogin
+# не проверяется (contract_test.go, operations).
+#
+# completeLogin принимает только code и state, выданные самим сервером
+# при startLogin: любые сгенерированные значения, в том числе допустимые
+# схемой, — 400 (запроса авторизации с таким state нет). Проверка
+# «допустимые данные принимаются» к операции неприменима по построению;
+# остальные (код ответа из контракта, тип и схема тела) действуют.
+[[operations]]
+include-operation-id = "completeLogin"
+checks.positive_data_acceptance.enabled = false

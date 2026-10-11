@@ -47,7 +47,8 @@ migrate:
 secrets:
   # Процесс serve: ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD,
   # ALVEOLA_MQTT__PASSWORD, ALVEOLA_CRYPTO__MASTER_KEY,
-  # ALVEOLA_SMTP__PASSWORD (если релей требует входа).
+  # ALVEOLA_SMTP__PASSWORD (если релей требует входа),
+  # ALVEOLA_OIDC__CLIENT_SECRET, ALVEOLA_REDIS__PASSWORD (R0.4.2).
   app: alveola-app
   # Задача миграций: ALVEOLA_PG__MIGRATE_DSN, ALVEOLA_PG__DSN,
   # ALVEOLA_CH__PASSWORD. Отдельный Secret: DSN владельца схем процессу
@@ -86,6 +87,12 @@ config:
     client_id: alveola-bff
     platform_issuer_url: https://auth.alveola.ru/realms/alveola-platform
     platform_client_id: alveola-support
+    # Вход веб-клиента через BFF (R0.4.2): адрес возврата — внешний адрес
+    # клиентского API, кука сессии принадлежит ему.
+    redirect_url: https://api.alveola.ru/api/v1/auth/callback
+  # Хранилище сессий BFF (R0.4.2); пароль — Secret приложения.
+  redis:
+    addr: redis:6379
   otel:
     endpoint: ""
 

@@ -1146,17 +1146,21 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Пользователь, ещё не состоящий в организации (учётная запись создана, организация не зарегистрирована и приглашение не принято), получает ответ без organizationId, organizationName и orgRole: ему доступны только регистрация организации (createOrganization) и приём приглашения. */
         CurrentUser: {
             /** Format: uuid */
             userId: string;
             /** Format: email */
             email: string;
             displayName?: string;
-            /** Format: uuid */
-            organizationId: string;
+            /**
+             * Format: uuid
+             * @description Отсутствует у пользователя без организации
+             */
+            organizationId?: string;
             organizationName?: string;
-            /** @description Роль уровня организации — ДЛЯ ОТОБРАЖЕНИЯ. Решение о доступе принимается сервером на каждый запрос; клиент не должен выводить доступность операции только из этого поля. */
-            orgRole: components["schemas"]["Role"];
+            /** @description Роль уровня организации — ДЛЯ ОТОБРАЖЕНИЯ. Решение о доступе принимается сервером на каждый запрос; клиент не должен выводить доступность операции только из этого поля. Отсутствует у пользователя без организации. */
+            orgRole?: components["schemas"]["Role"];
             /** @description Роли, выданные на отдельные площадки (BR-28) */
             siteGrants?: {
                 /** Format: uuid */

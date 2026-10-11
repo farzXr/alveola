@@ -17,13 +17,15 @@ import (
 // Объём R0.3.7 (сквозной скелет): фильтр deviceIds. Параметры siteIds и
 // includeUnassigned принимаются, но не применяются — площадок до R1 нет,
 // все устройства нераспределены; область действия роли (Scope Resolver,
-// 10a/06) и проверка права organization.view (authz.Require) — R0.4.x,
-// когда появится источник ролей. Признак устаревания, категория индекса,
-// число открытых тревог и состояние подключения — R0.6.7: до неё
-// connectivity — unknown («состояние не определено», схема DeviceStatus),
-// необязательные поля не передаются.
+// 10a/06) и проверка права organization.view (authz.Require) — R0.4.3,
+// когда появится источник ролей. Организацию пути сверяет с субъектом и
+// её состояние проверяет tenantctx.Binder до обработчика (R0.4.2).
+// Признак устаревания, категория индекса, число открытых тревог и
+// состояние подключения — R0.6.7: до неё connectivity — unknown
+// («состояние не определено», схема DeviceStatus), необязательные поля не
+// передаются.
 func (s *Server) GetLatestReadings(ctx context.Context, req api.GetLatestReadingsRequestObject) (api.GetLatestReadingsResponseObject, error) {
-	tc, err := tenantctx.Bind(ctx, req.OrgId)
+	tc, err := tenantctx.Require(ctx)
 	if err != nil {
 		return nil, err
 	}

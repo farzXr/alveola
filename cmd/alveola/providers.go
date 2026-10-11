@@ -7,12 +7,17 @@ import (
 	"net/http"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	"github.com/redis/go-redis/v9"
 
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/gateway/adapter/oidcclient"
+	"alveola/internal/gateway/adapter/sessionstore"
+	"alveola/internal/gateway/app/session"
+	"alveola/internal/gateway/app/tenantctx"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
 	monitoringalerts "alveola/internal/monitoring/app/alerts"
@@ -40,6 +45,7 @@ import (
 	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
 	"alveola/internal/telemetry/ingestion/app/pipeline"
 	"alveola/internal/telemetry/ingestion/app/validate"
+	tenantport "alveola/internal/tenant/port"
 )
 
 // Провайдеры Wire. Граф собирается в wire.go (тег wireinject); здесь —
@@ -127,15 +133,52 @@ func newTelemetryAggregation(conn driver.Conn) aggregationport.TelemetryAggregat
 	return aggregationlatest.New(chquery.New(conn))
 }
 
+// newRedis — клиент Redis: серверные сессии BFF (R0.4.2), далее ключи
+// идемпотентности. Входит в проверку готовности: без хранилища сессий
+// веб-клиент не обслуживается.
+func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, func()) {
+	c := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password.Reveal(), DB: cfg.Redis.DB})
+	health.AddCheck("redis", func(ctx context.Context) error { return c.Ping(ctx).Err() })
+	return c, func() { _ = c.Close() } //nolint:errcheck // закрытие при остановке процесса
+}
+
+// newTenants — порт модуля tenant для Gateway: состояние организации
+// (tenantctx), название в GET /me.
+func newTenants(pool *pg.Pool, clk clock.Clock) tenantport.Tenant { return newTenantService(pool, clk) }
+
+// newSessions — менеджер сессий BFF (R0.4.2). Без oidc.redirect_url вход
+// через BFF выключен: менеджер nil, клиентский API принимает только токен
+// в заголовке.
+func newSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Cipher, a *authn.Authenticator,
+	clk clock.Clock, logger *slog.Logger) (*session.Manager, error) {
+	if cfg.OIDC.RedirectURL == "" {
+		return nil, nil
+	}
+	exchanger, err := oidcclient.New(cfg.OIDC, nil)
+	if err != nil {
+		return nil, err
+	}
+	return session.NewManager(sessionstore.New(c, cipher), exchanger, a, clk, cfg.Session.TTL, logger), nil
+}
+
 // newPublicServer — клиентский API и BFF. Маршруты /api/v1 — все
 // операции контракта (Gateway, R0.3.7): реализованные обслуживаются,
 // остальные отвечают 404 (httpin.Unimplemented). Аутентификация — токен
-// доступа области клиентов в заголовке Authorization (bearerAuth
-// контракта); вход через BFF с сессионной кукой добавит R0.4.2.
+// доступа области клиентов в заголовке Authorization (bearerAuth) либо
+// сессия BFF в куке (bffSession, R0.4.2); контекст организации и её
+// состояние — tenantctx.
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
+	sessions *session.Manager, tenants tenantport.Tenant, clk clock.Clock,
 	telemetry aggregationport.TelemetryAggregation) (PublicServer, error) {
 	mux := http.NewServeMux()
-	httpin.Register(mux, httpin.NewServer(telemetry), pw, tel.Logger, authn.Middleware(a, pw, authn.RealmClient))
+	cookies := session.NewCookies(cfg.Session)
+	bff := httpin.NewBFF(sessions, cookies, pw)
+	httpin.Register(mux, httpin.NewServer(telemetry, tenants), pw, tel.Logger, httpin.Options{
+		Auth:   session.Middleware(sessions, cookies, session.Origins(cfg), authn.Middleware(a, pw, authn.RealmClient), pw),
+		Tenant: tenantctx.NewBinder(tenants, clk, tenantctx.DefaultTTL).Middleware(pw),
+		Public: bff.Public(),
+		Custom: bff.Custom(),
+	})
 	h, err := apiStack(mux, cfg, tel, pw)
 	if err != nil {
 		return PublicServer{}, err

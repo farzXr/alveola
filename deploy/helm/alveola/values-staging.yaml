@@ -42,6 +42,7 @@ config:
   oidc:
     issuer_url: https://auth.staging.alveola.ru/realms/alveola
     platform_issuer_url: https://auth.staging.alveola.ru/realms/alveola-platform
+    redirect_url: https://api.staging.alveola.ru/api/v1/auth/callback
 
 networkPolicy:
   # Документ обнаружения, ключи и обмен кода Keycloak — по внешнему имени

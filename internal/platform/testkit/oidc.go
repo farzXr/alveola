@@ -50,10 +50,25 @@ func OIDC(t testing.TB) *OIDCProvider {
 	mux := http.NewServeMux()
 	for _, realm := range []string{OIDCClientRealm, OIDCPlatformRealm} {
 		mux.HandleFunc("GET /realms/"+realm+"/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+			endpoints := p.Issuer(realm) + "/protocol/openid-connect"
 			writeJSON(w, map[string]string{
-				"issuer":   p.Issuer(realm),
-				"jwks_uri": p.Issuer(realm) + "/protocol/openid-connect/certs",
+				"issuer":                 p.Issuer(realm),
+				"jwks_uri":               endpoints + "/certs",
+				"authorization_endpoint": endpoints + "/auth",
+				"token_endpoint":         endpoints + "/token",
+				"end_session_endpoint":   endpoints + "/logout",
 			})
+		})
+		// Обмена кода нет: поставщик выпускает токены доступа только
+		// Token и Sign. Код и токен обновления BFF отвергаются, как
+		// Keycloak отвергает чужой код (invalid_grant, R0.4.2).
+		mux.HandleFunc("POST /realms/"+realm+"/protocol/openid-connect/token", func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"invalid_grant"}`)) //nolint:errcheck // тестовый сервер
+		})
+		mux.HandleFunc("POST /realms/"+realm+"/protocol/openid-connect/logout", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
 		})
 		mux.HandleFunc("GET /realms/"+realm+"/protocol/openid-connect/certs", func(w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
@@ -82,6 +97,16 @@ func (p *OIDCProvider) Config() config.OIDC {
 	}
 }
 
+// BFFConfig — Config с включённым входом через BFF (R0.4.2): секрет
+// клиента и адрес возврата redirectURL. Перенаправление на страницу входа
+// строится по документу обнаружения; обмен кода поставщик отвергает.
+func (p *OIDCProvider) BFFConfig(redirectURL string) config.OIDC {
+	c := p.Config()
+	c.ClientSecret = "testkit-bff-secret" // #nosec G101 -- секрет клиента тестового поставщика
+	c.RedirectURL = redirectURL
+	return c
+}
+
 // Token — токен доступа пользователя user организации tenant в области
 // клиентов, действительный 10 минут: утверждения — как у токена Keycloak
 // после входа паролем (R0.2.13).
@@ -96,9 +121,14 @@ func (p *OIDCProvider) Token(t testing.TB, user, tenant uuid.UUID) string {
 		"iat":       now.Unix(),
 		"auth_time": now.Unix(),
 		"tenant_id": tenant.String(),
-		"role":      "OWNER",
-		"acr":       "1",
-		"amr":       []string{"pwd"},
+		// email, email_verified, name — области email и profile Keycloak
+		// (R0.4.2: GET /me).
+		"email":          user.String() + "@example.test",
+		"email_verified": true,
+		"name":           "Тестовый Пользователь",
+		"role":           "OWNER",
+		"acr":            "1",
+		"amr":            []string{"pwd"},
 	})
 }
 

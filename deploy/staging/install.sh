@@ -50,6 +50,17 @@ fi
 # не перезаписывается: смена пароля — отдельная процедура (13-runbook.md).
 secret_exists() { kubectl -n "$NS" get secret "$1" >/dev/null 2>&1; }
 secret_value() { kubectl -n "$NS" get secret "$1" -o "jsonpath={.data.$2}" | base64 -d; }
+# ensure_key дописывает ключ в существующий секрет, если его там нет:
+# задачи, вводящие новый раздел конфигурации (R0.4.2+), добавляют его
+# приложению без пересоздания секрета (существующие значения не меняются).
+ensure_key() {
+    local secret="$1" key="$2" value="$3"
+    if [[ -z "$(kubectl -n "$NS" get secret "$secret" -o "jsonpath={.data.${key}}")" ]]; then
+        log "секрет $secret: ключ $key"
+        kubectl -n "$NS" patch secret "$secret" --type merge \
+            -p "{\"stringData\":{\"${key}\":\"${value}\"}}"
+    fi
+}
 rand() { openssl rand -hex 24; }
 
 if ! secret_exists alveola-pg-owner; then
@@ -122,6 +133,10 @@ if ! secret_exists alveola-app; then
         --from-literal=ALVEOLA_MQTT__DEVICE_TOKEN_SECRET="$token_secret" \
         --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(openssl rand -base64 32)"
 fi
+# Вход через BFF (R0.4.2): секрет клиента alveola-bff и пароль Redis
+# (хранилище сессий).
+ensure_key alveola-app ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-clients bff)"
+ensure_key alveola-app ALVEOLA_REDIS__PASSWORD "$(secret_value redis password)"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"
@@ -130,6 +145,11 @@ if ! secret_exists alveola-migrate; then
         --from-literal=ALVEOLA_PG__DSN="$owner_dsn" \
         --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
 fi
+# Задача миграций получает тот же config чарта, что и serve (R0.3.9), а с
+# адресом возврата BFF (oidc.redirect_url) проверка конфигурации требует
+# и секрет клиента: без него alveola migrate отказывает при загрузке
+# конфигурации, и выкат не проходит хук миграций.
+ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-clients bff)"
 
 # --- 3. Конфигурация брокера — из deploy/emqx, как в dev и тестах --------
 log "ConfigMap emqx-config"
