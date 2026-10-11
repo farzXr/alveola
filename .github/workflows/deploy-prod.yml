@@ -1,0 +1,228 @@
+# Выкат в пилотный prod (R0.10.5; 11-cicd-and-environments.md, раздел 3:
+# «вручную инициируется после успешного прогона E2E/нагрузочных тестов на
+# staging; обязательное одобрение — минимум 1 ревьюер, не автор
+# изменения»; 12-deployment-plan.md, раздел 5).
+#
+# Запуск — вручную (Actions → deploy-prod → Run workflow) с полным SHA
+# коммита main. Порядок:
+#   gate          коммит в main; прогон ci этого коммита успешен, включая
+#                 задание «E2E в staging»; staging работает на образе
+#                 этого коммита — его дайджест берётся из пода staging;
+#   load-staging  нагрузочное испытание профиля NFR-PERF-4 против staging
+#                 (R0.10.3): отказ по NFR-PERF-1/NFR-PERF-3 — выката нет;
+#   deploy        окружение GitHub prod с обязательным одобрением
+#                 (Required reviewers, R0.0.4, шаг 7): синее-зелёное
+#                 развёртывание того же образа по дайджесту — миграции и
+#                 новая версия в неактивном слоте, проверка, переключение
+#                 трафика (make deploy-prod).
+# rollback и finalize — то же окружение prod, без проверок staging.
+#
+# Ключи S3 копий и административный kubeconfig здесь не нужны и не
+# используются (NFR-SEC-3, R0.0.4): только kubeconfig ci-deployer — Role
+# без чтения Secret (в staging — один Secret load-staging с ключами
+# синтетического стенда для подготовки нагрузки).
+
+name: deploy-prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Полный SHA коммита main, образ которого прошёл staging"
+        required: true
+        type: string
+      action:
+        description: "deploy — выкат; rollback — трафик назад; finalize — выключить прежний слот"
+        required: true
+        type: choice
+        options: [deploy, rollback, finalize]
+        default: deploy
+
+permissions:
+  contents: read
+  # Чтение результатов прогонов ci (условие E2E в staging).
+  actions: read
+
+# Выкаты и операции со слотами не идут параллельно и не отменяют друг
+# друга: прерванный helm upgrade оставил бы выпуск в pending-upgrade.
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Условия выката
+    if: inputs.action == 'deploy'
+    runs-on: ubuntu-24.04
+    # Kubeconfig staging — прочитать образ и его дайджест.
+    environment: staging
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    env:
+      SHA: ${{ inputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Коммит в main
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ожидается полный SHA (40 знаков): $SHA"; exit 1; }
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "$SHA не в main"; exit 1; }
+      - name: ci и E2E в staging этого коммита успешны
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&status=success" \
+            --jq '.workflow_runs[0].id // empty')"
+          [[ -n "$run" ]] || { echo "нет успешного прогона ci для $SHA"; exit 1; }
+          e2e="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run}/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name == "E2E в staging") | .conclusion')"
+          [[ "$e2e" == "success" ]] || { echo "E2E в staging: ${e2e:-не выполнялось}"; exit 1; }
+          echo "ci ${run}: E2E в staging — success"
+      - name: kubeconfig staging
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/kube"
+          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
+          chmod 600 "$RUNNER_TEMP/kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
+      - name: Образ staging — этого коммита; дайджест
+        id: image
+        run: |
+          image="$(kubectl -n alveola get deployment alveola -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          [[ "${image##*:}" == "$SHA" ]] || { echo "в staging $image, а не $SHA: нагрузка проверила бы другой образ"; exit 1; }
+          id="$(kubectl -n alveola get pods -l app.kubernetes.io/name=alveola,app.kubernetes.io/component=server \
+            -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')"
+          digest="${id##*@}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "дайджест образа не прочитан: $id"; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "образ $image, дайджест $digest"
+
+  load-staging:
+    name: Нагрузка в staging
+    needs: [gate]
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 60
+    env:
+      # Адреса — как в R0.10.3, раздел 3, шаг 5: API и Keycloak — внешние
+      # имена staging, остальное — kubectl port-forward. Метрики — одной
+      # реплики (гистограммы процесса, не кластера).
+      LOAD_BASE_URL: https://api.staging.alveola.ru
+      LOAD_KEYCLOAK_URL: https://auth.staging.alveola.ru
+      LOAD_K6_BASE_URL: https://api.staging.alveola.ru
+      LOAD_MAILPIT_URL: http://127.0.0.1:18025
+      LOAD_MQTT_URL: mqtt://127.0.0.1:11883
+      LOAD_METRICS_URL: http://127.0.0.1:19090/metrics
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: kubeconfig staging
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/kube"
+          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
+          chmod 600 "$RUNNER_TEMP/kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
+      - name: port-forward PostgreSQL, приложение, Mailpit, EMQX
+        run: |
+          kubectl -n alveola port-forward svc/alveola-pg-rw 15432:5432 >"$RUNNER_TEMP/pf-pg.log" 2>&1 &
+          kubectl -n alveola port-forward deploy/alveola 19090:9090 >"$RUNNER_TEMP/pf-app.log" 2>&1 &
+          kubectl -n alveola port-forward svc/mailpit 18025:8025 >"$RUNNER_TEMP/pf-mailpit.log" 2>&1 &
+          kubectl -n alveola port-forward svc/emqx 11883:1883 >"$RUNNER_TEMP/pf-emqx.log" 2>&1 &
+          for port in 15432 19090 18025 11883; do
+            timeout 30 bash -c "until (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 1; done"
+          done
+      # Secret load-staging (deploy/staging/install.sh) — единственный,
+      # который ci-deployer staging может прочитать: DSN приложения, ключ
+      # имитовставки и секрет токенов устройств синтетического стенда, без
+      # мастер-ключа и ключей S3.
+      - name: Ключи подготовки стенда (синтетические данные staging)
+        run: |
+          value() { kubectl -n alveola get secret load-staging -o "jsonpath={.data.$1}" | base64 -d; }
+          dsn="$(value ALVEOLA_PG__DSN | sed -E 's#@[^/]+/#@127.0.0.1:15432/#')"
+          hmac="$(value ALVEOLA_CRYPTO__HMAC_KEY)"
+          token="$(value ALVEOLA_MQTT__DEVICE_TOKEN_SECRET)"
+          for v in "$dsn" "$hmac" "$token"; do echo "::add-mask::$v"; done
+          {
+            echo "ALVEOLA_PG__DSN=$dsn"
+            echo "ALVEOLA_CRYPTO__HMAC_KEY=$hmac"
+            echo "ALVEOLA_MQTT__DEVICE_TOKEN_SECRET=$token"
+          } >> "$GITHUB_ENV"
+      - name: make load-seed
+        run: make load-seed
+      - name: make load-test
+        run: make load-test
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-report
+          path: dist/load/report.md
+          if-no-files-found: ignore
+
+  deploy:
+    name: Выкат в prod
+    needs: [gate, load-staging]
+    runs-on: ubuntu-24.04
+    # Окружение prod: Required reviewers (не автор изменения; при одном
+    # исполнителе — отступление по риску R-8, R0.0.4, шаг 7) и его секрет
+    # KUBE_CONFIG — kubeconfig ci-deployer кластера prod.
+    environment: prod
+    env:
+      IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/alveola
+      IMAGE_TAG: ${{ inputs.sha }}
+      IMAGE_DIGEST: ${{ needs.gate.outputs.digest }}
+    steps:
+      # Чарт и значения — того же коммита, что образ.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make tool-helm
+      - name: kubeconfig prod
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/kube"
+          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
+          chmod 600 "$RUNNER_TEMP/kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
+      - name: Синее-зелёное развёртывание (deploy → smoke → switch)
+        run: make deploy-prod
+      - name: Состояние слотов
+        if: always()
+        run: make prod-status
+
+  operate:
+    name: ${{ inputs.action }} в prod
+    if: inputs.action != 'deploy'
+    runs-on: ubuntu-24.04
+    environment: prod
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make tool-helm
+      - name: kubeconfig prod
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/kube"
+          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
+          chmod 600 "$RUNNER_TEMP/kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
+      - name: make prod-${{ inputs.action }}
+        env:
+          ACTION: ${{ inputs.action }}
+        run: make "prod-$ACTION" && make prod-status

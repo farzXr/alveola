@@ -4,7 +4,8 @@
 # операторы CloudNativePG и Altinity, секреты, ConfigMap брокера и
 # областей Keycloak, манифесты deploy/staging; резервное копирование
 # (R0.10.4): cert-manager и Barman Cloud Plugin, ключи и параметры бакета
-# копий, ObjectStore. Выполняет администратор
+# копий, ObjectStore; вход (R0.10.5): Ingress-контроллер Traefik и
+# ClusterIssuer letsencrypt — как в prod. Выполняет администратор
 # кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
 # нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
@@ -22,7 +23,14 @@
 #                         им открыт слушатель устройств 1883 (на R0 —
 #                         без TLS); пусто — балансировщик без ограничения
 #                         источников, с предупреждением
-#   SKIP_OPERATORS=1      не ставить операторы (уже стоят)
+#   SKIP_OPERATORS=1      не ставить операторы и Traefik (уже стоят)
+#   MANIFESTS             каталог kustomize хранилищ окружения
+#                         (deploy/staging; prod — deploy/prod, его
+#                         install.sh задаёт сам, R0.10.5)
+#   SMTP_USERNAME, SMTP_PASSWORD
+#                         вход почтового релея (prod): секрет smtp для
+#                         Keycloak и ALVEOLA_SMTP__* приложения; только при
+#                         первом запуске, существующие значения не меняются
 #   BACKUP_ENV            окружение копий: staging (по умолчанию) или prod;
 #                         учебное уничтожение (restore.sh destroy) в prod
 #                         отказывает
@@ -45,12 +53,16 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NS="${NAMESPACE:-alveola}"
+MANIFESTS="${MANIFESTS:-$ROOT/deploy/staging}"
 CNPG_VERSION="1.30.1"
 ALTINITY_VERSION="0.27.4"
 # Barman Cloud Plugin — резервное копирование CloudNativePG (R0.10.4); ему
 # нужен cert-manager (TLS между оператором и плагином).
 CERT_MANAGER_VERSION="1.21.2"
 BARMAN_PLUGIN_VERSION="0.15.1"
+# Ingress-контроллер staging и prod (R0.10.5): ingress-nginx без поддержки
+# с марта 2026 года; значения — deploy/staging/traefik-values.yaml.
+TRAEFIK_CHART_VERSION="41.6.1"
 
 BACKUP_ENV="${BACKUP_ENV:-staging}"
 BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-https://s3.ru-3.storage.selcloud.ru}"
@@ -88,7 +100,18 @@ if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
     kubectl apply -f \
         "https://raw.githubusercontent.com/Altinity/clickhouse-operator/release-${ALTINITY_VERSION}/deploy/operator/clickhouse-operator-install-bundle.yaml"
     kubectl -n kube-system rollout status deployment/clickhouse-operator --timeout=300s
+
+    log "Traefik (чарт ${TRAEFIK_CHART_VERSION})"
+    helm upgrade --install traefik traefik --repo https://traefik.github.io/charts \
+        --version "$TRAEFIK_CHART_VERSION" -n traefik --create-namespace \
+        -f "$ROOT/deploy/staging/traefik-values.yaml" --wait --timeout 5m
 fi
+
+# ClusterIssuer — после cert-manager (его CRD); кластерный ресурс, поэтому
+# не в kustomize (deploy/staging/cluster-issuer.yaml). Сертификаты api и
+# auth окружения выпускает и продлевает cert-manager по аннотациям Ingress.
+log "ClusterIssuer letsencrypt"
+kubectl apply -f "$ROOT/deploy/staging/cluster-issuer.yaml"
 
 # --- 2. Секреты ----------------------------------------------------------
 # Пароли создаются здесь и в репозиторий не попадают. Существующий секрет
@@ -206,6 +229,20 @@ ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-
 ensure_key alveola-migrate ALVEOLA_CRYPTO__MASTER_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)"
 ensure_key alveola-migrate ALVEOLA_CRYPTO__HMAC_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)"
 
+# Ключи подготовки нагрузочного стенда (R0.10.3) для задания load-staging
+# конвейера (R0.10.5) — только в staging, где данные синтетические:
+# учётная запись конвейера ci-deployer читает из Secret только этот
+# (R0.0.4, шаг 7) — без мастер-ключа, ключей S3 копий и паролей
+# хранилищ. В prod секрета нет, и конвейер Secret не читает вовсе.
+if [[ "$BACKUP_ENV" == "staging" ]]; then
+    log "секрет load-staging"
+    kubectl -n "$NS" create secret generic load-staging \
+        --from-literal=ALVEOLA_PG__DSN="$(secret_value alveola-app ALVEOLA_PG__DSN)" \
+        --from-literal=ALVEOLA_CRYPTO__HMAC_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)" \
+        --from-literal=ALVEOLA_MQTT__DEVICE_TOKEN_SECRET="$(secret_value alveola-app ALVEOLA_MQTT__DEVICE_TOKEN_SECRET)" \
+        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+fi
+
 # --- 2а. Резервное копирование (R0.10.4) ----------------------------------
 # Ключи S3 — только здесь, в Secret кластера (R0.0.4, шаг 8): ни в
 # репозитории, ни в секретах GitHub (раннеры вне РФ, NFR-SEC-3). Параметры
@@ -269,6 +306,19 @@ spec:
       limits: {cpu: "1", memory: 512Mi}
 YAML
 
+# Почтовый релей с входом (prod, R0.10.5): Keycloak берёт вход из секрета
+# smtp (deploy/prod), приложение — из своего секрета.
+if [[ -n "${SMTP_PASSWORD:-}" ]]; then
+    : "${SMTP_USERNAME:?SMTP_USERNAME обязателен вместе с SMTP_PASSWORD}"
+    if ! secret_exists smtp; then
+        log "секрет smtp"
+        kubectl -n "$NS" create secret generic smtp --type=kubernetes.io/basic-auth \
+            --from-literal=username="$SMTP_USERNAME" --from-literal=password="$SMTP_PASSWORD"
+    fi
+    ensure_key alveola-app ALVEOLA_SMTP__USERNAME "$SMTP_USERNAME"
+    ensure_key alveola-app ALVEOLA_SMTP__PASSWORD "$SMTP_PASSWORD"
+fi
+
 # --- 3. Конфигурация брокера — из deploy/emqx, как в dev и тестах --------
 log "ConfigMap emqx-config"
 kubectl -n "$NS" create configmap emqx-config \
@@ -284,8 +334,8 @@ kubectl -n "$NS" create configmap keycloak-realms \
     --dry-run=client -o yaml | kubectl apply -f -
 
 # --- 4. Манифесты -------------------------------------------------------
-log "манифесты deploy/staging"
-kubectl apply -k "$ROOT/deploy/staging"
+log "манифесты ${MANIFESTS#"$ROOT"/}"
+kubectl apply -k "$MANIFESTS"
 
 # Перезапуск брокера при смене конфигурации: хеш файлов — в аннотации
 # шаблона пода (смена ConfigMap сама под не перезапускает).
@@ -306,7 +356,10 @@ log "ожидание готовности"
 kubectl -n "$NS" wait cluster.postgresql.cnpg.io/alveola-pg --for=condition=Ready --timeout=600s
 kubectl -n "$NS" rollout status statefulset/emqx --timeout=300s
 kubectl -n "$NS" rollout status statefulset/redis --timeout=300s
-kubectl -n "$NS" rollout status deployment/mailpit --timeout=300s
+# SMTP-заглушка — только в staging (в prod её нет, deploy/prod).
+if kubectl -n "$NS" get deployment mailpit >/dev/null 2>&1; then
+    kubectl -n "$NS" rollout status deployment/mailpit --timeout=300s
+fi
 kubectl -n "$NS" rollout status deployment/keycloak --timeout=600s
 for _ in $(seq 1 60); do
     status="$(kubectl -n "$NS" get chi alveola -o jsonpath='{.status.status}' 2>/dev/null || true)"

@@ -194,6 +194,8 @@ func describe(fe validator.FieldError) string {
 		return "должно быть не больше " + fe.Param()
 	case "cidr":
 		return "ожидается сеть в записи CIDR (10.0.0.0/8)"
+	case "dir":
+		return "ожидается существующий каталог"
 	case "required_with":
 		return "обязательное значение, если задано " + fe.Param()
 	case "email":

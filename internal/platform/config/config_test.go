@@ -40,6 +40,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "alveola", cfg.OTel.ServiceName)
 	assert.InDelta(t, 1.0, cfg.OTel.SampleRatio, 0)
 	assert.Empty(t, cfg.HTTP.TrustedProxies, "X-Forwarded-For не доверяют никому")
+	assert.Empty(t, cfg.HTTP.WebDir, "веб-клиент в dev — Vite, приложение его не раздаёт")
 	assert.Equal(t, int32(10), cfg.PG.MaxConns)
 	assert.Equal(t, 50, cfg.Bus.MaxWorkers, "обработчики шины выдерживают профиль NFR-PERF-4 (R0.10.3)")
 	assert.Empty(t, cfg.PG.MigrateDSN.Reveal(), "процессу serve DSN владельца не нужен")
@@ -135,6 +136,7 @@ func TestLoad_FailFast(t *testing.T) {
 		{"доля выборки больше 1", []string{"ALVEOLA_OTEL__SAMPLE_RATIO=1.5"}, true, "otel.sample_ratio: должно быть не больше 1"},
 		{"адрес Collector не URL", []string{"ALVEOLA_OTEL__ENDPOINT=collector"}, true, "otel.endpoint: ожидается абсолютный URL"},
 		{"доверенная сеть не CIDR", []string{"ALVEOLA_HTTP__TRUSTED_PROXIES=10.0.0.0/8,10.1.2.3"}, true, "http.trusted_proxies[1]: ожидается сеть"},
+		{"каталог веб-клиента не существует", []string{"ALVEOLA_HTTP__WEB_DIR=/nonexistent/dist"}, true, "http.web_dir: ожидается существующий каталог"},
 		{"пустой DSN", []string{"ALVEOLA_PG__DSN="}, true, "pg.dsn: обязательное значение"},
 		{"размер пула", []string{"ALVEOLA_PG__MAX_CONNS=0"}, true, "pg.max_conns: должно быть не меньше 1"},
 		{"обработчики шины", []string{"ALVEOLA_BUS__MAX_WORKERS=0"}, true, "bus.max_workers: должно быть не меньше 1"},

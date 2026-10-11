@@ -1,14 +1,24 @@
-# Добровольное вытеснение (обновление узла, drain) не останавливает
-# обе реплики сразу.
+{{- /*
+Добровольное вытеснение (обновление узла, drain) не останавливает обе
+реплики сразу. В режиме blueGreen — свой бюджет у каждого слота: у
+выключенного слота подов нет, и бюджет ничему не мешает.
+*/ -}}
+{{- $root := . }}
+{{- range $d := include "alveola.deployments" . | fromYamlArray }}
+---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ include "alveola.fullname" . }}
+  name: {{ $d.name }}
   labels:
-    {{- include "alveola.labels" . | nindent 4 }}
+    {{- include "alveola.labels" $root | nindent 4 }}
 spec:
   minAvailable: 1
   selector:
     matchLabels:
-      {{- include "alveola.selectorLabels" . | nindent 6 }}
+      {{- include "alveola.selectorLabels" $root | nindent 6 }}
       app.kubernetes.io/component: server
+      {{- with $d.slot }}
+      alveola.ru/slot: {{ . }}
+      {{- end }}
+{{- end }}

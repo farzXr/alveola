@@ -9,5 +9,6 @@
 | `postgres/` | `bootstrap.sql`: пользователи входа `alveola_owner` и `alveola` | R0.1.4 |
 | `keycloak/` | Экспорт областей (realm) для импорта при старте | R0.1.4 (каталог), R0.4.1 (области) |
 | `emqx/` | Конфигурация брокера MQTT | R0.3.3 |
-| `helm/alveola/` | Helm-чарт монолита (R0–R1): Deployment, задача миграций, PDB, NetworkPolicy; значения `values-staging.yaml` | R0.3.9 |
+| `helm/alveola/` | Helm-чарт монолита (R0–R1): Deployment (постепенный выкат либо слоты синего-зелёного развёртывания), задача миграций, PDB, NetworkPolicy, Ingress; значения `values-staging.yaml`, `values-prod.yaml` | R0.3.9, R0.10.5 |
 | `staging/` | Хранилища, брокер и SMTP-заглушка `staging` (CloudNativePG, Altinity, EMQX, Redis, Mailpit) и `install.sh` администратора; резервное копирование (Barman Cloud Plugin, clickhouse-backup, уборка версий бакета) и `restore.sh` — копии и восстановление | R0.3.9, R0.10.4 |
+| `prod/` | Пилотный prod: те же манифесты, что `staging/`, с отличиями prod (реплика PostgreSQL, без Mailpit, почтовый релей, имена `alveola.ru`) и `install.sh` администратора; вход (Traefik, сертификаты cert-manager) — общий со `staging/` | R0.10.5 |

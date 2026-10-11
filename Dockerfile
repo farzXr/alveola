@@ -33,9 +33,34 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
         -o /out/alveola ./cmd/alveola
 
+# Веб-клиент (R0.10.5): сборка apps/web/dist в том же образе, что сервер
+# API, — SPA и PWA раздаёт клиентский слушатель (http.web_dir=/web), и
+# выкат меняет клиент и API вместе. Собирается на платформе сборщика:
+# результат (HTML, JS, CSS) от архитектуры не зависит. Node.js 22 и pnpm
+# из поля packageManager (corepack) — как в CI (00-conventions.md,
+# раздел 3.3).
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+
+WORKDIR /src
+ENV TURBO_TELEMETRY_DISABLED=1
+RUN corepack enable
+
+# Зависимости — отдельным слоем по lock-файлу.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+COPY apps/web/package.json apps/web/
+COPY packages/api-client/package.json packages/api-client/
+COPY packages/domain/package.json packages/domain/
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile
+
+COPY apps/web apps/web
+COPY packages packages
+RUN pnpm run build
+
 FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=build /out/alveola /alveola
+COPY --from=web /src/apps/web/dist /web
 
 # Пользователь nonroot (UID 65532) задан и в базовом образе; явная
 # строка делает требование видимым и проверяемым сканером конфигурации.

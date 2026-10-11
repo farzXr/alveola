@@ -1,0 +1,21 @@
+# Выпуск сертификатов точек входа (R0.10.5) — api и auth в staging
+# (*.staging.alveola.ru) и prod (*.alveola.ru): Let's Encrypt, проверка
+# HTTP-01 через Traefik. cert-manager продлевает
+# сертификат сам за 30 дней до истечения — при одном исполнителе (риск
+# R-8) ручное продление однажды забывается. Ключ учётной записи ACME —
+# секрет letsencrypt-account в пространстве имён cert-manager.
+# Кластерный ресурс: применяет install.sh, не kustomize (тот подставил бы
+# пространство имён).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik

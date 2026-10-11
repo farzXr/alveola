@@ -1,3 +1,12 @@
+{{- /*
+Service alveola — трафик клиентского API и веб-клиента (через Ingress) и
+опрос метрик. В режиме blueGreen (R0.10.5) селектор указывает на
+активный слот: переключение слота — смена селектора, и новые соединения
+сразу идут к другим подам (Ingress-контроллер читает адреса подов
+сервиса). Service alveola-preview указывает на неактивный слот — проверка
+новой версии до переключения (scripts/blue-green.sh smoke) и опрос его
+метрик: неактивный слот тоже потребляет сообщения.
+*/ -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -9,8 +18,11 @@ spec:
   selector:
     {{- include "alveola.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: server
+    {{- if eq .Values.rollout.strategy "blueGreen" }}
+    alveola.ru/slot: {{ .Values.rollout.activeSlot }}
+    {{- end }}
   ports:
-    # Клиентский API и BFF; наружу — через Ingress (ingress.enabled).
+    # Клиентский API, BFF и веб-клиент; наружу — через Ingress (ingress.enabled).
     - name: http
       port: 8000
       targetPort: http
@@ -20,3 +32,25 @@ spec:
       targetPort: ops
   # Порт консоли поддержки (8001) Service не публикует: отдельный
   # периметр с внутренним Ingress и VPN — R1.4 (T-71).
+{{- if eq .Values.rollout.strategy "blueGreen" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "alveola.fullname" . }}-preview
+  labels:
+    {{- include "alveola.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "alveola.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+    alveola.ru/slot: {{ include "alveola.previewSlot" . }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+    - name: ops
+      port: 9090
+      targetPort: ops
+{{- end }}

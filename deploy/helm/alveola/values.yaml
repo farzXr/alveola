@@ -7,6 +7,11 @@ image:
   # (--set image.tag=...). latest запрещён шаблоном.
   repository: cr.selcloud.ru/alveola/alveola
   tag: ""
+  # Дайджест образа (sha256:…): если задан, образ берётся по нему, а тег
+  # остаётся меткой версии. Выкат в prod — по дайджесту образа, который
+  # работает в staging (R0.10.5): тег в реестре можно перезаписать,
+  # дайджест — нет.
+  digest: ""
   pullPolicy: IfNotPresent
 
 # Секрет забора образов в пространстве имён приложения (R0.0.4, шаг 6).
@@ -16,6 +21,26 @@ imagePullSecrets:
 # Две реплики монолита (14-pricing-model.md, раздел 8.1; R0.3.9): отказ
 # одной не останавливает приём и оценку правил.
 replicaCount: 2
+
+# Стратегия выката процесса serve (R0.10.5; 11-cicd-and-environments.md,
+# раздел 3.2): rolling — один Deployment, постепенная замена реплик
+# (staging); blueGreen — слоты alveola-blue и alveola-green, трафик
+# Service alveola — на activeSlot (prod, values-prod.yaml). Слоты
+# переключает scripts/blue-green.sh; руками значения ниже не меняются.
+rollout:
+  strategy: rolling
+  activeSlot: blue
+  slots:
+    # tag пуст — image.tag; digest — как image.digest. Выключенный слот —
+    # 0 реплик (Deployment остаётся: включение — без пересоздания).
+    blue:
+      enabled: true
+      tag: ""
+      digest: ""
+    green:
+      enabled: false
+      tag: ""
+      digest: ""
 
 # required — реплики только на разных узлах (11-cicd, раздел 4.2);
 # preferred — по возможности (кластер из одного узла: локальная проверка).
@@ -74,6 +99,8 @@ config:
     public_base_url: https://api.alveola.ru
     # Сети Ingress-контроллера, которым доверяется X-Forwarded-For.
     trusted_proxies: []
+    # Сборка веб-клиента в образе (Dockerfile, стадия web; R0.10.5).
+    web_dir: /web
   pg:
     max_conns: 20
   ch:
@@ -109,11 +136,12 @@ config:
 
 networkPolicy:
   enabled: true
-  # Источники запросов клиентского API — Ingress-контроллер.
+  # Источники запросов клиентского API — Ingress-контроллер Traefik
+  # (staging и prod, deploy/staging/install.sh, R0.10.5).
   httpFrom:
     - namespaceSelector:
         matchLabels:
-          kubernetes.io/metadata.name: ingress-nginx
+          kubernetes.io/metadata.name: traefik
   # Источники опроса метрик — Prometheus.
   metricsFrom:
     - namespaceSelector:

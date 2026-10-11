@@ -11,3 +11,15 @@
 !api/
 !gen/
 !migrations/
+# Веб-клиент (R0.10.5): исходники и манифесты монорепозитория pnpm, без
+# установленных зависимостей и прежней сборки — их создаёт стадия web.
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!turbo.json
+!tsconfig.base.json
+!apps/web/
+!packages/
+**/node_modules
+**/.turbo
+apps/web/dist

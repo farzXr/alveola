@@ -1,21 +1,37 @@
 {{- /*
-Процесс alveola serve: клиентский API (8000), консоль поддержки (8001),
-служебный слушатель (9090: /healthz, /readyz, /metrics).
+Процесс alveola serve: клиентский API и веб-клиент (8000), консоль
+поддержки (8001), служебный слушатель (9090: /healthz, /readyz, /metrics).
 
-Выкат — RollingUpdate с maxUnavailable: 0 (R0.3.9): новая реплика
-поднимается и становится готовой до остановки старой. Синее-зелёное
-развёртывание монолита-потребителя (11-cicd-and-environments.md,
-раздел 3.2) — задача R0.10.5.
+Выкат (values: rollout.strategy):
+  - rolling (staging, R0.3.9) — один Deployment, RollingUpdate с
+    maxUnavailable: 0: новая реплика поднимается и становится готовой до
+    остановки старой;
+  - blueGreen (prod, R0.10.5) — два Deployment alveola-blue и
+    alveola-green (11-cicd-and-environments.md, раздел 3.2: для
+    потребителей сообщений доля трафика неприменима). Новая версия
+    поднимается в неактивном слоте, проверяется через Service
+    alveola-preview и получает трафик переключением селектора Service
+    alveola; откат — переключение назад, пока прежний слот не выключен
+    (scripts/blue-green.sh).
 */ -}}
+{{- $root := . }}
+{{- range $d := include "alveola.deployments" . | fromYamlArray }}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "alveola.fullname" . }}
+  name: {{ $d.name }}
   labels:
-    {{- include "alveola.labels" . | nindent 4 }}
+    {{- include "alveola.selectorLabels" $root | nindent 4 }}
     app.kubernetes.io/component: server
+    app.kubernetes.io/version: {{ $d.tag | quote }}
+    app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+    helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version }}
+    {{- with $d.slot }}
+    alveola.ru/slot: {{ . }}
+    {{- end }}
 spec:
-  replicas: {{ .Values.replicaCount }}
+  replicas: {{ $d.replicas }}
   revisionHistoryLimit: 5
   strategy:
     type: RollingUpdate
@@ -24,13 +40,22 @@ spec:
       maxSurge: 1
   selector:
     matchLabels:
-      {{- include "alveola.selectorLabels" . | nindent 6 }}
+      {{- include "alveola.selectorLabels" $root | nindent 6 }}
       app.kubernetes.io/component: server
+      {{- with $d.slot }}
+      alveola.ru/slot: {{ . }}
+      {{- end }}
   template:
     metadata:
       labels:
-        {{- include "alveola.labels" . | nindent 8 }}
+        {{- include "alveola.selectorLabels" $root | nindent 8 }}
         app.kubernetes.io/component: server
+        app.kubernetes.io/version: {{ $d.tag | quote }}
+        app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+        helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version }}
+        {{- with $d.slot }}
+        alveola.ru/slot: {{ . }}
+        {{- end }}
       annotations:
         # Prometheus кластера опрашивает служебный порт (R0.3.8:
         # alveola_pipeline_alert_latency_seconds и остальные метрики).
@@ -38,14 +63,14 @@ spec:
         prometheus.io/port: "9090"
         prometheus.io/path: /metrics
     spec:
-      serviceAccountName: {{ include "alveola.fullname" . }}
+      serviceAccountName: {{ include "alveola.fullname" $root }}
       # Без переменных ссылок на сервисы: Kubernetes добавил бы в окружение
       # ALVEOLA_PG_RW_SERVICE_HOST, ALVEOLA_SERVICE_PORT и т. п. (сервисы
       # alveola-pg-rw, alveola), а неизвестный ключ ALVEOLA_* — ошибка
       # загрузки конфигурации (00-conventions.md, раздел 5).
       enableServiceLinks: false
       automountServiceAccountToken: false
-      {{- with .Values.imagePullSecrets }}
+      {{- with $root.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -56,17 +81,23 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      {{- if eq .Values.podAntiAffinity "required" }}
+      {{- if eq $root.Values.podAntiAffinity "required" }}
       # Реплики на разных узлах (11-cicd-and-environments.md, раздел 4.2):
       # отказ узла не останавливает конвейер приёма и оценку правил.
+      # Правило — внутри слота: реплики синего и зелёного слотов могут
+      # делить узел, иначе на время выката нужно четыре узла, а в prod их
+      # три (R0.0.4).
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
             - topologyKey: kubernetes.io/hostname
               labelSelector:
                 matchLabels:
-                  {{- include "alveola.selectorLabels" . | nindent 18 }}
+                  {{- include "alveola.selectorLabels" $root | nindent 18 }}
                   app.kubernetes.io/component: server
+                  {{- with $d.slot }}
+                  alveola.ru/slot: {{ . }}
+                  {{- end }}
       {{- else }}
       affinity:
         podAntiAffinity:
@@ -76,13 +107,16 @@ spec:
                 topologyKey: kubernetes.io/hostname
                 labelSelector:
                   matchLabels:
-                    {{- include "alveola.selectorLabels" . | nindent 20 }}
+                    {{- include "alveola.selectorLabels" $root | nindent 20 }}
                     app.kubernetes.io/component: server
+                    {{- with $d.slot }}
+                    alveola.ru/slot: {{ . }}
+                    {{- end }}
       {{- end }}
       containers:
         - name: alveola
-          image: {{ include "alveola.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          image: {{ $d.image }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
           args: ["serve"]
           ports:
             - name: http
@@ -98,14 +132,14 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: metadata.name
-            {{- include "alveola.configEnv" . | trim | nindent 12 }}
+            {{- include "alveola.configEnv" $root | trim | nindent 12 }}
           envFrom:
             # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD, ALVEOLA_MQTT__PASSWORD,
             # ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_SMTP__PASSWORD: Secret
             # создаёт администратор (deploy/staging/README.md); DSN
             # владельца схем процессу serve не выдаётся.
             - secretRef:
-                name: {{ .Values.secrets.app }}
+                name: {{ $root.Values.secrets.app }}
           startupProbe:
             httpGet:
               path: /healthz
@@ -133,6 +167,7 @@ spec:
               sleep:
                 seconds: 5
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
+            {{- toYaml $root.Values.resources | nindent 12 }}
           securityContext:
-            {{- include "alveola.containerSecurityContext" . | nindent 12 }}
+            {{- include "alveola.containerSecurityContext" $root | nindent 12 }}
+{{- end }}

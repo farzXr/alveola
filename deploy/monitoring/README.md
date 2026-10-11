@@ -26,14 +26,17 @@ R0–R1 их предоставляет кластерный стек наблю
 
 ```yaml
 scrape_configs:
-  # Приложение: служебный слушатель (сервис alveola, порт ops).
+  # Приложение: служебный слушатель (сервис alveola, порт ops). В prod
+  # (синее-зелёное развёртывание, R0.10.5) сервис alveola указывает на
+  # активный слот, alveola-preview — на неактивный: он тоже потребляет
+  # сообщения, и его метрики нужны правилам.
   - job_name: alveola
     kubernetes_sd_configs:
       - role: endpoints
         namespaces: {names: [alveola]}
     relabel_configs:
       - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
-        regex: alveola;ops
+        regex: alveola(-preview)?;ops
         action: keep
   # Брокер: счётчик правила telemetry_received (deploy/emqx/emqx.conf).
   - job_name: emqx

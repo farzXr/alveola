@@ -1,7 +1,11 @@
 {{- /*
-Точка входа клиентского API (12-deployment-plan.md, раздел 1.2:
-api.alveola.ru — Ingress с терминацией TLS, токен проверяет приложение).
-Контроллер Ingress и сертификат ставит администратор кластера.
+Точка входа клиентского API и веб-клиента (12-deployment-plan.md, раздел
+1.2: api.alveola.ru — Ingress с терминацией TLS, токен проверяет
+приложение). Весь хост — приложению: SPA и PWA раздаёт тот же процесс
+(http.web_dir, R0.10.5), иначе веб-клиент и BFF оказались бы на разных
+источниках. Контроллер Ingress ставит администратор кластера;
+сертификат — cert-manager по аннотации ingress.annotations (prod,
+R0.10.5) либо администратор (секрет ingress.tlsSecret).
 */ -}}
 {{- if .Values.ingress.enabled }}
 apiVersion: networking.k8s.io/v1
@@ -25,7 +29,7 @@ spec:
     - host: {{ required "ingress.host обязателен" .Values.ingress.host | quote }}
       http:
         paths:
-          - path: /api/
+          - path: /
             pathType: Prefix
             backend:
               service:

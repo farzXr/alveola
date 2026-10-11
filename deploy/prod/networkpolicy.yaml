@@ -1,0 +1,18 @@
+# Приложение → Redis (сессии BFF, кэш, счётчики частоты): в staging та же
+# политика пускала и к SMTP-заглушке, которой в prod нет.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-to-redis
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 6379

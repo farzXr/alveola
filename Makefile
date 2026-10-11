@@ -287,12 +287,20 @@ lint-ci: ## actionlint по описаниям конвейера .github/workfl
 	actionlint
 
 .PHONY: lint-helm
-lint-helm: ## helm lint и схемы Kubernetes чарта (staging) и манифестов deploy/staging (kubeconform)
+lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и манифестов deploy/staging, deploy/prod (kubeconform)
 	@# Тег образа обязателен шаблоном; для проверки — любой, кроме latest.
 	$(HELM) lint $(HELM_CHART) -f $(HELM_CHART)/values-staging.yaml --set image.tag=lint
 	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-staging.yaml \
 		--set image.tag=lint | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+	@# prod (R0.10.5): синее-зелёное развёртывание — оба слота включены, как
+	@# в момент выката, и образ по дайджесту.
+	$(HELM) lint $(HELM_CHART) -f $(HELM_CHART)/values-prod.yaml --set image.tag=lint
+	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-prod.yaml \
+		--set image.tag=lint --set rollout.slots.green.enabled=true \
+		--set rollout.slots.green.digest=sha256:$$(printf '0%.0s' $$(seq 64)) | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	kubectl kustomize deploy/staging | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+	kubectl kustomize deploy/prod | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/staging/cluster-issuer.yaml
 
 .PHONY: lint-alerts
 lint-alerts: ## Правила Prometheus: синтаксис и модульные тесты (promtool), сверка с реестром оповещений и плейбуками
@@ -492,6 +500,29 @@ deploy-staging: ## Выкат чарта в staging: helm upgrade --install, о�
 		-f $(HELM_CHART)/values-staging.yaml \
 		--set image.repository=$(IMAGE) --set image.tag=$(IMAGE_TAG) \
 		--wait --rollback-on-failure --timeout 10m --history-max 10
+
+# Пилотный prod (R0.10.5): синее-зелёное развёртывание scripts/blue-green.sh
+# с values-prod.yaml. Образ — тот, что прошёл staging: тег — SHA коммита,
+# дайджест — из пода staging (задание deploy-prod, .github/workflows/
+# deploy-prod.yml). KUBECONFIG — кластер prod.
+IMAGE_DIGEST ?=
+BLUE_GREEN   := IMAGE=$(IMAGE) IMAGE_TAG=$(IMAGE_TAG) IMAGE_DIGEST=$(IMAGE_DIGEST) HELM=$(HELM) scripts/blue-green.sh
+
+.PHONY: deploy-prod
+deploy-prod: ## Выкат в prod: миграции и новая версия в неактивном слоте, проверка, переключение трафика (IMAGE, IMAGE_TAG, IMAGE_DIGEST)
+	$(BLUE_GREEN) deploy
+	$(BLUE_GREEN) smoke
+	$(BLUE_GREEN) switch
+
+.PHONY: prod-status prod-rollback prod-finalize
+prod-status: ## prod: активный слот, реплики и образы слотов
+	$(BLUE_GREEN) status
+
+prod-rollback: ## prod: трафик назад в прежний слот (включает его, если выключен)
+	$(BLUE_GREEN) rollback
+
+prod-finalize: ## prod: выключить неактивный слот после окна наблюдения (15 минут, 11-cicd, раздел 3.2)
+	$(BLUE_GREEN) finalize
 
 # --- Шаг 10. Security scan ---------------------------------------------
 

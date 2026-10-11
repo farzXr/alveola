@@ -1,0 +1,105 @@
+# Хранилища, брокер и Keycloak пилотного prod (R0.10.5): те же манифесты,
+# что staging (deploy/staging, R0.3.9, R0.10.4), с отличиями prod —
+# PostgreSQL с репликой, без SMTP-заглушки, внешние имена alveola.ru,
+# почтовый релей с входом. Вход (Traefik, сертификаты cert-manager) — тот
+# же, что в staging, отличаются только имена. Один источник манифестов: исправление в staging доходит до
+# prod тем же коммитом, и staging проверяет то, что работает в prod.
+# Ставит администратор: deploy/prod/install.sh.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: alveola
+resources:
+  - ../staging
+  - networkpolicy.yaml
+patches:
+  # SMTP-заглушки в prod нет: письма уходят через релей.
+  - patch: |-
+      $patch: delete
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: mailpit
+  - patch: |-
+      $patch: delete
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: mailpit
+  - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: allow-keycloak-to-mailpit
+  # Политика «приложение → Redis и Mailpit» заменена политикой только для
+  # Redis (networkpolicy.yaml).
+  - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: allow-alveola-to-redis-mailpit
+  # PostgreSQL: главный экземпляр и реплика на разных узлах (R0.0.4, шаг 1:
+  # топология R0–R1 по 14-pricing-model.md, раздел 8.1); копия снимается с
+  # реплики (ScheduledBackup, target prefer-standby).
+  - target:
+      group: postgresql.cnpg.io
+      kind: Cluster
+      name: alveola-pg
+    patch: |-
+      - op: replace
+        path: /spec/instances
+        value: 2
+      - op: replace
+        path: /spec/storage/size
+        value: 50Gi
+      - op: replace
+        path: /spec/resources
+        value:
+          requests: {cpu: "1", memory: 2Gi}
+          limits: {cpu: "2", memory: 4Gi}
+      - op: add
+        path: /spec/affinity
+        value:
+          enablePodAntiAffinity: true
+          topologyKey: kubernetes.io/hostname
+          podAntiAffinityType: required
+  # Keycloak: внешнее имя prod, почтовый релей с входом и STARTTLS (вход —
+  # секрет smtp, install.sh), источник веб-клиента — api.alveola.ru.
+  - target:
+      kind: Deployment
+      name: keycloak
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: keycloak
+      spec:
+        template:
+          spec:
+            containers:
+              - name: keycloak
+                env:
+                  - {name: KC_HOSTNAME, value: "https://auth.alveola.ru"}
+                  - {name: KC_SMTP_HOST, value: smtp.alveola.ru}
+                  - {name: KC_SMTP_PORT, value: "587"}
+                  - {name: KC_SMTP_FROM, value: noreply@alveola.ru}
+                  - {name: KC_SMTP_AUTH, value: "true"}
+                  - {name: KC_SMTP_STARTTLS, value: "true"}
+                  - name: KC_SMTP_USER
+                    valueFrom: {secretKeyRef: {name: smtp, key: username}}
+                  - name: KC_SMTP_PASSWORD
+                    valueFrom: {secretKeyRef: {name: smtp, key: password}}
+                  - {name: KC_BFF_WEB_ORIGIN, value: "https://api.alveola.ru"}
+  # Вход в Keycloak — auth.alveola.ru; класс traefik и выпуск сертификата
+  # cert-manager — как в staging (deploy/staging/keycloak.yaml).
+  - target:
+      kind: Ingress
+      name: keycloak
+    patch: |-
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: auth.alveola.ru
+      - op: replace
+        path: /spec/rules/0/host
+        value: auth.alveola.ru

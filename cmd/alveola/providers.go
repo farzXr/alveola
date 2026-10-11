@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
@@ -31,6 +32,7 @@ import (
 	"alveola/internal/gateway/adapter/idem"
 	"alveola/internal/gateway/adapter/oidcclient"
 	"alveola/internal/gateway/adapter/sessionstore"
+	"alveola/internal/gateway/adapter/webui"
 	gatewayonboarding "alveola/internal/gateway/app/onboarding"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/staff"
@@ -424,6 +426,16 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 		// Консоль поддержки — только на своём слушателе (T-71).
 		Include: func(pattern string) bool { return !httpin.IsSupport(pattern) },
 	})
+	if cfg.HTTP.WebDir != "" {
+		// Веб-клиент — с того же источника, что API и BFF (R0.10.5): всё,
+		// кроме операций /api/v1, — файлы сборки и маршруты SPA. Шаблон
+		// «GET /» наименее конкретен и операций не затеняет.
+		web := os.DirFS(cfg.HTTP.WebDir)
+		if err := webui.Check(web); err != nil {
+			return PublicServer{}, err
+		}
+		mux.Handle("GET /", webui.Handler(web, tel.Logger))
+	}
 	h, err := apiStack(mux, cfg, tel, pw)
 	if err != nil {
 		return PublicServer{}, err

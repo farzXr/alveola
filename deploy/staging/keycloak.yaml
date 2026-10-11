@@ -140,15 +140,21 @@ spec:
 ---
 # Вход пользователей и выдача токенов: браузер и приложение обращаются
 # к Keycloak по одному внешнему имени — издатель токена должен совпадать.
-# Сертификат keycloak-tls выпускает администратор (как для API).
+# Контроллер — Traefik, сертификат keycloak-tls выпускает и продлевает
+# cert-manager (ClusterIssuer letsencrypt) — как для API и как в prod
+# (R0.10.5).
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: keycloak
   labels:
     app.kubernetes.io/name: keycloak
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
 spec:
-  ingressClassName: nginx
+  ingressClassName: traefik
   tls:
     - hosts: ["auth.staging.alveola.ru"]
       secretName: keycloak-tls

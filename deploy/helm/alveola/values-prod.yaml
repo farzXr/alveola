@@ -1,0 +1,54 @@
+# Пилотный prod (R0.10.5): кластер alveola-prod, пространство имён alveola
+# (R0.0.4). Хранилища, брокер и Keycloak — deploy/prod (install.sh
+# администратора). Профиль ресурсов, две реплики на разных узлах, PDB и
+# сетевая политика — значения по умолчанию (values.yaml — профиль prod).
+# Выкат — синее-зелёное развёртывание scripts/blue-green.sh: задание
+# deploy-prod конвейера (.github/workflows/deploy-prod.yml) или
+#   KUBECONFIG=~/.kube/alveola-prod.yaml make deploy-prod IMAGE_TAG=<SHA> IMAGE_DIGEST=<sha256:…>
+
+# Монолит потребляет сообщения (MQTT, шина): выкат по доле трафика к нему
+# неприменим, применяется синее-зелёное развёртывание
+# (11-cicd-and-environments.md, раздел 3.2).
+rollout:
+  strategy: blueGreen
+
+config:
+  http:
+    # Сеть подов кластера Selectel (10.10.0.0/16 — зарезервирована под
+    # поды, R0.0.4, шаг 2): X-Forwarded-For принимается только от подов
+    # Traefik — доступ к порту приложения из других подов закрывает
+    # сетевая политика (networkPolicy.httpFrom). Проверка:
+    #   kubectl get nodes -o jsonpath='{.items[*].spec.podCIDR}'
+    trusted_proxies: ["10.10.0.0/16"]
+
+# Точка входа api.alveola.ru (12-deployment-plan.md, раздел 1.2): Traefik
+# (deploy/staging/install.sh — общий для staging и prod) с терминацией
+# TLS; сертификат Let's Encrypt выпускает и продлевает cert-manager
+# (ClusterIssuer letsencrypt, deploy/staging/cluster-issuer.yaml) в секрет
+# alveola-api-tls.
+ingress:
+  enabled: true
+  className: traefik
+  host: api.alveola.ru
+  tlsSecret: alveola-api-tls
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    # HTTP → HTTPS: точка входа web Traefik перенаправляет на websecure
+    # (deploy/staging/traefik-values.yaml); здесь — только TLS-маршрут.
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+
+networkPolicy:
+  # Клиентский API — только от подов Traefik (httpFrom — по умолчанию,
+  # values.yaml). Документ обнаружения, ключи и обмен кода Keycloak — по
+  # внешнему имени auth.alveola.ru, то есть через Traefik (как в staging).
+  extraEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8443
+    # Почтовый релей (smtp.alveola.ru:587) — вне кластера.
+    - ports:
+        - port: 587

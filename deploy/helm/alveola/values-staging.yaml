@@ -21,6 +21,9 @@ config:
     level: debug
   http:
     public_base_url: https://api.staging.alveola.ru
+    # Сеть подов кластера Selectel (10.10.0.0/16, R0.0.4, шаг 2):
+    # X-Forwarded-For — только от подов Traefik (как в prod).
+    trusted_proxies: ["10.10.0.0/16"]
   pg:
     max_conns: 10
   ch:
@@ -36,20 +39,33 @@ config:
     tls: none
   # Keycloak staging (deploy/staging/keycloak.yaml, R0.4.1). Издатель
   # токена — внешний адрес Keycloak: по нему же уходит браузер при входе,
-  # и приложение обращается к нему через Ingress-контроллер (extraEgress
-  # ниже) — издатель в токене и в настройке обязан совпадать.
+  # и приложение обращается к нему через Traefik (extraEgress ниже) —
+  # издатель в токене и в настройке обязан совпадать.
   oidc:
     issuer_url: https://auth.staging.alveola.ru/realms/alveola
     platform_issuer_url: https://auth.staging.alveola.ru/realms/alveola-platform
     redirect_url: https://api.staging.alveola.ru/api/v1/auth/callback
 
+# Точка входа api.staging.alveola.ru — тот же Traefik и тот же выпуск
+# сертификата, что в prod (R0.10.5): по ней ходят браузер, задания
+# e2e-staging и load-staging.
+ingress:
+  enabled: true
+  className: traefik
+  host: api.staging.alveola.ru
+  tlsSecret: alveola-api-tls
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+
 networkPolicy:
   # Документ обнаружения, ключи и обмен кода Keycloak — по внешнему имени
-  # через Ingress-контроллер staging.
+  # через Traefik staging (порт websecure пода Traefik — 8443).
   extraEgress:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: traefik
       ports:
-        - port: 443
+        - port: 8443

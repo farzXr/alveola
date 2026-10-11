@@ -91,6 +91,11 @@ type HTTP struct {
 	// раздел 3.1); пустой перечень — не доверять никому. В переменной
 	// окружения — через запятую.
 	TrustedProxies []string `koanf:"trusted_proxies" validate:"dive,cidr"`
+	// WebDir — каталог сборки веб-клиента (apps/web/dist): клиентский
+	// слушатель раздаёт SPA и PWA с того же источника, что API и BFF
+	// (R0.10.5). Пусто — раздачи нет (dev: веб-клиент — Vite на 5173); в
+	// образе — /web.
+	WebDir string `koanf:"web_dir" validate:"omitempty,dir"`
 }
 
 // Log — журнал процесса (00-conventions.md, раздел 13).

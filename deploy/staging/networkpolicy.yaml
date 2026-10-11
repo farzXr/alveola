@@ -161,9 +161,32 @@ spec:
               app.kubernetes.io/name: alveola
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: ingress-nginx
+              kubernetes.io/metadata.name: traefik
       ports:
         - port: 8080
+---
+# Решатель ACME HTTP-01 (cert-manager, ClusterIssuer letsencrypt): под
+# cm-acme-http-solver-* создаётся в пространстве имён Ingress и отвечает
+# на /.well-known/acme-challenge/ на порту 8089 — запрос Let's Encrypt
+# приходит через Traefik. Без этого правила default-deny-ingress не
+# пускает Traefik к решателю, и сертификаты api и auth не выпускаются и
+# не продлеваются. Исходящих решателю не нужно.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-acme-http01-solver
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8089
 ---
 # Письма областей Keycloak (подтверждение адреса, восстановление
 # доступа) — в SMTP-заглушку staging.
