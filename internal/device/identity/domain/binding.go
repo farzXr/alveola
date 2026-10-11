@@ -83,3 +83,15 @@ func NewBinding(deviceID, tenantID uuid.UUID, tenantStatus TenantStatus, retenti
 		BoundAt:       now.UTC(),
 	}, nil
 }
+
+// Unbound — устройство d после отвязки в момент at (FR-14b; 10f/08):
+// организации, площадки, помещения, статуса организации и срока хранения
+// нет, номер привязки увеличен.
+func Unbound(d Device, at time.Time) Device {
+	d.TenantID, d.SiteID, d.Room = uuid.Nil, uuid.Nil, ""
+	d.TenantStatus, d.RetentionDays = "", 0
+	d.Status = StatusUnbound
+	d.BindingGeneration++
+	d.UnboundAt = at.UTC()
+	return d
+}

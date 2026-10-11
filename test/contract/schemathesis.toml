@@ -143,3 +143,10 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "getDevice"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# unbindDevice (R0.5.4): организация из токена теста; порт — мок
+# (устройство после отвязки и новый код, 200). Чужое устройство и права
+# ролей проверяют модульные тесты Gateway и интеграционный тест US-306.
+[[operations]]
+include-operation-id = "unbindDevice"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

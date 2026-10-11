@@ -15,9 +15,9 @@ import (
 // реализует internal/device/identity/app.Service внутри процесса, на R2 —
 // gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы. UnbindDevice, закрепление за
-// площадкой и прочие добавляются задачами, которые их реализуют (R0.5.4,
-// R1).
+// Объявлены только реализованные методы. Закрепление за площадкой,
+// изменение метаданных и прочие добавляются задачами, которые их
+// реализуют (R1).
 type DeviceRegistry interface {
 	// BindDevice привязывает непривязанное устройство к организации по
 	// серийному номеру и коду привязки с корпуса (FR-14; R0.5.2). Предел
@@ -28,6 +28,13 @@ type DeviceRegistry interface {
 	// apperr.NotFound (FR-51), с одинаковым временем ответа. Организация,
 	// не принимающая устройств, — apperr.Conflict с пояснением.
 	BindDevice(ctx context.Context, req BindDeviceRequest) (BindDeviceResponse, error)
+	// UnbindDevice отвязывает устройство организации и перевыпускает код
+	// привязки (FR-14b; R0.5.4): прежний код недействителен, новый
+	// возвращается в ответе — иначе устройство с кодом на корпусе нельзя
+	// привязать заново. Чужое, несуществующее и непривязанное — один
+	// apperr.NotFound (FR-51). Сертификат на R0 не отзывается: его нет
+	// (R1.1.5).
+	UnbindDevice(ctx context.Context, req UnbindDeviceRequest) (UnbindDeviceResponse, error)
 	// GetDevice — карточка устройства организации; чужое и несуществующее
 	// — apperr.NotFound (FR-51).
 	GetDevice(ctx context.Context, req GetDeviceRequest) (GetDeviceResponse, error)
@@ -212,4 +219,24 @@ type ListDevicesRequest struct {
 type ListDevicesResponse struct {
 	Devices []Device
 	Page    PageResponse
+}
+
+// UnbindDeviceRequest — alveola.deviceidentity.v1.UnbindDeviceRequest.
+// Поле idempotency_key не перенесено: повтор отсекает Gateway (R0.4.3).
+type UnbindDeviceRequest struct {
+	DeviceID uuid.UUID
+	TenantID uuid.UUID
+	// RequestedBy — пользователь, выполняющий отвязку (Actor
+	// requested_by): в журнал.
+	RequestedBy uuid.UUID
+}
+
+// UnbindDeviceResponse — alveola.deviceidentity.v1.UnbindDeviceResponse.
+type UnbindDeviceResponse struct {
+	// Device — устройство после отвязки.
+	Device Device
+	// NewClaimCode — новый код привязки в виде для показа человеку
+	// («ABCDE-FGHJK»). Показывается один раз; в базе — только его
+	// имитовставка.
+	NewClaimCode string
 }

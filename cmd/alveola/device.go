@@ -13,6 +13,7 @@ import (
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/batch"
+	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/registry"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/device/provisioning/app/token"
@@ -31,6 +32,7 @@ const devicesOutbox = outbox.Table("devices")
 // deviceUsage — справка служебной подкоманды device.
 const deviceUsage = `использование:
   alveola device import --file <партия.csv> [--out <коды.csv>]
+  alveola device reset-claim-code --id <device_id>
   alveola device register --tenant <tenant_id> --serial <серийный номер> [--id <device_id>]
   alveola device resolve --id <device_id>
   alveola device token --id <device_id>`
@@ -40,9 +42,10 @@ const deviceUsage = `использование:
 type deviceCLI struct {
 	registry *registry.Service
 	devices  deviceport.DeviceRegistry
-	// batch — загрузка партии (R0.5.1); nil, если crypto.hmac_key не
-	// задан.
-	batch *batch.Service
+	// batch — загрузка партии (R0.5.1), binding — перевыпуск кода
+	// (R0.5.4); nil, если crypto.hmac_key не задан.
+	batch   *batch.Service
+	binding *binding.Manager
 	// tokens — издатель токенов устройств; nil, если
 	// mqtt.device_token_secret не задан.
 	tokens *token.Service
@@ -60,6 +63,12 @@ type deviceCLI struct {
 // привязка по коду администратором организации (R0.5.2); register
 // остаётся для сквозных тестов и симулятора, которым код привязки не
 // нужен, и проверяет тот же предел устройств тарифа.
+//
+// reset-claim-code снимает блокировку попыток и перевыпускает код
+// привязки непривязанного устройства (ResetClaimCode, R0.5.4): операция
+// поддержки — утерянный код, ручное снятие блокировки. До консоли
+// поддержки (R1.4) — подкомандой, которую выполняет администратор
+// платформы (в кластере — kubectl exec).
 //
 // resolve вызывает порт port.DeviceRegistry.ResolveDevice тем же путём,
 // что конвейер приёма, — для ручной проверки строки И-4.
@@ -112,6 +121,9 @@ func newDeviceCLI(pool *pg.Pool, cfg config.Config, clk clock.Clock) (deviceCLI,
 			return deviceCLI{}, err
 		}
 		cli.batch = batch.New(pool, repo, mac, clk)
+		// Перевыпуск кода не проверяет организаций и попыток: порт модуля
+		// tenant и ограничитель ему не нужны.
+		cli.binding = binding.New(pool, repo, nil, events, mac, nil, clk)
 	}
 	if secret := cfg.MQTT.DeviceTokenSecret.Reveal(); secret != "" {
 		if cli.tokens, err = token.New([]byte(secret), cfg.MQTT.DeviceTokenTTL, clk); err != nil {
@@ -125,6 +137,27 @@ func runDeviceCmd(ctx context.Context, cli deviceCLI, args []string, stdout io.W
 	switch args[0] {
 	case "import":
 		return importDevices(ctx, cli.batch, args[1:], stdout)
+	case "reset-claim-code":
+		fs := flag.NewFlagSet("device reset-claim-code", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		id := fs.String("id", "", "идентификатор устройства")
+		if err := fs.Parse(args[1:]); err != nil {
+			return fmt.Errorf("device reset-claim-code: %w\n%s", err, deviceUsage)
+		}
+		deviceID, err := uuid.Parse(*id)
+		if err != nil {
+			return fmt.Errorf("device reset-claim-code: --id: %w", err)
+		}
+		if cli.binding == nil {
+			return errors.New("device reset-claim-code: crypto.hmac_key не задан: коды привязки хранятся только в виде имитовставки с этим ключом")
+		}
+		code, err := cli.binding.ResetClaimCode(ctx, deviceID)
+		if err != nil {
+			return err
+		}
+		// Код показывается один раз: в базе — только его имитовставка.
+		_, err = fmt.Fprintf(stdout, "device_id: %s\nclaim_code: %s\n", deviceID, code.Display())
+		return err
 	case "register":
 		fs := flag.NewFlagSet("device register", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)

@@ -103,6 +103,24 @@ func (s *Server) GetDevice(ctx context.Context, req api.GetDeviceRequestObject) 
 	return api.GetDevice200JSONResponse(device(resp.Device)), nil
 }
 
+// UnbindDevice — DELETE /organizations/{orgId}/devices/{deviceId}:
+// отвязка с перевыпуском кода привязки (FR-14b; US-306;
+// x-required-permission device.manage — Owner и Admin организации, с R1.3
+// и Admin площадки устройства). Ответ — устройство после отвязки и новый
+// код: прежний, нанесённый на корпус, недействителен. Чужое и
+// несуществующее устройство — один ответ 404.
+func (s *Server) UnbindDevice(ctx context.Context, req api.UnbindDeviceRequestObject) (api.UnbindDeviceResponseObject, error) {
+	tc, id, err := s.authorizeDevice(ctx, req.DeviceId, authz.PermManage)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.devices.UnbindDevice(ctx, deviceport.UnbindDeviceRequest{DeviceID: id, TenantID: tc.TenantID, RequestedBy: tc.UserID})
+	if err != nil {
+		return nil, err
+	}
+	return api.UnbindDevice200JSONResponse{Device: device(resp.Device), ClaimCode: resp.NewClaimCode}, nil
+}
+
 // authorizeDevice — контекст организации и право p на устройство пути
 // (x-required-permission device.*). Неразбираемый идентификатор — 404,
 // как и чужое устройство (FR-51).

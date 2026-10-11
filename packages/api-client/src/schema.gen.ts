@@ -267,7 +267,7 @@ export interface paths {
         post?: never;
         /**
          * Отвязать устройство от организации (FR-17)
-         * @description Отвязка отзывает операционный сертификат устройства, разрывает его MQTT-сессию и перевыпускает код привязки (FR-17a, FR-14b). Собранная телеметрия при этом сохраняется до истечения срока хранения по тарифу.
+         * @description Отвязка отзывает операционный сертификат устройства, разрывает его MQTT-сессию и перевыпускает код привязки (FR-17a, FR-14b). Собранная телеметрия при этом сохраняется до истечения срока хранения по тарифу. Новый код привязки возвращается в ответе один раз: код, нанесённый на корпус, после отвязки недействителен, и без нового устройство невозможно привязать заново.
          */
         delete: operations["unbindDevice"];
         options?: never;
@@ -1560,6 +1560,12 @@ export interface components {
             firmwareVersion?: string | null;
             /** Format: date-time */
             boundAt?: string | null;
+        };
+        /** @description Результат отвязки (UnbindDeviceResponse device_identity.proto): устройство после отвязки и новый код привязки (FR-14b). */
+        DeviceUnbindResult: {
+            device: components["schemas"]["Device"];
+            /** @description Новый код привязки в виде для показа («ABCDE-FGHJK»). Показывается один раз и далее хранится только в виде имитовставки с ключом; прежний код недействителен. */
+            claimCode: string;
         };
         /** @description Идентичность устройства берётся ТОЛЬКО из предъявленного заводского сертификата (схема deviceMTLS). Полей serialNumber и factoryCertificateId здесь нет намеренно: пока серийный номер принимался из тела, владелец любого законного устройства мог передать серийный номер чужого и получить сертификат с CN = deviceId жертвы, после чего публиковать подложные показания в её организацию (08-threat-model…, T-13). Сверка «CN совпадает с запрошенным deviceId» дефект не закрывала: сравнивались два значения, оба подконтрольные заявителю. */
         DeviceBootstrapRequest: {
@@ -2986,16 +2992,19 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Устройство отвязано, сертификат отозван */
-            204: {
+            /** @description Устройство отвязано; новый код привязки — в ответе */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeviceUnbindResult"];
+                };
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

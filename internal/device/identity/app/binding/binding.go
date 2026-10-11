@@ -22,9 +22,11 @@ package binding
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -79,6 +81,15 @@ type Repository interface {
 	// Get — устройство организации контекста; domain.ErrDeviceNotFound,
 	// если его нет.
 	Get(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Device, error)
+	// Unbind отвязывает устройство организации tenantID функцией
+	// devices.unbind (роль alveola_platform_admin, И-2) с новым кодом и
+	// возвращает строку ДО отвязки; domain.ErrDeviceNotFound — устройства
+	// нет, оно не привязано или чужое.
+	Unbind(ctx context.Context, tx pgx.Tx, deviceID, tenantID uuid.UUID, codeMAC []byte, at time.Time) (domain.Device, error)
+	// ReissueClaim — новый код непривязанного устройства, счёт попыток
+	// сброшен (роль alveola_binder); domain.ErrDeviceNotFound — устройства
+	// нет либо оно привязано.
+	ReissueClaim(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, codeMAC []byte, at time.Time) error
 }
 
 // AttemptLimiter — ограничение неуспешных попыток привязки
@@ -102,6 +113,7 @@ type Manager struct {
 	clock   clock.Clock
 	floor   time.Duration
 	wait    func(ctx context.Context, d time.Duration)
+	random  io.Reader
 }
 
 // Option — необязательный параметр Manager.
@@ -121,7 +133,7 @@ func WithFailureFloor(floor time.Duration, wait func(ctx context.Context, d time
 func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, mac MAC,
 	limiter AttemptLimiter, clk clock.Clock, opts ...Option) *Manager {
 	m := &Manager{pool: pool, repo: repo, tenants: tenants, events: events, mac: mac, limiter: limiter, clock: clk,
-		floor: FailureFloor, wait: sleep}
+		floor: FailureFloor, wait: sleep, random: rand.Reader}
 	for _, o := range opts {
 		o(m)
 	}
@@ -261,6 +273,95 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 }
 
 var errNoSites = errors.New("device: площадок до R1.3.5 нет")
+
+// Unbind отвязывает устройство (port.DeviceRegistry.UnbindDevice; C4 L4
+// 10f/08, unbindFlow; FR-14b, US-306) — одна транзакция:
+//
+//  1. под ролью alveola_platform_admin (И-2) функция devices.unbind
+//     сверяет организацию (из контекста запроса — с текущей организацией
+//     устройства и с контекстом транзакции), снимает организацию,
+//     площадку и помещение, увеличивает номер привязки и записывает
+//     имитовставку НОВОГО кода — прежний код недействителен;
+//  2. роль возвращается к рабочей, и в devices.outbox записывается
+//     device.binding.changed (UNBOUND) от имени прежней организации.
+//
+// Новый код возвращается вызывающему (10f/08, newClaimCodeRule): код на
+// корпусе после отвязки недействителен, и без нового устройство нельзя
+// было бы привязать заново. Отзыв сертификата (10f/08,
+// outboxForRevocationRule) — с сертификатами, R1.1.5: на R0 их нет, и
+// certificate_revoked события — false.
+func (m *Manager) Unbind(ctx context.Context, req port.UnbindDeviceRequest) (domain.Device, domain.ClaimCode, error) {
+	if req.TenantID == uuid.Nil || req.DeviceID == uuid.Nil {
+		return domain.Device{}, "", apperr.Wrap(apperr.NotFound, domain.ErrDeviceNotFound)
+	}
+	code, err := domain.GenerateClaimCode(m.random)
+	if err != nil {
+		return domain.Device{}, "", err
+	}
+	mac := m.mac.Sum(domain.ClaimMessage(req.DeviceID, code))
+	now := m.clock.Now()
+	var d domain.Device
+	// И-2 tenant-isolation.md: отвязка функцией devices.unbind с
+	// организацией из проверенного контекста запроса.
+	err = m.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, req.TenantID, func(tx pgx.Tx) error {
+		old, err := m.repo.Unbind(ctx, tx, req.DeviceID, req.TenantID, mac, now)
+		if err != nil {
+			return err
+		}
+		if err := pg.LeaveSystemRole(ctx, tx); err != nil {
+			return err
+		}
+		d = domain.Unbound(old, now)
+		ev := port.DeviceBindingChanged{
+			DeviceID:          d.ID,
+			ChangeKind:        port.BindingUnbound,
+			PreviousTenantID:  &old.TenantID,
+			BindingGeneration: d.BindingGeneration,
+			ChangedAt:         msgbus.At(now),
+		}
+		if old.SiteID != uuid.Nil {
+			ev.PreviousSiteID = &old.SiteID
+		}
+		return publish(ctx, tx, m.events, ev, req.TenantID, now)
+	})
+	if errors.Is(err, domain.ErrDeviceNotFound) {
+		return domain.Device{}, "", apperr.Wrap(apperr.NotFound, err)
+	}
+	if err != nil {
+		return domain.Device{}, "", fmt.Errorf("device: отвязка устройства: %w", err)
+	}
+	return d, code, nil
+}
+
+// ResetClaimCode — снятие блокировки попыток и перевыпуск кода
+// непривязанного устройства (device_identity.proto,
+// DeviceProvisioningService.ResetClaimCode; FR-14a, FR-14b): «ручное
+// снятие сохраняется как дополнительная возможность для законного
+// владельца» (10f/07, timedLockRule) и выпуск кода взамен утерянного.
+// Операция поддержки: на R0 — служебная подкоманда alveola device
+// reset-claim-code, в порт она войдёт с консолью поддержки (R1.4).
+// Привязанное и несуществующее устройство — apperr.NotFound: привязанное
+// сначала отвязывают.
+func (m *Manager) ResetClaimCode(ctx context.Context, deviceID uuid.UUID) (domain.ClaimCode, error) {
+	code, err := domain.GenerateClaimCode(m.random)
+	if err != nil {
+		return "", err
+	}
+	mac := m.mac.Sum(domain.ClaimMessage(deviceID, code))
+	now := m.clock.Now()
+	// И-1 tenant-isolation.md: код непривязанного устройства — без
+	// контекста организации, у устройства её нет.
+	err = m.pool.InSystemTx(ctx, pg.RoleBinder, func(tx pgx.Tx) error {
+		return m.repo.ReissueClaim(ctx, tx, deviceID, mac, now)
+	})
+	if errors.Is(err, domain.ErrDeviceNotFound) {
+		return "", apperr.Wrap(apperr.NotFound, err)
+	}
+	if err != nil {
+		return "", fmt.Errorf("device: перевыпуск кода привязки: %w", err)
+	}
+	return code, nil
+}
 
 // verify находит непривязанное устройство по серийному номеру и сверяет
 // имитовставку кода. Любая причина отказа — domain.ErrClaimRejected, а

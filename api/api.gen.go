@@ -2406,6 +2406,13 @@ type DeviceStatusList struct {
 	Items []DeviceStatus `json:"items"`
 }
 
+// DeviceUnbindResult Результат отвязки (UnbindDeviceResponse device_identity.proto): устройство после отвязки и новый код привязки (FR-14b).
+type DeviceUnbindResult struct {
+	// ClaimCode Новый код привязки в виде для показа («ABCDE-FGHJK»). Показывается один раз и далее хранится только в виде имитовставки с ключом; прежний код недействителен.
+	ClaimCode string `json:"claimCode"`
+	Device    Device `json:"device"`
+}
+
 // Invitation defines model for Invitation.
 type Invitation struct {
 	Email     openapi_types.Email `json:"email"`
@@ -11945,12 +11952,18 @@ type UnbindDeviceResponseObject interface {
 	VisitUnbindDeviceResponse(w http.ResponseWriter) error
 }
 
-type UnbindDevice204Response struct {
-}
+type UnbindDevice200JSONResponse DeviceUnbindResult
 
-func (response UnbindDevice204Response) VisitUnbindDeviceResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
+func (response UnbindDevice200JSONResponse) VisitUnbindDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type UnbindDevice401ApplicationProblemPlusJSONResponse struct {
@@ -11997,6 +12010,22 @@ func (response UnbindDevice404ApplicationProblemPlusJSONResponse) VisitUnbindDev
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnbindDevice409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UnbindDevice409ApplicationProblemPlusJSONResponse) VisitUnbindDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }

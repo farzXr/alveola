@@ -76,7 +76,7 @@ import (
 var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
-	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice"}
+	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -248,8 +248,25 @@ func TestSchemathesis(t *testing.T) {
 			Status: deviceport.DeviceStatusBound, BindingGeneration: 1, RequestedTelemetryIntervalSec: 30}},
 		Page: deviceport.PageResponse{NextCursor: "next"},
 	}, nil).Maybe()
+	// Отвязка (R0.5.4): устройство после отвязки и новый код. Отвязанное
+	// устройство организации больше не принадлежит: источник
+	// принадлежности его не находит — проверка Schemathesis «use after
+	// free» (сценарный проход) ждёт 404 на любую операцию с ним.
+	var unbound sync.Map
+	devices.EXPECT().UnbindDevice(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.UnbindDeviceRequest) (deviceport.UnbindDeviceResponse, error) {
+			unbound.Store(req.DeviceID.String(), true)
+			return deviceport.UnbindDeviceResponse{Device: deviceport.Device{
+				DeviceID: req.DeviceID, SerialNumber: "ALV-0001", Status: deviceport.DeviceStatusUnbound,
+				BindingGeneration: 3, RequestedTelemetryIntervalSec: 30,
+			}, NewClaimCode: "ABCDE-FGHJK"}, nil
+		}).Maybe()
 	located := authzmocks.NewResourceLocator(t)
-	located.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).Return(authz.Placement{SiteID: site}, true, nil).Maybe()
+	located.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, _ uuid.UUID, r authz.Resource) (authz.Placement, bool, error) {
+			_, gone := unbound.Load(r.ID)
+			return authz.Placement{SiteID: site}, !gone, nil
+		}).Maybe()
 
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)

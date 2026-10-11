@@ -48,7 +48,7 @@ var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
 	{ID: "И-1", Role: pg.RoleBinder, Tables: []string{"devices.devices", "devices.device_claims"}, Check: checkBinder},
-	{ID: "И-2", Role: pg.RolePlatformAdmin, Present: devicesFunctionsPresent},
+	{ID: "И-2", Role: pg.RolePlatformAdmin, Present: devicesFunctionsPresent, Check: checkPlatformAdmin},
 	// testkit.outbox — исходящая таблица-образец, созданная той же
 	// функцией platform.create_outbox, что и таблицы модулей (R0.2.8).
 	// ingestion.outbox — исходящая таблица конвейера приёма на R0–R1, где
@@ -696,4 +696,88 @@ func checkBinder(t *testing.T, e *env) {
 		require.NoError(t, err)
 		assert.ElementsMatch(t, want, columns, "И-1: колоночные права роли привязки, %s", priv)
 	}
+}
+
+// checkPlatformAdmin — И-2 (R0.5.4; TC-FR34-02): отвязка — только
+// функцией devices.unbind и только под ролью alveola_platform_admin.
+// Вызов под рабочей ролью приложения отклоняется; с неверной ожидаемой
+// организацией — пустой результат без изменения строки; с контекстом
+// организации, отличным от ожидаемой, — отказ. Прав на таблицы у роли
+// нет: читать и менять устройства она может только через функцию.
+func checkPlatformAdmin(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	// Своё устройство строки: устройства фикстуры проверяют другие строки
+	// реестра, и отвязывать их нельзя.
+	device := uuid.New()
+	_, err := e.admin.Exec(ctx, `
+		INSERT INTO devices.devices (device_id, tenant_id, serial_number, status, tenant_status, retention_days,
+		                             binding_generation, bound_at)
+		VALUES ($1, $2, 'platform-admin-device-1', 'BOUND', 'TRIAL', 14, 1, now())`, device, e.tenants.A.ID)
+	require.NoError(t, err)
+	hmac := make([]byte, 32)
+	unbind := func(tx pgx.Tx, expected uuid.UUID) (int, error) {
+		rows, err := tx.Query(ctx, `SELECT device_id FROM devices.unbind($1, $2, $3, now())`, device, expected, hmac)
+		if err != nil {
+			return 0, err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		return len(ids), err
+	}
+	status := func() string {
+		var s string
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT status FROM devices.devices WHERE device_id = $1`, device).Scan(&s))
+		return s
+	}
+
+	// TC-FR34-02: под рабочей ролью приложения функция недоступна.
+	err = e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+		_, err := unbind(tx, e.tenants.A.ID)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "И-2: рабочая роль выполняет devices.unbind")
+
+	// TC-FR34-02: неверная ожидаемая организация — отказ без изменения строки.
+	// И-2 tenant-isolation.md: вызов функции отвязки ролью поддержки.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RolePlatformAdmin, func(tx pgx.Tx) error {
+		n, err := unbind(tx, e.tenants.B.ID)
+		assert.Zero(t, n, "TC-FR34-02: чужая ожидаемая организация")
+		return err
+	}))
+	assert.Equal(t, "BOUND", status(), "строка не изменилась")
+
+	// Контекст организации транзакции, отличный от ожидаемой, — отказ.
+	// И-2 tenant-isolation.md: отвязка от имени администратора организации.
+	err = e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.B.ID, func(tx pgx.Tx) error {
+		_, err := unbind(tx, e.tenants.A.ID)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "И-2: контекст организации не совпадает с ожидаемой")
+	assert.Equal(t, "BOUND", status())
+
+	for _, stmt := range []string{
+		`SELECT device_id FROM devices.devices`,
+		`UPDATE devices.devices SET tenant_id = NULL`,
+		`SELECT claim_code_hmac FROM devices.device_claims`,
+		`SELECT count(*) FROM devices.outbox`,
+	} {
+		// И-2 tenant-isolation.md: операция за пределами прав роли поддержки.
+		err := e.pool.InSystemTx(ctx, pg.RolePlatformAdmin, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-2: роли поддержки доступно: %s", stmt)
+	}
+
+	// Разрешённая операция: отвязка своей организацией.
+	// И-2 tenant-isolation.md: отвязка с организацией из контекста.
+	require.NoError(t, e.pool.InSystemTenantTx(ctx, pg.RolePlatformAdmin, e.tenants.A.ID, func(tx pgx.Tx) error {
+		n, err := unbind(tx, e.tenants.A.ID)
+		assert.Equal(t, 1, n)
+		return err
+	}))
+	assert.Equal(t, "UNBOUND", status())
+	var tenant *uuid.UUID
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT tenant_id FROM devices.devices WHERE device_id = $1`, device).Scan(&tenant))
+	assert.Nil(t, tenant)
 }

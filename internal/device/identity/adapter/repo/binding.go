@@ -163,3 +163,48 @@ func nullTime(t sql.Null[time.Time]) time.Time {
 	}
 	return t.V.UTC()
 }
+
+// Unbind — binding.Repository: отвязка функцией devices.unbind (И-2;
+// транзакция — под ролью alveola_platform_admin, которой выдано только
+// выполнение функции) и перевыпуск кода с имитовставкой codeMAC.
+// Возвращает строку устройства ДО отвязки; устройства нет, оно не
+// привязано или привязано к другой организации — domain.ErrDeviceNotFound.
+func (DeviceRepo) Unbind(ctx context.Context, tx pgx.Tx, deviceID, tenantID uuid.UUID, codeMAC []byte, at time.Time) (domain.Device, error) {
+	var m models.Device
+	err := tx.QueryRow(ctx, `
+		SELECT device_id, tenant_id, site_id, serial_number, room, status, tenant_status,
+		       requested_telemetry_interval_sec, reported_telemetry_interval_sec, binding_generation,
+		       retention_days, provisioned_at, bound_at, unbound_at
+		FROM devices.unbind($1, $2, $3, $4)`, deviceID, tenantID, codeMAC, at.UTC()).
+		Scan(&m.DeviceID, &m.TenantID, &m.SiteID, &m.SerialNumber, &m.Room, &m.Status, &m.TenantStatus,
+			&m.RequestedTelemetryIntervalSec, &m.ReportedTelemetryIntervalSec, &m.BindingGeneration,
+			&m.RetentionDays, &m.ProvisionedAt, &m.BoundAt, &m.UnboundAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Device{}, domain.ErrDeviceNotFound
+	}
+	if err != nil {
+		return domain.Device{}, fmt.Errorf("devices.unbind: %w", err)
+	}
+	return device(&m), nil
+}
+
+// ReissueClaim — binding.Repository: новый код непривязанного устройства
+// (ResetClaimCode), счёт неуспешных попыток и блокировка сняты. Роль
+// alveola_binder (И-1) без контекста организации видит только
+// непривязанные устройства; привязанное и несуществующее —
+// domain.ErrDeviceNotFound.
+func (DeviceRepo) ReissueClaim(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, codeMAC []byte, at time.Time) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE devices.device_claims c
+		SET claim_code_hmac = $2, failed_attempts = 0, locked_until = NULL, rotated_at = $3
+		WHERE c.device_id = $1
+		  AND EXISTS (SELECT 1 FROM devices.devices d WHERE d.device_id = $1 AND d.tenant_id IS NULL)`,
+		deviceID, codeMAC, at.UTC())
+	if err != nil {
+		return fmt.Errorf("devices.device_claims: перевыпуск кода: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrDeviceNotFound
+	}
+	return nil
+}

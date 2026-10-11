@@ -40,9 +40,11 @@ type ListFilter struct {
 	IncludeUnassigned bool
 }
 
-// Binder — привязка по коду (internal/device/identity/app/binding.Manager).
+// Binder — привязка по коду и отвязка
+// (internal/device/identity/app/binding.Manager).
 type Binder interface {
 	Bind(ctx context.Context, req port.BindDeviceRequest) (domain.Device, error)
+	Unbind(ctx context.Context, req port.UnbindDeviceRequest) (domain.Device, domain.ClaimCode, error)
 }
 
 // Service реализует входящий порт port.DeviceRegistry внутри процесса
@@ -56,9 +58,9 @@ type Service struct {
 	binder   Binder
 }
 
-// New собирает сервис модуля. binder — привязка по коду; nil — привязка
-// не собрана (служебные подкоманды, которым она не нужна: BindDevice
-// отвечает Internal).
+// New собирает сервис модуля. binder — привязка по коду и отвязка; nil —
+// не собраны (служебные подкоманды, которым они не нужны: BindDevice и
+// UnbindDevice отвечают Internal).
 func New(pool *pg.Pool, repo Repository, binder Binder) *Service {
 	return &Service{validate: validate.New(pool, repo), pool: pool, repo: repo, binder: binder}
 }
@@ -91,7 +93,7 @@ var errNoTenant = apperr.InvalidInput(apperr.Violation{
 	Pointer: "/tenant_id", Detail: "идентификатор организации не задан", Code: "required",
 })
 
-var errNoBinder = errors.New("device: привязка по коду не собрана в этом процессе")
+var errNoBinder = errors.New("device: привязка и отвязка не собраны в этом процессе")
 
 // BindDevice — port.DeviceRegistry (FR-14, FR-15; R0.5.2).
 func (s *Service) BindDevice(ctx context.Context, req port.BindDeviceRequest) (port.BindDeviceResponse, error) {
@@ -106,6 +108,21 @@ func (s *Service) BindDevice(ctx context.Context, req port.BindDeviceRequest) (p
 		return port.BindDeviceResponse{}, err
 	}
 	return port.BindDeviceResponse{Device: deviceInfo(d)}, nil
+}
+
+// UnbindDevice — port.DeviceRegistry (FR-14b; R0.5.4).
+func (s *Service) UnbindDevice(ctx context.Context, req port.UnbindDeviceRequest) (port.UnbindDeviceResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.UnbindDeviceResponse{}, errNoTenant
+	}
+	if s.binder == nil {
+		return port.UnbindDeviceResponse{}, errNoBinder
+	}
+	d, code, err := s.binder.Unbind(ctx, req)
+	if err != nil {
+		return port.UnbindDeviceResponse{}, err
+	}
+	return port.UnbindDeviceResponse{Device: deviceInfo(d), NewClaimCode: code.Display()}, nil
 }
 
 // GetDevice — port.DeviceRegistry (R0.5.2): карточка в транзакции с

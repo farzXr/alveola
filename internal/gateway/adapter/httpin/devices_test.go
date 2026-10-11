@@ -155,3 +155,38 @@ func TestListDevices_Page(t *testing.T) {
 	status, _, _ = e.get(t, "/api/v1/organizations/"+tenant.String()+"/devices?limit=500", token)
 	assert.Equal(t, http.StatusBadRequest, status)
 }
+
+// US-306 (Gateway): отвязка — право device.manage на устройство; ответ
+// 200 — устройство после отвязки и новый код привязки. Наблюдатель — 403,
+// чужое устройство — 404, как несуществующее.
+func TestUnbindDevice(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.owner()
+	tenant, user, id, foreign := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	e.located.EXPECT().Locate(mock.Anything, tenant, authz.Device(id)).Return(authz.Placement{}, true, nil).Once()
+	// Чужое: право manage не вычислено — Require проверяет и view (403 или
+	// 404), поэтому источник спрашивают дважды.
+	e.located.EXPECT().Locate(mock.Anything, tenant, authz.Device(foreign)).Return(authz.Placement{}, false, nil).Twice()
+	e.devices.EXPECT().UnbindDevice(mock.Anything, deviceport.UnbindDeviceRequest{DeviceID: id, TenantID: tenant, RequestedBy: user}).
+		Return(deviceport.UnbindDeviceResponse{Device: deviceport.Device{DeviceID: id, SerialNumber: "ALV-1",
+			Status: deviceport.DeviceStatusUnbound, BindingGeneration: 2, RequestedTelemetryIntervalSec: 30},
+			NewClaimCode: "ABCDE-FGHJK"}, nil).Once()
+	token := e.idp.Token(t, user, tenant)
+	status, _, body := e.do(t, http.MethodDelete, "/api/v1/organizations/"+tenant.String()+"/devices/"+id.String(), token, "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.JSONEq(t, `{"claimCode":"ABCDE-FGHJK","device":{"deviceId":"`+id.String()+`","serialNumber":"ALV-1",
+		"siteId":null,"status":"unbound","requestedTelemetryIntervalSec":30,"bindingGeneration":2}}`, string(body))
+
+	f, _, fbody := e.do(t, http.MethodDelete, "/api/v1/organizations/"+tenant.String()+"/devices/"+foreign.String(), token, "")
+	g, _, gbody := e.do(t, http.MethodDelete, "/api/v1/organizations/"+tenant.String()+"/devices/x", token, "")
+	assert.Equal(t, http.StatusNotFound, f)
+	assert.Equal(t, http.StatusNotFound, g)
+	assert.Equal(t, problemOf(t, gbody), problemOf(t, fbody))
+
+	v := newEnv(t)
+	v.role(authz.OrgViewer)
+	v.located.EXPECT().Locate(mock.Anything, tenant, authz.Device(id)).Return(authz.Placement{}, true, nil)
+	status, _, _ = v.do(t, http.MethodDelete, "/api/v1/organizations/"+tenant.String()+"/devices/"+id.String(), v.idp.Token(t, user, tenant), "")
+	assert.Equal(t, http.StatusForbidden, status, "наблюдатель отвязывать не может")
+}

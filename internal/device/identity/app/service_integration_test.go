@@ -60,6 +60,9 @@ type env struct {
 	statuses *sync.Map
 	// rdb — Redis счётчиков попыток привязки (R0.5.3).
 	rdb redis.UniversalClient
+	// binding — привязка и отвязка напрямую: перевыпуск кода
+	// (ResetClaimCode, R0.5.4) — служебная операция без метода порта.
+	binding *binding.Manager
 }
 
 // waitLog — ожидания, которые привязка выполнила бы при отказе.
@@ -133,6 +136,7 @@ func newEnv(t *testing.T) *env {
 		waits:    waits,
 		statuses: statuses,
 		rdb:      rdb,
+		binding:  binder,
 	}
 }
 

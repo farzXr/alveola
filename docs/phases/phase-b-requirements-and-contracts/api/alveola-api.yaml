@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.9"
+  version: "1.3.10"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -783,15 +783,22 @@ paths:
         Отвязка отзывает операционный сертификат устройства, разрывает его
         MQTT-сессию и перевыпускает код привязки (FR-17a, FR-14b).
         Собранная телеметрия при этом сохраняется до истечения срока
-        хранения по тарифу.
+        хранения по тарифу. Новый код привязки возвращается в ответе один
+        раз: код, нанесённый на корпус, после отвязки недействителен, и
+        без нового устройство невозможно привязать заново.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
         - $ref: '#/components/parameters/OrgId'
         - $ref: '#/components/parameters/DeviceId'
       responses:
-        '204': { description: 'Устройство отвязано, сертификат отозван' }
+        '200':
+          description: Устройство отвязано; новый код привязки — в ответе
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceUnbindResult' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
@@ -3491,6 +3498,21 @@ components:
         firmwareVersion: { type: [string, 'null'] }
         boundAt: { type: [string, 'null'], format: date-time }
 
+    DeviceUnbindResult:
+      type: object
+      description: >
+        Результат отвязки (UnbindDeviceResponse device_identity.proto):
+        устройство после отвязки и новый код привязки (FR-14b).
+      required: [device, claimCode]
+      properties:
+        device: { $ref: '#/components/schemas/Device' }
+        claimCode:
+          type: string
+          description: >
+            Новый код привязки в виде для показа («ABCDE-FGHJK»).
+            Показывается один раз и далее хранится только в виде
+            имитовставки с ключом; прежний код недействителен.
+
     DeviceBootstrapRequest:
       type: object
       description: >
@@ -4280,3 +4302,12 @@ components:
 #       подтверждал бы существование устройства и результат атаки.
 #       Значение claim-locked каталога Problem больше не используется
 #       (R0.5.3).
+#
+# v1.3.10 unbindDevice: ответ 200 со схемой DeviceUnbindResult (устройство
+#       и новый код привязки) вместо 204 без тела. FR-14b и US-306: «новый
+#       код возвращается инициатору операции… без возврата нового
+#       устройство невозможно привязать заново»; UnbindDeviceResponse.
+#       new_claim_code в device_identity.proto был, а в REST его нечем было
+#       передать (10f/08, newClaimCodeRule). Ответ 409 — тот же
+#       Idempotency-Key с другим запросом либо повтор, пока первая попытка
+#       выполняется, как у revokeInvitation в v1.3.4 (R0.5.4).
