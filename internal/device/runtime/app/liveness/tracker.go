@@ -19,6 +19,37 @@ type Tracker struct {
 	producer Producer
 	clock    clock.Clock
 	logger   *slog.Logger
+	commands Commands
+}
+
+// Commands — доставка команд устройству, вернувшемуся на связь
+// (app/commands, R1.2.3; 10h/08, OnDeviceOnline).
+type Commands interface {
+	// OnDeviceSeen — признак живости: доставить отмеченные недоставленные.
+	OnDeviceSeen(ctx context.Context, id uuid.UUID) error
+	// OnDeviceOnline — переход в ONLINE: доставить ждущие и повторить
+	// переданные без подтверждения.
+	OnDeviceOnline(ctx context.Context, tenantID, id uuid.UUID) error
+}
+
+// SetCommands подключает доставку команд (до запуска подписчиков).
+func (tr *Tracker) SetCommands(c Commands) { tr.commands = c }
+
+// deliver — доставка команд после признака; отказ не мешает учёту
+// признака: команда остаётся в базе и уйдёт со следующим.
+func (tr *Tracker) deliver(ctx context.Context, id uuid.UUID, t domain.Transition, changed bool) {
+	if tr.commands == nil {
+		return
+	}
+	var err error
+	if changed {
+		err = tr.commands.OnDeviceOnline(ctx, t.Ref.TenantID, id)
+	} else {
+		err = tr.commands.OnDeviceSeen(ctx, id)
+	}
+	if err != nil {
+		tr.logger.WarnContext(ctx, "runtime: доставка команд по признаку живости", "device_id", id, "err", err)
+	}
 }
 
 // NewTracker возвращает обработчик сигналов.
@@ -41,7 +72,11 @@ func (tr *Tracker) OnHeartbeat(ctx context.Context, id uuid.UUID, receivedAt tim
 	if err != nil {
 		return fmt.Errorf("runtime: признак живости: %w", err)
 	}
-	if !tracked || !changed {
+	if !tracked {
+		return nil
+	}
+	if !changed {
+		tr.deliver(ctx, id, t, false)
 		return nil
 	}
 	if err := tr.producer.Publish(ctx, t); err != nil {
@@ -52,6 +87,7 @@ func (tr *Tracker) OnHeartbeat(ctx context.Context, id uuid.UUID, receivedAt tim
 		}
 		return fmt.Errorf("runtime: событие смены состояния: %w", err)
 	}
+	tr.deliver(ctx, id, t, true)
 	return nil
 }
 

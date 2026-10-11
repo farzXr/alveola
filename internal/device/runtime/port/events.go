@@ -38,3 +38,30 @@ type DeviceStatusChanged struct {
 	LastSeenAt msgbus.Millis `json:"last_seen_at"`
 	ChangedAt  msgbus.Millis `json:"changed_at"`
 }
+
+// Топик и тип события смены состояния команды (R1.2.3). Потребитель —
+// Device Identity: реестр хранит запрошенное и подтверждённое значения
+// интервала как метаданные устройства и изменяет их по событию этого
+// модуля (device_runtime.proto, комментарий сервиса;
+// 06-data-contracts.md, раздел 3.4b). Ключ — «организация + устройство»:
+// порядок команд одного устройства сохраняется.
+const (
+	TopicDeviceCommandChanged     = "device.command.changed.v1"
+	EventTypeDeviceCommandChanged = "alveola.device.v1.DeviceCommandChanged"
+)
+
+// DeviceCommandChanged — тело события device.command.changed: команда
+// принята (ACCEPTED), передана, применена, отклонена или истекла.
+type DeviceCommandChanged struct {
+	TenantID  uuid.UUID    `json:"tenant_id"`
+	DeviceID  uuid.UUID    `json:"device_id"`
+	CommandID uuid.UUID    `json:"command_id"`
+	Kind      CommandKind  `json:"kind"`
+	State     CommandState `json:"state"`
+	// TelemetryIntervalSec — запрошенное значение (ACCEPTED) либо
+	// применённое устройством (APPLIED).
+	TelemetryIntervalSec int32 `json:"telemetry_interval_sec"`
+	// FailureReason — причина отказа или истечения; nil — нет.
+	FailureReason *string       `json:"failure_reason"`
+	ChangedAt     msgbus.Millis `json:"changed_at"`
+}

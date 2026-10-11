@@ -54,6 +54,14 @@ actions:
     update:
       x-go-type: float64
 
+  # Интервал команды смены интервала (R1.2.3) — по той же причине, что
+  # секунды правила: 85.0 по JSON Schema — целое, а декодер Go в int его
+  # не читает (найдено Schemathesis). Целость и границы 10–3600 проверяет
+  # Gateway (internal/gateway/adapter/httpin/commands.go).
+  - target: $.components.schemas.DeviceCommandRequest.properties.telemetryIntervalSec
+    update:
+      x-go-type: float64
+
   # Частичное изменение правила (updateRule): у трёх полей null и
   # отсутствие означают разное — null возвращает значение по умолчанию
   # (гистерезис по оператору, выдержка 60 с, период 900 с), отсутствие

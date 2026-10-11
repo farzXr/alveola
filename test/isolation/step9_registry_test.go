@@ -59,7 +59,10 @@ var registry = []registryRow{
 	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}, Check: checkInvitationReader},
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}, Check: checkTenantScanner},
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
-	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}, Check: checkLivenessSeeder},
+	// runtime.device_commands — засев отметок недоставленных команд
+	// (R1.2.3).
+	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices", "runtime.device_commands"},
+		Check: checkLivenessSeeder},
 	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
 	// devices.device_certificates — реестр операционных сертификатов
 	// (R1.1.3): выпуск без контекста организации. Обновление прошивки
@@ -856,6 +859,10 @@ func checkLivenessSeeder(t *testing.T, e *env) {
 		`INSERT INTO devices.devices (device_id, serial_number, status) VALUES (gen_random_uuid(), 'x', 'PROVISIONED')`,
 		`SELECT count(*) FROM devices.device_claims`,
 		`SELECT count(*) FROM runtime.outbox`,
+		// Команды (R1.2.3): только три колонки, только чтение.
+		`SELECT tenant_id FROM runtime.device_commands`,
+		`SELECT telemetry_interval_sec FROM runtime.device_commands`,
+		`UPDATE runtime.device_commands SET state = 'EXPIRED'`,
 	} {
 		// И-8 tenant-isolation.md: операция за пределами прав роли засева.
 		err := e.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) error {
@@ -873,6 +880,32 @@ func checkLivenessSeeder(t *testing.T, e *env) {
 	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"device_id", "tenant_id", "site_id", "status"}, columns, "И-8: колоночные права роли засева")
+
+	// Засев отметок недоставленных команд (R1.2.3): устройства обеих
+	// организаций с принятой командой видны, закрытая команда — нет.
+	_, err = e.admin.Exec(ctx, `UPDATE runtime.device_commands SET state = 'APPLIED' WHERE command_id = $1`,
+		e.tenants.B.CommandIDs[0])
+	require.NoError(t, err)
+	// И-8 tenant-isolation.md: устройства с недоставленными командами.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT device_id FROM runtime.device_commands WHERE expires_at > now()`)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		assert.Contains(t, ids, e.tenants.A.DeviceIDs[0], "И-8: принятая команда tenant-A видна роли засева")
+		assert.NotContains(t, ids, e.tenants.B.DeviceIDs[0], "И-8: закрытая команда роли засева не видна")
+		return nil
+	}))
+	rows, err = e.admin.Query(ctx, `
+		SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'alveola_liveness_seeder' AND table_schema = 'runtime' AND table_name = 'device_commands'
+		  AND privilege_type = 'SELECT'`)
+	require.NoError(t, err)
+	columns, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"device_id", "state", "expires_at"}, columns, "И-8: колоночные права на команды")
 }
 
 // checkProvisioner — И-10 (R1.1.3, R1.1.5, R1.2.1): роль выпуска сертификатов

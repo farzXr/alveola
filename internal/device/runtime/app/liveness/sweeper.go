@@ -27,14 +27,20 @@ const claimBatch = 500
 // устройство, получат переход ровно одна (TestSweep_ConcurrentClaimsOnce).
 // Координатор экономит работу и нужен при десятках тысяч устройств (R2).
 type Sweeper struct {
-	store    Store
-	producer Producer
-	pool     *pg.Pool
-	lister   BoundLister
-	clock    clock.Clock
-	interval time.Duration
-	logger   *slog.Logger
+	store     Store
+	producer  Producer
+	pool      *pg.Pool
+	lister    BoundLister
+	clock     clock.Clock
+	interval  time.Duration
+	logger    *slog.Logger
+	afterSeed func(context.Context) error
 }
+
+// OnSeed — действие после засева индекса (до запуска обхода): засев
+// отметок недоставленных команд (R1.2.3, commands.RestoreMarks) — они
+// живут в том же хранилище и утрачиваются вместе с ним.
+func (s *Sweeper) OnSeed(f func(context.Context) error) { s.afterSeed = f }
 
 // NewSweeper возвращает обход. pool и lister — засев индекса из реестра
 // под ролью alveola_liveness_seeder (И-8).
@@ -124,6 +130,11 @@ func (s *Sweeper) Seed(ctx context.Context) (int, error) {
 	n, err := s.store.Seed(ctx, refs, s.clock.Now().Add(domain.HeartbeatTimeout))
 	if err != nil {
 		return 0, fmt.Errorf("runtime: засев индекса: %w", err)
+	}
+	if s.afterSeed != nil {
+		if err := s.afterSeed(ctx); err != nil {
+			return 0, err
+		}
 	}
 	if err := s.store.MarkSeeded(ctx); err != nil {
 		return 0, fmt.Errorf("runtime: отметка засева: %w", err)

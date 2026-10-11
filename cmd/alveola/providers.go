@@ -17,13 +17,17 @@ import (
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/claim"
+	"alveola/internal/device/identity/app/interval"
 	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/device/provisioning/adapter/crl"
+	runtimebroker "alveola/internal/device/runtime/adapter/broker"
 	runtimebus "alveola/internal/device/runtime/adapter/bus"
 	runtimecache "alveola/internal/device/runtime/adapter/cache"
 	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
 	runtimerepo "alveola/internal/device/runtime/adapter/repo"
+	runtimeapp "alveola/internal/device/runtime/app"
+	"alveola/internal/device/runtime/app/commands"
 	"alveola/internal/device/runtime/app/liveness"
 	runtimestatus "alveola/internal/device/runtime/app/status"
 	runtimeport "alveola/internal/device/runtime/port"
@@ -554,13 +558,16 @@ func newRuntimeStore(rdb redis.UniversalClient) *runtimecache.RedisStatusStore {
 // засевом из реестра (И-8); device.status.changed — через runtime.outbox;
 // подписка на device.binding.changed регистрируется в шине до её запуска.
 func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *runtimecache.RedisStatusStore,
-	clk clock.Clock, logger *slog.Logger) (*DeviceRuntime, error) {
+	cmds *commands.Service, clk clock.Clock, logger *slog.Logger) (*DeviceRuntime, error) {
 	events, err := bus.Publisher(runtimeOutbox)
 	if err != nil {
 		return nil, err
 	}
 	producer := runtimebus.NewStatusChangeProducer(pool, events)
 	tracker := liveness.NewTracker(store, producer, clk, logger)
+	// Команды устройствам (R1.2.3): доставка по признаку живости и при
+	// возврате на связь.
+	tracker.SetCommands(cmds)
 	if err := bus.Subscribe(runtimebus.NewBindings(tracker).Subscription()); err != nil {
 		return nil, err
 	}
@@ -570,16 +577,57 @@ func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *
 	if err != nil {
 		return nil, err
 	}
-	return &DeviceRuntime{
-		Heartbeats: heartbeats,
-		Sweeper:    liveness.NewSweeper(store, producer, pool, runtimerepo.BoundDevices{}, clk, logger),
-	}, nil
+	acks, err := runtimemqtt.NewAcks(cfg.MQTT, cmds, runtimemqtt.Options{
+		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sweeper := liveness.NewSweeper(store, producer, pool, runtimerepo.BoundDevices{}, clk, logger)
+	sweeper.OnSeed(cmds.RestoreMarks)
+	return &DeviceRuntime{Heartbeats: heartbeats, Acks: acks, Sweeper: sweeper}, nil
+}
+
+// newRuntimeCommands — команды устройствам модуля device/runtime (R1.2.3):
+// runtime.device_commands, события device.command.changed в
+// runtime.outbox, доставка через HTTP API брокера (ключ — тот же, что у
+// отзыва сертификатов, provisioning.broker_api_*; без него команды
+// принимаются и ждут), отметки недоставленных — в Redis.
+func newRuntimeCommands(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *runtimecache.RedisStatusStore,
+	rdb redis.UniversalClient, devices deviceport.DeviceRegistry, clk clock.Clock, logger *slog.Logger) (*commands.Service, error) {
+	events, err := bus.Publisher(runtimeOutbox)
+	if err != nil {
+		return nil, err
+	}
+	d := commands.Deps{Pool: pool, Repo: runtimerepo.Commands{}, Events: events, Marks: runtimecache.NewCommandMarks(rdb),
+		Locator: store, Devices: devices, Clock: clk, Logger: logger}
+	if p := cfg.Provisioning; p.BrokerAPIURL != "" {
+		broker, err := runtimebroker.New(runtimebroker.Config{URL: p.BrokerAPIURL, Key: p.BrokerAPIKey, Secret: p.BrokerAPISecret.Reveal()})
+		if err != nil {
+			return nil, err
+		}
+		d.Broker = broker
+	} else {
+		logger.Warn("команды устройствам не доставляются: provisioning.broker_api_url не задан")
+	}
+	return commands.New(d), nil
+}
+
+// newDeviceCommands — подписчик device.command.changed модуля
+// device/identity (R1.2.3): запрошенный и подтверждённый интервал в
+// карточке устройства. Подписка регистрируется до запуска шины.
+func newDeviceCommands(pool *pg.Pool, bus *inproc.Bus) (*devicebus.Commands, error) {
+	c := devicebus.NewCommands(interval.New(pool, devicerepo.NewDeviceRepo()))
+	if err := bus.Subscribe(c.Subscription()); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // newDeviceRuntimePort — порт Device Runtime для Gateway: состояние связи
-// устройств (R0.5.5).
-func newDeviceRuntimePort(store *runtimecache.RedisStatusStore) runtimeport.DeviceRuntime {
-	return runtimestatus.New(store)
+// устройств (R0.5.5) и команды (R1.2.3).
+func newDeviceRuntimePort(store *runtimecache.RedisStatusStore, cmds *commands.Service) runtimeport.DeviceRuntime {
+	return runtimeapp.New(runtimestatus.New(store), cmds)
 }
 
 // newRateLimiter — общий ограничитель частоты на Redis (R0.5.3;

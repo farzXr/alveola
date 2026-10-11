@@ -157,7 +157,8 @@ func run(args []string) error {
 		Scenario: s, Count: *count, FirmwareVersion: *firmware, Logger: logger,
 	}
 	stats, err := sim.Run(ctx, cfg)
-	cfg.Logger.Info("остановка", "telemetry", stats.Telemetry, "heartbeats", stats.Heartbeats)
+	cfg.Logger.Info("остановка", "telemetry", stats.Telemetry, "heartbeats", stats.Heartbeats, "commands", stats.Commands,
+		"interval", stats.Interval)
 	return err
 }
 

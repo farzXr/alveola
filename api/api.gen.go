@@ -2436,7 +2436,7 @@ type DeviceCommandRequest struct {
 	Kind DeviceCommandRequestKind `json:"kind"`
 
 	// TelemetryIntervalSec Обязательно при kind = setTelemetryInterval
-	TelemetryIntervalSec *int `json:"telemetryIntervalSec,omitempty"`
+	TelemetryIntervalSec *float64 `json:"telemetryIntervalSec,omitempty"`
 }
 
 // DeviceCommandRequestKind defines model for DeviceCommandRequest.Kind.

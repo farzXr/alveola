@@ -155,6 +155,48 @@ func ParseScenario(s string) (Scenario, error) {
 type Stats struct {
 	Telemetry  int
 	Heartbeats int
+	// Commands — применённые и подтверждённые команды (R1.2.3).
+	Commands int
+	// Interval — интервал показаний на момент остановки (меняет команда).
+	Interval time.Duration
+}
+
+// Command — тело команды devices/{device_id}/commands (06-data-contracts.md,
+// раздел 3.4a), как его разбирает прошивка (alveola_core,
+// golden_command.json).
+type Command struct {
+	CommandID            string `json:"command_id"`
+	Kind                 string `json:"kind"`
+	TelemetryIntervalSec int    `json:"telemetry_interval_sec,omitempty"`
+	ExpiresAt            int64  `json:"expires_at"`
+}
+
+// CommandAck — подтверждение devices/{device_id}/commands/ack.
+type CommandAck struct {
+	CommandID            string `json:"command_id"`
+	Status               string `json:"status"`
+	TelemetryIntervalSec int    `json:"telemetry_interval_sec,omitempty"`
+	Error                string `json:"error,omitempty"`
+}
+
+// ApplyCommand — решение устройства по команде в момент now (как у
+// прошивки, alveola_apply_command): смена интервала в 10–3600 с —
+// APPLIED с применённым значением; истёкшая (часы синхронизированы),
+// неизвестная или с интервалом вне диапазона — FAILED с кодом.
+func ApplyCommand(c Command, now time.Time) (CommandAck, time.Duration) {
+	ack := CommandAck{CommandID: c.CommandID, Status: "FAILED"}
+	switch {
+	case c.ExpiresAt > 0 && now.UnixMilli() > c.ExpiresAt:
+		ack.Error = "EXPIRED"
+	case c.Kind != "SET_TELEMETRY_INTERVAL":
+		ack.Error = "UNSUPPORTED_KIND"
+	case c.TelemetryIntervalSec < int(MinInterval/time.Second) || c.TelemetryIntervalSec > int(MaxInterval/time.Second):
+		ack.Error = "INTERVAL_RANGE"
+	default:
+		ack.Status, ack.TelemetryIntervalSec = "APPLIED", c.TelemetryIntervalSec
+		return ack, time.Duration(c.TelemetryIntervalSec) * time.Second
+	}
+	return ack, 0
 }
 
 // Run подключается к брокеру и публикует показания и признак живости до
@@ -174,23 +216,56 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 	}
 	log := cfg.Logger.With("device_id", cfg.DeviceID)
 	id := cfg.DeviceID.String()
+	commandTopic := "devices/" + id + "/commands"
+	// Команды (R1.2.3) приходят в обработчик клиента, а исполняются в
+	// цикле публикаций: смена интервала перезапускает таймер показаний.
+	commands := make(chan Command, 8)
 
 	cm, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
 		ServerUrls: []*url.URL{broker},
 		KeepAlive:  60,
-		// Новая сессия при каждом подключении: подписок у устройства нет
-		// (команды — R0.5.x), хранить нечего.
+		// Новая сессия при каждом подключении: подписка на команды
+		// оформляется заново в OnConnectionUp, недоставленные команды
+		// хранит платформа (R1.2.3), а не брокер.
 		CleanStartOnInitialConnection: true,
 		ReconnectBackoff:              autopaho.NewConstantBackoff(2 * time.Second),
 		ConnectTimeout:                10 * time.Second,
 		// Пароля нет: устройство аутентифицирует сертификат, идентификатор
 		// клиента брокер берёт из его CN (deploy/emqx/emqx.conf).
 		TlsCfg: cfg.TLS,
-		OnConnectionUp: func(*autopaho.ConnectionManager, *paho.Connack) {
+		OnConnectionUp: func(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 			log.Info("подключено к брокеру", "broker", broker.Redacted())
+			// Подписка — после КАЖДОГО подключения: сессия новая, брокер
+			// подписок не помнит (как прошивка в MQTT_EVENT_CONNECTED).
+			go func() {
+				sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				if _, err := cm.Subscribe(sctx, &paho.Subscribe{
+					Subscriptions: []paho.SubscribeOptions{{Topic: commandTopic, QoS: 1}},
+				}); err != nil {
+					log.Warn("подписка на команды не оформлена", "err", err)
+				}
+			}()
 		},
 		OnConnectError: func(err error) { log.Warn("подключение к брокеру не удалось", "err", err) },
-		ClientConfig:   paho.ClientConfig{ClientID: id},
+		ClientConfig: paho.ClientConfig{ClientID: id, OnPublishReceived: []func(paho.PublishReceived) (bool, error){
+			func(pr paho.PublishReceived) (bool, error) {
+				if pr.Packet.Topic != commandTopic {
+					return true, nil
+				}
+				var c Command
+				if err := json.Unmarshal(pr.Packet.Payload, &c); err != nil {
+					log.Warn("команда не разбирается", "err", err)
+					return true, nil
+				}
+				select {
+				case commands <- c:
+				default:
+					log.Warn("очередь команд переполнена", "command_id", c.CommandID)
+				}
+				return true, nil
+			},
+		}},
 	})
 	if err != nil {
 		return Stats{}, fmt.Errorf("sim: подключение: %w", err)
@@ -206,7 +281,7 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 
 	gen := NewGenerator(cfg.Scenario, cfg.Seed)
 	start := time.Now()
-	var stats Stats
+	stats := Stats{Interval: cfg.Interval}
 	telemetry := time.NewTicker(cfg.Interval)
 	defer telemetry.Stop()
 	heartbeat := time.NewTicker(cfg.HeartbeatInterval)
@@ -273,6 +348,22 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 			if err := sendHeartbeat(); err != nil {
 				return stats, err
 			}
+		case c := <-commands:
+			ack, interval := ApplyCommand(c, time.Now())
+			if interval > 0 {
+				telemetry.Reset(interval)
+				stats.Interval = interval
+			}
+			if err := publish("devices/"+id+"/commands/ack", ack); err != nil {
+				// Нет связи — подтверждение не ушло; платформа повторит
+				// команду при возврате на связь (она идемпотентна).
+				if err := ignoreSkipped(err); err != nil {
+					return stats, err
+				}
+				continue
+			}
+			stats.Commands++
+			log.Info("команда исполнена", "command_id", c.CommandID, "status", ack.Status, "interval", stats.Interval)
 		}
 	}
 	return stats, nil

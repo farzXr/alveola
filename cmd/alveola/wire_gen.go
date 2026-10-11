@@ -231,6 +231,14 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	commands, err := newDeviceCommands(pool, bus)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, limiter, clock, logger)
 	if err != nil {
 		cleanup4()
@@ -259,7 +267,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	redisStatusStore := newRuntimeStore(universalClient)
-	deviceRuntime, err := newDeviceRuntime(cfg, pool, bus, redisStatusStore, clock, logger)
+	commandsService, err := newRuntimeCommands(cfg, pool, bus, redisStatusStore, universalClient, deviceRegistry, clock, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	deviceRuntime, err := newDeviceRuntime(cfg, pool, bus, redisStatusStore, commandsService, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -270,7 +286,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	problemWriter := newProblemWriter(logger)
 	binder := newBinder(tenant, clock, logger)
 	authorizer := newAuthorizer(service2, service)
-	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore)
+	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
 	notifications := newNotificationPort(pool, manager)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules, notifications)
 	if err != nil {
@@ -326,6 +342,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		IdentityMembers:     busMembers,
 		GatewayMembers:      members2,
 		DeviceTenantStatus:  tenantStatus,
+		DeviceCommands:      commands,
 		SchedulerRetention:  busTenantStatus,
 		TenantJobs:          tenantJobs,
 		MonitoringJobs:      monitoringJobs,

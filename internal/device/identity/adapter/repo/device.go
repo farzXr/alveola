@@ -88,6 +88,20 @@ func (DeviceRepo) SetTenantStatus(ctx context.Context, tx pgx.Tx, status domain.
 	return tag.RowsAffected(), nil
 }
 
+// SetTelemetryInterval — interval.Repository (R1.2.3): запрошенное и/или
+// подтверждённое значение интервала устройства организации контекста.
+func (DeviceRepo) SetTelemetryInterval(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, requested, reported *int32) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+		UPDATE devices.devices
+		SET requested_telemetry_interval_sec = coalesce($2, requested_telemetry_interval_sec),
+		    reported_telemetry_interval_sec = coalesce($3, reported_telemetry_interval_sec)
+		WHERE device_id = $1`, deviceID, requested, reported)
+	if err != nil {
+		return false, fmt.Errorf("devices.devices: интервал передачи показаний: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 // Head читает колонки строки И-4 реестра служебных доступов — и только
 // их: роли alveola_validator выдан SELECT на семь колонок, и запрос любой
 // другой (в том числе SELECT *, который строит модель Bob) отклоняется

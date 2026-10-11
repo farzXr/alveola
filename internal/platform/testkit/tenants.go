@@ -63,6 +63,9 @@ type Tenant struct {
 	// KeyVersions — версии ключа организации в platform.tenant_keys
 	// (R0.8.1).
 	KeyVersions []int32
+	// CommandIDs — принятая команда смены интервала устройства в
+	// runtime.device_commands (R1.2.3).
+	CommandIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -177,6 +180,17 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 	}
 	tenant.RuleIDs = append(tenant.RuleIDs, ruleID)
 	tenant.AlertIDs = append(tenant.AlertIDs, alertID)
+
+	// Команда смены интервала устройства, ещё не доставленная (R1.2.3).
+	commandID := uuid.Must(uuid.NewV7())
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO runtime.device_commands (command_id, tenant_id, device_id, kind, state, telemetry_interval_sec,
+		                                     requested_by_type, requested_by_id, created_at, expires_at, updated_at)
+		VALUES ($1, $2, $3, 'SET_TELEMETRY_INTERVAL', 'ACCEPTED', 60, 'USER', $4, now(), now() + interval '1 day', now())`,
+		commandID, tenant.ID, deviceID, tenant.Name+"-owner"); err != nil {
+		return err
+	}
+	tenant.CommandIDs = append(tenant.CommandIDs, commandID)
 
 	// Отправленное оповещение о тревоге (R0.3.6) — те же значения, что
 	// пишет доставка скелета на адрес из конфигурации.

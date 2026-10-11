@@ -177,6 +177,31 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 include-operation-id = "getDevicesStatus"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# Команды устройству (R1.2.3): createDeviceCommand, listDeviceCommands,
+# getDeviceCommand — организация из токена теста; порт Device Runtime — мок
+# (постановка — accepted, вид без исполнителя — 422; карточка — только
+# поставленная командой этого прогона, иначе 404). Доставку, подтверждение
+# и истечение проверяют интеграционные тесты модуля device/runtime и
+# TestServe_US309_IntervalCommand.
+#
+# Перечень kind контракта шире реализованного: requestDiagnostics (FR-16b,
+# Could) и reboot исполнителя ни в прошивке, ни на сервере не имеют, и
+# постановка отвечает 422 /kind (unsupported), а не принимает команду,
+# которую никто не исполнит. Поэтому «допустимые данные принимаются»
+# допускает и 422; код и схема ответа проверяются как обычно.
+[[operations]]
+include-operation-id = "createDeviceCommand"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.positive_data_acceptance.expected-statuses = [202, 401, 403, 404, 409, 422, 429]
+
+[[operations]]
+include-operation-id = "listDeviceCommands"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "getDeviceCommand"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
 # Правила (R0.7.1): createRule, listRules, getRule, updateRule, deleteRule —
 # организация из токена теста; порт Monitoring & Rules — мок (создание —
 # правило устройства тела, карточка и изменение — правило пути, удалённое

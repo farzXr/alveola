@@ -11,9 +11,9 @@ import (
 
 // DeviceRuntime — входящий порт модуля: alveola.deviceruntime.v1.
 // DeviceRuntimeService (00-conventions.md, раздел 2.2). На R0–R1 его
-// реализует internal/device/runtime/app/status.Service внутри процесса,
-// на R2 — gRPC-клиент. Команды (EnqueueCommand и прочие) добавит задача,
-// которая их реализует (R1.2.3).
+// реализует internal/device/runtime/app.Service внутри процесса (состояние
+// связи — app/status, команды — app/commands, R1.2.3), на R2 —
+// gRPC-клиент.
 type DeviceRuntime interface {
 	// GetDeviceStatus — состояние связи устройства организации. Ответ
 	// отфильтрован по организации (10h/09, tenantFilterRule): устройство
@@ -22,6 +22,103 @@ type DeviceRuntime interface {
 	// BatchGetDeviceStatus — состояние нескольких устройств одним вызовом
 	// (дашборд, 10h/09 batchRule).
 	BatchGetDeviceStatus(ctx context.Context, req BatchGetDeviceStatusRequest) (BatchGetDeviceStatusResponse, error)
+	// EnqueueCommand — постановка команды устройству организации (FR-19;
+	// 10h/07). Ответ — команда в состоянии ACCEPTED (или уже переданная,
+	// если устройство на связи): «принята», а не «применена». Отказы:
+	// устройство не в организации — NotFound; вид без исполнителя,
+	// интервал вне 10–3600 с — Invalid; ключ идемпотентности с другой
+	// командой — Conflict.
+	EnqueueCommand(ctx context.Context, req EnqueueCommandRequest) (EnqueueCommandResponse, error)
+	// GetCommand — команда организации; чужая и несуществующая —
+	// NotFound.
+	GetCommand(ctx context.Context, req GetCommandRequest) (GetCommandResponse, error)
+	// ListCommands — команды устройства, новые первыми.
+	ListCommands(ctx context.Context, req ListCommandsRequest) (ListCommandsResponse, error)
+}
+
+// CommandKind — вид команды (CommandKind .proto без префикса).
+type CommandKind = domain.CommandKind
+
+// Виды команд.
+const (
+	CommandSetTelemetryInterval = domain.CommandSetTelemetryInterval
+	CommandRequestDiagnostics   = domain.CommandRequestDiagnostics
+	CommandReboot               = domain.CommandReboot
+)
+
+// CommandState — состояние команды (CommandState .proto без префикса).
+type CommandState = domain.CommandState
+
+// Состояния команды.
+const (
+	CommandAccepted  = domain.CommandAccepted
+	CommandPublished = domain.CommandPublished
+	CommandApplied   = domain.CommandApplied
+	CommandFailed    = domain.CommandFailed
+	CommandExpired   = domain.CommandExpired
+)
+
+// Actor — кто поставил команду (alveola.common.v1.Actor).
+type Actor = domain.Actor
+
+// Command — сообщение Command .proto.
+type Command = domain.Command
+
+// EnqueueCommandRequest — alveola.deviceruntime.v1.EnqueueCommandRequest.
+type EnqueueCommandRequest struct {
+	TenantID uuid.UUID
+	DeviceID uuid.UUID
+	Kind     CommandKind
+	// TelemetryIntervalSec — для SET_TELEMETRY_INTERVAL, 10–3600.
+	TelemetryIntervalSec int32
+	RequestedBy          Actor
+	// IdempotencyKey — повтор с тем же ключом возвращает ту же команду, а
+	// не ставит вторую (10h/07): страховка к ключу Gateway, если
+	// хранилище ключей Redis утрачено.
+	IdempotencyKey string
+}
+
+// EnqueueCommandResponse — alveola.deviceruntime.v1.EnqueueCommandResponse.
+type EnqueueCommandResponse struct {
+	Command Command
+}
+
+// GetCommandRequest — alveola.deviceruntime.v1.GetCommandRequest.
+type GetCommandRequest struct {
+	TenantID  uuid.UUID
+	CommandID uuid.UUID
+}
+
+// GetCommandResponse — alveola.deviceruntime.v1.GetCommandResponse.
+type GetCommandResponse struct {
+	Command Command
+}
+
+// PageRequest — alveola.common.v1.PageRequest: Cursor — непрозрачная
+// строка предыдущего ответа, Limit — 1–200 (0 — 50).
+type PageRequest struct {
+	Cursor string
+	Limit  int32
+}
+
+// PageResponse — alveola.common.v1.PageResponse; пустой NextCursor —
+// конец перечня.
+type PageResponse struct {
+	NextCursor string
+}
+
+// ListCommandsRequest — alveola.deviceruntime.v1.ListCommandsRequest
+// (фильтр states добавит задача, которая начнёт его использовать).
+type ListCommandsRequest struct {
+	TenantID uuid.UUID
+	DeviceID uuid.UUID
+	Page     PageRequest
+}
+
+// ListCommandsResponse — alveola.deviceruntime.v1.ListCommandsResponse.
+type ListCommandsResponse struct {
+	Commands []Command
+	Page     PageResponse
 }
 
 // ConnectivityState — состояние связи; значения — ConnectivityState

@@ -25,7 +25,7 @@ type Service struct {
 // New возвращает сервис.
 func New(store liveness.Store) *Service { return &Service{store: store} }
 
-var _ port.DeviceRuntime = (*Service)(nil)
+// Service — часть port.DeviceRuntime: состояние связи (команды — app/commands, вместе — app.Service).
 
 // GetDeviceStatus — port.DeviceRuntime.
 func (s *Service) GetDeviceStatus(ctx context.Context, req port.GetDeviceStatusRequest) (port.GetDeviceStatusResponse, error) {

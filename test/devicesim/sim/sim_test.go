@@ -114,3 +114,25 @@ func TestDeviceTiming(t *testing.T) {
 	assert.Equal(t, time.Hour, sim.MaxInterval)
 	assert.Equal(t, 30*time.Second, sim.HeartbeatPeriod)
 }
+
+// Решение симулятора по команде — как у прошивки (alveola_command_decide):
+// интервал в 10–3600 с применяется, истёкшая, неизвестная и вне диапазона —
+// FAILED с кодом.
+func TestApplyCommand(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	ack, interval := sim.ApplyCommand(sim.Command{CommandID: "c", Kind: "SET_TELEMETRY_INTERVAL", TelemetryIntervalSec: 60,
+		ExpiresAt: now.Add(time.Hour).UnixMilli()}, now)
+	assert.Equal(t, sim.CommandAck{CommandID: "c", Status: "APPLIED", TelemetryIntervalSec: 60}, ack)
+	assert.Equal(t, time.Minute, interval)
+	for code, c := range map[string]sim.Command{
+		"EXPIRED":          {Kind: "SET_TELEMETRY_INTERVAL", TelemetryIntervalSec: 60, ExpiresAt: now.Add(-time.Second).UnixMilli()},
+		"UNSUPPORTED_KIND": {Kind: "REBOOT"},
+		"INTERVAL_RANGE":   {Kind: "SET_TELEMETRY_INTERVAL", TelemetryIntervalSec: 5},
+	} {
+		ack, interval := sim.ApplyCommand(c, now)
+		assert.Equal(t, "FAILED", ack.Status, code)
+		assert.Equal(t, code, ack.Error)
+		assert.Zero(t, interval)
+	}
+}

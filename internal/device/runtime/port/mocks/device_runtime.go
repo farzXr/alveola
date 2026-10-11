@@ -79,6 +79,120 @@ func (_c *DeviceRuntime_BatchGetDeviceStatus_Call) RunAndReturn(run func(context
 	return _c
 }
 
+// EnqueueCommand provides a mock function with given fields: ctx, req
+func (_m *DeviceRuntime) EnqueueCommand(ctx context.Context, req port.EnqueueCommandRequest) (port.EnqueueCommandResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for EnqueueCommand")
+	}
+
+	var r0 port.EnqueueCommandResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.EnqueueCommandRequest) (port.EnqueueCommandResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.EnqueueCommandRequest) port.EnqueueCommandResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.EnqueueCommandResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.EnqueueCommandRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRuntime_EnqueueCommand_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'EnqueueCommand'
+type DeviceRuntime_EnqueueCommand_Call struct {
+	*mock.Call
+}
+
+// EnqueueCommand is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.EnqueueCommandRequest
+func (_e *DeviceRuntime_Expecter) EnqueueCommand(ctx interface{}, req interface{}) *DeviceRuntime_EnqueueCommand_Call {
+	return &DeviceRuntime_EnqueueCommand_Call{Call: _e.mock.On("EnqueueCommand", ctx, req)}
+}
+
+func (_c *DeviceRuntime_EnqueueCommand_Call) Run(run func(ctx context.Context, req port.EnqueueCommandRequest)) *DeviceRuntime_EnqueueCommand_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.EnqueueCommandRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRuntime_EnqueueCommand_Call) Return(_a0 port.EnqueueCommandResponse, _a1 error) *DeviceRuntime_EnqueueCommand_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRuntime_EnqueueCommand_Call) RunAndReturn(run func(context.Context, port.EnqueueCommandRequest) (port.EnqueueCommandResponse, error)) *DeviceRuntime_EnqueueCommand_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetCommand provides a mock function with given fields: ctx, req
+func (_m *DeviceRuntime) GetCommand(ctx context.Context, req port.GetCommandRequest) (port.GetCommandResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetCommand")
+	}
+
+	var r0 port.GetCommandResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetCommandRequest) (port.GetCommandResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetCommandRequest) port.GetCommandResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetCommandResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetCommandRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRuntime_GetCommand_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetCommand'
+type DeviceRuntime_GetCommand_Call struct {
+	*mock.Call
+}
+
+// GetCommand is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetCommandRequest
+func (_e *DeviceRuntime_Expecter) GetCommand(ctx interface{}, req interface{}) *DeviceRuntime_GetCommand_Call {
+	return &DeviceRuntime_GetCommand_Call{Call: _e.mock.On("GetCommand", ctx, req)}
+}
+
+func (_c *DeviceRuntime_GetCommand_Call) Run(run func(ctx context.Context, req port.GetCommandRequest)) *DeviceRuntime_GetCommand_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetCommandRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRuntime_GetCommand_Call) Return(_a0 port.GetCommandResponse, _a1 error) *DeviceRuntime_GetCommand_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRuntime_GetCommand_Call) RunAndReturn(run func(context.Context, port.GetCommandRequest) (port.GetCommandResponse, error)) *DeviceRuntime_GetCommand_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetDeviceStatus provides a mock function with given fields: ctx, req
 func (_m *DeviceRuntime) GetDeviceStatus(ctx context.Context, req port.GetDeviceStatusRequest) (port.GetDeviceStatusResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -132,6 +246,63 @@ func (_c *DeviceRuntime_GetDeviceStatus_Call) Return(_a0 port.GetDeviceStatusRes
 }
 
 func (_c *DeviceRuntime_GetDeviceStatus_Call) RunAndReturn(run func(context.Context, port.GetDeviceStatusRequest) (port.GetDeviceStatusResponse, error)) *DeviceRuntime_GetDeviceStatus_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListCommands provides a mock function with given fields: ctx, req
+func (_m *DeviceRuntime) ListCommands(ctx context.Context, req port.ListCommandsRequest) (port.ListCommandsResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListCommands")
+	}
+
+	var r0 port.ListCommandsResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListCommandsRequest) (port.ListCommandsResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListCommandsRequest) port.ListCommandsResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ListCommandsResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ListCommandsRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRuntime_ListCommands_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListCommands'
+type DeviceRuntime_ListCommands_Call struct {
+	*mock.Call
+}
+
+// ListCommands is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ListCommandsRequest
+func (_e *DeviceRuntime_Expecter) ListCommands(ctx interface{}, req interface{}) *DeviceRuntime_ListCommands_Call {
+	return &DeviceRuntime_ListCommands_Call{Call: _e.mock.On("ListCommands", ctx, req)}
+}
+
+func (_c *DeviceRuntime_ListCommands_Call) Run(run func(ctx context.Context, req port.ListCommandsRequest)) *DeviceRuntime_ListCommands_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ListCommandsRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRuntime_ListCommands_Call) Return(_a0 port.ListCommandsResponse, _a1 error) *DeviceRuntime_ListCommands_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRuntime_ListCommands_Call) RunAndReturn(run func(context.Context, port.ListCommandsRequest) (port.ListCommandsResponse, error)) *DeviceRuntime_ListCommands_Call {
 	_c.Call.Return(run)
 	return _c
 }

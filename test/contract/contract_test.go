@@ -83,6 +83,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
 	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
+	"createDeviceCommand", "listDeviceCommands", "getDeviceCommand",
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
 	"listNotificationDeliveries", "getPushConfig"}
@@ -316,6 +317,48 @@ func TestSchemathesis(t *testing.T) {
 			out := runtimeport.BatchGetDeviceStatusResponse{}
 			for _, id := range req.DeviceIDs {
 				out.Items = append(out.Items, connectivity(id))
+			}
+			return out, nil
+		}).Maybe()
+	// Команды (R1.2.3): постановка — команда в состоянии accepted (вид без
+	// исполнителя — 422, как у модуля); карточка и перечень — поставленные
+	// этим тестом, иначе 404.
+	var cmdMu sync.Mutex
+	cmds := map[uuid.UUID]runtimeport.Command{}
+	runtime.EXPECT().EnqueueCommand(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req runtimeport.EnqueueCommandRequest) (runtimeport.EnqueueCommandResponse, error) {
+			if req.Kind != runtimeport.CommandSetTelemetryInterval {
+				return runtimeport.EnqueueCommandResponse{}, apperr.InvalidInput(apperr.Violation{Pointer: "/kind",
+					Detail: "команда этого вида не поддерживается", Code: "unsupported"})
+			}
+			at := time.Now().UTC().Truncate(time.Millisecond)
+			c := runtimeport.Command{ID: uuid.New(), TenantID: req.TenantID, DeviceID: req.DeviceID, Kind: req.Kind,
+				State: runtimeport.CommandAccepted, TelemetryIntervalSec: req.TelemetryIntervalSec, CreatedAt: at,
+				ExpiresAt: at.Add(24 * time.Hour)}
+			cmdMu.Lock()
+			cmds[c.ID] = c
+			cmdMu.Unlock()
+			return runtimeport.EnqueueCommandResponse{Command: c}, nil
+		}).Maybe()
+	runtime.EXPECT().GetCommand(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req runtimeport.GetCommandRequest) (runtimeport.GetCommandResponse, error) {
+			cmdMu.Lock()
+			defer cmdMu.Unlock()
+			c, ok := cmds[req.CommandID]
+			if !ok || c.TenantID != req.TenantID {
+				return runtimeport.GetCommandResponse{}, apperr.New(apperr.NotFound, "нет команды")
+			}
+			return runtimeport.GetCommandResponse{Command: c}, nil
+		}).Maybe()
+	runtime.EXPECT().ListCommands(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req runtimeport.ListCommandsRequest) (runtimeport.ListCommandsResponse, error) {
+			cmdMu.Lock()
+			defer cmdMu.Unlock()
+			out := runtimeport.ListCommandsResponse{}
+			for _, c := range cmds {
+				if c.TenantID == req.TenantID && c.DeviceID == req.DeviceID {
+					out.Commands = append(out.Commands, c)
+				}
 			}
 			return out, nil
 		}).Maybe()

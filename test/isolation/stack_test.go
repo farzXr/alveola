@@ -27,6 +27,9 @@ import (
 	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/claim"
 	runtimecache "alveola/internal/device/runtime/adapter/cache"
+	runtimerepo "alveola/internal/device/runtime/adapter/repo"
+	runtimeapp "alveola/internal/device/runtime/app"
+	"alveola/internal/device/runtime/app/commands"
 	runtimestatus "alveola/internal/device/runtime/app/status"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
@@ -178,10 +181,17 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		decider = authz.NewEmbedded(roles, locators)
 	}
 
+	// Device Runtime (R1.2.3): состояние связи и команды; брокера у стенда
+	// нет — команды принимаются и ждут.
+	store := runtimecache.New(rdb)
+	runtime := runtimeapp.New(runtimestatus.New(store), commands.New(commands.Deps{Pool: e.pool, Repo: runtimerepo.Commands{},
+		Events: publisher("runtime"), Marks: runtimecache.NewCommandMarks(rdb), Locator: store, Devices: devices, Clock: clk,
+		Logger: logger}))
+
 	binder := tenantctx.NewBinder(tenants, clk, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
-		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtimestatus.New(runtimecache.New(rdb)),
+		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime,
 		Monitoring: monitoring, Notifications: notifications, Authz: decider, Confirmer: binder,
 	}), pw, logger, httpin.Options{Auth: authn.Middleware(a, pw, authn.RealmClient), Tenant: binder.Middleware(pw)})
 	srv := httptest.NewServer(mux)

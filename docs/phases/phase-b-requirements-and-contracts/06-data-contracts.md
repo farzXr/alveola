@@ -198,6 +198,7 @@ Connect**, квоты Kafka `per-client` не способны различит�
 | `device.presence.v1` | `device_id` | EMQX (webhook подключения и отключения) | Device Runtime |
 | `device.heartbeat.v1` | `device_id` | Kafka Connect (MQTT Source, топик `devices/+/heartbeat`) | Device Runtime |
 | `device.status.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Monitoring & Rules |
+| `device.command.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Device Identity (запрошенный и подтверждённый интервал в карточке устройства; R1.2.3) |
 | `device.binding.changed.v1` | `device_id` | Device Identity | Telemetry Ingestion (инвалидация кэша), Device Runtime, Monitoring & Rules |
 | `tenant.status.changed.v1` | `tenant_id` | Tenant Management | Device Identity (денормализация статуса), Scheduler (пересчёт срока хранения показаний по эффективному сроку тарифа, решение Р-7: событие — единственное, несущее тариф), Notifications (уведомления биллинга, с R3) |
 | `alerts.events.v1` | `alert_id` | Monitoring & Rules | Notifications |
@@ -541,6 +542,55 @@ AQI интерполируется ровно до них (раздел 5.2), п
 `TENANT_SUSPENDED` активные тревоги устройства **закрываются** (переход в
 `RESOLVED`): иначе они остались бы в состоянии `FIRING` навсегда, потому
 что устройство уже не вернётся в сеть под этой организацией.
+
+### 3.4a Команды устройству и подтверждения (MQTT, R1.2.3)
+
+Команду (FR-19) Device Runtime публикует в `devices/{device_id}/commands`
+через HTTP API брокера (QoS 1, без `retain`), устройство подтверждает её в
+`devices/{device_id}/commands/ack` (FR-19a, QoS 1). Организации в телах
+нет, как в топике телеметрии: устройство её не знает. Эталоны — файлы
+`golden_command.json`, `golden_command_ack.json` прошивки
+(`firmware/alveola-device/components/alveola_core/test`); их же
+порождает и разбирает сервер.
+
+    {"command_id":"0192f0c4-…","kind":"SET_TELEMETRY_INTERVAL","telemetry_interval_sec":60,"expires_at":1790931600000}
+    {"command_id":"0192f0c4-…","status":"APPLIED","telemetry_interval_sec":60}
+    {"command_id":"0192f0c4-…","status":"FAILED","error":"INTERVAL_RANGE"}
+
+`expires_at` — срок команды (24 ч от постановки, мс UTC): устройство с
+синхронизированными часами просроченную не применяет (`EXPIRED`). Коды
+отказа устройства: `EXPIRED`, `UNSUPPORTED_KIND`, `INTERVAL_RANGE`,
+`NVS_WRITE`. Повторная доставка той же команды безвредна — команды
+идемпотентны. Ожидающие команды хранятся в `runtime.DEVICE_COMMANDS`
+(раздел 4.2), а не в брокере: доставка — при постановке, если
+устройство на связи, при возврате на связь и с признаками живости, пока
+остаются недоставленные.
+
+### 3.4b `device.command.changed` — DeviceCommandChanged (R1.2.3)
+
+```json
+{
+  "type": "record",
+  "name": "DeviceCommandChanged",
+  "namespace": "alveola.device.v1",
+  "fields": [
+    { "name": "tenant_id", "type": "string" },
+    { "name": "device_id", "type": "string" },
+    { "name": "command_id", "type": "string" },
+    { "name": "kind", "type": { "type": "enum", "name": "CommandKind", "symbols": ["UNKNOWN", "SET_TELEMETRY_INTERVAL", "REQUEST_DIAGNOSTICS", "REBOOT"], "default": "UNKNOWN" } },
+    { "name": "state", "type": { "type": "enum", "name": "CommandState", "symbols": ["UNKNOWN", "ACCEPTED", "PUBLISHED", "APPLIED", "FAILED", "EXPIRED"], "default": "UNKNOWN" } },
+    { "name": "telemetry_interval_sec", "type": "int", "doc": "Запрошенное (ACCEPTED) либо применённое устройством (APPLIED) значение" },
+    { "name": "failure_reason", "type": ["null", "string"], "default": null, "doc": "SUPERSEDED, NOT_ACKNOWLEDGED либо код отказа устройства" },
+    { "name": "changed_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}
+```
+
+Реестр устройств хранит `requested_telemetry_interval_sec` и
+`reported_telemetry_interval_sec` как метаданные и меняет их только по
+этому событию: принятая команда — запрошенное, применённая — подтверждённое
+(`device_runtime.proto`, комментарий сервиса). Отказ и истечение значения не
+меняют — расхождение видно в карточке (US-309).
 
 ### 3.5 `alerts.events` — AlertEvent.avsc
 
@@ -1435,7 +1485,7 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 | `audit` | AUDIT_LOG (административный, append-only, NFR-AUD-1), ACTIVITY_LOG (действия пользователей и автоматики) | Platform Admin & Audit |
 | `scheduler` | Таблицы river, SCHEDULER_RUNS | Scheduler |
 | `ingestion` | OUTBOX (R0–R1: публикация `telemetry.validated`; сами показания хранятся в ClickHouse, раздел 4.4) | Telemetry Ingestion |
-| `runtime` | OUTBOX (публикация `device.status.changed`: состояние связи хранится в Redis, а событие обязано идти через исходящую таблицу) | Device Runtime |
+| `runtime` | OUTBOX (публикация `device.status.changed` и `device.command.changed`: состояние связи хранится в Redis, а событие обязано идти через исходящую таблицу), DEVICE_COMMANDS (команды устройствам, R1.2.3: `tenant_id`, RLS; намерение оператора не восстанавливается из потока событий и обязано пережить утрату Redis) | Device Runtime |
 | `platform` | FAILED_MESSAGES (R0–R1); TENANT_KEYS (R0–R1, раздел 4.1.2); BUS_DELIVERIES и таблицы river внутрипроцессной шины (R0–R1) | FAILED_MESSAGES — сервис, обнаруживший отказ (роль `alveola_dlq_writer`); TENANT_KEYS — общий пакет `platform/crypto`; BUS_DELIVERIES и таблицы river — внутренняя шина `platform/msgbus` |
 
 **Владелец таблицы ALERTS — Monitoring & Rules**, а не Notifications:

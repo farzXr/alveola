@@ -49,13 +49,16 @@ type NotificationJobs struct{ *jobs.Client }
 // Подписка на device.binding.changed — у шины.
 type DeviceRuntime struct {
 	Heartbeats *runtimemqtt.Subscriber
-	Sweeper    *liveness.Sweeper
+	// Acks — подписчик подтверждений команд (R1.2.3).
+	Acks    *runtimemqtt.AckSubscriber
+	Sweeper *liveness.Sweeper
 }
 
-// Run выполняет оба цикла до отмены ctx.
+// Run выполняет циклы до отмены ctx.
 func (r *DeviceRuntime) Run(ctx context.Context) error {
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return r.Heartbeats.Run(gctx) })
+	g.Go(func() error { return r.Acks.Run(gctx) })
 	g.Go(func() error { return r.Sweeper.Run(gctx) })
 	return g.Wait()
 }
@@ -93,6 +96,9 @@ type App struct {
 	// DeviceTenantStatus — подписка модуля device/identity на
 	// tenant.status.changed (R0.4.4); цикл — у шины.
 	DeviceTenantStatus *devicebus.TenantStatus
+	// DeviceCommands — подписка модуля device/identity на
+	// device.command.changed: интервал в карточке (R1.2.3); цикл — у шины.
+	DeviceCommands *devicebus.Commands
 	// SchedulerRetention — подписка планировщика на tenant.status.changed:
 	// срок хранения показаний по тарифу (R0.6.5); цикл — у шины.
 	SchedulerRetention *schedulerbus.TenantStatus

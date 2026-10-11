@@ -8,7 +8,8 @@
  * устройств по заводскому сертификату (R1.1.3), ротация по операционному
  * за 14 суток до истечения (R1.1.6; main/opcert.c) → MQTT 5 по mTLS к
  * слушателю устройств EMQX (8883, R1.1.4; адрес — из ответа выпуска) →
- * показания SCD41 раз в CONFIG_ALVEOLA_TELEMETRY_INTERVAL_SEC (FR-18) и
+ * показания SCD41 раз в CONFIG_ALVEOLA_TELEMETRY_INTERVAL_SEC (FR-18; меняет
+ * команда платформы, R1.2.3) и
  * признак живости раз в 30 с (FR-18a). Топики — devices/{device_id}/…;
  * идентификатор клиента брокер берёт из CN сертификата.
  *
@@ -35,6 +36,7 @@
 #include "freertos/task.h"
 #include "identity.h"
 #include "mqtt_client.h"
+#include "nvs.h"
 #include "nvs_flash.h"
 #include "opcert.h"
 #include "ota.h"
@@ -57,6 +59,14 @@ static EventGroupHandle_t state;
 static esp_mqtt_client_handle_t mqtt;
 static char topic_telemetry[96];
 static char topic_heartbeat[96];
+static char topic_commands[96];
+static char topic_command_ack[104];
+
+/* Интервал передачи показаний (FR-18): по умолчанию из конфигурации
+ * сборки, меняет команда платформы (R1.2.3) и сохраняется в NVS — после
+ * перезагрузки устройство продолжает с подтверждённым значением. */
+static volatile int s_interval_sec = CONFIG_ALVEOLA_TELEMETRY_INTERVAL_SEC;
+#define NS_CFG "cfg"
 
 /* Заводская идентичность и действующий операционный сертификат. Клиент
  * MQTT держит указатели на буферы op: смена сертификата — под
@@ -123,13 +133,93 @@ static void time_sync(void)
     }
 }
 
+static void interval_load(void)
+{
+    nvs_handle_t h;
+    int32_t v = 0;
+    if (nvs_open(NS_CFG, NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_i32(h, "interval", &v) == ESP_OK && v >= ALVEOLA_INTERVAL_MIN_SEC && v <= ALVEOLA_INTERVAL_MAX_SEC) {
+            s_interval_sec = v;
+        }
+        nvs_close(h);
+    }
+}
+
+static esp_err_t interval_save(int v)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NS_CFG, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_i32(h, "interval", v);
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    return err;
+}
+
+/* on_command — команда платформы (devices/{id}/commands, FR-19):
+ * решение, применение и подтверждение (FR-19a). Повторная доставка той
+ * же команды (QoS 1, повтор платформы при переподключении) применяет её
+ * ещё раз и подтверждает снова — команды идемпотентны. Публикация — тем
+ * же клиентом из обработчика события, без mqtt_lock: задача, держащая
+ * замок, останавливает клиент и ждёт завершения этого обработчика. */
+static void on_command(esp_mqtt_client_handle_t client, const char *payload, int len)
+{
+    char json[512];
+    if (len <= 0 || len >= (int)sizeof json) {
+        ESP_LOGW(TAG, "команда отброшена: длина %d", len);
+        return;
+    }
+    memcpy(json, payload, (size_t)len);
+    json[len] = '\0';
+    alveola_command_t c;
+    if (alveola_parse_command(json, &c) != ALVEOLA_OK) {
+        ESP_LOGW(TAG, "команда не разбирается: %s", json);
+        return;
+    }
+    int interval = 0;
+    const char *err = alveola_command_decide(&c, now_ms(), &interval);
+    if (err == NULL) {
+        if (interval_save(interval) != ESP_OK) {
+            err = "NVS_WRITE";
+        } else {
+            s_interval_sec = interval;
+            ESP_LOGI(TAG, "команда %s: интервал показаний %d с", c.command_id, interval);
+        }
+    }
+    if (err != NULL) {
+        ESP_LOGW(TAG, "команда %s отклонена: %s", c.command_id, err);
+    }
+    char ack[192];
+    int n = alveola_command_ack_json(ack, sizeof ack, c.command_id, err, s_interval_sec);
+    if (n > 0 && esp_mqtt_client_publish(client, topic_command_ack, ack, n, 1, 0) < 0) {
+        ESP_LOGW(TAG, "подтверждение команды не принято клиентом");
+    }
+}
+
 static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
     esp_mqtt_event_handle_t ev = data;
     switch ((esp_mqtt_event_id_t)id) {
     case MQTT_EVENT_CONNECTED:
         ESP_LOGI(TAG, "MQTT: подключено к %s", op.mqtt_uri);
+        /* Подписка на команды — после КАЖДОГО подключения: сессия новая
+         * (клиент пересоздаётся и при ротации сертификата), брокер
+         * подписок не помнит; недоставленные команды хранит платформа и
+         * повторяет при возврате на связь (R1.2.3). */
+        if (esp_mqtt_client_subscribe(ev->client, topic_commands, 1) < 0) {
+            ESP_LOGW(TAG, "MQTT: подписка на команды не отправлена");
+        }
         xEventGroupSetBits(state, MQTT_CONNECTED_BIT);
+        break;
+    case MQTT_EVENT_DATA:
+        /* Тело команды короткое (≈150 байт) и приходит одним событием. */
+        if (ev->current_data_offset == 0 && ev->data_len == ev->total_data_len &&
+            ev->topic_len == (int)strlen(topic_commands) && strncmp(ev->topic, topic_commands, (size_t)ev->topic_len) == 0) {
+            on_command(ev->client, ev->data, ev->data_len);
+        }
         break;
     case MQTT_EVENT_DISCONNECTED:
         xEventGroupClearBits(state, MQTT_CONNECTED_BIT);
@@ -175,6 +265,8 @@ static void mqtt_start(void)
 {
     snprintf(topic_telemetry, sizeof topic_telemetry, "devices/%s/telemetry", factory.device_id);
     snprintf(topic_heartbeat, sizeof topic_heartbeat, "devices/%s/heartbeat", factory.device_id);
+    snprintf(topic_commands, sizeof topic_commands, "devices/%s/commands", factory.device_id);
+    snprintf(topic_command_ack, sizeof topic_command_ack, "devices/%s/commands/ack", factory.device_id);
     esp_mqtt_client_config_t cfg = {
         .broker = {
             .address.uri = op.mqtt_uri,
@@ -293,10 +385,10 @@ static void publish(const char *topic, const char *body, int len)
 
 static void telemetry_task(void *arg)
 {
-    const int64_t interval_us = (int64_t)CONFIG_ALVEOLA_TELEMETRY_INTERVAL_SEC * 1000000;
     alveola_reading_t last = {0};
     bool have = false;
-    int64_t next_send_us = 0;
+    int64_t last_send_us = 0;
+    bool sent = false;
     for (;;) {
         alveola_reading_t r;
         esp_err_t err = scd41_read(&r);
@@ -309,14 +401,18 @@ static void telemetry_task(void *arg)
         /* Отправляется последнее измерение: датчик меряет раз в 5 с,
          * интервал передачи — от 10 с (FR-18). */
         int64_t now_us = esp_timer_get_time();
-        if (have && now_us >= next_send_us) {
+        /* Интервал читается на каждом шаге: команда смены интервала
+         * действует со следующей передачи, без перезапуска задачи. */
+        const int64_t interval_us = (int64_t)s_interval_sec * 1000000;
+        if (have && (!sent || now_us - last_send_us >= interval_us)) {
             char body[192];
             int n = alveola_telemetry_json(body, sizeof body, &last, now_ms(), ota_running_version(), false);
             if (n > 0) {
                 publish(topic_telemetry, body, n);
                 ESP_LOGI(TAG, "показание: %s", body);
             }
-            next_send_us = now_us + interval_us;
+            last_send_us = now_us;
+            sent = true;
         }
         vTaskDelay(pdMS_TO_TICKS(5000));
     }
@@ -381,7 +477,9 @@ void app_main(void)
         return;
     }
     ESP_ERROR_CHECK(err);
-    ESP_LOGI(TAG, "устройство %s, прошивка %s", factory.device_id, ota_running_version());
+    interval_load();
+    ESP_LOGI(TAG, "устройство %s, прошивка %s, интервал показаний %d с", factory.device_id, ota_running_version(),
+             s_interval_sec);
     state = xEventGroupCreate();
     mqtt_lock = xSemaphoreCreateMutex();
     ESP_ERROR_CHECK(scd41_init(CONFIG_ALVEOLA_I2C_SDA_GPIO, CONFIG_ALVEOLA_I2C_SCL_GPIO));

@@ -278,7 +278,10 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	kc, err := newKeycloakAdmin(cfg)
 	require.NoError(t, err)
-	runtime, err := newDeviceRuntime(cfg, pool, bus, newRuntimeStore(rdb), newClock(), tel.Logger)
+	store := newRuntimeStore(rdb)
+	cmds, err := newRuntimeCommands(cfg, pool, bus, store, rdb, devices, newClock(), tel.Logger)
+	require.NoError(t, err)
+	runtime, err := newDeviceRuntime(cfg, pool, bus, store, cmds, newClock(), tel.Logger)
 	require.NoError(t, err)
 	app := &App{
 		Logger:         tel.Logger,

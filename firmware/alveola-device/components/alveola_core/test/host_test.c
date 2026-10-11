@@ -126,6 +126,8 @@ static void test_heartbeat_json(void)
  * воздуху — ota_test.c (R1.2.2). */
 int enroll_tests(void);
 int ota_tests(void);
+/* Команды платформы — command_test.c (R1.2.3). */
+int command_tests(void);
 
 int main(void)
 {
@@ -136,6 +138,7 @@ int main(void)
     test_heartbeat_json();
     failures += enroll_tests();
     failures += ota_tests();
+    failures += command_tests();
     if (failures > 0) {
         fprintf(stderr, "провалено проверок: %d\n", failures);
         return 1;

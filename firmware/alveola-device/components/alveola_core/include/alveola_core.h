@@ -233,6 +233,43 @@ typedef enum {
  * running — версия работающего образа. */
 alveola_boot_t alveola_ota_boot(bool pending_verify, const char *pending_version, const char *running);
 
+/* ---- Команды платформы (R1.2.3, command.c) ----
+ *
+ * Тело команды devices/{device_id}/commands и подтверждения
+ * devices/{device_id}/commands/ack (06-data-contracts.md, раздел 3.4a;
+ * FR-19, FR-19a). Эталоны — test/golden_command.json и
+ * golden_command_ack.json: их же порождает и разбирает Device Runtime
+ * (internal/device/runtime/domain).
+ *
+ *   {"command_id":"…","kind":"SET_TELEMETRY_INTERVAL","telemetry_interval_sec":60,"expires_at":1790931600000}
+ *   {"command_id":"…","status":"APPLIED","telemetry_interval_sec":60}
+ *   {"command_id":"…","status":"FAILED","error":"INTERVAL_RANGE"}
+ */
+
+/* Границы интервала передачи показаний (FR-18). */
+#define ALVEOLA_INTERVAL_MIN_SEC 10
+#define ALVEOLA_INTERVAL_MAX_SEC 3600
+
+typedef struct {
+    char command_id[40];
+    char kind[32];
+    int64_t telemetry_interval_sec; /* 0 — поля нет */
+    int64_t expires_at;             /* мс UTC; 0 — поля нет */
+} alveola_command_t;
+
+/* Разбор тела команды. ALVEOLA_ERR_FORMAT — нет command_id или kind. */
+alveola_err_t alveola_parse_command(const char *json, alveola_command_t *out);
+
+/* Решение устройства по команде в момент now_ms (мс UTC; < 0 — часы не
+ * синхронизированы, срок не проверяется): NULL — применить, интервал — в
+ * *interval_sec; иначе — код отказа для подтверждения (EXPIRED,
+ * UNSUPPORTED_KIND, INTERVAL_RANGE). */
+const char *alveola_command_decide(const alveola_command_t *c, int64_t now_ms, int *interval_sec);
+
+/* Тело подтверждения: error == NULL — APPLIED с interval_sec, иначе
+ * FAILED с кодом. Возвращает длину либо -1, если буфер мал. */
+int alveola_command_ack_json(char *buf, size_t size, const char *command_id, const char *error, int interval_sec);
+
 #ifdef __cplusplus
 }
 #endif

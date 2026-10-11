@@ -50,6 +50,9 @@ var orgOperations = []operation{
 	{"UnbindDevice", http.MethodDelete, "/devices/{deviceId}", ""},
 	{"GetDeviceStatus", http.MethodGet, "/devices/{deviceId}/status", ""},
 	{"GetDevicesStatus", http.MethodGet, "/devices/status", ""},
+	{"CreateDeviceCommand", http.MethodPost, "/devices/{deviceId}/commands", `{"kind":"setTelemetryInterval","telemetryIntervalSec":60}`},
+	{"ListDeviceCommands", http.MethodGet, "/devices/{deviceId}/commands", ""},
+	{"GetDeviceCommand", http.MethodGet, "/devices/{deviceId}/commands/{commandId}", ""},
 	{"GetTelemetryHistory", http.MethodGet, "/devices/{deviceId}/telemetry/history?from={from}&to={to}&resolution=hour", ""},
 	{"GetLatestReadings", http.MethodGet, "/telemetry/latest", ""},
 	{"ListRules", http.MethodGet, "/rules", ""},
@@ -88,6 +91,7 @@ func (op operation) target(org uuid.UUID, t testkit.Tenant) (string, string) {
 	r := strings.NewReplacer("{deviceId}", t.DeviceIDs[0].String(), "{ruleId}", t.RuleIDs[0].String(),
 		"{alertId}", t.AlertIDs[0].String(), "{userId}", t.UserIDs[0].String(),
 		"{invitationId}", t.InvitationIDs[0].String(), "{channelId}", t.ChannelIDs[0].String(),
+		"{commandId}", t.CommandIDs[0].String(),
 		"{from}", to.Add(-6*time.Hour).Format(time.RFC3339), "{to}", to.Format(time.RFC3339))
 	return "/api/v1/organizations/" + org.String() + r.Replace(op.path), r.Replace(op.body)
 }
@@ -147,7 +151,7 @@ func TestStep7_GatewayLayer_ForeignOrganizationPath(t *testing.T) {
 	s := newStack(t, rolesPermissive)
 	ghost := testkit.Tenant{ID: uuid.New(), DeviceIDs: []uuid.UUID{uuid.New()}, RuleIDs: []uuid.UUID{uuid.New()},
 		AlertIDs: []uuid.UUID{uuid.New()}, UserIDs: []uuid.UUID{uuid.New()}, InvitationIDs: []uuid.UUID{uuid.New()},
-		ChannelIDs: []uuid.UUID{uuid.New()}}
+		ChannelIDs: []uuid.UUID{uuid.New()}, CommandIDs: []uuid.UUID{uuid.New()}}
 	a := s.tenants.A
 	for _, op := range orgOperations {
 		fpath, fbody := op.target(s.tenants.B.ID, s.tenants.B)
