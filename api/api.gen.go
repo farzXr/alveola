@@ -3268,6 +3268,9 @@ type Conflict = Problem
 // Forbidden Формат ошибки по RFC 9457 (ранее RFC 7807). Каталог значений type является частью контракта: клиент различает случаи по type, а не разбором текста detail.
 type Forbidden = Problem
 
+// IdempotencyConflict Формат ошибки по RFC 9457 (ранее RFC 7807). Каталог значений type является частью контракта: клиент различает случаи по type, а не разбором текста detail.
+type IdempotencyConflict = Problem
+
 // NotFound Формат ошибки по RFC 9457 (ранее RFC 7807). Каталог значений type является частью контракта: клиент различает случаи по type, а не разбором текста detail.
 type NotFound = Problem
 
@@ -9283,6 +9286,8 @@ type ConflictApplicationProblemPlusJSONResponse Problem
 
 type ForbiddenApplicationProblemPlusJSONResponse Problem
 
+type IdempotencyConflictApplicationProblemPlusJSONResponse Problem
+
 type NotFoundApplicationProblemPlusJSONResponse Problem
 
 type PlanFeatureUnavailableApplicationProblemPlusJSONResponse Problem
@@ -9811,6 +9816,22 @@ func (response BootstrapDevice401ApplicationProblemPlusJSONResponse) VisitBootst
 	return err
 }
 
+type BootstrapDevice409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response BootstrapDevice409ApplicationProblemPlusJSONResponse) VisitBootstrapDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type BootstrapDevice422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -9923,6 +9944,22 @@ func (response RotateDeviceCertificate401ApplicationProblemPlusJSONResponse) Vis
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RotateDeviceCertificate409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RotateDeviceCertificate409ApplicationProblemPlusJSONResponse) VisitRotateDeviceCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10371,6 +10408,22 @@ func (response ExportOwnData401ApplicationProblemPlusJSONResponse) VisitExportOw
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ExportOwnData409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ExportOwnData409ApplicationProblemPlusJSONResponse) VisitExportOwnDataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11624,6 +11677,22 @@ func (response CreateDataRequest404ApplicationProblemPlusJSONResponse) VisitCrea
 	return err
 }
 
+type CreateDataRequest409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CreateDataRequest409ApplicationProblemPlusJSONResponse) VisitCreateDataRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateDataRequest422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -12618,6 +12687,22 @@ func (response UpdateDevice404ApplicationProblemPlusJSONResponse) VisitUpdateDev
 	return err
 }
 
+type UpdateDevice409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateDevice409ApplicationProblemPlusJSONResponse) VisitUpdateDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateDevice422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -12766,6 +12851,22 @@ func (response RevokeDeviceCertificateByReason404ApplicationProblemPlusJSONRespo
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeDeviceCertificateByReason409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeDeviceCertificateByReason409ApplicationProblemPlusJSONResponse) VisitRevokeDeviceCertificateByReasonResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13067,6 +13168,22 @@ func (response CreateDeviceCommand404ApplicationProblemPlusJSONResponse) VisitCr
 	return err
 }
 
+type CreateDeviceCommand409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CreateDeviceCommand409ApplicationProblemPlusJSONResponse) VisitCreateDeviceCommandResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateDeviceCommand422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -13353,6 +13470,22 @@ func (response DetachDeviceFromSite404ApplicationProblemPlusJSONResponse) VisitD
 	return err
 }
 
+type DetachDeviceFromSite409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response DetachDeviceFromSite409ApplicationProblemPlusJSONResponse) VisitDetachDeviceFromSiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DetachDeviceFromSite429ApplicationProblemPlusJSONResponse struct {
 	TooManyRequestsApplicationProblemPlusJSONResponse
 }
@@ -13485,6 +13618,22 @@ func (response AssignDeviceToSite404ApplicationProblemPlusJSONResponse) VisitAss
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AssignDeviceToSite409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response AssignDeviceToSite409ApplicationProblemPlusJSONResponse) VisitAssignDeviceToSiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15803,6 +15952,22 @@ func (response UpdateNotificationPreferences404ApplicationProblemPlusJSONRespons
 	return err
 }
 
+type UpdateNotificationPreferences409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateNotificationPreferences409ApplicationProblemPlusJSONResponse) VisitUpdateNotificationPreferencesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateNotificationPreferences422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -17424,6 +17589,22 @@ func (response UpdateSite404ApplicationProblemPlusJSONResponse) VisitUpdateSiteR
 	return err
 }
 
+type UpdateSite409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateSite409ApplicationProblemPlusJSONResponse) VisitUpdateSiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateSite422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -17705,6 +17886,22 @@ func (response RevokeSiteRole404ApplicationProblemPlusJSONResponse) VisitRevokeS
 	return err
 }
 
+type RevokeSiteRole409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeSiteRole409ApplicationProblemPlusJSONResponse) VisitRevokeSiteRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokeSiteRole429ApplicationProblemPlusJSONResponse struct {
 	TooManyRequestsApplicationProblemPlusJSONResponse
 }
@@ -17836,6 +18033,22 @@ func (response GrantSiteRole404ApplicationProblemPlusJSONResponse) VisitGrantSit
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GrantSiteRole409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response GrantSiteRole409ApplicationProblemPlusJSONResponse) VisitGrantSiteRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -18114,6 +18327,22 @@ func (response UpdateSsoConfig404ApplicationProblemPlusJSONResponse) VisitUpdate
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateSsoConfig409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateSsoConfig409ApplicationProblemPlusJSONResponse) VisitUpdateSsoConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -19635,6 +19864,22 @@ func (response SupportForceRebindDevice404ApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
+type SupportForceRebindDevice409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SupportForceRebindDevice409ApplicationProblemPlusJSONResponse) VisitSupportForceRebindDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SupportForceRebindDevice422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -19785,6 +20030,22 @@ func (response SupportResetClaimCode404ApplicationProblemPlusJSONResponse) Visit
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SupportResetClaimCode409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SupportResetClaimCode409ApplicationProblemPlusJSONResponse) VisitSupportResetClaimCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -20057,6 +20318,22 @@ func (response SupportBlockOrganization404ApplicationProblemPlusJSONResponse) Vi
 	return err
 }
 
+type SupportBlockOrganization409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SupportBlockOrganization409ApplicationProblemPlusJSONResponse) VisitSupportBlockOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SupportBlockOrganization422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -20204,6 +20481,22 @@ func (response SupportSetLimitOverride404ApplicationProblemPlusJSONResponse) Vis
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SupportSetLimitOverride409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response SupportSetLimitOverride409ApplicationProblemPlusJSONResponse) VisitSupportSetLimitOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }

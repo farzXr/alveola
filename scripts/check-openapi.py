@@ -3,7 +3,8 @@
 """Проверка внутренней связности спецификации OpenAPI без внешних
 инструментов: разрешимость ссылок, наличие и уникальность operationId,
 соответствие required перечню свойств, наличие обязательных ответов,
-объявленность тегов, наличие ключа идемпотентности у изменяющих операций.
+объявленность тегов, наличие ключа идемпотентности у изменяющих операций
+и ответа 409 у каждой операции с этим ключом.
 
 Запускается в CI до spectral: spectral проверяет стиль, а этот скрипт —
 свойства, от которых зависит генерация кода и совпадение имён с
@@ -102,15 +103,22 @@ def main() -> int:
             if missing:
                 errors.append(f"{oid}: нет ответов {sorted(missing)}")
 
+            params = op.get("parameters") or []
+            has_key = any(
+                isinstance(p, dict)
+                and p.get("$ref", "").endswith("/IdempotencyKey")
+                for p in params
+            )
             if method in ("post", "put", "patch", "delete") and path not in NO_IDEMPOTENCY:
-                params = op.get("parameters") or []
-                has_key = any(
-                    isinstance(p, dict)
-                    and p.get("$ref", "").endswith("/IdempotencyKey")
-                    for p in params
-                )
                 if not has_key:
                     errors.append(f"{oid}: изменяющая операция без Idempotency-Key")
+            # Ключ идемпотентности делает ответ 409 возможным всегда: тот
+            # же ключ с другим запросом либо повтор, пока первая попытка
+            # выполняется (05-api-contracts-overview.md, раздел 2.9).
+            # Необъявленный код ломает сгенерированных клиентов и
+            # негативный проход Schemathesis (R1.0.5).
+            if has_key and "409" not in codes:
+                errors.append(f"{oid}: операция с Idempotency-Key без ответа 409")
 
     # 5. Теги объявлены в корневом списке.
     declared = {t["name"] for t in doc.get("tags", [])}
