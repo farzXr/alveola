@@ -286,6 +286,23 @@ secrets: ## Шаг 2: gitleaks по всей истории изменений
 test: ## Шаг 3: модульные тесты с детектором состязаний
 	$(GO) test -race ./...
 
+# Fuzz-тесты (testing.F, R0.6.2). Начальный набор каждой цели
+# выполняется в make test как обычный тест; здесь — поиск новых входов,
+# FUZZTIME на цель. Go запускает одну цель на вызов, поэтому цели
+# перечисляются go test -list. Найденный отказ записывается в
+# testdata/fuzz/<цель>/ пакета и коммитится как регрессионный вход.
+FUZZ_PKGS ?= ./internal/telemetry/ingestion/domain/aqi
+FUZZTIME ?= 10s
+
+.PHONY: fuzz
+fuzz: ## Шаг 3: fuzz-тесты свойств (монотонность и границы AQI), FUZZTIME на цель
+	@set -e; for pkg in $(FUZZ_PKGS); do \
+		for target in $$($(GO) test -list '^Fuzz' $$pkg | grep '^Fuzz'); do \
+			echo "fuzz $$pkg $$target ($(FUZZTIME))"; \
+			$(GO) test -run '^$$' -fuzz "^$$target$$" -fuzztime $(FUZZTIME) $$pkg; \
+		done; \
+	done
+
 .PHONY: firmware-test
 firmware-test: ## Хостовый тест логики прошивки тестового устройства (alveola_core, системный cc)
 	$(MAKE) -C firmware/alveola-device/components/alveola_core/test
@@ -429,7 +446,7 @@ commits-check: ## Сообщения коммитов $(BASE_REF)..HEAD (и PR_T
 # --- Всё сразу ---------------------------------------------------------
 
 .PHONY: ci
-ci: lint secrets test contracts-check test-contract migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation clients ## Локальный прогон шагов CI в порядке конвейера
+ci: lint secrets test fuzz contracts-check test-contract migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation clients ## Локальный прогон шагов CI в порядке конвейера
 
 .PHONY: clean
 clean: ## Удалить собранные файлы и отчёты

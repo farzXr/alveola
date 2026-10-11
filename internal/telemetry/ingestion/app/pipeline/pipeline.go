@@ -92,6 +92,11 @@ type Pipeline struct {
 // unknown — подавление повторов DEVICE_UNKNOWN (nil — без подавления).
 func New(decoder Decoder, validator *validate.Validator, pool *pg.Pool, events msgbus.Publisher,
 	dlq msgbus.DeadLetterSink, unknown UnknownDevices, mp metric.MeterProvider) (*Pipeline, error) {
+	// Противоречивая таблица точек перелома — отказ запуска (06, раздел
+	// 5.3): молча считать индекс по ней хуже, чем не считать вовсе.
+	if err := aqi.Check(); err != nil {
+		return nil, err
+	}
 	if mp == nil {
 		mp = otelapi.GetMeterProvider()
 	}
@@ -163,7 +168,11 @@ func (p *Pipeline) process(ctx context.Context, m RawMessage) (string, msgbus.Fa
 		return resultRejected, res.Failure, nil
 	}
 
-	idx := aqi.Calculate(float64(reading.CO2PPM), float64(reading.TemperatureC), float64(reading.HumidityPct))
+	// Версия методики — по observed_at (время приёма), а не по времени
+	// расчёта: переигранное показание получает тот же индекс (06, раздел
+	// 5.2).
+	idx := aqi.Calculate(reading.ReceivedAt, float64(reading.CO2PPM), float64(reading.TemperatureC),
+		float64(reading.HumidityPct))
 	payload, err := json.Marshal(enrich.Enrich(reading, res, idx))
 	if err != nil {
 		return "", "", fmt.Errorf("ingestion: тело telemetry.validated: %w", err)

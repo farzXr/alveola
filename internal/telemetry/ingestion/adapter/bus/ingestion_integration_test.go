@@ -250,7 +250,7 @@ func TestIngestion_MQTTToClickHouseAndEvent(t *testing.T) {
 	assert.InDelta(t, 1200, v.CO2PPM, 0)
 	assert.Equal(t, int32(125), v.AQI, "1200 ppm — середина [1000, 1400) → 125 (06, раздел 5.3)")
 	assert.Equal(t, port.MetricCO2PPM, v.AQIDominantMetric)
-	assert.Equal(t, int32(1), v.AQIFormulaVersion)
+	assert.Equal(t, int32(2), v.AQIFormulaVersion, "показание после вступления версии 2 методики (R0.6.2)")
 	assert.Equal(t, int32(14), v.RetentionDays)
 	assert.False(t, v.ObservedAt.Before(before.Truncate(time.Millisecond)), "observed_at — время приёма")
 	require.NotNil(t, v.MeasuredAt)
