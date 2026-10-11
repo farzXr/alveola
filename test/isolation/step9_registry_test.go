@@ -1,0 +1,153 @@
+//go:build isolation
+
+package isolation
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"alveola/internal/platform/pg"
+)
+
+// registryRow — строка реестра служебных доступов (tenant-isolation.md,
+// раздел 5). Каждая строка обязана иметь тест (правило реестра 5,
+// 06-data-contracts.md, раздел 4.3).
+type registryRow struct {
+	// ID — номер строки реестра.
+	ID string
+	// Role — служебная роль строки.
+	Role pg.SystemRole
+	// Tables — таблицы, на которые роли допустимо иметь права. Права на
+	// любую другую таблицу — нарушение правила 2 реестра.
+	Tables []string
+	// Present сообщает, существуют ли объекты строки; nil — существует
+	// хотя бы одна из Tables.
+	Present func(ctx context.Context, conn *pgx.Conn) (bool, error)
+	// Check — проверка строки: разрешённая операция выполняется, любая
+	// за пределами политики или прав — отклоняется. Добавляется задачей,
+	// создающей объекты строки; пока их нет, Check == nil, и набор
+	// проверяет, что их действительно нет.
+	Check func(t *testing.T, e *env)
+}
+
+// registry — все девять строк реестра в порядке И-1…И-9.
+var registry = []registryRow{
+	{ID: "И-1", Role: pg.RoleBinder, Tables: []string{"devices.devices"}},
+	{ID: "И-2", Role: pg.RolePlatformAdmin, Present: devicesFunctionsPresent},
+	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox"}},
+	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}},
+	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}},
+	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}},
+	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}},
+	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}},
+	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}},
+}
+
+// devicesFunctionsPresent — И-2 работает через функции SECURITY DEFINER
+// devices.unbind и devices.rebind, а не через права на таблицу.
+func devicesFunctionsPresent(ctx context.Context, conn *pgx.Conn) (bool, error) {
+	var n int
+	err := conn.QueryRow(ctx, `
+		SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+		WHERE n.nspname = 'devices' AND p.proname IN ('unbind', 'rebind')`).Scan(&n)
+	return n > 0, err
+}
+
+func (r registryRow) present(t *testing.T, e *env) bool {
+	t.Helper()
+	if r.Present != nil {
+		ok, err := r.Present(t.Context(), e.admin)
+		require.NoError(t, err)
+		return ok
+	}
+	for _, table := range r.Tables {
+		var exists bool
+		require.NoError(t, e.admin.QueryRow(t.Context(),
+			`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists))
+		if exists {
+			return true
+		}
+	}
+	return false
+}
+
+// Реестр в наборе совпадает с перечнем ролей в коде (pg.SystemRoles) и с
+// миграцией: строка без роли или роль без строки — расхождение.
+func TestStep9_RegistryCoversEverySystemRole(t *testing.T) {
+	t.Parallel()
+	var roles []pg.SystemRole
+	for _, r := range registry {
+		roles = append(roles, r.Role)
+	}
+	assert.Equal(t, pg.SystemRoles, roles)
+}
+
+// Шаг 9 (10-test-strategy.md, раздел 5; tenant-isolation.md, раздел 6,
+// шаг 6): для каждой строки реестра.
+func TestStep9_ServiceAccessRegistry(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 2)
+
+	for _, row := range registry {
+		t.Run(row.ID, func(t *testing.T) {
+			role := string(row.Role)
+
+			// Атрибуты роли: войти под ней нельзя, RLS она не обходит.
+			var login, bypass, super bool
+			require.NoError(t, e.admin.QueryRow(t.Context(),
+				`SELECT rolcanlogin, rolbypassrls, rolsuper FROM pg_roles WHERE rolname = $1`,
+				role).Scan(&login, &bypass, &super))
+			assert.False(t, login, "%s: LOGIN", role)
+			assert.False(t, bypass, "%s: BYPASSRLS", role)
+			assert.False(t, super, "%s: SUPERUSER", role)
+
+			// Членство alveola — без наследования (00-conventions.md,
+			// раздел 10.1): политики роли не действуют на рабочие запросы.
+			var inherit, set bool
+			require.NoError(t, e.admin.QueryRow(t.Context(), `
+				SELECT m.inherit_option, m.set_option FROM pg_auth_members m
+				WHERE m.roleid = $1::regrole AND m.member = 'alveola'::regrole`,
+				role).Scan(&inherit, &set))
+			assert.False(t, inherit, "%s: alveola наследует роль", role)
+			assert.True(t, set, "%s: alveola не может переключиться на роль", role)
+
+			// Правило 2 реестра: права — только на таблицы строки.
+			rows, err := e.admin.Query(t.Context(), `
+				SELECT DISTINCT table_schema || '.' || table_name
+				FROM information_schema.role_table_grants WHERE grantee = $1
+				UNION
+				SELECT DISTINCT table_schema || '.' || table_name
+				FROM information_schema.column_privileges WHERE grantee = $1`, role)
+			require.NoError(t, err)
+			granted, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			require.NoError(t, err)
+			for _, table := range granted {
+				assert.True(t, slices.Contains(row.Tables, table),
+					"%s (%s): права на %s вне строки реестра", role, row.ID, table)
+			}
+
+			// Операция за пределами прав отклоняется: таблица организации,
+			// не входящая в строку реестра.
+			// И-1…И-9 tenant-isolation.md: проверка отказа служебной роли.
+			err = e.pool.InSystemTx(t.Context(), row.Role, func(tx pgx.Tx) error {
+				_, err := tx.Exec(t.Context(), `SELECT count(*) FROM testkit.tenant_probe`)
+				return err
+			})
+			assert.Equal(t, "42501", pgCode(err), "%s: чтение чужой таблицы не отклонено: %v", role, err)
+
+			present := row.present(t, e)
+			switch {
+			case row.Check != nil:
+				row.Check(t, e)
+			case present:
+				t.Fatalf("объекты строки %s (%v) существуют, а проверки строки нет: "+
+					"задача, создавшая их, обязана добавить Check в registry", row.ID, row.Tables)
+			}
+		})
+	}
+}

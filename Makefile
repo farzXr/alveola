@@ -246,6 +246,16 @@ test: ## Шаг 3: модульные тесты с детектором сос�
 test-integration: ## Шаг 11: модульные и интеграционные тесты (testcontainers, нужен Docker)
 	$(GO) test -race -tags=integration ./...
 
+# --- Шаг 12. Tenant isolation -----------------------------------------
+
+.PHONY: test-isolation
+test-isolation: ## Шаг 12: обязательный набор изоляции тенантов (testcontainers, нужен Docker)
+	$(GO) test -race -tags=isolation ./test/isolation/...
+
+.PHONY: mutate-isolation
+mutate-isolation: ## Шаг 12: мутации ENABLE/FORCE/NULLIF обязаны ронять набор изоляции
+	GO=$(GO) bash scripts/mutate-isolation.sh
+
 # --- Шаг 4. Contract tests ---------------------------------------------
 
 .PHONY: contracts-check
@@ -315,7 +325,7 @@ commits-check: ## Сообщения коммитов $(BASE_REF)..HEAD (и PR_T
 # --- Всё сразу ---------------------------------------------------------
 
 .PHONY: ci
-ci: lint secrets test contracts-check migrations-lint vuln build sbom sec test-integration ## Локальный прогон шагов CI в порядке конвейера
+ci: lint secrets test contracts-check migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation ## Локальный прогон шагов CI в порядке конвейера
 
 .PHONY: clean
 clean: ## Удалить собранные файлы и отчёты

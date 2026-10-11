@@ -230,8 +230,21 @@ jobs:
       - name: go test -race -tags=integration
         run: make test-integration
 
-  # Шаг 12 (Tenant isolation: обязательный набор изоляционных тестов) —
-  # задача R0.2.6; блокирует выпуск без исключений (BR-4).
+  isolation:
+    name: 12. Tenant isolation
+    # Блокирует слияние без исключений (BR-4, NFR-SEC-2): набор изоляции
+    # и мутационная проверка того, что набор краснеет при снятой защите.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Набор изоляции (шаги 5, 8, 9)
+        run: make test-isolation
+      - name: Мутации ENABLE, FORCE, NULLIF роняют набор
+        run: make mutate-isolation
+
   # Шаг 13 (Clients: генерация клиента из спецификации, сборка веб- и
   # мобильного приложений) — задача R0.9.1.
 
@@ -240,7 +253,7 @@ jobs:
     # Единственная обязательная проверка в правиле защиты ветки:
     # проваленное или пропущенное задание из needs делает её красной.
     if: always()
-    needs: [lint, secrets, test, contracts, migrations, deps, image, security, integration, commits]
+    needs: [lint, secrets, test, contracts, migrations, deps, image, security, integration, isolation, commits]
     runs-on: ubuntu-24.04
     steps:
       - name: Все шаги конвейера успешны

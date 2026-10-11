@@ -1,0 +1,39 @@
+//go:build integration
+
+package testkit_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"alveola/internal/platform/testkit"
+)
+
+// Фикстура создаёт две организации с собственными строками
+// таблицы-образца; суперпользователь видит строки обеих.
+func TestTwoTenants(t *testing.T) {
+	t.Parallel()
+	db := testkit.PostgresDatabase(t)
+	tt := testkit.TwoTenants(t, db)
+
+	assert.Equal(t, "tenant-A", tt.A.Name)
+	assert.Equal(t, "tenant-B", tt.B.Name)
+	assert.NotEqual(t, tt.A.ID, tt.B.ID)
+	require.Len(t, tt.A.Probes, 3)
+	require.Len(t, tt.B.Probes, 3)
+
+	admin, err := pgx.Connect(t.Context(), db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+	for _, tenant := range []testkit.Tenant{tt.A, tt.B} {
+		var n int
+		require.NoError(t, admin.QueryRow(t.Context(),
+			`SELECT count(*) FROM testkit.tenant_probe WHERE tenant_id = $1 AND probe_id = ANY($2)`,
+			tenant.ID, tenant.Probes).Scan(&n))
+		assert.Equal(t, 3, n, tenant.Name)
+	}
+}
