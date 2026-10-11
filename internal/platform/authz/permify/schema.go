@@ -53,6 +53,12 @@ var permissions = map[string][]string{
 	TypeDevice:       {"manage", "acknowledge", "view"},
 }
 
+// HasEntity сообщает, объявлен ли тип сущности entityType в схеме.
+func HasEntity(entityType string) bool {
+	_, ok := relations[entityType]
+	return ok
+}
+
 // HasPermission сообщает, объявлено ли право permission у типа сущности
 // entityType. Проверка необъявленного права в Permify — ошибка 404, а
 // по смыслу порта authz — отказ без обращения к движку.

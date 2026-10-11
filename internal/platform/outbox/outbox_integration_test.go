@@ -378,6 +378,35 @@ func TestOutbox_PriorityBetweenKeysSeqWithinKey(t *testing.T) {
 	assert.Equal(t, []uuid.UUID{ms[2].ID, ms[0].ID, ms[1].ID}, rec.ids())
 }
 
+// Два публикатора одной таблицы делят записи по видам (R1.3.2): шина
+// берёт только доменные события, публикатор отношений — только записи
+// RELATION; запись другого вида публикатор не трогает и не помечает.
+func TestOutbox_KindsSplitBetweenPublishers(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 4)
+	rel := Message{TenantID: e.a, Key: "organization:T#role@user:U", Kind: KindRelation, Op: OpWrite, Payload: json.RawMessage(`{}`)}
+	ms := e.enqueue(t, e.a, event(e.a, "k1", 1), rel, event(e.a, "k2", 2))
+
+	events, relations := &recorder{}, &recorder{}
+	pe := e.publisher(t, events, PublisherOptions{Kinds: []Kind{KindDomainEvent}})
+	pr := e.publisher(t, relations, PublisherOptions{Kinds: []Kind{KindRelation}})
+
+	n, err := pe.PublishOnce(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 2, n)
+	assert.ElementsMatch(t, []uuid.UUID{ms[0].ID, ms[2].ID}, events.ids())
+	assert.False(t, e.row(t, ms[1].ID).published, "запись отношения шина не публикует")
+	assert.Zero(t, e.row(t, ms[1].ID).attempts, "и в аренду не берёт")
+
+	n, err = pr.PublishOnce(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+	assert.Equal(t, []uuid.UUID{ms[1].ID}, relations.ids())
+
+	_, err = NewPublisher(e.pool, table, events, PublisherOptions{Kinds: []Kind{"EVENT"}})
+	assert.ErrorIs(t, err, ErrInvalidKind)
+}
+
 // Две транзакции одного ключа фиксируются в порядке seq: вторая ждёт
 // блокировку ключа до фиксации первой. Без блокировки поздняя запись
 // получила бы меньший seq, но была бы видна публикатору раньше.

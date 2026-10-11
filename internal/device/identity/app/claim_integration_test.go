@@ -20,6 +20,7 @@ import (
 	"alveola/internal/device/identity/app/claim"
 	"alveola/internal/device/identity/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/ratelimit"
@@ -200,7 +201,9 @@ func TestBind_RedisDownFallsBackToDeviceCounter(t *testing.T) {
 	require.NoError(t, err)
 	r := repo.NewDeviceRepo()
 	attempts := claim.New(e.pool, r, ratelimit.New(dead, e.clock), e.clock, nil)
-	devices := app.New(e.pool, r, binding.New(e.pool, r, tenants, events, e.mac, attempts, e.clock,
+	relations, err := relation.NewWriter(outbox.Table("devices"), e.clock)
+	require.NoError(t, err)
+	devices := app.New(e.pool, r, binding.New(e.pool, r, tenants, events, relations, e.mac, attempts, e.clock,
 		binding.WithFailureFloor(0, e.waits.wait)))
 
 	dev := importOne(t, e, "ALV-DOWN-1")

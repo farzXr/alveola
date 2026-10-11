@@ -57,6 +57,18 @@ resources:
     cpu: 2000m
     memory: 4Gi
 
+# Публикаторы отношений движка авторизации (R1.3.2; templates/publishers.yaml):
+# alveola outbox-publisher tenant и device.
+publishers:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 migrate:
   resources:
     requests:
@@ -87,6 +99,10 @@ secrets:
   # ALVEOLA_CH__PASSWORD, ALVEOLA_PERMIFY__TOKEN (схема отношений, R1.3.1). Отдельный Secret: DSN владельца схем процессу
   # serve не выдаётся (config.PG.MigrateDSN).
   migrate: alveola-migrate
+  # Публикаторы отношений (R1.3.2): ALVEOLA_PG__DSN,
+  # ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_PERMIFY__TOKEN (ключ publisher),
+  # ALVEOLA_OIDC__CLIENT_SECRET (проверка конфигурации).
+  publisher: alveola-publisher
 
 # Конфигурация приложения без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>
 # (00-conventions.md, раздел 5). Не указанные ключи берутся по умолчанию

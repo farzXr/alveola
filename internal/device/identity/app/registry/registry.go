@@ -39,21 +39,29 @@ type Repository interface {
 	CountBound(ctx context.Context, tx pgx.Tx) (int, error)
 }
 
+// Relations — отношение организации устройства в движке авторизации
+// (relation.Writer над devices.outbox, R1.3.2).
+type Relations interface {
+	BindDevice(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID) error
+}
+
 // Service — служебные записи реестра.
 type Service struct {
-	pool    *pg.Pool
-	repo    Repository
-	tenants tenantport.Tenant
-	events  msgbus.Publisher
-	clock   clock.Clock
+	pool      *pg.Pool
+	repo      Repository
+	tenants   tenantport.Tenant
+	events    msgbus.Publisher
+	relations Relations
+	clock     clock.Clock
 }
 
 // New возвращает сервис. tenants — порт модуля tenant: статус
 // организации и срок хранения по её тарифу денормализуются в строку
 // устройства (И-4, Р-7). events — публикатор исходящей таблицы
-// devices.outbox.
-func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, clk clock.Clock) *Service {
-	return &Service{pool: pool, repo: repo, tenants: tenants, events: events, clock: clk}
+// devices.outbox, relations — запись отношений в неё же (R1.3.2).
+func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, relations Relations,
+	clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, tenants: tenants, events: events, relations: relations, clock: clk}
 }
 
 // RegisterRequest — параметры служебной регистрации.
@@ -66,7 +74,8 @@ type RegisterRequest struct {
 }
 
 // Register заносит устройство в реестр привязанным к организации и в той
-// же транзакции публикует device.binding.changed (BOUND): потребители
+// же транзакции записывает отношение организации устройства (R1.3.2) и
+// публикует device.binding.changed (BOUND): потребители
 // событий привязки (Monitoring & Rules, Device Runtime, кэш разрешения
 // конвейера приёма) узнают об устройстве тем же путём, что при штатной
 // привязке.
@@ -116,6 +125,9 @@ func (s *Service) Register(ctx context.Context, req RegisterRequest) (domain.Dev
 			return err
 		}
 		if err := s.repo.Insert(ctx, tx, d); err != nil {
+			return err
+		}
+		if err := s.relations.BindDevice(ctx, tx, d.TenantID, d.ID); err != nil {
 			return err
 		}
 		return s.events.Publish(ctx, tx, msgbus.Event{

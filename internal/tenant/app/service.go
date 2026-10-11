@@ -54,6 +54,9 @@ type Deps struct {
 	// порт Monitoring & Rules (monitoringport.MonitoringRules).
 	Rules  quota.Rules
 	Events msgbus.Publisher
+	// Relations — запись отношений движка авторизации в tenants.outbox
+	// (relation.Writer, R1.3.2): роли участников, с R1.3.5 — площадки.
+	Relations members.Relations
 	// Sealer — запечатывание токенов приглашений ключом платформы
 	// (*crypto.Cipher); nil — приглашения недоступны (служебные
 	// подкоманды).
@@ -86,11 +89,11 @@ type Service struct {
 func New(d Deps) *Service {
 	q := quota.New(d.Pool, d.Tenants, d.Members, d.Devices, d.Rules, d.Plans, d.Clock)
 	return &Service{
-		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Emails, d.Clock),
+		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Relations, d.Emails, d.Clock),
 		quota:   q,
 		members: members.New(members.Deps{
 			Pool: d.Pool, Members: d.Members, Invitations: d.Invitations, Tenants: d.Tenants,
-			Events: d.Events, Quota: q, Sealer: d.Sealer, Emails: d.Emails, Clock: d.Clock, Random: d.Random,
+			Events: d.Events, Relations: d.Relations, Quota: q, Sealer: d.Sealer, Emails: d.Emails, Clock: d.Clock, Random: d.Random,
 		}),
 		trial:   trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
 		billing: billing.New(d.Pool, d.Tenants),

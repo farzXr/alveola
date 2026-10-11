@@ -20,6 +20,7 @@ import (
 	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
 	"alveola/internal/device/provisioning/adapter/stepca"
 	"alveola/internal/device/provisioning/app/pki"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -106,10 +107,15 @@ func deviceCmd(ctx context.Context, args []string, stdout io.Writer) error {
 
 // newDeviceCLI собирает модуль: события привязки записываются в
 // devices.outbox, а подписчикам их передаёт шина процесса serve
-// (inproc.OutboxPublisher). Загрузка партии собирается, только если задан
+// (inproc.OutboxPublisher); отношения движка авторизации — туда же, их
+// публикует alveola outbox-publisher device (R1.3.2). Загрузка партии собирается, только если задан
 // ключ имитовставки crypto.hmac_key: остальным операциям он не нужен.
 func newDeviceCLI(pool *pg.Pool, cfg config.Config, clk clock.Clock) (deviceCLI, error) {
 	events, err := inproc.OutboxPublisher(devicesOutbox, clk)
+	if err != nil {
+		return deviceCLI{}, err
+	}
+	relations, err := relation.NewWriter(devicesOutbox, clk)
 	if err != nil {
 		return deviceCLI{}, err
 	}
@@ -119,7 +125,7 @@ func newDeviceCLI(pool *pg.Pool, cfg config.Config, clk clock.Clock) (deviceCLI,
 	}
 	repo := devicerepo.NewDeviceRepo()
 	cli := deviceCLI{
-		registry: registry.New(pool, repo, tenants, events, clk),
+		registry: registry.New(pool, repo, tenants, events, relations, clk),
 		devices:  deviceapp.New(pool, repo, nil),
 	}
 	if cfg.Crypto.HMACKey.Reveal() != "" {
@@ -130,7 +136,7 @@ func newDeviceCLI(pool *pg.Pool, cfg config.Config, clk clock.Clock) (deviceCLI,
 		cli.batch = batch.New(pool, repo, mac, clk)
 		// Перевыпуск кода не проверяет организаций и попыток: порт модуля
 		// tenant и ограничитель ему не нужны.
-		cli.binding = binding.New(pool, repo, nil, events, mac, nil, clk)
+		cli.binding = binding.New(pool, repo, nil, events, relations, mac, nil, clk)
 	}
 	if cfg.Provisioning.CAURL != "" {
 		// Повтору отзывов брокер не нужен: запрет и разрыв сессии

@@ -121,7 +121,7 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 		if err := s.repo.UpdateRole(ctx, tx, target.UserID, target.Role); err != nil {
 			return err
 		}
-		return publishMemberChanged(ctx, tx, s.events, target, port.MemberRoleChanged, &previous, now)
+		return s.memberChanged(ctx, tx, target, port.MemberRoleChanged, &previous, now)
 	})
 	if err != nil {
 		return port.AssignRoleResponse{}, manageError(err, "смена роли")
@@ -140,8 +140,10 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 // на момент исключения. По событию Identity & Access отключает учётную
 // запись у провайдера и обезличивает профиль, Gateway завершает сессии
 // (действия во внешних системах — через исходящую таблицу, а не вызовом
-// после коммита: 10e/08, idpInTxRule). Ролей на площадках и отношений
-// движка авторизации до R1 нет; запись журнала аудита — R1.4.2.
+// после коммита: 10e/08, idpInTxRule). Отношения участника в движке
+// авторизации удаляются записью RELATION в той же транзакции (шаг 5
+// removeFlow, R1.3.2); роли на площадках — с ними же, R1.3.6; запись
+// журнала аудита — R1.4.2.
 func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
 	if req.TenantID == uuid.Nil || req.RemovedByUserID == uuid.Nil {
 		return port.RemoveMemberResponse{}, apperr.InvalidInput(apperr.Violation{
@@ -173,7 +175,7 @@ func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest
 		}
 		role := target.Role
 		target.Remove()
-		return publishMemberChanged(ctx, tx, s.events, target, port.MemberRemoved, &role, now)
+		return s.memberChanged(ctx, tx, target, port.MemberRemoved, &role, now)
 	})
 	if err != nil {
 		return port.RemoveMemberResponse{}, manageError(err, "исключение участника")

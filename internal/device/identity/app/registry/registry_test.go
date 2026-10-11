@@ -22,7 +22,7 @@ import (
 // транзакция не открывается (пул не нужен).
 func newService(t *testing.T, tenants *tenantmocks.Tenant) *registry.Service {
 	t.Helper()
-	return registry.New(nil, nil, tenants, nil, clock.NewFake(time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)))
+	return registry.New(nil, nil, tenants, nil, nil, clock.NewFake(time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)))
 }
 
 // Ошибка модуля tenant (организации нет) передаётся вызывающему как есть:

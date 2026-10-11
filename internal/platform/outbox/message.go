@@ -19,8 +19,8 @@ const (
 	// KindDomainEvent — доменное событие для шины (platform/msgbus).
 	KindDomainEvent Kind = "DOMAIN_EVENT"
 	// KindRelation — отношение для движка авторизации (authorization-model.md,
-	// раздел 4). На R0 движка нет — авторизация библиотекой читает таблицы
-	// модулей, — и записи этого вида появятся вместе с ним (R1).
+	// раздел 4): пишет platform/authz/relation, публикует в движок
+	// отдельный процесс alveola outbox-publisher (R1.3.2).
 	KindRelation Kind = "RELATION"
 )
 

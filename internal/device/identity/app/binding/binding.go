@@ -16,8 +16,9 @@
 //  5. организация, копия её статуса, срок хранения по тарифу, номер
 //     привязки + 1; код погашается (одноразовость, FR-14b);
 //  6. роль возвращается к рабочей (pg.LeaveSystemRole), и событие
-//     device.binding.changed (BOUND) записывается в devices.outbox общей
-//     политикой — в той же транзакции.
+//     device.binding.changed (BOUND) и отношение
+//     device:D#organization@organization:T движка авторизации (R1.3.2)
+//     записываются в devices.outbox общей политикой — в той же транзакции.
 package binding
 
 import (
@@ -102,18 +103,27 @@ type AttemptLimiter interface {
 	Verified(ctx context.Context, a claim.Attempt, deviceID uuid.UUID)
 }
 
+// Relations — отношения движка авторизации (relation.Writer над
+// devices.outbox, R1.3.2): организация устройства и его площадка
+// (authorization-model.md, раздел 4).
+type Relations interface {
+	BindDevice(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID) error
+	UnbindDevice(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID) error
+}
+
 // Manager — привязка устройств.
 type Manager struct {
-	pool    *pg.Pool
-	repo    Repository
-	tenants tenantport.Tenant
-	events  msgbus.Publisher
-	mac     MAC
-	limiter AttemptLimiter
-	clock   clock.Clock
-	floor   time.Duration
-	wait    func(ctx context.Context, d time.Duration)
-	random  io.Reader
+	pool      *pg.Pool
+	repo      Repository
+	tenants   tenantport.Tenant
+	events    msgbus.Publisher
+	relations Relations
+	mac       MAC
+	limiter   AttemptLimiter
+	clock     clock.Clock
+	floor     time.Duration
+	wait      func(ctx context.Context, d time.Duration)
+	random    io.Reader
 }
 
 // Option — необязательный параметр Manager.
@@ -128,12 +138,13 @@ func WithFailureFloor(floor time.Duration, wait func(ctx context.Context, d time
 
 // New собирает привязку. tenants — порт модуля tenant: статус
 // организации и пределы её тарифа; events — публикатор исходящей таблицы
-// devices.outbox; mac — имитовставка с ключом crypto.hmac_key; limiter —
-// ограничение неуспешных попыток (R0.5.3).
-func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, mac MAC,
-	limiter AttemptLimiter, clk clock.Clock, opts ...Option) *Manager {
-	m := &Manager{pool: pool, repo: repo, tenants: tenants, events: events, mac: mac, limiter: limiter, clock: clk,
-		floor: FailureFloor, wait: sleep, random: rand.Reader}
+// devices.outbox; relations — запись отношений в ту же таблицу (R1.3.2);
+// mac — имитовставка с ключом crypto.hmac_key; limiter — ограничение
+// неуспешных попыток (R0.5.3).
+func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, relations Relations,
+	mac MAC, limiter AttemptLimiter, clk clock.Clock, opts ...Option) *Manager {
+	m := &Manager{pool: pool, repo: repo, tenants: tenants, events: events, relations: relations, mac: mac,
+		limiter: limiter, clock: clk, floor: FailureFloor, wait: sleep, random: rand.Reader}
 	for _, o := range opts {
 		o(m)
 	}
@@ -245,6 +256,9 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 		if d, err = m.repo.Get(ctx, tx, b.DeviceID); err != nil {
 			return err
 		}
+		if err := m.relations.BindDevice(ctx, tx, b.TenantID, b.DeviceID); err != nil {
+			return err
+		}
 		return publish(ctx, tx, m.events, port.DeviceBindingChanged{
 			DeviceID:          b.DeviceID,
 			ChangeKind:        port.BindingBound,
@@ -282,9 +296,10 @@ var errNoSites = errors.New("device: площадок до R1.3.5 нет")
 //     устройства и с контекстом транзакции), снимает организацию,
 //     площадку и помещение, увеличивает номер привязки и записывает
 //     имитовставку НОВОГО кода — прежний код недействителен;
-//  2. роль возвращается к рабочей, и в devices.outbox записывается
+//  2. роль возвращается к рабочей, и в devices.outbox записываются
 //     device.binding.changed (UNBOUND) от имени прежней организации с
-//     признаком certificate_revoked = true.
+//     признаком certificate_revoked = true и удаление отношений
+//     device#organization и device#site движка авторизации (R1.3.2).
 //
 // Новый код возвращается вызывающему (10f/08, newClaimCodeRule): код на
 // корпусе после отвязки недействителен, и без нового устройство нельзя
@@ -319,6 +334,9 @@ func (m *Manager) Unbind(ctx context.Context, req port.UnbindDeviceRequest) (dom
 			return err
 		}
 		d = domain.Unbound(old, now)
+		if err := m.relations.UnbindDevice(ctx, tx, req.TenantID, d.ID); err != nil {
+			return err
+		}
 		ev := port.DeviceBindingChanged{
 			DeviceID:          d.ID,
 			ChangeKind:        port.BindingUnbound,

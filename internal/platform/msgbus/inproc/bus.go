@@ -227,7 +227,12 @@ func (b *Bus) Publisher(t outbox.Table) (msgbus.Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	relay, err := outbox.NewPublisher(b.pool, t, b, b.opts.Outbox)
+	// Шина берёт из таблицы только доменные события: записи RELATION той же
+	// таблицы (tenants, devices) публикует в движок авторизации отдельный
+	// процесс (alveola outbox-publisher, R1.3.2).
+	opts := b.opts.Outbox
+	opts.Kinds = []outbox.Kind{outbox.KindDomainEvent}
+	relay, err := outbox.NewPublisher(b.pool, t, b, opts)
 	if err != nil {
 		return nil, err
 	}

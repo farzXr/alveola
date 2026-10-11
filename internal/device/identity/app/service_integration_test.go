@@ -26,6 +26,7 @@ import (
 	"alveola/internal/device/identity/domain"
 	"alveola/internal/device/identity/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -123,11 +124,14 @@ func newEnv(t *testing.T) *env {
 	rdb := redis.NewClient(testkit.Redis(t).Options())
 	t.Cleanup(func() { assert.NoError(t, rdb.Close()) })
 	attempts := claim.New(pool, r, ratelimit.New(rdb, clk), clk, nil)
-	binder := binding.New(pool, r, tenantPort, events, mac, attempts, clk,
+	// Отношения движка авторизации — в ту же таблицу (R1.3.2).
+	relations, err := relation.NewWriter(outbox.Table("devices"), clk)
+	require.NoError(t, err)
+	binder := binding.New(pool, r, tenantPort, events, relations, mac, attempts, clk,
 		binding.WithFailureFloor(binding.FailureFloor, waits.wait))
 	return &env{
 		db: db, tenants: tenants, pool: pool, admin: admin,
-		registry: registry.New(pool, r, tenantPort, events, clk),
+		registry: registry.New(pool, r, tenantPort, events, relations, clk),
 		devices:  app.New(pool, r, binder),
 		status:   tenantstatus.New(pool, r),
 		mac:      mac,
@@ -191,7 +195,7 @@ func TestRegister_PublishesBindingChanged(t *testing.T) {
 		payload               []byte
 	)
 	require.NoError(t, e.admin.QueryRow(ctx, `
-		SELECT tenant_id, relation_key, topic, event_type, payload FROM devices.outbox`).
+		SELECT tenant_id, relation_key, topic, event_type, payload FROM devices.outbox WHERE kind = 'DOMAIN_EVENT'`).
 		Scan(&tenant, &key, &topic, &eventType, &payload))
 	require.NotNil(t, tenant)
 	assert.Equal(t, tenantB, *tenant)
@@ -212,6 +216,16 @@ func TestRegister_PublishesBindingChanged(t *testing.T) {
 		"certificate_revoked": false,
 		"changed_at":          float64(now.UnixMilli()),
 	}, body)
+
+	// Отношение организации устройства — в той же транзакции (R1.3.2).
+	var op string
+	require.NoError(t, e.admin.QueryRow(ctx, `
+		SELECT op, payload FROM devices.outbox WHERE kind = 'RELATION' AND relation_key = $1`,
+		relation.DeviceOrganizationKey(deviceID)).Scan(&op, &payload))
+	assert.Equal(t, "WRITE", op)
+	assert.JSONEq(t, `{"delete":{"entity_type":"device","entity_ids":["`+deviceID.String()+`"],"relation":"organization"},
+		"write":{"entity":{"type":"device","id":"`+deviceID.String()+`"},"relation":"organization",
+		"subject":{"type":"organization","id":"`+tenantB.String()+`"}}}`, string(payload))
 }
 
 func TestRegister_DuplicateSerialIsConflict(t *testing.T) {

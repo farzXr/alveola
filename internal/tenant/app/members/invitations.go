@@ -14,6 +14,7 @@ import (
 
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
 	"alveola/internal/tenant/domain"
@@ -265,7 +266,7 @@ func (s *Service) AcceptInvitation(ctx context.Context, req port.AcceptInvitatio
 		if err := s.invitations.MarkAccepted(ctx, tx, inv.ID, now); err != nil {
 			return err
 		}
-		return publishMemberChanged(ctx, tx, s.events, m, port.MemberAdded, nil, now)
+		return s.memberChanged(ctx, tx, m, port.MemberAdded, nil, now)
 	})
 	if err != nil {
 		return port.AcceptInvitationResponse{}, acceptError(err)
@@ -363,6 +364,25 @@ func (s *Service) active(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (doma
 		return domain.Member{}, domain.ErrMemberNotFound
 	}
 	return m, nil
+}
+
+// memberChanged — следствия изменения участника m в транзакции tx: событие
+// tenant.member.changed и отношение движка авторизации (R1.3.2) — роль
+// после добавления и смены роли, удаление всех отношений после
+// исключения. Одно место для обоих: событие без отношения (или наоборот)
+// разводило бы домен и движок (R-4).
+func (s *Service) memberChanged(ctx context.Context, tx pgx.Tx, m domain.Member, kind port.MemberChangeKind,
+	previous *domain.OrgRole, now time.Time) error {
+	var err error
+	if kind == port.MemberRemoved {
+		err = s.relations.RemoveOrgMember(ctx, tx, m.TenantID, m.UserID)
+	} else {
+		err = s.relations.SetOrgRole(ctx, tx, m.TenantID, m.UserID, authz.OrgRole(m.Role))
+	}
+	if err != nil {
+		return err
+	}
+	return publishMemberChanged(ctx, tx, s.events, m, kind, previous, now)
 }
 
 // publishMemberChanged публикует tenant.member.changed об участнике m в

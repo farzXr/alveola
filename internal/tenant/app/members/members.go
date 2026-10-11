@@ -121,6 +121,15 @@ func (s *Service) openEmail(ctx context.Context, tenantID, rowID uuid.UUID, se d
 	return email, nil
 }
 
+// Relations — отношения движка авторизации (relation.Writer над
+// tenants.outbox, R1.3.2): роль участника — отношение
+// organization:T#<роль>@user:U, записываемое в транзакции изменения
+// участника (authorization-model.md, раздел 4).
+type Relations interface {
+	SetOrgRole(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID, role authz.OrgRole) error
+	RemoveOrgMember(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) error
+}
+
 // Deps — зависимости сервиса.
 type Deps struct {
 	Pool        *pg.Pool
@@ -129,6 +138,8 @@ type Deps struct {
 	Tenants     TenantReader
 	// Events — публикатор исходящей таблицы tenants.outbox.
 	Events msgbus.Publisher
+	// Relations — запись отношений в tenants.outbox (R1.3.2).
+	Relations Relations
 	// Quota — предел пользователей тарифа (R0.4.11).
 	Quota UserQuota
 	// Sealer — nil: приглашения недоступны (служебные подкоманды
@@ -149,6 +160,7 @@ type Service struct {
 	invitations Invitations
 	tenants     TenantReader
 	events      msgbus.Publisher
+	relations   Relations
 	quota       UserQuota
 	sealer      Sealer
 	emails      Emails
@@ -160,7 +172,7 @@ type Service struct {
 func New(d Deps) *Service {
 	return &Service{
 		pool: d.Pool, repo: d.Members, invitations: d.Invitations, tenants: d.Tenants,
-		events: d.Events, quota: d.Quota, sealer: d.Sealer, emails: d.Emails, clock: d.Clock, random: d.Random,
+		events: d.Events, relations: d.Relations, quota: d.Quota, sealer: d.Sealer, emails: d.Emails, clock: d.Clock, random: d.Random,
 	}
 }
 

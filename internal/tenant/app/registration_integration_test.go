@@ -15,6 +15,7 @@ import (
 
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/tenant/port"
 )
 
@@ -69,7 +70,7 @@ func TestRegister_PendingVerificationWithOwner(t *testing.T) {
 	var topic, eventType string
 	var payload []byte
 	require.NoError(t, admin.QueryRow(ctx,
-		`SELECT topic, event_type, payload FROM tenants.outbox WHERE tenant_id = $1`, tn.TenantID).
+		`SELECT topic, event_type, payload FROM tenants.outbox WHERE tenant_id = $1 AND kind = 'DOMAIN_EVENT'`, tn.TenantID).
 		Scan(&topic, &eventType, &payload))
 	assert.Equal(t, port.TopicTenantMemberChanged, topic)
 	assert.Equal(t, port.EventTypeTenantMemberChanged, eventType)
@@ -79,6 +80,26 @@ func TestRegister_PendingVerificationWithOwner(t *testing.T) {
 	assert.Equal(t, owner, ev.UserID)
 	assert.Equal(t, port.RoleOwner, ev.OrgRole)
 	assert.Nil(t, ev.PreviousOrgRole)
+
+	// Отношение владельца для движка авторизации — в той же транзакции
+	// (R1.3.2): organization:T#owner@user:U вместо любой прежней роли.
+	assertRelation(t, admin, tn.TenantID, relation.OrgRoleKey(tn.TenantID, owner), "WRITE",
+		`{"delete":{"entity_type":"organization","entity_ids":["`+tn.TenantID.String()+`"],"subject_type":"user","subject_ids":["`+owner.String()+`"]},
+		  "write":{"entity":{"type":"organization","id":"`+tn.TenantID.String()+`"},"relation":"owner","subject":{"type":"user","id":"`+owner.String()+`"}}}`)
+}
+
+// assertRelation — последняя запись RELATION ключа key организации tenant:
+// операция и тело.
+func assertRelation(t *testing.T, admin *pgx.Conn, tenant uuid.UUID, key, op, payload string) {
+	t.Helper()
+	var gotOp string
+	var gotPayload []byte
+	require.NoError(t, admin.QueryRow(t.Context(), `
+		SELECT op, payload FROM tenants.outbox
+		WHERE tenant_id = $1 AND kind = 'RELATION' AND relation_key = $2 ORDER BY seq DESC LIMIT 1`, tenant, key).
+		Scan(&gotOp, &gotPayload))
+	assert.Equal(t, op, gotOp)
+	assert.JSONEq(t, payload, string(gotPayload))
 }
 
 // Участник одной организации вторую не регистрирует: 409, а не вторая

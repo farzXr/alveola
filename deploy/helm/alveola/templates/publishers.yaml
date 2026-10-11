@@ -1,0 +1,111 @@
+{{- /*
+Публикаторы отношений движка авторизации (R1.3.2; authorization-model.md,
+раздел 4; 13a-technology-stack.md, раздел 6.2, п. 4): alveola
+outbox-publisher tenant и device — отдельные Deployment из того же образа,
+каждый со своим ServiceAccount и ключом Permify publisher (Secret
+secrets.publisher). Только у них есть код записи в движок; процесс serve
+отношения не публикует (его шина берёт из tenants.outbox и devices.outbox
+только доменные события).
+
+Одна реплика: публикатор с арендой записей допускает несколько, но
+порядок внутри ключа и так соблюдён, а пропускная способность одной
+реплики на порядки выше потока смен ролей и привязок. Выкат — Recreate:
+две версии публикатора одновременно не нужны, а пауза в секунды
+укладывается в SLO публикации (5 с) с запасом повторов.
+
+В blueGreen (prod) публикаторы не делятся на слоты: они не обслуживают
+запросов, и новая версия начинает публиковать при выкате нового слота.
+*/ -}}
+{{- $root := . }}
+{{- if .Values.publishers.enabled }}
+{{- range $kind := list "tenant" "device" }}
+{{- $name := printf "%s-%s-outbox-publisher" (include "alveola.fullname" $root) $kind }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "alveola.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $kind }}-outbox-publisher
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "alveola.labels" $root | nindent 4 }}
+    app.kubernetes.io/component: {{ $kind }}-outbox-publisher
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "alveola.selectorLabels" $root | nindent 6 }}
+      app.kubernetes.io/component: {{ $kind }}-outbox-publisher
+  template:
+    metadata:
+      labels:
+        {{- include "alveola.selectorLabels" $root | nindent 8 }}
+        app.kubernetes.io/component: {{ $kind }}-outbox-publisher
+        app.kubernetes.io/version: {{ include "alveola.tag" $root | quote }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: {{ $name }}
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: publisher
+          image: {{ include "alveola.image" $root }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: ["outbox-publisher", {{ $kind | quote }}]
+          ports:
+            - name: ops
+              containerPort: 9090
+          env:
+            - name: ALVEOLA_APP__INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- include "alveola.configEnv" $root | trim | nindent 12 }}
+          envFrom:
+            # ALVEOLA_PG__DSN, ALVEOLA_CRYPTO__MASTER_KEY (очередь
+            # неразобранных), ALVEOLA_PERMIFY__TOKEN (ключ publisher);
+            # ALVEOLA_OIDC__CLIENT_SECRET — только для проверки конфигурации
+            # (тот же config, что у serve: адрес возврата BFF требует
+            # секрет клиента). Секрет приложения alveola-app публикатору не
+            # выдаётся.
+            - secretRef:
+                name: {{ $root.Values.secrets.publisher }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: ops
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: ops
+            periodSeconds: 10
+          resources:
+            {{- toYaml $root.Values.publishers.resources | nindent 12 }}
+          securityContext:
+            {{- include "alveola.containerSecurityContext" $root | nindent 12 }}
+{{- end }}
+{{- end }}

@@ -78,6 +78,7 @@ import (
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -255,7 +256,7 @@ func newTenantModule(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, cipher *
 		return nil, err
 	}
 	emails := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
-	return newTenantService(pool, events, cipher, emails, devices, rules, clk, logger), nil
+	return newTenantService(pool, events, cipher, emails, devices, rules, clk, logger)
 }
 
 // newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):
@@ -542,9 +543,15 @@ func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, tenants
 	if err != nil {
 		return nil, err
 	}
+	// Отношения движка авторизации (R1.3.2) — в ту же таблицу; публикует их
+	// не шина, а отдельный процесс alveola outbox-publisher device.
+	relations, err := relation.NewWriter(devicesOutbox, clk)
+	if err != nil {
+		return nil, err
+	}
 	repo := devicerepo.NewDeviceRepo()
 	attempts := claim.New(pool, repo, limiter, clk, logger)
-	return binding.New(pool, repo, tenants, events, mac, attempts, clk), nil
+	return binding.New(pool, repo, tenants, events, relations, mac, attempts, clk), nil
 }
 
 // runtimeOutbox — исходящая таблица модуля device/runtime

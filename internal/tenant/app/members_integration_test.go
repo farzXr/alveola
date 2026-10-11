@@ -15,6 +15,7 @@ import (
 
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/tenant/port"
 )
 
@@ -87,6 +88,23 @@ func TestUS211_AssignRole(t *testing.T) {
 	assert.Equal(t, port.RoleAdmin, events[1].OrgRole)
 	require.NotNil(t, events[1].PreviousOrgRole)
 	assert.Equal(t, port.RoleViewer, *events[1].PreviousOrgRole)
+
+	// Отношение движка (R1.3.2): прежняя роль удаляется и новая
+	// записывается одной записью ключа роли участника.
+	org, user := tn.TenantID.String(), member.String()
+	assertRelation(t, adminConn(t, e), tn.TenantID, relation.OrgRoleKey(tn.TenantID, member), "WRITE",
+		`{"delete":{"entity_type":"organization","entity_ids":["`+org+`"],"subject_type":"user","subject_ids":["`+user+`"]},
+		  "write":{"entity":{"type":"organization","id":"`+org+`"},"relation":"admin","subject":{"type":"user","id":"`+user+`"}}}`)
+}
+
+// adminConn — соединение суперпользователя (исходящую таблицу рабочая
+// роль только пополняет).
+func adminConn(t *testing.T, e *env) *pgx.Conn {
+	t.Helper()
+	admin, err := pgx.Connect(t.Context(), e.db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+	return admin
 }
 
 // US-211 (уровень модуля): исключение — состояние REMOVED, почта и имя
@@ -127,6 +145,10 @@ func TestUS211_RemoveMember(t *testing.T) {
 	require.Len(t, events, 2)
 	assert.Equal(t, port.MemberRemoved, events[1].ChangeKind)
 	assert.Equal(t, port.RoleOperator, events[1].OrgRole)
+	// Шаг 5 removeFlow (10e/08; R1.3.2): все отношения участника с
+	// организацией удаляются в той же транзакции.
+	assertRelation(t, adminConn(t, e), tn.TenantID, relation.OrgRoleKey(tn.TenantID, member), "DELETE",
+		`{"delete":{"entity_type":"organization","entity_ids":["`+tn.TenantID.String()+`"],"subject_type":"user","subject_ids":["`+member.String()+`"]}}`)
 
 	_, err = e.svc.RemoveMember(ctx, port.RemoveMemberRequest{TenantID: tn.TenantID, UserID: member, RemovedByUserID: owner})
 	assert.True(t, apperr.Is(err, apperr.NotFound), "%v", err)

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
@@ -54,17 +55,20 @@ type Service struct {
 	repo    Repository
 	members MemberWriter
 	events  msgbus.Publisher
-	emails  members.Emails
-	clock   clock.Clock
+	// relations — роль владельца в движке авторизации (R1.3.2).
+	relations members.Relations
+	emails    members.Emails
+	clock     clock.Clock
 }
 
 // New возвращает сервис. events — публикатор исходящей таблицы
-// tenants.outbox (событие tenant.member.changed при регистрации), emails —
+// tenants.outbox (событие tenant.member.changed при регистрации),
+// relations — запись отношения владельца в ту же таблицу (R1.3.2), emails —
 // поле адреса владельца (R0.10.8; nil — регистрация с владельцем
 // недоступна, служебное создание организации — доступно).
-func New(pool *pg.Pool, repo Repository, mw MemberWriter, events msgbus.Publisher, emails members.Emails,
-	clk clock.Clock) *Service {
-	return &Service{pool: pool, repo: repo, members: mw, events: events, emails: emails, clock: clk}
+func New(pool *pg.Pool, repo Repository, mw MemberWriter, events msgbus.Publisher, relations members.Relations,
+	emails members.Emails, clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, members: mw, events: events, relations: relations, emails: emails, clock: clk}
 }
 
 // CreateTenant создаёт организацию. Идентификатор — UUIDv7, присваивает
@@ -98,7 +102,8 @@ func (s *Service) CreateTenant(ctx context.Context, req port.CreateTenantRequest
 
 // register — регистрация организации пользователем (FR-1, US-101): в
 // одной транзакции организация в PENDING_VERIFICATION, её владелец
-// (tenants.users, OWNER) и событие tenant.member.changed (ADDED). По
+// (tenants.users, OWNER), отношение organization:T#owner@user:U для
+// движка авторизации (R1.3.2) и событие tenant.member.changed (ADDED). По
 // событию Identity & Access привязывает учётную запись владельца к
 // организации (атрибут tenant_id у провайдера) и просит провайдера
 // отправить письмо подтверждения адреса (FR-5).
@@ -138,6 +143,9 @@ func (s *Service) register(ctx context.Context, req port.CreateTenantRequest) (p
 			return err
 		}
 		if err := s.members.Insert(ctx, tx, owner); err != nil {
+			return err
+		}
+		if err := s.relations.SetOrgRole(ctx, tx, id, owner.UserID, authz.OrgRole(owner.Role)); err != nil {
 			return err
 		}
 		return s.events.Publish(ctx, tx, msgbus.Event{

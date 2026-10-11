@@ -54,6 +54,15 @@ func TestRun_DeviceUsage(t *testing.T) {
 	assert.Contains(t, err.Error(), "alveola device register --tenant")
 }
 
+func TestRun_OutboxPublisherUsage(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"outbox-publisher"}, {"outbox-publisher", "rules"}} {
+		err := run(t.Context(), args, &bytes.Buffer{})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "alveola outbox-publisher tenant|device")
+	}
+}
+
 // alveola webpush keys (R0.8.6): пара ключей VAPID строками переменных
 // окружения; публичный ключ соответствует закрытому — адаптер Web Push
 // принимает пару.

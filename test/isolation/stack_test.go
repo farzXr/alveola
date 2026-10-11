@@ -47,6 +47,7 @@ import (
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	authzmocks "alveola/internal/platform/authz/mocks"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/crypto/pgkeys"
@@ -135,6 +136,13 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		return p
 	}
 
+	// Записи отношений движка авторизации (R1.3.2) — тоже только в outbox.
+	relations := func(schema string) *relation.Writer {
+		w, err := relation.NewWriter(outbox.Table(schema), clk)
+		require.NoError(t, err)
+		return w
+	}
+
 	// Реестр устройств без привязки — для отчёта об использовании и
 	// решений о доступе; с привязкой — для Gateway (как
 	// newDeviceRegistry и newDevices).
@@ -146,11 +154,12 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	tenants := tenantapp.New(tenantapp.Deps{
 		Pool: e.pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
 		Invitations: tenantrepo.NewInvitationRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
-		Devices: registry, Rules: ruleCounter, Events: publisher("tenants"), Sealer: cipher, Emails: emails,
+		Devices: registry, Rules: ruleCounter, Events: publisher("tenants"), Relations: relations("tenants"),
+		Sealer: cipher, Emails: emails,
 		Clock: clk, Logger: logger,
 	})
 	limiter := ratelimit.New(rdb, clk)
-	bind := binding.New(e.pool, devRepo, tenants, publisher("devices"), mac,
+	bind := binding.New(e.pool, devRepo, tenants, publisher("devices"), relations("devices"), mac,
 		claim.New(e.pool, devRepo, limiter, clk, logger), clk)
 	devices := deviceapp.New(e.pool, devRepo, bind)
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -14,6 +15,7 @@ import (
 	"alveola/internal/device/identity/domain"
 	"alveola/internal/device/identity/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz/relation"
 )
 
 // bindAs привязывает устройство к организации tenant кодом code.
@@ -92,6 +94,26 @@ func TestUS306_UnbindIssuesNewCode(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(3), card.Device.BindingGeneration)
 	assert.Empty(t, card.Device.Room, "подпись прежнего владельца новому не видна")
+
+	// Отношения движка (R1.3.2) по ключу организации устройства в порядке
+	// seq: привязка к A, удаление при отвязке, привязка к B; площадка —
+	// удаление своим ключом.
+	rows, err := e.admin.Query(ctx, `
+		SELECT op, payload->'write'->'subject'->>'id' FROM devices.outbox
+		WHERE kind = 'RELATION' AND relation_key = $1 ORDER BY seq`, relation.DeviceOrganizationKey(dev.DeviceID))
+	require.NoError(t, err)
+	type rel struct {
+		Op      string
+		Subject *string
+	}
+	got3, err := pgx.CollectRows(rows, pgx.RowToStructByPos[rel])
+	require.NoError(t, err)
+	a, b := e.tenants.A.ID.String(), e.tenants.B.ID.String()
+	assert.Equal(t, []rel{{"WRITE", &a}, {"DELETE", nil}, {"WRITE", &b}}, got3)
+	var siteOp string
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT op FROM devices.outbox WHERE kind = 'RELATION' AND relation_key = $1`,
+		relation.DeviceSiteKey(dev.DeviceID)).Scan(&siteOp))
+	assert.Equal(t, "DELETE", siteOp)
 }
 
 // Отвязать можно только своё привязанное устройство: чужое,

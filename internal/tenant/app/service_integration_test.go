@@ -17,6 +17,7 @@ import (
 	deviceport "alveola/internal/device/identity/port"
 	monitoringport "alveola/internal/monitoring/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -100,6 +101,9 @@ func newEnv(t *testing.T) *env {
 	// здесь некому — проверяется сама запись.
 	events, err := inproc.OutboxPublisher(outbox.Table("tenants"), clk)
 	require.NoError(t, err)
+	// Отношения движка авторизации — в ту же таблицу (R1.3.2).
+	relations, err := relation.NewWriter(outbox.Table("tenants"), clk)
+	require.NoError(t, err)
 	// Ключ запечатывания токенов приглашений (R0.4.7).
 	cipher, err := crypto.New([]byte("0123456789abcdef0123456789abcdef"))
 	require.NoError(t, err)
@@ -123,7 +127,7 @@ func newEnv(t *testing.T) *env {
 		svc: app.New(app.Deps{
 			Pool: pool, Tenants: repo.NewTenantRepo(), Members: repo.NewMemberRepo(),
 			Invitations: repo.NewInvitationRepo(), Plans: domain.DefaultPlanCatalog(), Devices: devices, Rules: rules,
-			Events: events,
+			Events: events, Relations: relations,
 			Sealer: cipher, Emails: emails, Clock: clk, Logger: slog.New(slog.DiscardHandler),
 		}),
 	}

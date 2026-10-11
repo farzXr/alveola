@@ -14,6 +14,7 @@ import (
 
 	deviceport "alveola/internal/device/identity/port"
 	monitoringport "alveola/internal/monitoring/port"
+	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -82,7 +83,7 @@ func newTenantOutboxService(pool *pg.Pool, clk clock.Clock) (*tenantapp.Service,
 	if err != nil {
 		return nil, err
 	}
-	return newTenantService(pool, events, nil, nil, nil, nil, clk, slog.Default()), nil
+	return newTenantService(pool, events, nil, nil, nil, nil, clk, slog.Default())
 }
 
 // newTenantService — модуль tenant с тарифной таблицей
@@ -94,13 +95,20 @@ func newTenantOutboxService(pool *pg.Pool, clk clock.Clock) (*tenantapp.Service,
 // владельцем и приглашения недоступны, служебным подкомандам не нужны);
 // devices и rules — порты Device Identity и Monitoring & Rules для отчёта
 // об использовании (R0.4.12, R0.7.1; nil — отчёт недоступен: служебным
-// подкомандам он не нужен).
+// подкомандам он не нужен). Отношения движка авторизации пишутся в
+// tenants.outbox всегда (R1.3.2), в serve и в служебных подкомандах
+// одинаково: публикует их отдельный процесс alveola outbox-publisher tenant.
 func newTenantService(pool *pg.Pool, events msgbus.Publisher, sealer *crypto.Cipher, emails *crypto.Field,
-	devices deviceport.DeviceRegistry, rules monitoringport.MonitoringRules, clk clock.Clock, logger *slog.Logger) *tenantapp.Service {
+	devices deviceport.DeviceRegistry, rules monitoringport.MonitoringRules, clk clock.Clock,
+	logger *slog.Logger) (*tenantapp.Service, error) {
+	relations, err := relation.NewWriter(tenantsOutbox, clk)
+	if err != nil {
+		return nil, err
+	}
 	d := tenantapp.Deps{
 		Pool: pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
 		Invitations: tenantrepo.NewInvitationRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
-		Events: events, Clock: clk, Logger: logger,
+		Events: events, Relations: relations, Clock: clk, Logger: logger,
 	}
 	if sealer != nil {
 		d.Sealer = sealer
@@ -114,7 +122,7 @@ func newTenantService(pool *pg.Pool, events msgbus.Publisher, sealer *crypto.Cip
 	if rules != nil {
 		d.Rules = rules
 	}
-	return tenantapp.New(d)
+	return tenantapp.New(d), nil
 }
 
 // runTenantCmd выполняет подкоманду над готовым портом (тесты передают

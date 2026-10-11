@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -50,6 +51,12 @@ type PublisherOptions struct {
 	// взятая упавшим публикатором, возвращается в очередь по его
 	// истечении.
 	Lease time.Duration
+	// Kinds — виды записей, которые берёт публикатор; пусто — все. У
+	// таблиц tenants и devices два получателя (R1.3.2): доменные события
+	// публикует шина процесса serve (KindDomainEvent), отношения — отдельный
+	// публикатор отношений (KindRelation). Каждый берёт только свои записи,
+	// а условие «голова ключа» проверяется по всем записям ключа.
+	Kinds []Kind
 	// MaxBackoff — предельная пауза перед повтором записи, которую Sink
 	// отверг (5 мин). Пауза растёт вдвое с каждой попыткой, начиная с Lease.
 	MaxBackoff time.Duration
@@ -89,15 +96,17 @@ func (o PublisherOptions) withDefaults() PublisherOptions {
 //
 // Публикатор работает под служебной ролью alveola_outbox_publisher
 // (строка И-3 tenant-isolation.md): под общей политикой он видел бы нуль
-// строк. На R0–R1 он выполняется внутри процесса монолита, как и шина,
-// которой он передаёт события; отдельный Deployment со своим
-// ServiceAccount (13a, раздел 6.2, п. 4) нужен с появлением движка
-// авторизации, запись в который разрешена только публикатору.
+// строк. Доменные события на R0–R1 публикуются внутри процесса монолита,
+// как и шина, которой он их передаёт; отношения движка авторизации — в
+// отдельном процессе со своим ServiceAccount (alveola outbox-publisher,
+// R1.3.2; 13a, раздел 6.2, п. 4): запись в движок разрешена только ему.
 type Publisher struct {
 	pool  *pg.Pool
 	table Table
 	sink  Sink
 	opts  PublisherOptions
+	kinds []string
+	kind  string
 	m     metrics
 }
 
@@ -112,7 +121,20 @@ func NewPublisher(pool *pg.Pool, t Table, sink Sink, opts PublisherOptions) (*Pu
 	if err != nil {
 		return nil, err
 	}
-	return &Publisher{pool: pool, table: t, sink: sink, opts: opts, m: m}, nil
+	var kinds []string
+	for _, k := range opts.Kinds {
+		if k != KindDomainEvent && k != KindRelation {
+			return nil, fmt.Errorf("%w: %q", ErrInvalidKind, k)
+		}
+		kinds = append(kinds, string(k))
+	}
+	// Метка kind метрик: какие записи публикует этот публикатор — «any»,
+	// если все.
+	kind := strings.Join(kinds, ",")
+	if kind == "" {
+		kind = "any"
+	}
+	return &Publisher{pool: pool, table: t, sink: sink, opts: opts, kinds: kinds, kind: kind, m: m}, nil
 }
 
 // Run публикует записи до отмены ctx. Ошибки цикла пишутся в журнал и не
@@ -167,7 +189,7 @@ func (p *Publisher) PublishOnce(ctx context.Context) (int, error) {
 	}
 
 	if err := p.sink.Publish(ctx, msgs); err != nil {
-		p.m.failures.Add(ctx, int64(len(msgs)), p.m.attrs(p.table))
+		p.m.failures.Add(ctx, int64(len(msgs)), p.m.attrs(p.table, p.kind))
 		if ferr := p.fail(ctx, ids, err); ferr != nil {
 			return 0, errors.Join(err, ferr)
 		}
@@ -181,7 +203,7 @@ func (p *Publisher) PublishOnce(ctx context.Context) (int, error) {
 	}
 	now := time.Now()
 	for _, m := range msgs {
-		p.m.latency.Record(ctx, now.Sub(m.CreatedAt).Seconds(), p.m.attrs(p.table))
+		p.m.latency.Record(ctx, now.Sub(m.CreatedAt).Seconds(), p.m.attrs(p.table, p.kind))
 	}
 	return len(msgs), nil
 }
@@ -195,7 +217,10 @@ func (p *Publisher) PublishOnce(ctx context.Context) (int, error) {
 // предшественницы, поэтому гонки двух реплик за один ключ нет: пока
 // голова не отмечена, следующая запись ключа не берётся никем.
 // Следствие — в пакете не больше одной записи на ключ; записи разных
-// ключей идут пакетом.
+// ключей идут пакетом. Фильтр видов (Kinds) применяется к самой записи, а
+// не к её предшественницам: ключи доменных событий и отношений не
+// пересекаются, но порядок внутри ключа не должен зависеть от того, кто
+// публикует его записи.
 func (p *Publisher) claim(ctx context.Context) ([]Message, error) {
 	t := p.table.ident()
 	var msgs []Message
@@ -206,6 +231,7 @@ func (p *Publisher) claim(ctx context.Context) ([]Message, error) {
 			    SELECT o.id FROM `+t+` o
 			    WHERE o.published_at IS NULL
 			      AND (o.locked_until IS NULL OR o.locked_until < now())
+			      AND ($3::text[] IS NULL OR o.kind = ANY($3))
 			      AND NOT EXISTS (
 			          SELECT 1 FROM `+t+` prev
 			          WHERE prev.relation_key = o.relation_key
@@ -221,7 +247,7 @@ func (p *Publisher) claim(ctx context.Context) ([]Message, error) {
 			WHERE o.id = claimed.id
 			RETURNING o.id, o.tenant_id, o.relation_key, o.kind, o.op, o.priority, o.topic,
 			          o.event_type, o.payload, o.traceparent, o.created_at, o.seq, o.attempts`,
-			p.opts.Batch, p.opts.Lease.Seconds())
+			p.opts.Batch, p.opts.Lease.Seconds(), p.kinds)
 		if err != nil {
 			return err
 		}
@@ -234,10 +260,10 @@ func (p *Publisher) claim(ctx context.Context) ([]Message, error) {
 		var age float64
 		if err := tx.QueryRow(ctx, `
 			SELECT COALESCE(EXTRACT(EPOCH FROM now() - min(created_at)), 0)::float8
-			FROM `+t+` WHERE published_at IS NULL`).Scan(&age); err != nil {
+			FROM `+t+` WHERE published_at IS NULL AND ($1::text[] IS NULL OR kind = ANY($1))`, p.kinds).Scan(&age); err != nil {
 			return err
 		}
-		p.m.pendingAge.Record(ctx, age, p.m.attrs(p.table))
+		p.m.pendingAge.Record(ctx, age, p.m.attrs(p.table, p.kind))
 		return nil
 	})
 	if err != nil {
@@ -337,8 +363,11 @@ func deref(s *string) string {
 
 // metrics — показатели публикатора (10e/06-outbox-publisher.puml). Имена
 // — 00-conventions.md, раздел 13; экспортёр Prometheus добавляет к ним
-// единицу (_seconds) и суффикс счётчика (_total). Метка — только имя
-// таблицы: значений столько же, сколько схем-производителей.
+// единицу (_seconds) и суффикс счётчика (_total). Метки — имя таблицы
+// (столько значений, сколько схем-производителей) и виды записей
+// публикатора kind (DOMAIN_EVENT, RELATION, any; R1.3.2): задержка
+// публикации отношений — показатель окна отзыва прав (07-slo-catalog.md,
+// раздел 5) — отделяется от задержки доменных событий той же таблицы.
 type metrics struct {
 	pendingAge metric.Float64Gauge
 	latency    metric.Float64Histogram
@@ -368,6 +397,6 @@ func newMetrics(mp metric.MeterProvider) (metrics, error) {
 	return metrics{pendingAge: pendingAge, latency: latency, failures: failures}, nil
 }
 
-func (metrics) attrs(t Table) metric.MeasurementOption {
-	return metric.WithAttributes(attribute.String("table", t.String()))
+func (metrics) attrs(t Table, kind string) metric.MeasurementOption {
+	return metric.WithAttributes(attribute.String("table", t.String()), attribute.String("kind", kind))
 }

@@ -314,6 +314,18 @@ if ! secret_exists alveola-migrate; then
         --from-literal=ALVEOLA_PG__DSN="$owner_dsn" \
         --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
 fi
+# Публикаторы отношений движка авторизации (R1.3.2): свой секрет с ключом
+# publisher Permify — секрет приложения alveola-app им не выдаётся. Мастер-ключ
+# — очередь неразобранных (дефектные записи отношений); секрет клиента BFF —
+# только для проверки конфигурации (тот же config, что у serve).
+if ! secret_exists alveola-publisher; then
+    log "секрет alveola-publisher"
+    kubectl -n "$NS" create secret generic alveola-publisher \
+        --from-literal=ALVEOLA_PG__DSN="postgres://alveola:${app_pw}@${pg_host}:5432/alveola?sslmode=require" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)" \
+        --from-literal=ALVEOLA_OIDC__CLIENT_SECRET="$(secret_value keycloak-clients bff)"
+fi
 # Задача миграций получает тот же config чарта, что и serve (R0.3.9), а с
 # адресом возврата BFF (oidc.redirect_url) проверка конфигурации требует
 # и секрет клиента: без него alveola migrate отказывает при загрузке
