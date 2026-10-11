@@ -487,11 +487,16 @@ func newConsoleSessions(cfg config.Config, c redis.UniversalClient, cipher *cryp
 
 // newAdmin — журнал операторов (модуль admin, R1.4.2): запись ролью
 // alveola_audit_writer (только INSERT), чтение — alveola_audit_reader
-// (И-9), персональные данные — шифротекстом ключа организации.
+// (И-9), персональные данные — шифротекстом ключа организации; отказы
+// записи — счётчик для AL-AUDIT-FAIL (R1.7.3).
 func newAdmin(pool *pg.Pool, keys *crypto.TenantKeys, tenants tenantport.Tenant, clk clock.Clock,
-	logger *slog.Logger) adminport.PlatformAdmin {
-	return adminapp.New(adminapp.Deps{Repo: adminrepo.NewAuditRepo(pool), Reader: adminrepo.NewAuditReader(pool),
-		Keys: keys, Tenants: tenants, Clock: clk, Logger: logger})
+	tel *otel.Telemetry) (adminport.PlatformAdmin, error) {
+	repo, err := adminrepo.NewAuditRepo(pool).WithMetrics(tel.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
+	return adminapp.New(adminapp.Deps{Repo: repo, Reader: adminrepo.NewAuditReader(pool),
+		Keys: keys, Tenants: tenants, Clock: clk, Logger: tel.Logger}), nil
 }
 
 // newPlatformHealth — сводка состояния платформы (модуль admin, R1.7.2):
@@ -653,6 +658,12 @@ func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, 
 		// метрик (networkPolicy.metricsFrom).
 		mux.Handle("POST "+alertmanager.Path, alertmanager.Handler(status, token, tel.Logger))
 	}
+	// Доступность зависимостей готовности как метрика (R1.7.3,
+	// AL-REDIS-DOWN): отказ регистрации — без метрики, но не без
+	// служебного слушателя.
+	if err := health.Instrument(tel.MeterProvider); err != nil {
+		tel.Logger.Warn("метрика доступности зависимостей не зарегистрирована", "err", err)
+	}
 	h := httpx.Chain(mux, httpx.Recoverer(pw, tel.Logger))
 	return OpsServer{httpx.NewServer("ops", cfg.HTTP.OpsAddr, h, cfg.HTTP, tel.Logger)}
 }
@@ -731,9 +742,11 @@ func newRuntimeStore(rdb redis.UniversalClient) *runtimecache.RedisStatusStore {
 // живости MQTT → индекс присутствия в Redis; обход индекса раз в 5 с с
 // засевом из реестра (И-8); device.status.changed — через runtime.outbox;
 // подписки на device.binding.changed и device.certificate.revoked
-// (R1.6.2) регистрируются в шине до её запуска.
+// (R1.6.2) регистрируются в шине до её запуска; задержка обнаружения
+// потери связи — гистограмма (R1.7.3).
 func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *runtimecache.RedisStatusStore,
-	cmds *commands.Service, clk clock.Clock, logger *slog.Logger) (*DeviceRuntime, error) {
+	cmds *commands.Service, clk clock.Clock, tel *otel.Telemetry) (*DeviceRuntime, error) {
+	logger := tel.Logger
 	events, err := bus.Publisher(runtimeOutbox)
 	if err != nil {
 		return nil, err
@@ -763,7 +776,12 @@ func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *
 	if err != nil {
 		return nil, err
 	}
-	sweeper := liveness.NewSweeper(store, producer, pool, runtimerepo.BoundDevices{}, clk, logger)
+	// Задержка обнаружения потери связи (R1.7.3, AL-OFFLINE-DETECT).
+	sweeper, err := liveness.NewSweeper(store, producer, pool, runtimerepo.BoundDevices{}, clk, logger).
+		WithMetrics(tel.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
 	sweeper.OnSeed(cmds.RestoreMarks)
 	return &DeviceRuntime{Heartbeats: heartbeats, Acks: acks, Sweeper: sweeper, Tracker: tracker}, nil
 }

@@ -9,6 +9,21 @@
 # срабатывания тревоги (received_at показания) до приёма письма релеем,
 # только первичные оповещения. Реестр — 07-slo-catalog.md, раздел 2.3;
 # плейбук — 13-runbook.md, 4.18.
+#
+# R1.7.3: AL-NOTIF-ORPHAN и AL-NOTIF-QUEUE на источниках R0–R1 (шина —
+# исходящие таблицы и очередь river, RabbitMQ нет):
+#   - тревога без доставки — событие тревоги, которое подписчик
+#     notification.alerts не обработал и записал в очередь неразобранных
+#     (alveola_msgbus_deliveries_total{outcome="failed"}): других путей
+#     потери задания между тревогой и доставкой на R0–R1 нет. Тревога
+#     организации без адресатов (R0.8.3) этим показателем не видна — она
+#     обработана, а не потеряна;
+#   - доля отказов внешнего канала — исходы попыток доставки по каналу
+#     (alveola_notification_attempts_total{channel, result}: sent — принято
+#     провайдером, failed — отказ провайдера);
+#   - глубина очереди не экспортируется; её симптом для клиента —
+#     ожидание задания критической очереди (alveola_notification_queue_wait_seconds,
+#     07-slo-catalog.md, раздел 14: P95 ≤ 2 с).
 groups:
   - name: alveola-notifications
     interval: 1m
@@ -41,3 +56,60 @@ groups:
           # Текст для клиентов на странице состояния (R1.7.2): без
           # технических подробностей.
           public_summary: Критические оповещения доставляются с задержкой. Ведутся работы по восстановлению.
+
+      - record: alveola:notification_queue_wait_critical:p95_5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(alveola_notification_queue_wait_seconds_bucket{queue="critical"}[5m])))
+
+      # AL-NOTIF-ORPHAN — хотя бы одно событие тревоги за 15 минут не
+      # обработано подписчиком оповещений: тревога зарегистрирована, а
+      # оповещения о ней не будет. Без for — каждое такое событие уже
+      # потерянное оповещение.
+      - alert: AL-NOTIF-ORPHAN
+        expr: sum(increase(alveola_msgbus_deliveries_total{consumer="notification.alerts",outcome="failed"}[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: События тревог не дошли до доставки оповещений
+          description: >-
+            За 15 минут {{ $value | humanize }} событий тревог записано в
+            очередь неразобранных подписчиком notification.alerts — по этим
+            тревогам оповещения не отправлены.
+          runbook: 13-runbook.md, 4.19 «Тревога без записи о доставке»
+
+      # AL-NOTIF-QUEUE — задания критической очереди ждут исполнителя
+      # дольше 2 с (P95 за 5 минут) 5 минут подряд.
+      - alert: AL-NOTIF-QUEUE
+        expr: alveola:notification_queue_wait_critical:p95_5m > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Скопление очереди критических оповещений
+          description: >-
+            95-й перцентиль ожидания задания доставки критической очереди за
+            5 минут — {{ $value | humanize }} с (норма — 2 с).
+          runbook: "13-runbook.md, 4.12 «RabbitMQ: рост очереди исходящих уведомлений»"
+
+      # AL-NOTIF-CHANNEL — провайдер канала отказывает больше чем в 10 %
+      # попыток за 15 минут (и не меньше трёх отказов) 10 минут подряд.
+      # Порог — признак отказа провайдера, а не расход месячной цели
+      # (07-slo-catalog.md, раздел 14: почта ≥ 99 %, push ≥ 98 %): единичный
+      # отказ повторяется лестницей попыток и до клиента не доходит.
+      - alert: AL-NOTIF-CHANNEL
+        expr: |
+          sum by (channel) (rate(alveola_notification_attempts_total{result="failed"}[15m]))
+            / sum by (channel) (rate(alveola_notification_attempts_total[15m])) > 0.1
+          and
+          sum by (channel) (increase(alveola_notification_attempts_total{result="failed"}[15m])) >= 3
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Отказ внешнего канала доставки: {{ $labels.channel }}'
+          description: >-
+            Провайдер канала {{ $labels.channel }} отказал в
+            {{ $value | humanizePercentage }} попыток доставки за 15 минут
+            (порог — 10 %). Причины — failure_reason журнала доставки.
+          runbook: 13-runbook.md, 4.4 «Внешний канал уведомлений (Email/Push/SMS) недоступен»

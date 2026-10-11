@@ -13,6 +13,17 @@
 # Неуспешная доставка — retry и failed: обе означают, что обработчик
 # модуля вернул ошибку; duplicate — штатное поведение «не менее одного
 # раза», а не ошибка.
+#
+# AL-DLQ-RATE (R1.7.3; 07-slo-catalog.md, раздел 10: доля сообщений,
+# попавших в DLQ, — меньше 0,1 %; сверка R0.10.6, G1-83). На R0–R1 DLQ —
+# таблица platform.failed_messages, запись в неё считает
+# alveola_dlq_messages_total{topic, consumer, failure_class} (и для
+# показаний, и для событий шины). Знаменатель — всё, что прошло через
+# конвейер приёма и шину: сообщения телеметрии и доставки событий (без
+# отсечённых повторов). Ожидаемые классы — устройство неизвестно, не
+# привязано, заблокировано, сертификат отозван или истёк, организация
+# заблокирована или приостановлена — не инцидент (13-runbook.md, 4.10) и в
+# долю не входят.
 groups:
   - name: alveola-bus
     interval: 1m
@@ -33,3 +44,30 @@ groups:
 
       - record: alveola:bus_failures:ratio_rate5m
         expr: alveola:bus_failures:rate5m / alveola:bus_deliveries:rate5m
+
+      - record: alveola:dlq_unexpected:rate15m
+        expr: |
+          sum(rate(alveola_dlq_messages_total{failure_class!~"DEVICE_UNKNOWN|DEVICE_UNBOUND|DEVICE_BLOCKED|CERT_REVOKED|CERT_EXPIRED|TENANT_BLOCKED|TENANT_SUSPENDED"}[15m]))
+      - record: alveola:pipeline_messages:rate15m
+        expr: |
+          sum(rate(alveola_ingestion_messages_total[15m]))
+            + sum(rate(alveola_msgbus_deliveries_total{outcome!="duplicate"}[15m]))
+
+      # Доля выше 0,1 % 15 минут подряд и не меньше одного сообщения за
+      # окно (при малом потоке пилота одно сообщение — уже десятые доли
+      # процента, но меньше одного попасть в DLQ не может).
+      - alert: AL-DLQ-RATE
+        expr: |
+          alveola:dlq_unexpected:rate15m / alveola:pipeline_messages:rate15m > 0.001
+            and alveola:dlq_unexpected:rate15m * 900 >= 1
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Рост числа сообщений в очереди неразобранных
+          description: >-
+            Доля сообщений, записанных в platform.failed_messages (без
+            ожидаемых классов), за 15 минут — {{ $value | humanizePercentage }}
+            (норма — меньше 0,1 %). Разбивка — по меткам consumer и
+            failure_class ряда alveola_dlq_messages_total.
+          runbook: 13-runbook.md, 4.10 «Разбор DLQ»

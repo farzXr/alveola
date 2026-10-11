@@ -37,3 +37,30 @@ tests:
             value: 0.25
           - labels: 'alveola:bus_failures:ratio_rate5m{module="notification"}'
             value: 0
+
+  # AL-DLQ-RATE (R1.7.3): 100 сообщений в секунду; ожидаемые классы
+  # (DEVICE_UNKNOWN) не считаются; с 30-й минуты 0,5 % — SCHEMA_INVALID:
+  # через 15 минут устойчивого превышения — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_ingestion_messages_total{result="validated",failure_class=""}'
+        values: '0+5400x60'
+      - series: 'alveola_msgbus_deliveries_total{consumer="monitoring.readings",outcome="processed"}'
+        values: '0+600x60'
+      - series: 'alveola_dlq_messages_total{topic="devices/telemetry",consumer="telemetry.ingestion",failure_class="DEVICE_UNKNOWN"}'
+        values: '0+60x60'
+      - series: 'alveola_dlq_messages_total{topic="devices/telemetry",consumer="telemetry.ingestion",failure_class="SCHEMA_INVALID"}'
+        values: '0x30 0+30x30'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: AL-DLQ-RATE
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: AL-DLQ-RATE
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              description: Доля сообщений, записанных в platform.failed_messages (без ожидаемых классов), за 15 минут — 0.5% (норма — меньше 0,1 %). Разбивка — по меткам consumer и failure_class ряда alveola_dlq_messages_total.
+              runbook: 13-runbook.md, 4.10 «Разбор DLQ»
+              summary: Рост числа сообщений в очереди неразобранных

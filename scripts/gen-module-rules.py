@@ -30,6 +30,10 @@ http_request_method. Поэтому модуль определяется пут
                                                  API: пути сервера api
                                                  контракта (без /support/** и
                                                  точки входа устройств)
+  alveola:api_{requests,errors}:rate{30m,1h,6h}  окна оповещения AL-GW-AVAIL
+  alveola:api_errors:ratio_rate{30m,1h,6h}       по скорости расходования
+                                                 бюджета (07-slo-catalog.md,
+                                                 раздел 2.1; R1.7.3)
 
 Использование (из корня репозитория):
   python3 scripts/gen-module-rules.py           записать файл (make gen-monitoring)
@@ -92,6 +96,10 @@ RULES = [
 # 07-slo-catalog.md, раздел 3) они не входят.
 NOT_CLIENT = (r"^/support/", r"^/devices/")
 
+# Окна скорости расходования бюджета клиентского API кроме 5 минут
+# (07-slo-catalog.md, раздел 2.1; R1.7.3).
+BURN_WINDOWS = ("30m", "1h", "6h")
+
 
 def module_of(path: str) -> str:
     for pattern, module in RULES:
@@ -117,18 +125,24 @@ def selector(paths: list[str]) -> str:
     return f'http_route=~"{alts}"'
 
 
-def rule_set(record_prefix: str, sel: str, labels: dict) -> list[dict]:
-    lbl = {"labels": dict(labels)} if labels else {}
+def rate_pair(record_prefix: str, sel: str, lbl: dict, window: str) -> list[dict]:
+    """Запросы и ответы 5xx в секунду за окно window."""
     count = f"{HISTOGRAM}_count"
-    bucket = f"{HISTOGRAM}_bucket"
     return [
-        {"record": f"alveola:{record_prefix}_requests:rate5m",
-         "expr": f"sum(rate({count}{{{sel}}}[5m]))", **lbl},
+        {"record": f"alveola:{record_prefix}_requests:rate{window}",
+         "expr": f"sum(rate({count}{{{sel}}}[{window}]))", **lbl},
         # Без ответов 5xx за окно ряда ошибок нет вовсе, и доля ошибок
         # пропала бы с панели вместо нуля: «or 0 * запросы».
-        {"record": f"alveola:{record_prefix}_errors:rate5m",
-         "expr": (f'sum(rate({count}{{{sel},http_response_status_code=~"5.."}}[5m]))\n'
-                  f"  or 0 * sum(rate({count}{{{sel}}}[5m]))"), **lbl},
+        {"record": f"alveola:{record_prefix}_errors:rate{window}",
+         "expr": (f'sum(rate({count}{{{sel},http_response_status_code=~"5.."}}[{window}]))\n'
+                  f"  or 0 * sum(rate({count}{{{sel}}}[{window}]))"), **lbl},
+    ]
+
+
+def rule_set(record_prefix: str, sel: str, labels: dict) -> list[dict]:
+    lbl = {"labels": dict(labels)} if labels else {}
+    bucket = f"{HISTOGRAM}_bucket"
+    return rate_pair(record_prefix, sel, lbl, "5m") + [
         {"record": f"alveola:{record_prefix}_latency_seconds:p95_5m",
          "expr": (f"histogram_quantile(0.95,\n"
                   f'  sum by (le) (rate({bucket}{{{sel},http_response_status_code!~"5.."}}[5m])))'), **lbl},
@@ -188,12 +202,17 @@ def render() -> str:
         if paths:
             rules += rule_set("http", selector(paths), {"module": module})
     rules += rule_set("api", selector(client), {})
+    # Окна оповещения AL-GW-AVAIL по скорости расходования бюджета
+    # (07-slo-catalog.md, раздел 2.1: пары 1 ч / 5 мин и 6 ч / 30 мин).
+    for window in BURN_WINDOWS:
+        rules += rate_pair("api", selector(client), {}, window)
     rules += [
         {"record": "alveola:http_errors:ratio_rate5m",
          "expr": "alveola:http_errors:rate5m / alveola:http_requests:rate5m"},
-        {"record": "alveola:api_errors:ratio_rate5m",
-         "expr": "alveola:api_errors:rate5m / alveola:api_requests:rate5m"},
     ]
+    for window in ("5m",) + BURN_WINDOWS:
+        rules.append({"record": f"alveola:api_errors:ratio_rate{window}",
+                      "expr": f"alveola:api_errors:rate{window} / alveola:api_requests:rate{window}"})
     for r in rules:
         r["expr"] = Literal(r["expr"])
     doc = {"groups": [{"name": "alveola-modules", "interval": "1m", "rules": rules}]}

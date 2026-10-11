@@ -31,6 +31,10 @@
 4.  Метки в селекторах {…} рядов из кода и otelhttp — из тех, что ряд
     действительно несёт: ключи attribute.* того же файла Go, где
     объявлен инструмент, и метки цели опроса (job, instance).
+5.  То же (пункты 3 и 4) — для выражений правил
+    deploy/monitoring/prometheus/*.rules.yaml (записи и оповещения,
+    R1.7.3): правило на несуществующем ряде молчит всегда, и отказ, о
+    котором оно должно сообщить, проходит незамеченным.
 
 Использование: python3 scripts/check-dashboards.py (из корня; PROMTOOL —
 путь к promtool, по умолчанию из PATH). Входит в make lint (lint-dashboards).
@@ -75,7 +79,7 @@ TARGET_INFO_LABELS = {"service_name", "service_version", "service_instance_id", 
 
 # Ряды внешних источников (задания опроса — deploy/monitoring/README.md):
 # метки не проверяются — их задаёт чужой код.
-EXTERNAL = ("emqx_", "kube_", "barman_cloud_", "cnpg_", "go_", "process_", "up")
+EXTERNAL = ("emqx_", "kube_", "barman_cloud_", "cnpg_", "keycloak_", "go_", "process_", "up")
 
 # Агрегации пишутся и как «sum by (…) (…)» — без скобки сразу за именем.
 AGGREGATIONS = {"sum", "min", "max", "avg", "group", "stddev", "stdvar", "count", "count_values", "bottomk",
@@ -168,6 +172,19 @@ def rules_catalog():
                     labels |= {x.strip() for x in grp.split(",") if x.strip() and x.strip() != "le"}
                 records.setdefault(rule["record"], set()).update(labels)
     return records
+
+
+def rule_exprs():
+    """[(где, выражение)] всех правил файлов правил."""
+    out = []
+    for path in sorted(glob.glob(RULES)):
+        rel = os.path.relpath(path, ROOT)
+        doc = yaml.safe_load(open(path, encoding="utf-8")) or {}
+        for group in doc.get("groups", []):
+            for rule in group.get("rules", []):
+                name = rule.get("record") or rule.get("alert")
+                out.append((f"{rel}: {name}", rule["expr"]))
+    return out
 
 
 def selectors(expr):
@@ -302,7 +319,9 @@ def main():
     for path in files:
         check_dashboard(path, problems, exprs)
     go = go_catalog()
-    check_series(exprs, go, rules_catalog(), problems)
+    records = rules_catalog()
+    check_series(exprs, go, records, problems)
+    check_series(rule_exprs(), go, records, problems)
     if exprs:
         promtool_check(exprs, problems)
     for p in problems:

@@ -1,0 +1,119 @@
+# Правила Prometheus PKI и связи устройств (R1.7.3; 07-slo-catalog.md,
+# разделы 7, 8, 9, 17).
+#
+# Источники:
+#   alveola_device_crl_age_seconds — возраст списка отзыва, который
+#     отдаёт точка публикации приложения (R1.1.5; crl.Publisher получает его
+#     у step-ca раз в 10 с). Возраст кэша самого EMQX 5.8.6 не публикует, а
+#     кэш обновляется не чаще раза в минуту (13-runbook.md, 4.31);
+#   alveola_device_ca_expiry_timestamp_seconds{ca},
+#   alveola_device_certificates_active и _expiring — сроки центров набора
+#     доверия устройств и операционных сертификатов
+#     (internal/device/provisioning/adapter/expiry);
+#   alveola_runtime_offline_detection_seconds — задержка обнаружения потери
+#     связи обходом индекса присутствия (liveness.Sweeper);
+#   emqx_session_takenover, emqx_session_discarded — счётчики брокера
+#     (/api/v5/prometheus/stats, задание опроса emqx-stats).
+groups:
+  - name: alveola-devices
+    interval: 1m
+    rules:
+      - record: alveola:offline_detection:p95_30m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(alveola_runtime_offline_detection_seconds_bucket[30m])))
+
+      # AL-CRL-STALE — список не обновлялся 30 с (норма — до 10 с, период
+      # получения; три пропуска подряд) минуту подряд. Пока список устарел,
+      # отозванный сертификат брокером принимается; окно закрывает запрет
+      # идентификатора клиента (13-runbook.md, 4.31, шаг 3). max — реплика,
+      # отдающая самый старый список: брокер забирает его через сервис у
+      # любой. Без списка (центр недоступен с запуска) ряда нет — отказ
+      # получения виден в журнале и в отказе подключений устройств.
+      - alert: AL-CRL-STALE
+        expr: max(alveola_device_crl_age_seconds) > 30
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Список отзыва сертификатов устройств устарел
+          description: >-
+            Точка публикации отдаёт список отзыва, полученный у центра
+            {{ $value | humanizeDuration }} назад (норма — до 10 с). Отзыв
+            сертификата не доходит до брокера.
+          runbook: 13-runbook.md, 4.31 «Устаревание списка отзыва»
+
+      # AL-CA-EXPIRY — до окончания срока центра набора доверия устройств
+      # меньше 30 суток. По ближайшему сроку среди корня и промежуточных
+      # центров: истечение любого из них останавливает все устройства с
+      # сертификатами этой ветви. Во время перехода на новый промежуточный
+      # центр (13-runbook.md, 4.29) оповещение держится, пока прежний не
+      # убран из набора — так и задумано: удалить его — последний шаг.
+      - alert: AL-CA-EXPIRY
+        expr: min(alveola_device_ca_expiry_timestamp_seconds) - time() < 30 * 86400
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Истекает срок удостоверяющего центра устройств
+          description: >-
+            До окончания срока центра набора доверия устройств —
+            {{ $value | humanizeDuration }} (порог — 30 суток). Центры и сроки —
+            ряд alveola_device_ca_expiry_timestamp_seconds{ca}.
+          runbook: 13-runbook.md, 4.29 «Истечение срока промежуточного удостоверяющего центра»
+
+      # AL-CERT-EXPIRY — больше 1 % действующих сертификатов истекает меньше
+      # чем через 14 суток 6 часов подряд. Устройство продлевает сертификат
+      # за 14 суток до истечения (R1.1.6): сертификат в этом окне ненадолго —
+      # норма, держащийся часами — ротация не идёт.
+      - alert: AL-CERT-EXPIRY
+        expr: max(alveola_device_certificates_expiring) / max(alveola_device_certificates_active) > 0.01
+        for: 6h
+        labels:
+          severity: warning
+        annotations:
+          summary: Сертификаты устройств не продлеваются
+          description: >-
+            Доля действующих сертификатов, истекающих меньше чем через 14
+            суток, — {{ $value | humanizePercentage }} (порог — 1 %).
+          runbook: 13-runbook.md, 4.30 «Массовая ротация сертификатов устройств»
+
+      # AL-OFFLINE-DETECT — 95-й перцентиль задержки обнаружения потери
+      # связи за 30 минут выше 90 с (NFR-PERF-3) 10 минут подряд. Окно 30
+      # минут: переходы в «нет связи» редки, и пятиминутное окно давало бы
+      # перцентиль по одному наблюдению. Запаса на R0–R1 нет (порог 85 с +
+      # обход 5 с, 07-slo-catalog.md, раздел 18.4).
+      - alert: AL-OFFLINE-DETECT
+        expr: alveola:offline_detection:p95_30m > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Потеря связи с устройствами обнаруживается дольше 90 с
+          description: >-
+            95-й перцентиль задержки обнаружения потери связи за 30 минут —
+            {{ $value | humanize }} с (норма NFR-PERF-3 — 90 с).
+          runbook: 13-runbook.md, 4.32 «Деградация обнаружения потери связи»
+
+      # AL-DEVICE-DUP — второе подключение с идентификатором клиента уже
+      # подключённого устройства: брокер передаёт сессию новому подключению
+      # (takenover) либо сбрасывает её (discarded, чистый старт). Клон с тем
+      # же сертификатом и ключом вытесняет оригинал, тот переподключается и
+      # вытесняет клон — счётчики растут непрерывно. Одиночное
+      # переподключение после обрыва сети до истечения keepalive — норма,
+      # поэтому порог — больше 10 за 10 минут, 10 минут подряд. Устройства
+      # счётчики брокера не различают — какое из них, показывает журнал
+      # брокера (13-runbook.md, 4.9).
+      - alert: AL-DEVICE-DUP
+        expr: |
+          sum(increase(emqx_session_takenover[10m])) + sum(increase(emqx_session_discarded[10m])) > 10
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: Повторные подключения с идентификатором подключённого устройства
+          description: >-
+            За 10 минут брокер {{ $value | humanize }} раз передал или сбросил
+            сессию устройства, которое уже было подключено: признак
+            клонированного устройства.
+          runbook: 13-runbook.md, 4.9 «Компрометация или утеря устройства»

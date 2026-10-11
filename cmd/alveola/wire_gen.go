@@ -328,7 +328,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	mainDeviceRuntime, err := newDeviceRuntime(cfg, pool, bus, redisStatusStore, commandsService, clock, logger)
+	mainDeviceRuntime, err := newDeviceRuntime(cfg, pool, bus, redisStatusStore, commandsService, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -356,7 +356,14 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	platformAdmin := newAdmin(pool, tenantKeys, tenant, clock, logger)
+	platformAdmin, err := newAdmin(pool, tenantKeys, tenant, clock, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock, consoleSessions, universalClient, tenant, platformAdmin, binder, deviceRegistry, deviceRuntime)
 	if err != nil {
 		cleanup4()

@@ -187,6 +187,9 @@ services:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${DEV_KC_ADMIN_USER:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${DEV_KC_ADMIN_PASSWORD:-admin}
       KC_HEALTH_ENABLED: "true"
+      # Метрики для Prometheus профиля observability (R1.7.3).
+      KC_METRICS_ENABLED: "true"
+      KC_EVENT_METRICS_USER_ENABLED: "true"
       # Подстановки ${...} файлов областей (deploy/keycloak/README.md):
       # письма областей — в Mailpit, секреты клиентов — из .env.
       KC_SMTP_HOST: mailpit

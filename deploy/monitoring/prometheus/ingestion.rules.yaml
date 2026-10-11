@@ -39,6 +39,16 @@
 #
 # increase() учитывает перезапуск брокера и утрату данных Redis (сброс
 # счётчика).
+#
+# AL-CH-FRESH (R1.7.3; 07-slo-catalog.md, раздел 12: свежесть часовых
+# агрегатов — 15 минут). На R0–R1 агрегаты — материализованные
+# представления ClickHouse, которые пишутся той же вставкой, что сырые
+# показания (R0.6.5): агрегаты свежи ровно настолько, насколько свежа
+# запись показаний. Показатель R0–R1 — показания проходят приём
+# (alveola_ingestion_messages_total{result="validated"}), а ни одной
+# успешной пакетной записи в ClickHouse за 15 минут нет
+# (alveola_ingestion_store_latency_seconds_count не растёт). Без показаний
+# тишина не тревожит: нечего агрегировать.
 groups:
   - name: alveola-ingestion
     interval: 1m
@@ -87,3 +97,18 @@ groups:
           # Текст для клиентов на странице состояния (R1.7.2): без
           # технических подробностей.
           public_summary: Часть показаний устройств могла не сохраниться. Ведутся работы по восстановлению.
+
+      - alert: AL-CH-FRESH
+        expr: |
+          sum(increase(alveola_ingestion_messages_total{result="validated"}[15m])) > 0
+            unless sum(increase(alveola_ingestion_store_latency_seconds_count[15m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Показания не записываются в ClickHouse — агрегаты устаревают
+          description: >-
+            За 15 минут принято показаний: {{ $value | humanize }}, а
+            успешных записей в ClickHouse не было. История и агрегаты
+            отстают; показания ждут повтора доставки шины.
+          runbook: 13-runbook.md, 4.22 «Устаревание агрегатов»

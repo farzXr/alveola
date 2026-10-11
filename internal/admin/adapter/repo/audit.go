@@ -14,6 +14,7 @@ import (
 	"github.com/stephenafamo/bob/dialect/psql"
 	"github.com/stephenafamo/bob/dialect/psql/im"
 	"github.com/stephenafamo/bob/types"
+	"go.opentelemetry.io/otel/metric"
 
 	"alveola/internal/admin/adapter/repo/models"
 	"alveola/internal/admin/app/audit"
@@ -23,7 +24,33 @@ import (
 // AuditRepo — журнал аудита в audit.audit_log через pg.AuditPool (роль
 // alveola_audit_writer: только INSERT). Методов изменения и удаления нет.
 type AuditRepo struct {
-	pool *pg.AuditPool
+	pool     *pg.AuditPool
+	failures metric.Int64Counter
+}
+
+// FailuresMetric — отказы записи в журнал аудита (R1.7.3): любой отказ —
+// оповещение AL-AUDIT-FAIL (07-slo-catalog.md, раздел 15: «доля отказов
+// записи в журнал — 0»; плейбук 13-runbook.md, 4.35). Действие консоли без
+// записи не выполняется (R1.4.2, audit-first), поэтому отказ записи —
+// отказ операции сотрудника, а не тихая потеря.
+const FailuresMetric = "alveola_audit_write_failures"
+
+// WithMetrics подключает счётчик отказов записи и возвращает репозиторий.
+func (r *AuditRepo) WithMetrics(mp metric.MeterProvider) (*AuditRepo, error) {
+	c, err := mp.Meter("alveola/internal/admin").Int64Counter(FailuresMetric,
+		metric.WithDescription("Отказы записи в журнал аудита"))
+	if err != nil {
+		return nil, err
+	}
+	r.failures = c
+	return r, nil
+}
+
+// failed учитывает отказ записи.
+func (r *AuditRepo) failed(ctx context.Context) {
+	if r.failures != nil {
+		r.failures.Add(ctx, 1)
+	}
 }
 
 var _ audit.Repository = (*AuditRepo)(nil)
@@ -54,6 +81,7 @@ func (r *AuditRepo) Append(ctx context.Context, e audit.Entry) error {
 		return err
 	})
 	if err != nil {
+		r.failed(ctx)
 		return fmt.Errorf("журнал аудита: %w", err)
 	}
 	return nil
@@ -68,6 +96,7 @@ func (r *AuditRepo) AppendTx(ctx context.Context, tx pgx.Tx, e audit.Entry) erro
 		return err
 	}
 	if err := pg.EnterAuditWriter(ctx, tx); err != nil {
+		r.failed(ctx)
 		return err
 	}
 	insert := psql.Insert(
@@ -75,6 +104,7 @@ func (r *AuditRepo) AppendTx(ctx context.Context, tx pgx.Tx, e audit.Entry) erro
 		toSetter(e),
 	)
 	if _, err := insert.Exec(ctx, pg.Bob(tx)); err != nil {
+		r.failed(ctx)
 		return fmt.Errorf("журнал аудита: %w", err)
 	}
 	return nil

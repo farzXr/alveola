@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/metric"
 
 	"alveola/internal/device/runtime/domain"
 	"alveola/internal/platform/clock"
@@ -35,6 +36,32 @@ type Sweeper struct {
 	interval  time.Duration
 	logger    *slog.Logger
 	afterSeed func(context.Context) error
+	detection metric.Float64Histogram
+}
+
+// DetectionMetric — задержка обнаружения потери связи (R1.7.3): от
+// последнего признака живости до фиксации перехода в «нет связи» обходом
+// (07-slo-catalog.md, раздел 9: P95 ≤ 90 с, NFR-PERF-3; оповещение
+// AL-OFFLINE-DETECT, плейбук 13-runbook.md, 4.32).
+const DetectionMetric = "alveola_runtime_offline_detection"
+
+// detectionBuckets — плотные корзины у порога: обнаружение складывается из
+// порога ожидания (85 с) и периода обхода (5 с), и оценка P95 у нормы 90 с
+// бессодержательна при широкой корзине (как у сквозных задержек, R0.3.8).
+var detectionBuckets = []float64{60, 80, 85, 86, 87, 88, 89, 90, 91, 92, 95, 100, 120, 180, 300}
+
+// WithMetrics подключает гистограмму задержки обнаружения и возвращает
+// обход.
+func (s *Sweeper) WithMetrics(mp metric.MeterProvider) (*Sweeper, error) {
+	h, err := mp.Meter("alveola/internal/device/runtime").Float64Histogram(DetectionMetric,
+		metric.WithUnit("s"),
+		metric.WithDescription("Задержка обнаружения потери связи: от последнего признака живости до перехода в «нет связи»"),
+		metric.WithExplicitBucketBoundaries(detectionBuckets...))
+	if err != nil {
+		return nil, err
+	}
+	s.detection = h
+	return s, nil
 }
 
 // OnSeed — действие после засева индекса (до запуска обхода): засев
@@ -104,6 +131,13 @@ func (s *Sweeper) SweepOnce(ctx context.Context) (int, error) {
 				continue
 			}
 			published++
+			// Задержка обнаружения — только у потери признака живости:
+			// невозврат после штатного отключения (срок — окно обслуживания,
+			// R1.2.5) — не обнаружение, а устройство, засеянное из реестра и
+			// ни разу не отметившееся, признака живости не имеет.
+			if s.detection != nil && t.Reason == domain.ReasonHeartbeatTimeout && t.LastSeenAt.Unix() > 0 {
+				s.detection.Record(ctx, t.ChangedAt.Sub(t.LastSeenAt).Seconds())
+			}
 		}
 	}
 	if err := errors.Join(errs...); err != nil {

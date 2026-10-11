@@ -1,0 +1,80 @@
+# Модульные тесты правил клиентского API (promtool test rules, make
+# lint-alerts): AL-GW-AVAIL — по парам окон скорости расходования бюджета;
+# короткий всплеск при чистом часе не тревожит; консоль поддержки в
+# клиентский API не входит; AL-GW-LAT — устойчивая задержка, а не
+# одиночный интервал.
+rule_files:
+  - modules.rules.yaml
+  - gateway.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # 10 запросов в секунду, с 60-й минуты 5 % ответов 5xx: скорость
+  # расходования 50 — пара 1 ч / 5 мин превышает 14,4 примерно через 18
+  # минут (доля за час переходит 1,44 %), ещё через 2 — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/organizations/{orgId}/rules",http_response_status_code="200"}'
+        values: '0+600x60 36000+570x40'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/organizations/{orgId}/rules",http_response_status_code="500"}'
+        values: '0x60 0+30x40'
+      # Ошибки консоли поддержки клиентский API не расходуют.
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/support/organizations",http_response_status_code="500"}'
+        values: '0+600x100'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: AL-GW-AVAIL
+        exp_alerts: []
+      - eval_time: 85m
+        alertname: AL-GW-AVAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: outage
+            exp_annotations:
+              description: Доля ответов 5xx клиентского API — 5% (цель доступности — 99,9 % за 30 суток; при такой скорости месячный бюджет ошибок кончится за двое–пятеро суток).
+              public_summary: Часть запросов к платформе завершается ошибкой. Ведутся работы по восстановлению.
+              runbook: 13-runbook.md, 4.13 «Недоступность интерфейса и рост ошибок 5xx»
+              summary: Клиентский API расходует бюджет ошибок быстрее нормы
+
+  # Пятиминутный всплеск 10 % ошибок после шести чистых часов: короткие
+  # окна (5 и 30 минут) превышены, длинные (1 ч — 0,83 %, 6 ч — 0,14 %) —
+  # нет; оповещения нет.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/me",http_response_status_code="200"}'
+        values: '0+600x360 216000+540x5 218700+600x30'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/me",http_response_status_code="503"}'
+        values: '0x360 0+60x5 300x30'
+    alert_rule_test:
+      - eval_time: 366m
+        alertname: AL-GW-AVAIL
+        exp_alerts: []
+
+  # Задержка: 95 % запросов медленнее 0,25 с с 10-й минуты; через 15 минут
+  # устойчивого превышения — оповещение, раньше — нет.
+  - interval: 1m
+    input_series:
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/v1/me",http_response_status_code="200",le="0.1"}'
+        values: '0+60x10 600+3x30'
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/v1/me",http_response_status_code="200",le="0.5"}'
+        values: '0+60x40'
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/v1/me",http_response_status_code="200",le="+Inf"}'
+        values: '0+60x40'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AL-GW-LAT
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: AL-GW-LAT
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              status_page: degraded
+              incident_severity: sev3
+            exp_annotations:
+              description: 95-й перцентиль задержки успешных запросов клиентского API за 5 минут — 478.9ms (SLO — 200 мс). Модуль — по записи alveola:http_latency_seconds:p95_5m{module} и дашборду «Alveola — модули ядра».
+              public_summary: Интерфейс платформы отвечает медленнее обычного. Ведутся работы по восстановлению.
+              runbook: 13-runbook.md, 4.14 «Деградация задержки интерфейса»
+              summary: Клиентский API отвечает медленнее 200 мс (P95)

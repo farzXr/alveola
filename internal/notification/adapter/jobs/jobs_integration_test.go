@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	notificationjobs "alveola/internal/notification/adapter/jobs"
@@ -102,8 +103,12 @@ type env struct {
 // 0080201 в шаблоне базы) с одним исполнителем на очередь: так очередь
 // default «занята», и порядок выборки виден. Лестница повторов — 50 и
 // 100 мс вместо 1 и 5 с.
-func newEnv(t *testing.T, delay time.Duration) *env {
+func newEnv(t *testing.T, delay time.Duration, meter ...metric.MeterProvider) *env {
 	t.Helper()
+	var mp metric.MeterProvider = noop.NewMeterProvider()
+	if len(meter) > 0 {
+		mp = meter[0] // показатели исполнителя проверяет TestQueue_AttemptsMetric (R1.7.3)
+	}
 	db := testkit.PostgresDatabase(t)
 	pool, closePool, err := pg.New(t.Context(), config.PG{DSN: config.Secret(db.AppDSN), MaxConns: 16})
 	require.NoError(t, err)
@@ -132,7 +137,7 @@ func newEnv(t *testing.T, delay time.Duration) *env {
 		Senders: map[domain.Channel]delivery.Sender{domain.ChannelEmail: send},
 		Clock:   clk, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, notificationjobs.Register(q, svc, notificationjobs.Options{
-		Ladder: []time.Duration{50 * time.Millisecond, 100 * time.Millisecond}, Clock: clk, Meter: noop.NewMeterProvider()}))
+		Ladder: []time.Duration{50 * time.Millisecond, 100 * time.Millisecond}, Clock: clk, Meter: mp}))
 	e := &env{pool: pool, q: q, svc: svc, send: send, tenant: uuid.New()}
 	var once sync.Once
 	e.run = func() {

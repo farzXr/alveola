@@ -73,6 +73,11 @@ spec:
             - {name: KC_HTTP_ENABLED, value: "true"}
             - {name: KC_PROXY_HEADERS, value: xforwarded}
             - {name: KC_HEALTH_ENABLED, value: "true"}
+            # Метрики на порту management (/metrics): доступность входа
+            # (AL-KC-AVAIL — up задания опроса keycloak) и события входа
+            # (AL-AUTH-FAIL — keycloak_user_events_total), R1.7.3.
+            - {name: KC_METRICS_ENABLED, value: "true"}
+            - {name: KC_EVENT_METRICS_USER_ENABLED, value: "true"}
             # Администратор области master — только при первом запуске
             # (пустая база); затем — учётные записи консоли.
             - name: KC_BOOTSTRAP_ADMIN_USERNAME

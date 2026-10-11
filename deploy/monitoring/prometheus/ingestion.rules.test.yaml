@@ -136,3 +136,35 @@ tests:
       - eval_time: 15m
         alertname: AL-INGEST-LOSS
         exp_alerts: []
+
+  # AL-CH-FRESH (R1.7.3): показания принимаются, а записи в ClickHouse с
+  # 10-й минуты нет; без показаний — тишина.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_ingestion_messages_total{result="validated",failure_class=""}'
+        values: '0+60x40'
+      - series: 'alveola_ingestion_store_latency_seconds_count'
+        values: '0+6x10 60x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AL-CH-FRESH
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: AL-CH-FRESH
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              description: "За 15 минут принято показаний: 900, а успешных записей в ClickHouse не было. История и агрегаты отстают; показания ждут повтора доставки шины."
+              runbook: 13-runbook.md, 4.22 «Устаревание агрегатов»
+              summary: Показания не записываются в ClickHouse — агрегаты устаревают
+  - interval: 1m
+    input_series:
+      - series: 'alveola_ingestion_messages_total{result="validated",failure_class=""}'
+        values: '0x40'
+      - series: 'alveola_ingestion_store_latency_seconds_count'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: AL-CH-FRESH
+        exp_alerts: []

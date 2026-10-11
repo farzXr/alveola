@@ -39,6 +39,14 @@ const QueueWaitMetric = "alveola_notification_queue_wait"
 // deploy/monitoring/prometheus/notifications.rules.yaml.
 const LatencyMetric = "alveola_pipeline_notification_latency"
 
+// AttemptsMetric — исходы попыток доставки по каналу (R1.7.3): result —
+// sent (провайдер принял) либо failed (провайдер отказал, транзиентно или
+// окончательно). Доля отказов канала — оповещение AL-NOTIF-CHANNEL
+// (07-slo-catalog.md, раздел 14; плейбук 13-runbook.md, 4.4). Подавленные
+// и отменённые попытки к провайдеру не обращались и не считаются.
+// Экспортёр добавляет суффикс: alveola_notification_attempts_total.
+const AttemptsMetric = "alveola_notification_attempts"
+
 // latencyBuckets — корзины сквозной задержки, с: плотнее вокруг
 // внутренней цели 25 с и обещания 30 с (P95 критических), дальше — до
 // цели 120 с некритических (NFR-PERF-2a).
@@ -52,12 +60,13 @@ var waitBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 1.5, 2, 3, 5, 10, 30, 60, 1
 // повтор — лестница пауз (10d/11), а не экспонента river.
 type DeliveryWorker struct {
 	jobs.WorkerDefaults[delivery.Args]
-	svc     *delivery.Service
-	ladder  []time.Duration
-	jitter  func() float64
-	clock   clock.Clock
-	wait    metric.Float64Histogram
-	latency metric.Float64Histogram
+	svc      *delivery.Service
+	ladder   []time.Duration
+	jitter   func() float64
+	clock    clock.Clock
+	wait     metric.Float64Histogram
+	latency  metric.Float64Histogram
+	attempts metric.Int64Counter
 }
 
 // Options — параметры исполнителя.
@@ -89,8 +98,13 @@ func Register(c *jobs.Client, svc *delivery.Service, o Options) error {
 	if err != nil {
 		return fmt.Errorf("notification: метрика сквозной задержки: %w", err)
 	}
+	attempts, err := o.Meter.Meter("alveola/internal/notification").Int64Counter(AttemptsMetric,
+		metric.WithDescription("Попытки доставки оповещения по каналу: sent — принято провайдером, failed — провайдер отказал"))
+	if err != nil {
+		return fmt.Errorf("notification: метрика исходов попыток: %w", err)
+	}
 	return jobs.Register(c, &DeliveryWorker{svc: svc, ladder: o.Ladder, jitter: delivery.Jitter, clock: o.Clock,
-		wait: wait, latency: latency})
+		wait: wait, latency: latency, attempts: attempts})
 }
 
 // Work — попытка доставки (delivery.Service.Deliver). Ошибка —
@@ -101,6 +115,12 @@ func (w *DeliveryWorker) Work(ctx context.Context, job *jobs.Job[delivery.Args])
 	w.wait.Record(ctx, w.clock.Now().Sub(job.ScheduledAt).Seconds(),
 		metric.WithAttributes(attribute.String("queue", job.Queue)))
 	res, err := w.svc.Deliver(ctx, job.Args, job.Attempt, job.MaxAttempts)
+	switch channel := strings.ToLower(string(res.Channel)); {
+	case res.Sent:
+		w.attempts.Add(ctx, 1, metric.WithAttributes(attribute.String("channel", channel), attribute.String("result", "sent")))
+	case res.ProviderFailed:
+		w.attempts.Add(ctx, 1, metric.WithAttributes(attribute.String("channel", channel), attribute.String("result", "failed")))
+	}
 	if res.Sent && res.Alert.RepeatIndex == 0 {
 		w.latency.Record(ctx, res.SentAt.Sub(res.Alert.TriggeredAt).Seconds(), metric.WithAttributes(
 			attribute.String("channel", strings.ToLower(string(res.Channel))),

@@ -175,6 +175,14 @@ spec:
               kubernetes.io/metadata.name: traefik
       ports:
         - port: 8080
+    # Опрос метрик Keycloak (порт management, R1.7.3) — Prometheus
+    # кластерного стека.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 9000
 ---
 # Решатель ACME HTTP-01 (cert-manager, ClusterIssuer letsencrypt): под
 # cm-acme-http-solver-* создаётся в пространстве имён Ingress и отвечает

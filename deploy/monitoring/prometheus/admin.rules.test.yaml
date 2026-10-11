@@ -1,0 +1,29 @@
+# Модульные тесты правил журнала аудита (promtool test rules, make
+# lint-alerts): любой отказ записи — оповещение сразу, через 10 минут без
+# отказов — тихо.
+rule_files:
+  - admin.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'alveola_audit_write_failures_total{instance="a-0"}'
+        values: '0x5 1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AL-AUDIT-FAIL
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: AL-AUDIT-FAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              description: "Отказов записи в журнал аудита за 10 минут: 1. Операции консоли поддержки отвергаются, пока запись не восстановлена."
+              runbook: 13-runbook.md, 4.35 «Отказ записи в журнал»
+              summary: Отказ записи в журнал аудита
+      - eval_time: 20m
+        alertname: AL-AUDIT-FAIL
+        exp_alerts: []

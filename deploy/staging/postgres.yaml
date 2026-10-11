@@ -59,9 +59,12 @@ spec:
         name: alveola-pg-owner
       encoding: UTF8
       # Остальное из bootstrap.sql: подключаться к базе могут только
-      # владелец и приложение. Роль alveola создаётся здесь без входа —
-      # вход и пароль ей выдаёт spec.managed.roles ниже (оператор
-      # применяет их после инициализации).
+      # владелец и приложение (и экспортёр метрик оператора
+      # cnpg_metrics_exporter — право CONNECT ему выдаёт миграция
+      # 1070301, R1.7.3: без него запросы метрик по умолчанию
+      # отказывают). Роль alveola создаётся здесь без входа — вход и
+      # пароль ей выдаёт spec.managed.roles ниже (оператор применяет их
+      # после инициализации).
       postInitApplicationSQL:
         - REVOKE ALL ON DATABASE alveola FROM PUBLIC
         - CREATE ROLE alveola NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT

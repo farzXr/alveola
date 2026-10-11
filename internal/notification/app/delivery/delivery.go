@@ -401,6 +401,12 @@ type Result struct {
 	Alert   domain.AlertRef
 	// SentAt — момент приёма провайдером.
 	SentAt time.Time
+	// ProviderFailed — провайдер канала Channel отказал в этой попытке
+	// (транзиентно или окончательно): исход попытки для оповещения
+	// AL-NOTIF-CHANNEL (R1.7.3). Подавление и отказ до обращения к
+	// провайдеру (адрес не расшифрован, канал не поддерживается) — не
+	// отказ канала.
+	ProviderFailed bool
 }
 
 // Причины отказа без персональных данных (failure_reason журнала).
@@ -456,6 +462,7 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 	}
 
 	permanent, last := false, attempt >= maxAttempts
+	providerFailed := false
 	var sendErr error
 	switch c, address, err := s.address(ctx, args.TenantID, d); {
 	case err != nil:
@@ -484,6 +491,7 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 		if sendErr == nil {
 			d.Sent(s.d.Clock.Now(), receipt.ProviderMessageID)
 		}
+		providerFailed = sendErr != nil
 	}
 	if sendErr != nil {
 		reason := reasonSendGeneric
@@ -536,9 +544,9 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 	case permanent || last:
 		s.d.Logger.ErrorContext(ctx, "оповещение о тревоге не доставлено: отказ окончательный или попытки исчерпаны",
 			append(attrs, "reason", d.FailureReason)...)
-		return Result{}, nil
+		return Result{Channel: d.Channel, ProviderFailed: providerFailed}, nil
 	default:
-		return Result{}, fmt.Errorf("notification: отправка оповещения: %w", sendErr)
+		return Result{Channel: d.Channel, ProviderFailed: providerFailed}, fmt.Errorf("notification: отправка оповещения: %w", sendErr)
 	}
 }
 

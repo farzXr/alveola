@@ -22,6 +22,12 @@ observability-up`, раздел «Стенд dev»).
 | `prometheus/bus.rules.test.yaml` | Модульные тесты записей шины |
 | `prometheus/releases.rules.yaml` | Отметки выпусков: новая версия приложения в `target_info` (`alveola:release_started:5m`) — R1.7.1 |
 | `prometheus/releases.rules.test.yaml` | Модульные тесты отметок выпусков |
+| `prometheus/gateway.rules.yaml` | Клиентский API: `AL-GW-AVAIL` (скорость расходования бюджета ошибок), `AL-GW-LAT` — R1.7.3 |
+| `prometheus/identity.rules.yaml` | Вход: `AL-KC-AVAIL`, `AL-AUTH-FAIL` по метрикам Keycloak — R1.7.3 |
+| `prometheus/devices.rules.yaml` | PKI и связь устройств: `AL-CRL-STALE`, `AL-CA-EXPIRY`, `AL-CERT-EXPIRY`, `AL-OFFLINE-DETECT`, `AL-DEVICE-DUP` — R1.7.3 |
+| `prometheus/storage.rules.yaml` | Хранилища: `AL-PG-FAILOVER`, `AL-PG-REPLAG` (CloudNativePG), `AL-REDIS-DOWN` — R1.7.3 |
+| `prometheus/admin.rules.yaml` | Журнал аудита: `AL-AUDIT-FAIL` — R1.7.3 |
+| `prometheus/*.rules.test.yaml` | Модульные тесты каждого файла правил (`promtool test rules`) |
 | `alertmanager/alveola.yaml` | Маршрут Alertmanager к сводке состояния платформы: оповещения с меткой `status_page` → вебхук приложения `POST /alertmanager/webhook` (R1.7.2) |
 | `grafana/alveola-modules.json` | Дашборд «Alveola — модули ядра»: задержка и доля ошибок по каждому модулю ядра, конвейер показаний и тревог, шина и исходящие таблицы, движок авторизации и планировщик, отметки выпусков (US-801, FR-36; R1.7.1) |
 
@@ -37,6 +43,8 @@ observability-up`, раздел «Стенд dev»).
 синтаксис каждого запроса (`promtool check rules`) и то, что каждый ряд
 запроса существует — как инструмент OpenTelemetry в коде Go, ряд otelhttp,
 `target_info` или запись правил — и несёт метки, по которым отбирается.
+С R1.7.3 так же проверяются выражения всех правил: оповещение на
+несуществующем ряде молчит всегда.
 
 ## Дашборды Grafana
 
@@ -152,6 +160,26 @@ scrape_configs:
         action: keep
 ```
 
+С R1.7.3 — ещё два задания: счётчики брокера (вытеснения сессий,
+`AL-DEVICE-DUP`) и Keycloak (порт `management`, `KC_METRICS_ENABLED` и
+`KC_EVENT_METRICS_USER_ENABLED` в `deploy/staging/keycloak.yaml`;
+`AL-KC-AVAIL`, `AL-AUTH-FAIL`):
+
+```yaml
+  - job_name: emqx-stats
+    metrics_path: /api/v5/prometheus/stats
+    static_configs:
+      - targets: ["emqx.alveola.svc:18083"]
+  - job_name: keycloak
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [alveola]}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: keycloak;management
+        action: keep
+```
+
 Время последней суточной копии ClickHouse — состояние CronJob
 `clickhouse-backup` из kube-state-metrics (метрика
 `kube_cronjob_status_last_successful_time`), который входит в кластерный
@@ -160,7 +188,8 @@ scrape_configs:
 Сетевой доступ: Prometheus → служебный порт приложения —
 `networkPolicy.metricsFrom` чарта; Prometheus → порт 18083 брокера —
 `deploy/staging/networkpolicy.yaml` (`allow-emqx`); Prometheus → порт 9187
-PostgreSQL — там же (`allow-alveola-to-postgres`).
+PostgreSQL — там же (`allow-alveola-to-postgres`); Prometheus → порт 9000
+Keycloak — там же (`allow-keycloak`, R1.7.3).
 
 Локально (`deploy/compose`, приложение — `make run`) оба источника
 читаются напрямую:

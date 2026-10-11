@@ -1,0 +1,132 @@
+# Модульные тесты правил PKI и связи устройств (promtool test rules, make
+# lint-alerts).
+rule_files:
+  - devices.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # AL-CRL-STALE: возраст в норме (до 10 с) — тихо; одна реплика отдаёт
+  # список старше 30 с — оповещение через минуту.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_device_crl_age_seconds{instance="a-0"}'
+        values: '5x20'
+      - series: 'alveola_device_crl_age_seconds{instance="a-1"}'
+        values: '5x10 40+60x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AL-CRL-STALE
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: AL-CRL-STALE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              description: Точка публикации отдаёт список отзыва, полученный у центра 2m 40s назад (норма — до 10 с). Отзыв сертификата не доходит до брокера.
+              runbook: 13-runbook.md, 4.31 «Устаревание списка отзыва»
+              summary: Список отзыва сертификатов устройств устарел
+
+  # AL-CA-EXPIRY: корень — на 10 лет, промежуточный — истекает через 20
+  # суток (момент оценки — 0 + 20 мин, время в тесте отсчитывается от 0).
+  - interval: 1m
+    input_series:
+      - series: 'alveola_device_ca_expiry_timestamp_seconds{ca="Alveola Device Root"}'
+        values: '315360000x30'
+      - series: 'alveola_device_ca_expiry_timestamp_seconds{ca="Alveola Device Issuing"}'
+        values: '1728000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AL-CA-EXPIRY
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              description: До окончания срока центра набора доверия устройств — 19d 23h 40m 0s (порог — 30 суток). Центры и сроки — ряд alveola_device_ca_expiry_timestamp_seconds{ca}.
+              runbook: 13-runbook.md, 4.29 «Истечение срока промежуточного удостоверяющего центра»
+              summary: Истекает срок удостоверяющего центра устройств
+
+  # Промежуточный центр — на 40 суток: тихо.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_device_ca_expiry_timestamp_seconds{ca="Alveola Device Issuing"}'
+        values: '3456000x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AL-CA-EXPIRY
+        exp_alerts: []
+
+  # AL-CERT-EXPIRY: 200 действующих, 1 истекает (0,5 %) — тихо; 5 (2,5 %)
+  # шесть часов подряд — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_device_certificates_active{instance="a-0"}'
+        values: '200x720'
+      - series: 'alveola_device_certificates_expiring{instance="a-0"}'
+        values: '1x119 5x600'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AL-CERT-EXPIRY
+        exp_alerts: []
+      - eval_time: 7h
+        alertname: AL-CERT-EXPIRY
+        exp_alerts: []
+      - eval_time: 8h30m
+        alertname: AL-CERT-EXPIRY
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              description: Доля действующих сертификатов, истекающих меньше чем через 14 суток, — 2.5% (порог — 1 %).
+              runbook: 13-runbook.md, 4.30 «Массовая ротация сертификатов устройств»
+              summary: Сертификаты устройств не продлеваются
+
+
+  # AL-OFFLINE-DETECT: обнаружения за 86–89 с — тихо; с 40-й минуты все
+  # — между 95 и 100 с.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_runtime_offline_detection_seconds_bucket{le="90"}'
+        values: '0+2x40 80x40'
+      - series: 'alveola_runtime_offline_detection_seconds_bucket{le="95"}'
+        values: '0+2x40 80x40'
+      - series: 'alveola_runtime_offline_detection_seconds_bucket{le="100"}'
+        values: '0+2x40 80+2x40'
+      - series: 'alveola_runtime_offline_detection_seconds_bucket{le="+Inf"}'
+        values: '0+2x40 80+2x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: AL-OFFLINE-DETECT
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: AL-OFFLINE-DETECT
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              description: 95-й перцентиль задержки обнаружения потери связи за 30 минут — 99.75 с (норма NFR-PERF-3 — 90 с).
+              runbook: 13-runbook.md, 4.32 «Деградация обнаружения потери связи»
+              summary: Потеря связи с устройствами обнаруживается дольше 90 с
+
+  # AL-DEVICE-DUP: редкие переподключения — тихо; клон вытесняет
+  # оригинал каждые 30 с — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_session_takenover{instance="emqx-0"}'
+        values: '0+0.1x20 2+2x30'
+      - series: 'emqx_session_discarded{instance="emqx-0"}'
+        values: '0x50'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: AL-DEVICE-DUP
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: AL-DEVICE-DUP
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              description: "За 10 минут брокер 20 раз передал или сбросил сессию устройства, которое уже было подключено: признак клонированного устройства."
+              runbook: 13-runbook.md, 4.9 «Компрометация или утеря устройства»
+              summary: Повторные подключения с идентификатором подключённого устройства

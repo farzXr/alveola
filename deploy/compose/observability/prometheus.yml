@@ -19,3 +19,12 @@ scrape_configs:
     metrics_path: /api/v5/prometheus/data_integration
     static_configs:
       - targets: ["emqx:18083"]
+  # Счётчики брокера: подключения и вытеснения сессий (AL-DEVICE-DUP).
+  - job_name: emqx-stats
+    metrics_path: /api/v5/prometheus/stats
+    static_configs:
+      - targets: ["emqx:18083"]
+  # Keycloak: порт management (AL-KC-AVAIL, AL-AUTH-FAIL).
+  - job_name: keycloak
+    static_configs:
+      - targets: ["keycloak:9000"]

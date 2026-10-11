@@ -1,0 +1,60 @@
+# Правила Prometheus хранилищ (R1.7.3; 07-slo-catalog.md, раздел 17).
+#
+# PostgreSQL — метрики CloudNativePG (менеджер экземпляра, порт metrics
+# 9187, задание опроса cnpg — deploy/monitoring/README.md):
+# cnpg_pg_replication_in_recovery (1 — реплика, 0 — главный) и
+# cnpg_pg_replication_lag (отставание реплики, с). В staging один экземпляр
+# (deploy/staging/postgres.yaml) — правил нечему срабатывать; в prod — два
+# (R0.10.5).
+#
+# Redis — доступность для приложения: alveola_dependency_up{dependency=
+# "redis"}, та же проверка, что снимает готовность пода (httpx.Health,
+# R1.7.3). Экспортёра Redis на R0–R1 нет.
+groups:
+  - name: alveola-storage
+    interval: 1m
+    rules:
+      # AL-PG-FAILOVER — экземпляр сменил роль (главный ↔ реплика) за 10
+      # минут: переключение произошло. Без for — переключение уже
+      # состоялось; оповещение — чтобы проверить его последствия и
+      # зафиксировать время (13-runbook.md, 4.24, шаг 5).
+      - alert: AL-PG-FAILOVER
+        expr: changes(cnpg_pg_replication_in_recovery[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Переключение главного экземпляра PostgreSQL: {{ $labels.pod }}'
+          description: >-
+            Экземпляр {{ $labels.pod }} за 10 минут сменил роль (главный ↔
+            реплика) {{ $value | humanize }} раз.
+          runbook: 13-runbook.md, 4.24 «Переключение главного экземпляра базы данных»
+
+      # AL-PG-REPLAG — отставание реплики больше 30 с (SLO раздела 17) 2
+      # минуты подряд.
+      - alert: AL-PG-REPLAG
+        expr: max by (pod) (cnpg_pg_replication_lag) > 30
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Отставание реплики PostgreSQL: {{ $labels.pod }}'
+          description: >-
+            Реплика {{ $labels.pod }} отстаёт от главного экземпляра на
+            {{ $value | humanizeDuration }} (норма — до 30 с).
+          runbook: 13-runbook.md, 4.25 «Отставание репликации»
+
+      # AL-REDIS-DOWN — хотя бы одна реплика приложения не достаёт до Redis
+      # 2 минуты подряд (min: частичная недоступность — тоже отказ для
+      # запросов, попавших в эту реплику).
+      - alert: AL-REDIS-DOWN
+        expr: min(alveola_dependency_up{dependency="redis"}) == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Redis недоступен приложению
+          description: >-
+            Проверка готовности Redis не проходит: сессии веб-клиента,
+            ограничение частоты, кэш решений о доступе и индекс присутствия
+            устройств не работают (последствия по ролям — плейбук).
+          runbook: 13-runbook.md, 4.26 «Отказ кэша и хранилища сессий»

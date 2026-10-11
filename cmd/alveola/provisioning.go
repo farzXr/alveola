@@ -15,6 +15,7 @@ import (
 	provisioningbus "alveola/internal/device/provisioning/adapter/bus"
 	"alveola/internal/device/provisioning/adapter/crl"
 	"alveola/internal/device/provisioning/adapter/emqx"
+	"alveola/internal/device/provisioning/adapter/expiry"
 	provisioninghttp "alveola/internal/device/provisioning/adapter/httpin"
 	provisioningjobs "alveola/internal/device/provisioning/adapter/jobs"
 	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
@@ -214,6 +215,20 @@ func newProvisioning(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk cloc
 	}
 	firmware, err := newFirmware(cfg, pool, clk, tel)
 	if err != nil {
+		return Provisioning{}, err
+	}
+	// Сроки действия PKI устройств (R1.7.3): центры набора доверия иерархии
+	// устройств (AL-CA-EXPIRY) и истекающие операционные сертификаты
+	// (AL-CERT-EXPIRY).
+	bundle, err := os.ReadFile(filepath.Clean(p.DeviceCAFile))
+	if err != nil {
+		return Provisioning{}, fmt.Errorf("provisioning.device_ca_file: %w", err)
+	}
+	cas, err := expiry.ParseCAs(bundle)
+	if err != nil {
+		return Provisioning{}, fmt.Errorf("provisioning.device_ca_file: %w", err)
+	}
+	if err := expiry.Register(tel.MeterProvider, cas, expiry.Counting(pool, provisioningrepo.Expiry{}, clk), tel.Logger); err != nil {
 		return Provisioning{}, err
 	}
 	return Provisioning{Port: svc, CRL: publisher, Jobs: queue, Firmware: firmware}, nil

@@ -1,0 +1,23 @@
+# Правила Prometheus журнала аудита (R1.7.3; 07-slo-catalog.md, раздел 15:
+# «доля отказов записи в журнал — 0, любой отказ — оповещение»).
+#
+# Источник — alveola_audit_write_failures_total (adapter/repo.AuditRepo
+# модуля admin): отказ записи журнала операций консоли поддержки. Операция
+# сотрудника без записи не выполняется (R1.4.2, audit-first), поэтому
+# отказ — это отказ операции поддержки, а повтор после устранения причины
+# безопасен.
+groups:
+  - name: alveola-admin
+    interval: 1m
+    rules:
+      - alert: AL-AUDIT-FAIL
+        expr: sum(increase(alveola_audit_write_failures_total[10m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: Отказ записи в журнал аудита
+          description: >-
+            Отказов записи в журнал аудита за 10 минут: {{ $value | humanize }}.
+            Операции консоли поддержки отвергаются, пока запись не
+            восстановлена.
+          runbook: 13-runbook.md, 4.35 «Отказ записи в журнал»

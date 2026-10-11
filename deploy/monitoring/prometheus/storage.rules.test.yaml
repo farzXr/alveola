@@ -1,0 +1,83 @@
+# Модульные тесты правил хранилищ (promtool test rules, make lint-alerts).
+rule_files:
+  - storage.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # AL-PG-FAILOVER: экземпляр alveola-pg-1 был главным (0), на 10-й
+  # минуте стал репликой (1), alveola-pg-2 — наоборот.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_in_recovery{pod="alveola-pg-1"}'
+        values: '0x9 1x20'
+      - series: 'cnpg_pg_replication_in_recovery{pod="alveola-pg-2"}'
+        values: '1x9 0x20'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AL-PG-FAILOVER
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AL-PG-FAILOVER
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              pod: alveola-pg-1
+            exp_annotations:
+              description: Экземпляр alveola-pg-1 за 10 минут сменил роль (главный ↔ реплика) 1 раз.
+              runbook: 13-runbook.md, 4.24 «Переключение главного экземпляра базы данных»
+              summary: "Переключение главного экземпляра PostgreSQL: alveola-pg-1"
+          - exp_labels:
+              severity: critical
+              pod: alveola-pg-2
+            exp_annotations:
+              description: Экземпляр alveola-pg-2 за 10 минут сменил роль (главный ↔ реплика) 1 раз.
+              runbook: 13-runbook.md, 4.24 «Переключение главного экземпляра базы данных»
+              summary: "Переключение главного экземпляра PostgreSQL: alveola-pg-2"
+      # Через 10 минут после переключения — тихо.
+      - eval_time: 25m
+        alertname: AL-PG-FAILOVER
+        exp_alerts: []
+
+  # AL-PG-REPLAG: отставание 2 с — тихо; 45 с две минуты — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_lag{pod="alveola-pg-2"}'
+        values: '2x10 45x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AL-PG-REPLAG
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: AL-PG-REPLAG
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pod: alveola-pg-2
+            exp_annotations:
+              description: Реплика alveola-pg-2 отстаёт от главного экземпляра на 45s (норма — до 30 с).
+              runbook: 13-runbook.md, 4.25 «Отставание репликации»
+              summary: "Отставание реплики PostgreSQL: alveola-pg-2"
+
+  # AL-REDIS-DOWN: одна из двух реплик не достаёт до Redis 2 минуты.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_dependency_up{dependency="redis",instance="a-0"}'
+        values: '1x20'
+      - series: 'alveola_dependency_up{dependency="redis",instance="a-1"}'
+        values: '1x10 0x10'
+      - series: 'alveola_dependency_up{dependency="postgres",instance="a-1"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 11m
+        alertname: AL-REDIS-DOWN
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: AL-REDIS-DOWN
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              description: "Проверка готовности Redis не проходит: сессии веб-клиента, ограничение частоты, кэш решений о доступе и индекс присутствия устройств не работают (последствия по ролям — плейбук)."
+              runbook: 13-runbook.md, 4.26 «Отказ кэша и хранилища сессий»
+              summary: Redis недоступен приложению

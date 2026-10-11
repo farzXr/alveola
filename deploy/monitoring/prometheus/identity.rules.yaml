@@ -1,0 +1,55 @@
+# Правила Prometheus входа в систему (R1.7.3; 07-slo-catalog.md, раздел 4).
+#
+# Источник — метрики самого Keycloak (порт management 9000, /metrics;
+# KC_METRICS_ENABLED и KC_EVENT_METRICS_USER_ENABLED в
+# deploy/staging/keycloak.yaml; задание опроса keycloak —
+# deploy/monitoring/README.md). Вход (обмен пароля и второго фактора)
+# выполняет Keycloak, приложение его не видит: неудачные попытки входа до
+# API не доходят вовсе.
+groups:
+  - name: alveola-identity
+    interval: 1m
+    rules:
+      # Неудачные попытки входа во всех областях в секунду: событие login
+      # с непустой ошибкой (invalid_user_credentials, invalid_totp и др.).
+      - record: alveola:login_failures:rate5m
+        expr: sum(rate(keycloak_user_events_total{event="login",error!=""}[5m]))
+
+      # AL-KC-AVAIL — Keycloak не отвечает на опрос 2 минуты либо опроса
+      # нет вовсе: вход ненаблюдаем — то же, что неработающий (как у
+      # AL-BACKUP-AGE). Уже вошедшие работают (подпись токена проверяется по
+      # кэшированным ключам), поэтому для клиентов — деградация.
+      - alert: AL-KC-AVAIL
+        expr: up{job="keycloak"} == 0 or absent(up{job="keycloak"})
+        for: 2m
+        labels:
+          severity: critical
+          status_page: degraded
+          incident_severity: sev2
+        annotations:
+          summary: Keycloak недоступен — вход в систему не работает
+          description: >-
+            {{ if eq $value 1.0 }}Опроса Keycloak нет: задание keycloak не
+            настроено или цель не обнаружена.{{ else }}Keycloak не отвечает на
+            опрос метрик (up = 0).{{ end }} Вход и регистрация недоступны;
+            вошедшие пользователи продолжают работу.
+          runbook: 13-runbook.md, 4.27 «Недоступность входа в систему»
+          public_summary: Вход в систему временно недоступен. Вошедшие пользователи продолжают работу.
+
+      # AL-AUTH-FAIL — неудачных входов больше 0,2 в секунду (12 в минуту)
+      # 10 минут подряд. Порог абсолютный: на пилоте десятки пользователей,
+      # и такой поток — подбор пароля либо массовый отказ (истекли ключи,
+      # сломана конфигурация области), а не опечатки.
+      - alert: AL-AUTH-FAIL
+        expr: alveola:login_failures:rate5m > 0.2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Рост неудачных попыток входа
+          description: >-
+            Неудачных попыток входа — {{ $value | humanize }} в секунду за 5
+            минут. Причины и учётные записи — события входа Keycloak
+            (консоль администратора, Events) по областям alveola и
+            alveola-platform.
+          runbook: 13-runbook.md, 4.39 «Рост отказов аутентификации»

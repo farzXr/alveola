@@ -67,3 +67,87 @@ tests:
                 (внутренний показатель 25 с, обещание NFR-PERF-2 — 30 с).
               runbook: 13-runbook.md, 4.18 «Нарушение срока доставки оповещения»
               public_summary: Критические оповещения доставляются с задержкой. Ведутся работы по восстановлению.
+
+  # AL-NOTIF-ORPHAN (R1.7.3): событие тревоги записано подписчиком
+  # оповещений в очередь неразобранных — оповещение сразу; повторы
+  # (retry) и другие подписчики — нет.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_msgbus_deliveries_total{consumer="notification.alerts",outcome="processed"}'
+        values: '0+5x30'
+      - series: 'alveola_msgbus_deliveries_total{consumer="notification.alerts",outcome="retry"}'
+        values: '0+1x30'
+      - series: 'alveola_msgbus_deliveries_total{consumer="monitoring.readings",outcome="failed"}'
+        values: '0+1x30'
+      - series: 'alveola_msgbus_deliveries_total{consumer="notification.alerts",outcome="failed"}'
+        values: '0x10 1x20'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AL-NOTIF-ORPHAN
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AL-NOTIF-ORPHAN
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              description: За 15 минут 1 событий тревог записано в очередь неразобранных подписчиком notification.alerts — по этим тревогам оповещения не отправлены.
+              runbook: 13-runbook.md, 4.19 «Тревога без записи о доставке»
+              summary: События тревог не дошли до доставки оповещений
+
+  # AL-NOTIF-QUEUE (R1.7.3): ожидание критической очереди меньше 0,5 с —
+  # тихо; с 10-й минуты 95 % заданий ждут 3–5 с — оповещение через 5 минут.
+  # Очередь default на оценку не влияет.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_notification_queue_wait_seconds_bucket{queue="critical",le="0.5"}'
+        values: '0+10x10 100x20'
+      - series: 'alveola_notification_queue_wait_seconds_bucket{queue="critical",le="2"}'
+        values: '0+10x10 100x20'
+      - series: 'alveola_notification_queue_wait_seconds_bucket{queue="critical",le="5"}'
+        values: '0+10x10 100+10x20'
+      - series: 'alveola_notification_queue_wait_seconds_bucket{queue="critical",le="+Inf"}'
+        values: '0+10x10 100+10x20'
+      - series: 'alveola_notification_queue_wait_seconds_bucket{queue="default",le="+Inf"}'
+        values: '0+100x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AL-NOTIF-QUEUE
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: AL-NOTIF-QUEUE
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              description: 95-й перцентиль ожидания задания доставки критической очереди за 5 минут — 4.85 с (норма — 2 с).
+              runbook: "13-runbook.md, 4.12 «RabbitMQ: рост очереди исходящих уведомлений»"
+              summary: Скопление очереди критических оповещений
+
+  # AL-NOTIF-CHANNEL (R1.7.3): почта — 2 отказа из 100 попыток в минуту
+  # (2 %) — тихо; push с 10-й минуты отказывает в половине попыток —
+  # оповещение по каналу push через 10 минут.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_notification_attempts_total{channel="email",result="sent"}'
+        values: '0+98x40'
+      - series: 'alveola_notification_attempts_total{channel="email",result="failed"}'
+        values: '0+2x40'
+      - series: 'alveola_notification_attempts_total{channel="push",result="sent"}'
+        values: '0+10x10 100+5x30'
+      - series: 'alveola_notification_attempts_total{channel="push",result="failed"}'
+        values: '0x10 0+5x30'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AL-NOTIF-CHANNEL
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: AL-NOTIF-CHANNEL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              channel: push
+            exp_annotations:
+              description: Провайдер канала push отказал в 50% попыток доставки за 15 минут (порог — 10 %). Причины — failure_reason журнала доставки.
+              runbook: 13-runbook.md, 4.4 «Внешний канал уведомлений (Email/Push/SMS) недоступен»
+              summary: "Отказ внешнего канала доставки: push"

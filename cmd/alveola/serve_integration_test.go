@@ -277,9 +277,10 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	_, err = newNotifications(pool, bus, notificationJobs, email, webPush, contacts, newNotificationPreferences(pool, newClock()),
 		newTenants(tenants), az, newClock(), tel)
 	require.NoError(t, err)
+	admin, err := newAdmin(pool, keys, newTenants(tenants), newClock(), tel)
+	require.NoError(t, err)
 	support, err := newSupportServer(cfg, tel, pw, authenticator, newClock(), ConsoleSessions{}, rdb, newTenants(tenants),
-		newAdmin(pool, keys, newTenants(tenants), newClock(), tel.Logger), newBinder(newTenants(tenants), newClock(), tel.Logger),
-		devices, nil)
+		admin, newBinder(newTenants(tenants), newClock(), tel.Logger), devices, nil)
 	require.NoError(t, err)
 	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
 	require.NoError(t, err)
@@ -288,7 +289,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	store := newRuntimeStore(rdb)
 	cmds, err := newRuntimeCommands(cfg, pool, bus, store, rdb, devices, newClock(), tel.Logger)
 	require.NoError(t, err)
-	runtime, err := newDeviceRuntime(cfg, pool, bus, store, cmds, newClock(), tel.Logger)
+	runtime, err := newDeviceRuntime(cfg, pool, bus, store, cmds, newClock(), tel)
 	require.NoError(t, err)
 	// Очередь планировщика (R1.5.1): App.Run запускает её наравне с
 	// остальными очередями. Заявок на данные тест не создаёт (R1.5.2):

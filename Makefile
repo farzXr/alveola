@@ -333,7 +333,7 @@ lint-alerts: ## Правила Prometheus: синтаксис и модульн�
 	python3 scripts/check-alerts.py
 
 .PHONY: lint-dashboards
-lint-dashboards: ## Дашборды Grafana deploy/monitoring/grafana: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил
+lint-dashboards: ## Дашборды Grafana и выражения правил: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил
 	PROMTOOL=$(PROMTOOL) python3 scripts/check-dashboards.py
 
 # --- Шаг 2. Secrets ----------------------------------------------------
