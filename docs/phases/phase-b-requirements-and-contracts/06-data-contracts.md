@@ -1657,6 +1657,21 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 логическое поле по умолчанию `false`, поэтому обещанное «по умолчанию
 `true`» невыразимо в контракте вовсе.
 
+**`audit.PLATFORM_INCIDENTS` и `audit.MAINTENANCE_WINDOWS`** (R1.7.2) —
+инциденты и окна планового обслуживания платформы, из которых строится
+сводка состояния (`GetPlatformStatus`, FR-36): состояние, фактическая
+доступность за 30 суток (простой — время инцидентов с влиянием `OUTAGE`
+за вычетом окон, отвечающих условиям `04-sla.md`, раздел 3.1) и перечень
+инцидентов. Инцидент открывает оповещение Alertmanager с меткой
+`status_page` (`RecordPlatformAlert`; ключ — хеш имени и меток
+оповещения, открытый инцидент ключа один — частичный уникальный индекс)
+либо дежурный; закрывает завершение оповещения либо дежурный. Колонки
+`tenant_id` нет: сводка одинакова для всех организаций и данных
+организаций не содержит, поэтому таблицы не под RLS и доступны рабочей
+роли без контекста (`SELECT`, `INSERT`, `UPDATE`, без `DELETE` — история
+инцидентов и есть основа доступности). Сводка не запрашивает Prometheus:
+отказ средств наблюдаемости не должен делать недоступной и сводку о нём.
+
 ### 4.2 Схемы БД → сервисы-владельцы
 
 | Схема | Таблицы | Сервис-владелец (единственный, кто пишет) |
@@ -1666,7 +1681,7 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 | `devices` | DEVICES, DEVICE_CLAIMS, DEVICE_CERTIFICATES, DEVICE_CRL, FIRMWARE_RELEASES, FIRMWARE_ROLLOUTS, FIRMWARE_ROLLOUT_DEVICES, DEVICE_FIRMWARE, **OUTBOX** | Device Identity (модуль Provisioning пишет только DEVICE_CERTIFICATES и DEVICE_CRL — последний список отзыва, который приложение отдаёт брокеру, R1.1.5, — и таблицы обновления прошивки по воздуху FIRMWARE_*, DEVICE_FIRMWARE, R1.2.1: выпуски с версией и secure_version из образа, выкаты по явной группе и доле парка, состояние обновления каждого устройства; сами образы — в объектном хранилище). Коды привязки DEVICE_CLAIMS пишет Device Identity: погашение кода входит в транзакцию привязки, перевыпуск — в транзакцию отвязки (10f/08), а транзакция через границу модулей невыразима |
 | `rules` | RULES, ALERTS, RULE_EVAL_STATE, **OUTBOX**, таблицы river | Monitoring & Rules |
 | `notifications` | CONTACT_CHANNELS, NOTIFICATION_PREFERENCES, NOTIFICATION_DELIVERIES, ALERT_PROGRESS, таблицы river (R0–R1) | Notifications |
-| `audit` | AUDIT_LOG (административный, append-only, NFR-AUD-1), ACTIVITY_LOG (действия пользователей и автоматики) | Platform Admin & Audit |
+| `audit` | AUDIT_LOG (административный, append-only, NFR-AUD-1), ACTIVITY_LOG (действия пользователей и автоматики); PLATFORM_INCIDENTS и MAINTENANCE_WINDOWS — сводка состояния платформы (FR-36, R1.7.2; раздел 4.1.2) | Platform Admin & Audit |
 | `scheduler` | Таблицы river, SCHEDULER_RUNS | Scheduler |
 | `ingestion` | OUTBOX (R0–R1: публикация `telemetry.validated`; сами показания хранятся в ClickHouse, раздел 4.4) | Telemetry Ingestion |
 | `runtime` | OUTBOX (публикация `device.status.changed` и `device.command.changed`: состояние связи хранится в Redis, а событие обязано идти через исходящую таблицу), DEVICE_COMMANDS (команды устройствам, R1.2.3: `tenant_id`, RLS; намерение оператора не восстанавливается из потока событий и обязано пережить утрату Redis) | Device Runtime |

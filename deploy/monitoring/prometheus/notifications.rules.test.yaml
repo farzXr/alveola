@@ -58,6 +58,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              status_page: degraded
             exp_annotations:
               summary: Критические оповещения доставляются дольше 25 с
               description: >-
@@ -65,3 +66,4 @@ tests:
                 провайдером» для критических тревог за 10 минут — 29.75 с
                 (внутренний показатель 25 с, обещание NFR-PERF-2 — 30 с).
               runbook: 13-runbook.md, 4.18 «Нарушение срока доставки оповещения»
+              public_summary: Критические оповещения доставляются с задержкой. Ведутся работы по восстановлению.

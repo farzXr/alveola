@@ -49,6 +49,9 @@ export function LoginPage() {
       <Anchor component={Link} to={PATHS.passwordReset} size="sm">
         Забыли пароль?
       </Anchor>
+      <Anchor component={Link} to={PATHS.status} size="sm">
+        Состояние платформы
+      </Anchor>
       {!invited && <RegisterHint />}
     </AuthLayout>
   );

@@ -66,6 +66,23 @@ type Config struct {
 	RateLimit RateLimit `koanf:"ratelimit"`
 	// DataLifecycle — выгрузка и удаление данных организации (R1.5.2).
 	DataLifecycle DataLifecycle `koanf:"datalifecycle"`
+	// Status — сводка состояния платформы (R1.7.2).
+	Status Status `koanf:"status"`
+}
+
+// Status — сводка состояния платформы (FR-36, US-803; R1.7.2): приём
+// оповещений Alertmanager на служебном слушателе и ссылка на панели
+// показателей в ответе getPlatformStatus.
+type Status struct {
+	// WebhookToken — ключ, который Alertmanager передаёт в заголовке
+	// Authorization: Bearer (http_config.authorization вебхука). Пусто —
+	// вебхук не регистрируется: инциденты объявляет только дежурный
+	// (alveola status incident open). Не короче 32 символов: ключом
+	// меняется сводка, которую видят все клиенты.
+	WebhookToken Secret `koanf:"webhook_token" validate:"omitempty,min=32"`
+	// DashboardURL — ссылка на дашборд показателей (dashboardUrl ответа);
+	// пусто — ссылки нет.
+	DashboardURL string `koanf:"dashboard_url" validate:"omitempty,http_url"`
 }
 
 // DataLifecycle — выгрузка (FR-46, NFR-COMPL-1; R1.5.2) и удаление

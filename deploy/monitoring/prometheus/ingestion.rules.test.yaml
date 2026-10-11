@@ -58,6 +58,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              status_page: degraded
+              incident_severity: sev1
             exp_annotations:
               summary: Потеря показаний между брокером и шиной
               description: >-
@@ -65,6 +67,7 @@ tests:
                 больше показаний, чем конвейер приёма передал в шину (порог
                 0,01 %, NFR-REL-1). Потеря на мосту непереигрываема.
               runbook: 13-runbook.md, 4.21 «Потеря показаний на мосту MQTT → шина»
+              public_summary: Часть показаний устройств могла не сохраниться. Ведутся работы по восстановлению.
 
   # Малый поток (тестовый контур): одно потерянное показание (между 4-й и
   # 5-й минутой) из 30 за 5 минут — оповещение. Диапазон окна
@@ -83,6 +86,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              status_page: degraded
+              incident_severity: sev1
             exp_annotations:
               summary: Потеря показаний между брокером и шиной
               description: >-
@@ -90,6 +95,7 @@ tests:
                 больше показаний, чем конвейер приёма передал в шину (порог
                 0,01 %, NFR-REL-1). Потеря на мосту непереигрываема.
               runbook: 13-runbook.md, 4.21 «Потеря показаний на мосту MQTT → шина»
+              public_summary: Часть показаний устройств могла не сохраниться. Ведутся работы по восстановлению.
       # Потерянное показание вышло из окна — оповещение снято.
       - eval_time: 15m
         alertname: AL-INGEST-LOSS

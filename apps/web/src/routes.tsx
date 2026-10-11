@@ -17,6 +17,14 @@ export const routes: RouteObject[] = [
   // Без сессии: вход и восстановление доступа (R0.9.2).
   { path: PATHS.login, element: <LoginPage /> },
   { path: PATHS.passwordReset, element: <PasswordResetPage /> },
+  // Страница состояния платформы (R1.7.2) — без сессии: по ней клиент
+  // отличает проблему на своей стороне от проблемы платформы, в том числе
+  // когда не работает вход. Лениво, как прочие экраны вне входа и дашборда.
+  {
+    path: PATHS.status,
+    lazy: async () => ({ Component: (await import('./pages/StatusPage.tsx')).StatusPage }),
+    hydrateFallbackElement: <PageLoader />,
+  },
   {
     element: <RequireAuth />,
     children: [

@@ -29,6 +29,9 @@ packages:
       PlatformAdmin:
       # Уничтожение ключей организации (R1.5.4): шаг tenant_keys саги.
       KeyDestruction:
+      # Сводка состояния платформы (R1.7.2): вебхук Alertmanager и
+      # операция getPlatformStatus Gateway.
+      PlatformHealth:
   alveola/internal/identity/port:
     interfaces:
       Identity:

@@ -2956,10 +2956,14 @@ type PlatformStatus struct {
 		StartedAt  time.Time                       `json:"startedAt"`
 		Summary    string                          `json:"summary"`
 	} `json:"incidents"`
+
+	// MaintenanceWindow Текущее либо ближайшее объявленное окно планового обслуживания (04-sla.md, раздел 3.1); null — объявленных окон нет.
 	MaintenanceWindow *struct {
-		Description *string    `json:"description,omitempty"`
-		From        *time.Time `json:"from,omitempty"`
-		To          *time.Time `json:"to,omitempty"`
+		// CriticalDeliveryPreserved Сохраняется ли в окне доставка критических оповещений (admin.proto, MaintenanceWindow.critical_delivery_preserved). Обслуживание без этой гарантии засчитывается как простой, поэтому свойство должно быть видно клиенту.
+		CriticalDeliveryPreserved bool      `json:"criticalDeliveryPreserved"`
+		Description               string    `json:"description"`
+		From                      time.Time `json:"from"`
+		To                        time.Time `json:"to"`
 	} `json:"maintenanceWindow,omitempty"`
 	State PlatformStatusState `json:"state"`
 }

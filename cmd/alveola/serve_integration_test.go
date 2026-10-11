@@ -313,7 +313,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 		Runtime:          runtime,
 		Public:           PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
 		Support:          support,
-		Ops:              newOpsServer(cfg, tel, health, pw, hook, Provisioning{}, runtime),
+		Ops:              newOpsServer(cfg, tel, health, pw, hook, Provisioning{}, runtime, newPlatformHealth(cfg, pool, newClock())),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)

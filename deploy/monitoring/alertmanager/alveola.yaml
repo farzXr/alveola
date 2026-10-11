@@ -1,0 +1,48 @@
+# Маршрут Alertmanager к сводке состояния платформы (R1.7.2; FR-36,
+# US-803). Alertmanager на R0–R1 — в кластерном стеке наблюдаемости
+# (пространство имён observability): администратор стека добавляет
+# маршрут и получателя ниже в его конфигурацию. Файл — полная
+# конфигурация, чтобы её можно было проверить отдельно:
+#
+#   docker run --rm -v "$PWD/deploy/monitoring/alertmanager:/cfg:ro" --entrypoint amtool \
+#     prom/alertmanager:v0.28.1 check-config /cfg/alveola.yaml
+#
+# В сводку попадают только оповещения с меткой status_page (outage либо
+# degraded, правила deploy/monitoring/prometheus): остальные — технические,
+# клиенту не показываются (приложение отбрасывает их и само, если маршрут
+# окажется шире). Уведомление о завершении (send_resolved) закрывает
+# инцидент. Маршрут с continue: оповещение по-прежнему уходит и дежурному
+# (маршрутом стека к вызову по 13-runbook.md, раздел 2).
+route:
+  receiver: "null"
+  routes:
+    - receiver: alveola-status
+      matchers:
+        - status_page=~"outage|degraded"
+      # Инцидент — на оповещение, а не на группу: ключ инцидента — имя и
+      # метки оповещения (domain.AlertKey).
+      group_by: ["..."]
+      group_wait: 30s
+      group_interval: 1m
+      # Повтор уведомления о действующем оповещении — тот же инцидент;
+      # раз в час — чтобы инцидент открылся, даже если приложение не
+      # приняло первое уведомление (повтор при отказе — свой у Alertmanager).
+      repeat_interval: 1h
+      continue: true
+
+receivers:
+  - name: "null"
+  - name: alveola-status
+    webhook_configs:
+      # Служебный слушатель приложения (порт ops 9090, сервис alveola —
+      # в prod активный слот): доступ из пространства имён observability
+      # открыт NetworkPolicy чарта (networkPolicy.metricsFrom).
+      - url: http://alveola.alveola.svc:9090/alertmanager/webhook
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            # Ключ — ALVEOLA_STATUS__WEBHOOK_TOKEN Secret alveola-app
+            # (deploy/staging/install.sh), смонтированный в под
+            # Alertmanager Secret-ом пространства имён observability.
+            credentials_file: /etc/alertmanager/secrets/alveola-status-webhook/token

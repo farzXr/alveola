@@ -223,6 +223,8 @@ func TestLoad_FailFast(t *testing.T) {
 		{"срок обращения к Permify больше 30 с", []string{"ALVEOLA_PERMIFY__TIMEOUT=1m"}, true, "permify.timeout: должно быть не больше 30s"},
 		{"неизвестная реализация авторизации", []string{"ALVEOLA_AUTHZ__ENGINE=spicedb"}, true, "authz.engine: допустимые значения: embedded permify"},
 		{"Permify без ключа вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_AUTHZ__ENGINE=permify"}, true, "permify.token: обязательно вне dev"},
+		{"короткий ключ вебхука Alertmanager", []string{"ALVEOLA_STATUS__WEBHOOK_TOKEN=short"}, true, "status.webhook_token: длина не меньше 32"},
+		{"ссылка на дашборд не http", []string{"ALVEOLA_STATUS__DASHBOARD_URL=grafana/d/alveola"}, true, "status.dashboard_url: ожидается адрес http:// или https://"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -301,4 +303,6 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.NotEmpty(t, cfg.WebPush.VAPIDPrivateKey.Reveal())
 	assert.Equal(t, "localhost:9100", cfg.ObjectStore.Endpoint, "RustFS локального окружения (R1.2.1)")
 	assert.Equal(t, "alveola-firmware", cfg.Firmware.Bucket)
+	assert.NotEmpty(t, cfg.Status.WebhookToken.Reveal(), "вебхук Alertmanager стенда dev (R1.7.2)")
+	assert.Equal(t, "http://localhost:3000/d/alveola-modules", cfg.Status.DashboardURL)
 }

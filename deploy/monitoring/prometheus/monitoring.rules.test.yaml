@@ -54,6 +54,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              status_page: degraded
             exp_annotations:
               summary: Тревоги регистрируются дольше 4 с
               description: >-
@@ -61,3 +62,4 @@ tests:
                 10 минут — 4.975 с (внутренний показатель 4 с, обещание
                 NFR-PERF-1 — 5 с).
               runbook: 13-runbook.md, 4.17 «Нарушение срока регистрации тревоги»
+              public_summary: Тревоги по показаниям регистрируются с задержкой. Ведутся работы по восстановлению.

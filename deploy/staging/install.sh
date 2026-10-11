@@ -314,6 +314,11 @@ kubectl -n "$NS" get configmap firmware-signing-keys >/dev/null 2>&1 || \
     { echo "FIRMWARE_SIGNING_KEYS обязателен при первом запуске: открытые ключи подписи выпусков (R1.2.1)" >&2; exit 2; }
 # Ключ app движка авторизации (R1.3.1): проверки прав процесса serve.
 ensure_key alveola-app ALVEOLA_PERMIFY__TOKEN "$(secret_value permify app-key)"
+# Ключ вебхука Alertmanager сводки состояния платформы (R1.7.2): его же
+# Alertmanager кластерного стека передаёт в заголовке Authorization
+# (deploy/monitoring/alertmanager/alveola.yaml); значение —
+# kubectl -n alveola get secret alveola-app -o jsonpath='{.data.ALVEOLA_STATUS__WEBHOOK_TOKEN}' | base64 -d.
+ensure_key alveola-app ALVEOLA_STATUS__WEBHOOK_TOKEN "$(openssl rand -hex 32)"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"

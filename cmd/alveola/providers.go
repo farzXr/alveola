@@ -12,8 +12,10 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/redis/go-redis/v9"
 
+	"alveola/internal/admin/adapter/alertmanager"
 	adminrepo "alveola/internal/admin/adapter/repo"
 	adminapp "alveola/internal/admin/app"
+	adminhealth "alveola/internal/admin/app/health"
 	adminport "alveola/internal/admin/port"
 	devicebus "alveola/internal/device/identity/adapter/bus"
 	devicerepo "alveola/internal/device/identity/adapter/repo"
@@ -492,6 +494,13 @@ func newAdmin(pool *pg.Pool, keys *crypto.TenantKeys, tenants tenantport.Tenant,
 		Keys: keys, Tenants: tenants, Clock: clk, Logger: logger})
 }
 
+// newPlatformHealth — сводка состояния платформы (модуль admin, R1.7.2):
+// инциденты и окна обслуживания в схеме audit, ссылка на дашборд —
+// status.dashboard_url.
+func newPlatformHealth(cfg config.Config, pool *pg.Pool, clk clock.Clock) adminport.PlatformHealth {
+	return adminhealth.New(adminrepo.NewHealth(pool), clk, cfg.Status.DashboardURL)
+}
+
 // newBinder — контекст организации запроса с кэшем её состояния
 // (tenantctx, R0.4.2) и подтверждением адреса владельца (R0.4.3).
 func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) *tenantctx.Binder {
@@ -515,7 +524,7 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
 	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
-	links httpin.ExportLinks, prov Provisioning) (PublicServer, error) {
+	links httpin.ExportLinks, prov Provisioning, health adminport.PlatformHealth) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
@@ -526,6 +535,10 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
+		public[pattern] = h
+	}
+	// Сводка состояния платформы (R1.7.2) — без аутентификации.
+	for pattern, h := range httpin.NewPlatformStatus(health, pw, tel.Logger).Public() {
 		public[pattern] = h
 	}
 	var rateLimit httpx.Middleware
@@ -617,7 +630,7 @@ func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWr
 // Hook — на служебном слушателе, а не на клиентском: его спрашивает
 // только брокер изнутри кластера, и наружу он не публикуется.
 func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, pw httpx.ProblemWriter,
-	hook *brokerauthz.Handler, provisioning Provisioning, runtime *DeviceRuntime) OpsServer {
+	hook *brokerauthz.Handler, provisioning Provisioning, runtime *DeviceRuntime, status adminport.PlatformHealth) OpsServer {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", health.Liveness())
 	mux.Handle("GET /readyz", health.Readiness())
@@ -632,6 +645,13 @@ func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, 
 		// по адресу crlDistributionPoints сертификата — с того же
 		// служебного слушателя, что hook, и тем же путём сети.
 		mux.Handle("GET "+crl.Path, provisioning.CRL)
+	}
+	if token := cfg.Status.WebhookToken.Reveal(); token != "" {
+		// Вебхук Alertmanager (R1.7.2): оповещения с меткой status_page —
+		// инциденты сводки состояния платформы. Источник — Alertmanager
+		// пространства имён observability, тем же путём сети, что опрос
+		// метрик (networkPolicy.metricsFrom).
+		mux.Handle("POST "+alertmanager.Path, alertmanager.Handler(status, token, tel.Logger))
 	}
 	h := httpx.Chain(mux, httpx.Recoverer(pw, tel.Logger))
 	return OpsServer{httpx.NewServer("ops", cfg.HTTP.OpsAddr, h, cfg.HTTP, tel.Logger)}

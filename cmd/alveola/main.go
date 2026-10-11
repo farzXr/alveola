@@ -13,6 +13,7 @@
 //	alveola firmware publish|releases|rollout …  обновление прошивки по воздуху (R1.2.1)
 //	alveola outbox-publisher tenant|device  публикатор отношений движка авторизации (R1.3.2)
 //	alveola data retry               возобновление прерванного удаления данных организации (R1.5.3)
+//	alveola status show|incident …|maintenance …  сводка состояния платформы: инциденты и окна обслуживания (R1.7.2)
 //	alveola version                  напечатать версию сборки
 //
 // main отделён от run, чтобы os.Exit не выполнялся в области видимости
@@ -75,6 +76,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return outboxPublisherCmd(ctx, args, stdout)
 	case "data":
 		return dataCmd(ctx, args, stdout)
+	case "status":
+		return statusCmd(ctx, args, stdout)
 	case "version":
 		_, err := fmt.Fprintf(stdout, "alveola %s\n", version)
 		return err

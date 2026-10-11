@@ -16,6 +16,19 @@ aliases:
     up_plural: AuditLogs
     down_singular: auditLog
     down_plural: auditLogs
+  # Сводка состояния платформы (R1.7.2). Хранилище repo.Health пишет
+  # SQL-строками (частичный уникальный индекс открытого инцидента), модели
+  # порождаются для полноты схемы.
+  audit.platform_incidents:
+    up_singular: PlatformIncident
+    up_plural: PlatformIncidents
+    down_singular: platformIncident
+    down_plural: platformIncidents
+  audit.maintenance_windows:
+    up_singular: MaintenanceWindow
+    up_plural: MaintenanceWindows
+    down_singular: maintenanceWindow
+    down_plural: maintenanceWindows
 
 type_system: database/sql
 

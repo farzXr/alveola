@@ -40,6 +40,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              status_page: outage
             exp_annotations:
               summary: Движок авторизации недоступен — запросы получают 503
               description: >-
@@ -47,6 +48,7 @@ tests:
                 100%. В режиме fail-closed каждый
                 отказ — ответ 503 с Retry-After.
               runbook: 13-runbook.md, 4.11 «Движок авторизации недоступен или деградирует»
+              public_summary: Часть запросов к платформе завершается ошибкой «сервис временно недоступен». Ведутся работы по восстановлению.
 
   # Сверка без расхождений: счётчика нет либо он не растёт — тихо.
   - interval: 1m

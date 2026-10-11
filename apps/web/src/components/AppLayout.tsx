@@ -6,7 +6,7 @@
 // видны любому участнику — с ролью организации или хотя бы одной
 // площадки. Внизу навигации — его роли (orgRole и siteGrants из GET /me,
 // для отображения).
-import { AppShell, Burger, Button, Group, NavLink, Stack, Text, Title } from '@mantine/core';
+import { Anchor, AppShell, Burger, Button, Group, NavLink, Stack, Text, Title } from '@mantine/core';
 import { useDisclosure } from '@mantine/hooks';
 import { Link, Outlet, useMatch } from 'react-router';
 import { PATHS } from '../paths.ts';
@@ -108,6 +108,12 @@ export function AppLayout() {
                 Установить
               </Button>
             )}
+            {/* Сводка состояния платформы (R1.7.2): та же страница, что
+                открывается без входа. В шапке, а не в навигации: это не
+                раздел организации. */}
+            <Anchor component={Link} to={PATHS.status} size="sm">
+              Состояние
+            </Anchor>
             <Text size="sm" c="dimmed" visibleFrom="xs">
               {user.organizationName ?? user.email}
             </Text>

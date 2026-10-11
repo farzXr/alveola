@@ -339,7 +339,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	problemWriter := newProblemWriter(logger)
 	binder := newBinder(tenant, clock, logger)
 	exportLinks := newExportLinks(cfg, exportBucket)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning)
+	platformHealth := newPlatformHealth(cfg, pool, clock)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -380,7 +381,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning, mainDeviceRuntime)
+	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning, mainDeviceRuntime, platformHealth)
 	app := &App{
 		Logger:              logger,
 		Health:              health,

@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.36"
+  version: "1.3.37"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -3514,10 +3514,21 @@ components:
           description: Фактическая доступность за 30 суток, доля
         maintenanceWindow:
           type: [object, 'null']
+          description: >
+            Текущее либо ближайшее объявленное окно планового обслуживания
+            (04-sla.md, раздел 3.1); null — объявленных окон нет.
+          required: [from, to, description, criticalDeliveryPreserved]
           properties:
             from: { type: string, format: date-time }
             to: { type: string, format: date-time }
             description: { type: string }
+            criticalDeliveryPreserved:
+              type: boolean
+              description: >
+                Сохраняется ли в окне доставка критических оповещений
+                (admin.proto, MaintenanceWindow.critical_delivery_preserved).
+                Обслуживание без этой гарантии засчитывается как простой,
+                поэтому свойство должно быть видно клиенту.
         incidents:
           type: array
           items:
@@ -5270,3 +5281,9 @@ components:
 #       в ответе изменения не было; описания обеих операций (значения по
 #       умолчанию, когда 400 и 422, неподавление критических). Схема
 #       NotificationPreferences не изменена.
+#
+# v1.3.37 Страница состояния платформы (R1.7.2), 2026-10-11:
+#       PlatformStatus.maintenanceWindow — признак criticalDeliveryPreserved
+#       (в admin.proto с v1.2: «поле обязательно, свойство должно быть
+#       наблюдаемо клиентом»), обязательные поля окна; описание окна
+#       обслуживания.

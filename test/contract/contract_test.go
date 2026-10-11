@@ -96,7 +96,8 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"listNotificationDeliveries", "getPushConfig", "getNotificationPreferences", "updateNotificationPreferences",
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
 	"listSiteRoles", "grantSiteRole", "revokeSiteRole",
-	"listDataRequests", "createDataRequest", "getDataRequest", "exportOwnData", "deleteOwnProfile", "getOwnDataRequest"}
+	"listDataRequests", "createDataRequest", "getDataRequest", "exportOwnData", "deleteOwnProfile", "getOwnDataRequest",
+	"getPlatformStatus"}
 
 // supportOperations — реализованные операции консоли поддержки (R1.4):
 // Schemathesis проверяет их отдельным проходом против слушателя консоли
@@ -704,6 +705,25 @@ func TestSchemathesis(t *testing.T) {
 		Return(identityport.RequestPasswordResetResponse{}, nil).Maybe()
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, nil, logger).Public() {
+		public[pattern] = h
+	}
+	// Сводка состояния платформы (R1.7.2): деградация с открытым и
+	// завершённым инцидентом и объявленным окном обслуживания — все поля
+	// схемы PlatformStatus в ответе.
+	health := adminmocks.NewPlatformHealth(t)
+	incidentStart := time.Now().UTC().Add(-time.Hour)
+	incidentEnd := incidentStart.Add(30 * time.Minute)
+	health.EXPECT().GetPlatformStatus(mock.Anything, mock.Anything).Return(adminport.GetPlatformStatusResponse{
+		State: adminport.StateDegraded, Availability30d: 0.9993,
+		Maintenance: &adminport.MaintenanceWindow{From: incidentStart.Add(96 * time.Hour), To: incidentStart.Add(97 * time.Hour),
+			Description: "Обновление СУБД", CriticalDeliveryPreserved: true},
+		Incidents: []adminport.PlatformIncident{
+			{IncidentID: uuid.New(), Severity: adminport.SeveritySev2, Summary: "Задержка оповещений.", StartedAt: incidentEnd},
+			{IncidentID: uuid.New(), Severity: adminport.SeveritySev1, Summary: "Платформа недоступна.", StartedAt: incidentStart, ResolvedAt: &incidentEnd},
+		},
+		DashboardURL: "https://grafana.example/d/alveola-modules",
+	}, nil).Maybe()
+	for pattern, h := range httpin.NewPlatformStatus(health, pw, logger).Public() {
 		public[pattern] = h
 	}
 

@@ -22,6 +22,7 @@ observability-up`, раздел «Стенд dev»).
 | `prometheus/bus.rules.test.yaml` | Модульные тесты записей шины |
 | `prometheus/releases.rules.yaml` | Отметки выпусков: новая версия приложения в `target_info` (`alveola:release_started:5m`) — R1.7.1 |
 | `prometheus/releases.rules.test.yaml` | Модульные тесты отметок выпусков |
+| `alertmanager/alveola.yaml` | Маршрут Alertmanager к сводке состояния платформы: оповещения с меткой `status_page` → вебхук приложения `POST /alertmanager/webhook` (R1.7.2) |
 | `grafana/alveola-modules.json` | Дашборд «Alveola — модули ядра»: задержка и доля ошибок по каждому модулю ядра, конвейер показаний и тревог, шина и исходящие таблицы, движок авторизации и планировщик, отметки выпусков (US-801, FR-36; R1.7.1) |
 
 Проверка — `make lint-alerts` (входит в `make lint`, шаг 1 CI):
@@ -70,6 +71,36 @@ kubectl -n observability create configmap alveola-dashboards \
 момент появления. Отметку не публикует конвейер: Grafana недоступна
 раннерам GitHub, а учётная запись `ci-deployer` ограничена пространством
 имён `alveola` (`prometheus/releases.rules.yaml`).
+
+## Страница состояния платформы
+
+Оповещение, которое клиент должен увидеть на странице состояния
+(`GET /api/v1/status`, US-803; R1.7.2), несёт метку `status_page`:
+`outage` — платформа недоступна (засчитывается в простой и даёт состояние
+`majorOutage`), `degraded` — работает с деградацией; уровень инцидента —
+`incident_severity` (`sev1`…`sev3`, по умолчанию Sev-1 для `outage` и Sev-2
+для `degraded`), текст для клиентов — аннотация `public_summary` (без
+технических подробностей). Метки и аннотацию проверяет
+`scripts/check-alerts.py`. Сейчас их несут `AL-AUTHZ-AVAIL` (`outage`),
+`AL-INGEST-LOSS` (`degraded`, Sev-1), `AL-ALERT-E2E` и `AL-NOTIF-E2E`
+(`degraded`).
+
+Alertmanager доставляет такие оповещения вебхуком на служебный слушатель
+приложения (`alertmanager/alveola.yaml`): срабатывание открывает инцидент,
+завершение закрывает. Ключ вебхука — `ALVEOLA_STATUS__WEBHOOK_TOKEN`
+Secret `alveola-app` (создаёт `deploy/staging/install.sh`); администратор
+стека кладёт его в Secret пространства имён `observability` и монтирует в
+Alertmanager:
+
+```sh
+kubectl -n observability create secret generic alveola-status-webhook \
+  --from-literal=token="$(kubectl -n alveola get secret alveola-app \
+    -o jsonpath='{.data.ALVEOLA_STATUS__WEBHOOK_TOKEN}' | base64 -d)"
+```
+
+Инцидент без оповещения (подозрение на нарушение изоляции, отказ внешнего
+провайдера) и окно планового обслуживания объявляет дежурный подкомандой
+`alveola status` (`kubectl -n alveola exec deploy/alveola -- /alveola status …`).
 
 ## Стенд dev
 

@@ -16,6 +16,10 @@
     и плейбук с этим номером существует (заголовок «### 4.N …»).
 3.  Аннотация runbook правила называет тот же номер плейбука.
 4.  Имена оповещений в файлах правил не повторяются.
+5.  Оповещение для страницы состояния платформы (R1.7.2): метка
+    status_page — outage или degraded, метка incident_severity (если есть)
+    — sev1…sev3, и есть аннотация public_summary — текст для клиентов
+    (без неё страница показала бы общий текст, а не суть инцидента).
 
 Обратная полнота (каждому идентификатору реестра — правило) не
 проверяется: реестр описывает целевую систему (Kafka, RabbitMQ, OpenBao),
@@ -85,6 +89,15 @@ def main():
                 continue
             if number not in playbooks:
                 problems.append(f"13-runbook.md: плейбука {number} для {name} нет")
+            sp = re.search(r"^\s*status_page:\s*(\S+)\s*$", body, re.M)
+            if sp:
+                if sp.group(1) not in ("outage", "degraded"):
+                    problems.append(f"{rel}: у {name} метка status_page не outage и не degraded: {sp.group(1)}")
+                sev = re.search(r"^\s*incident_severity:\s*(\S+)\s*$", body, re.M)
+                if sev and sev.group(1) not in ("sev1", "sev2", "sev3"):
+                    problems.append(f"{rel}: у {name} метка incident_severity не sev1…sev3: {sev.group(1)}")
+                if not re.search(r"^\s*public_summary:\s*\S", body, re.M):
+                    problems.append(f"{rel}: у {name} со status_page нет аннотации public_summary")
             rb = re.search(r"^\s*runbook:\s*(.+)$", body, re.M)
             if not rb or not re.search(r"(?<![\d.])" + re.escape(number) + r"(?![\d])", rb.group(1)):
                 problems.append(f"{rel}: у {name} аннотация runbook не называет плейбук {number}")

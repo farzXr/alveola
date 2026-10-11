@@ -38,6 +38,8 @@ export const PATHS = {
    * (notification email.InvitationPath, R0.4.7) — менять только вместе.
    */
   invitation: '/invitations/:token',
+  /** Страница состояния платформы (R1.7.2) — доступна без входа. */
+  status: '/status',
 } as const;
 
 /** Адрес страницы устройства. */

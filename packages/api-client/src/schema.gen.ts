@@ -1384,12 +1384,15 @@ export interface components {
             state: "operational" | "degraded" | "majorOutage" | "maintenance";
             /** @description Фактическая доступность за 30 суток, доля */
             availability30d: number;
+            /** @description Текущее либо ближайшее объявленное окно планового обслуживания (04-sla.md, раздел 3.1); null — объявленных окон нет. */
             maintenanceWindow?: {
                 /** Format: date-time */
-                from?: string;
+                from: string;
                 /** Format: date-time */
-                to?: string;
-                description?: string;
+                to: string;
+                description: string;
+                /** @description Сохраняется ли в окне доставка критических оповещений (admin.proto, MaintenanceWindow.critical_delivery_preserved). Обслуживание без этой гарантии засчитывается как простой, поэтому свойство должно быть видно клиенту. */
+                criticalDeliveryPreserved: boolean;
             } | null;
             incidents: {
                 id: string;
