@@ -52,6 +52,15 @@ type DataRequests interface {
 	// приглашения и строка организации; заявки остаются (FR-48), заявитель
 	// обезличивается. Идемпотентно. Вызывает планировщик.
 	PurgeTenantData(ctx context.Context, req PurgeTenantDataRequest) (PurgeTenantDataResponse, error)
+	// ReplayDeletion — заявка на удаление после восстановления резервной
+	// копии (FR-47a; R1.5.4), по записи журнала уничтожений ключей: копия
+	// могла вернуть строки организации. Заявки RequestID в копии нет —
+	// она создаётся с тем же идентификатором и сроком (PENDING, событие
+	// tenant.data-request.created); есть и не исполнена — шаги
+	// начинаются заново (FAILED → IN_PROGRESS); исполнена — новая заявка.
+	// Строка организации в копии есть — снова PENDING_DELETION. Заявитель
+	// обезличен. Вызывает alveola data replay-deletions.
+	ReplayDeletion(ctx context.Context, req ReplayDeletionRequest) (ReplayDeletionResponse, error)
 }
 
 // Перечисления заявок.
@@ -225,4 +234,20 @@ type DataRequestCreated struct {
 	Kind        DataRequestKind `json:"kind"`
 	RequestedAt msgbus.Millis   `json:"requested_at"`
 	DueAt       msgbus.Millis   `json:"due_at"`
+}
+
+// ReplayDeletionRequest — заявка на удаление из журнала уничтожений.
+type ReplayDeletionRequest struct {
+	TenantID  uuid.UUID
+	RequestID uuid.UUID
+	// RequestedAt — подача исходной заявки: срок исполнения повторной
+	// отсчитывается от неё (NFR-COMPL-1).
+	RequestedAt time.Time
+}
+
+// ReplayDeletionResponse — заявка, которую исполнит сага; Created —
+// создана заново.
+type ReplayDeletionResponse struct {
+	Request DataRequestInfo
+	Created bool
 }

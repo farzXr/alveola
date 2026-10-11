@@ -161,3 +161,45 @@ func TestDataRequests_ListAndScan(t *testing.T) {
 	assert.Equal(t, uuid.Nil, scan.Requests[0].RequestedByUserID, "заявитель роли перебора не виден")
 	assert.False(t, scan.Requests[0].DueAt.IsZero())
 }
+
+// R1.5.4: повтор удаления после восстановления копии, в которой
+// организация была заблокирована сотрудником (R1.4.3), а удалили её позже,
+// после снятия блокировки. Повтор переводит её в PENDING_DELETION и
+// сбрасывает статус до блокировки и основание: ограничение
+// tenants_blocked_from_check допускает их только у BLOCKED_ADMIN, и
+// переход с сохранёнными колонками отвергался бы — журнал уничтожений не
+// повторялся бы именно для такой организации.
+func TestDataRequests_ReplayDeletionBlockedInBackup(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	created, err := e.svc.CreateTenant(ctx, port.CreateTenantRequest{Name: "Нарушитель", Plan: port.PlanBasic})
+	require.NoError(t, err)
+	tenant := created.Tenant.TenantID
+	_, err = e.svc.BlockTenant(ctx, port.BlockTenantRequest{TenantID: tenant, Reason: "массовая рассылка", SupportOperatorID: "op-1"})
+	require.NoError(t, err)
+
+	requestID := uuid.New()
+	replayed, err := e.svc.ReplayDeletion(ctx, port.ReplayDeletionRequest{TenantID: tenant, RequestID: requestID,
+		RequestedAt: time.Now().Add(-time.Hour)})
+	require.NoError(t, err)
+	assert.True(t, replayed.Created, "в копии заявки не было — создана заново")
+	assert.Equal(t, requestID, replayed.Request.RequestID, "прежний идентификатор заявки")
+	assert.Equal(t, port.DataRequestDeletion, replayed.Request.Kind)
+
+	conn, err := pgx.Connect(ctx, e.db.AdminDSN)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(ctx)) }()
+	var (
+		status        string
+		blockedFrom   *string
+		statusReason  *string
+		scheduledAtOK bool
+	)
+	require.NoError(t, conn.QueryRow(ctx, `SELECT status, blocked_from_status, status_reason, deletion_scheduled_at IS NOT NULL
+		FROM tenants.tenants WHERE tenant_id = $1`, tenant).Scan(&status, &blockedFrom, &statusReason, &scheduledAtOK))
+	assert.Equal(t, "PENDING_DELETION", status)
+	assert.Nil(t, blockedFrom, "статус до блокировки сброшен")
+	assert.Nil(t, statusReason, "основание блокировки сброшено")
+	assert.True(t, scheduledAtOK)
+}

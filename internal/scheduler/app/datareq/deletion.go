@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	adminport "alveola/internal/admin/port"
 	deviceport "alveola/internal/device/identity/port"
 	runtimeport "alveola/internal/device/runtime/port"
 	identityport "alveola/internal/identity/port"
@@ -56,6 +57,10 @@ const (
 	StepIdentity       = "identity"
 	StepExports        = "exports"
 	StepOutbox         = "outbox"
+	// StepTenantKeys — уничтожение ключей организации с записью в журнал
+	// аудита (FR-47a, R1.5.4): последним — после него шифротексты
+	// организации нечитаемы, и повторять шаги, которым они нужны, нельзя.
+	StepTenantKeys = "tenant_keys"
 )
 
 // ErrNotReady — условие шага ещё не выполнено (тишина приёма показаний,
@@ -108,6 +113,11 @@ type Owners struct {
 	// Archives — nil без хранилища архивов (шаг SKIPPED).
 	Archives Archives
 	Outbox   OutboxEraser
+	// Keys — уничтожение ключей организации (модуль admin, R1.5.4).
+	Keys adminport.KeyDestruction
+	// Journal — журнал уничтожений вне базы; nil — не настроен (шаг
+	// tenant_keys отказывает, ErrNoKeyJournal).
+	Journal KeyJournal
 }
 
 // step — шаг саги: владелец и действие. skipped — шаг неприменим.
@@ -160,6 +170,7 @@ func NewDeleter(o Owners, quiet time.Duration, clk clock.Clock, logger *slog.Log
 		{StepIdentity, d.identity},
 		{StepExports, d.exports},
 		{StepOutbox, d.outbox},
+		{StepTenantKeys, d.tenantKeys},
 	}
 	return d
 }
@@ -366,4 +377,25 @@ func (d *Deleter) outbox(ctx context.Context, r tenantport.DataRequestInfo, _ ma
 		}
 	}
 	return false, nil
+}
+
+// tenantKeys — ключи организации: сначала запись в журнал уничтожений вне
+// базы, затем уничтожение с записью в журнал аудита (одна транзакция,
+// модуль admin). Порядок обратный был бы опасен: уничтоженный ключ без
+// записи в журнале вернулся бы с восстановленной копией базы. Повтор
+// после отказа перезаписывает запись журнала, а уничтожение уже
+// уничтоженных ключей — пустой ответ без новой записи аудита.
+func (d *Deleter) tenantKeys(ctx context.Context, r tenantport.DataRequestInfo, _ map[string]tenantport.DeletionStep) (bool, error) {
+	if d.owners.Journal == nil {
+		return false, ErrNoKeyJournal
+	}
+	if err := d.owners.Journal.Record(ctx, KeyDestruction{TenantID: r.TenantID, RequestID: r.RequestID,
+		RequestedAt: r.RequestedAt.UTC(), RecordedAt: d.clock.Now().UTC()}); err != nil {
+		return false, fmt.Errorf("журнал уничтожений ключей: %w", err)
+	}
+	_, err := d.owners.Keys.DestroyTenantKeys(ctx, adminport.DestroyTenantKeysRequest{
+		TenantID: r.TenantID, DestroyedBy: adminport.KeyDestroyerSystem, DestroyedByID: SagaActor,
+		Reason: adminport.KeyReasonOrganizationDeletion, DataRequestID: r.RequestID,
+	})
+	return false, err
 }

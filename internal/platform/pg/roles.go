@@ -47,9 +47,13 @@ const (
 	// (FR-47, R1.5.3) и данных субъекта (FR-48a, R1.5.5) — только с
 	// контекстом организации; роль создаёт 1050301_platform_data_eraser.sql.
 	RoleDataEraser SystemRole = "alveola_data_eraser"
+	// RoleKeyShredder — И-14: уничтожение ключей организации
+	// platform.tenant_keys (FR-47a, R1.5.4) — только с контекстом
+	// организации; роль создаёт 1050401_platform_key_shredder.sql.
+	RoleKeyShredder SystemRole = "alveola_key_shredder"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-13.
+// SystemRoles — все роли реестра в порядке строк И-1…И-14.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -64,6 +68,7 @@ var SystemRoles = []SystemRole{
 	RoleDLQReader,
 	RoleOutboxCleaner,
 	RoleDataEraser,
+	RoleKeyShredder,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики

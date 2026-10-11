@@ -53,6 +53,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newDeviceTenantStatus,
 		newSchedulerRetention,
 		newSchedulerSources,
+		newKeyDestruction,
 		newSchedulerJobs,
 		newExportBucket,
 		newExportLinks,

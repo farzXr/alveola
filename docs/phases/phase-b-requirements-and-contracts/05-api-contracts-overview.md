@@ -378,7 +378,7 @@
 | `alveola/monitoringrules/v1/monitoring_rules.proto` | Monitoring & Rules | `CreateRule`, `UpdateRule`, `ListRules`, `DeleteRule`, `CountRules`, `GetAlert`, `ListAlerts`, `AcknowledgeAlert`, `ResolveAlert`, `PurgeTenantData` |
 | `alveola/aggregation/v1/aggregation.proto` | Telemetry Aggregation | `GetLatestReadings`, `GetHistory`, `ExportHistory`, `PurgeTenantData`, `UpdateRetention`, `RecalculateAggregates` |
 | `alveola/notifications/v1/notifications.proto` | Notifications | `SendSystemNotification`, `GetNotificationLog`, `SetChannelPreferences`, `AddContactChannel`, `RemoveContactChannel`, `PurgeTenantData` |
-| `alveola/admin/v1/admin.proto` | Platform Administration & Audit | `RecordAdminAction`, `BeginAdminAction`, `QueryAdminLog`, `RecordActivity`, `QueryActivityLog`, `GetPlatformStatus`, `RecordScheduledRun` |
+| `alveola/admin/v1/admin.proto` | Platform Administration & Audit | `RecordAdminAction`, `BeginAdminAction`, `QueryAdminLog`, `DestroyTenantKeys`, `RecordActivity`, `QueryActivityLog`, `GetPlatformStatus`, `RecordScheduledRun` |
 
 Четыре контракта из девяти отсутствовали, хотя Gateway вызывает
 соответствующие сервисы: Identity & Access — на каждый вход, Device

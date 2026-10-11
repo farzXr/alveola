@@ -324,6 +324,11 @@ func (s *Service) UpdateDataRequestStatus(ctx context.Context, req port.UpdateDa
 	return s.requests.UpdateDataRequestStatus(ctx, req)
 }
 
+// ReplayDeletion — port.Tenant (port.DataRequests, R1.5.4).
+func (s *Service) ReplayDeletion(ctx context.Context, req port.ReplayDeletionRequest) (port.ReplayDeletionResponse, error) {
+	return s.requests.ReplayDeletion(ctx, req)
+}
+
 // RequestDataDeletion — port.Tenant (port.DataRequests, R1.5.3).
 func (s *Service) RequestDataDeletion(ctx context.Context, req port.RequestDataDeletionRequest) (port.RequestDataDeletionResponse, error) {
 	return s.requests.RequestDataDeletion(ctx, req)

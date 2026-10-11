@@ -30,6 +30,15 @@ import (
 // OIDC: идентификатор учётной записи Keycloak — sub токена.
 func startAppWithErasure(t *testing.T) (addrs, testkit.KeycloakServer, string) {
 	t.Helper()
+	a, kc := setEnvErasure(t)
+	stop := serveApp(t, a)
+	t.Cleanup(stop)
+	return a, kc, "http://" + a.public
+}
+
+// setEnvErasure — окружение startAppWithErasure без запуска приложения.
+func setEnvErasure(t *testing.T) (addrs, testkit.KeycloakServer) {
+	t.Helper()
 	a := setEnv(t)
 	kc := testkit.Keycloak(t)
 	t.Setenv("ALVEOLA_KEYCLOAK_ADMIN__BASE_URL", kc.BaseURL)
@@ -42,8 +51,15 @@ func startAppWithErasure(t *testing.T) (addrs, testkit.KeycloakServer, string) {
 	t.Setenv("ALVEOLA_DATALIFECYCLE__BUCKET", s.Bucket)
 	t.Setenv("ALVEOLA_DATALIFECYCLE__QUIET_PERIOD", "1s")
 	require.NoError(t, run(context.Background(), []string{"migrate", "clickhouse", "up"}, io.Discard))
+	return a, kc
+}
+
+// serveApp запускает процесс serve и возвращает его остановку (SIGTERM):
+// учение восстановления останавливает приложение на время копии базы.
+func serveApp(t *testing.T, a addrs) (stop func()) {
+	t.Helper()
 	done := startRun(t, a)
-	t.Cleanup(func() {
+	return func() {
 		require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
 		select {
 		case err := <-done:
@@ -51,8 +67,7 @@ func startAppWithErasure(t *testing.T) (addrs, testkit.KeycloakServer, string) {
 		case <-time.After(20 * time.Second):
 			t.Error("приложение не остановилось")
 		}
-	})
-	return a, kc, "http://" + a.public
+	}
 }
 
 // deletionJSON — заявка на удаление с шагами саги.
@@ -75,8 +90,8 @@ type deletionJSON struct {
 // PENDING_DELETION. Сага исполняет все шаги: устройство отвязано,
 // показания и агрегаты ClickHouse удалены, архив выгрузки удалён (ссылка —
 // 404), учётная запись Keycloak удалена; в PostgreSQL у организации не
-// остаётся ни одной строки, кроме заявки, журнала аудита и ключей
-// шифрования (их уничтожает R1.5.4). Заявка — COMPLETED, автор обезличен.
+// остаётся ни одной строки, кроме заявки и журнала аудита: ключи
+// шифрования уничтожены (R1.5.4). Заявка — COMPLETED, автор обезличен.
 func TestServe_US205_DataDeletion(t *testing.T) {
 	a, kc, base := startAppWithErasure(t)
 	kcID := kc.Admin().CreateUser(t, testkit.KeycloakClientRealm, testkit.KeycloakUser{
@@ -182,7 +197,7 @@ func TestServe_US205_DataDeletion(t *testing.T) {
 	require.NoError(t, json.Unmarshal(steps, &saved))
 	want := map[string]string{"devices": "DONE", "device_commands": "DONE", "telemetry": "DONE", "monitoring": "DONE",
 		"notifications": "DONE", "sites": "DONE", "authz": "SKIPPED", "organization": "DONE", "identity": "DONE",
-		"exports": "DONE", "outbox": "DONE"}
+		"exports": "DONE", "outbox": "DONE", "tenant_keys": "DONE"}
 	got := map[string]string{}
 	for _, s := range saved {
 		got[s.Owner] = s.Status
@@ -198,7 +213,7 @@ func TestServe_US205_DataDeletion(t *testing.T) {
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	require.NotEmpty(t, tables)
-	kept := map[string]bool{"tenants.data_requests": true, "audit.audit_log": true, "platform.tenant_keys": true}
+	kept := map[string]bool{"tenants.data_requests": true, "audit.audit_log": true}
 	for _, table := range tables {
 		if kept[table] {
 			continue

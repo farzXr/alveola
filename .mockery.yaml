@@ -27,6 +27,8 @@ packages:
   alveola/internal/admin/port:
     interfaces:
       PlatformAdmin:
+      # Уничтожение ключей организации (R1.5.4): шаг tenant_keys саги.
+      KeyDestruction:
   alveola/internal/identity/port:
     interfaces:
       Identity:
@@ -141,6 +143,8 @@ packages:
       # Сага удаления (R1.5.3): шаги движка авторизации и исходящих таблиц.
       RelationsPurger:
       OutboxEraser:
+      # Журнал уничтожений ключей (R1.5.4).
+      KeyJournal:
   # Очередь заданий (R1.5.2): постановка задания заявки проверяется без
   # river.
   alveola/internal/platform/jobs:

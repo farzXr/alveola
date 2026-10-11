@@ -2189,12 +2189,12 @@ export interface components {
              */
             actorType: "platformOperator";
             actorId?: string;
-            /** @description Значение alveola.admin.v1.AdminAction без префикса: TENANT_BLOCKED, TENANT_UNBLOCKED, LIMIT_OVERRIDE_SET, DEVICE_FORCE_REBOUND, CLAIM_CODE_RESET, CERTIFICATE_REVOKED, CLIENT_DATA_VIEWED (чтение клиентских данных сотрудником, FR-35). */
+            /** @description Значение alveola.admin.v1.AdminAction без префикса: TENANT_BLOCKED, TENANT_UNBLOCKED, LIMIT_OVERRIDE_SET, DEVICE_FORCE_REBOUND, CLAIM_CODE_RESET, CERTIFICATE_REVOKED, CLIENT_DATA_VIEWED (чтение клиентских данных сотрудником, FR-35), TENANT_KEYS_DESTROYED (повтор уничтожения ключей удалённой организации оператором после восстановления резервной копии, FR-47a; уничтожение сагой удаления — действие автоматики, в журнал операторов не выдаётся). */
             action: string;
             /** @description organization, device, audit_log либо platform. */
             targetType: string;
             targetId?: string;
-            /** @description Код основания из закрытого перечня вместо свободного текста: произвольная строка позволяла внести в неизменяемую запись персональные данные, которые затем невозможно обезличить. Значения: SUPPORT_REQUEST, TERMS_VIOLATION, VIOLATION_RESOLVED, OWNERSHIP_TRANSFER; у отклонённой попытки — причина отказа MFA_REQUIRED либо PERMISSION_DENIED. Причина, введённая сотрудником, хранится только зашифрованной ключом организации и в журнале не показывается. */
+            /** @description Код основания из закрытого перечня вместо свободного текста: произвольная строка позволяла внести в неизменяемую запись персональные данные, которые затем невозможно обезличить. Значения: SUPPORT_REQUEST, TERMS_VIOLATION, VIOLATION_RESOLVED, OWNERSHIP_TRANSFER, у TENANT_KEYS_DESTROYED — RESTORE_REPLAY; у отклонённой попытки — причина отказа MFA_REQUIRED либо PERMISSION_DENIED. Причина, введённая сотрудником, хранится только зашифрованной ключом организации и в журнале не показывается. */
             reasonCode?: string;
             /** Format: date-time */
             occurredAt: string;

@@ -2319,7 +2319,7 @@ type AlertList struct {
 
 // AuditLogEntry defines model for AuditLogEntry.
 type AuditLogEntry struct {
-	// Action Значение alveola.admin.v1.AdminAction без префикса: TENANT_BLOCKED, TENANT_UNBLOCKED, LIMIT_OVERRIDE_SET, DEVICE_FORCE_REBOUND, CLAIM_CODE_RESET, CERTIFICATE_REVOKED, CLIENT_DATA_VIEWED (чтение клиентских данных сотрудником, FR-35).
+	// Action Значение alveola.admin.v1.AdminAction без префикса: TENANT_BLOCKED, TENANT_UNBLOCKED, LIMIT_OVERRIDE_SET, DEVICE_FORCE_REBOUND, CLAIM_CODE_RESET, CERTIFICATE_REVOKED, CLIENT_DATA_VIEWED (чтение клиентских данных сотрудником, FR-35), TENANT_KEYS_DESTROYED (повтор уничтожения ключей удалённой организации оператором после восстановления резервной копии, FR-47a; уничтожение сагой удаления — действие автоматики, в журнал операторов не выдаётся).
 	Action  string  `json:"action"`
 	ActorId *string `json:"actorId,omitempty"`
 
@@ -2341,7 +2341,7 @@ type AuditLogEntry struct {
 	// Phase Двухфазная запись длительной операции: begin пишется до действия, complete — после, обе с одним correlationId. Запись begin без complete — операция начата, исход неизвестен.
 	Phase *AuditLogEntryPhase `json:"phase,omitempty"`
 
-	// ReasonCode Код основания из закрытого перечня вместо свободного текста: произвольная строка позволяла внести в неизменяемую запись персональные данные, которые затем невозможно обезличить. Значения: SUPPORT_REQUEST, TERMS_VIOLATION, VIOLATION_RESOLVED, OWNERSHIP_TRANSFER; у отклонённой попытки — причина отказа MFA_REQUIRED либо PERMISSION_DENIED. Причина, введённая сотрудником, хранится только зашифрованной ключом организации и в журнале не показывается.
+	// ReasonCode Код основания из закрытого перечня вместо свободного текста: произвольная строка позволяла внести в неизменяемую запись персональные данные, которые затем невозможно обезличить. Значения: SUPPORT_REQUEST, TERMS_VIOLATION, VIOLATION_RESOLVED, OWNERSHIP_TRANSFER, у TENANT_KEYS_DESTROYED — RESTORE_REPLAY; у отклонённой попытки — причина отказа MFA_REQUIRED либо PERMISSION_DENIED. Причина, введённая сотрудником, хранится только зашифрованной ключом организации и в журнале не показывается.
 	ReasonCode *string `json:"reasonCode,omitempty"`
 	TargetId   *string `json:"targetId,omitempty"`
 

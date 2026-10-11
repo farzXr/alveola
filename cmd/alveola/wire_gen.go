@@ -302,7 +302,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	deviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
-	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity)
+	keyDestruction := newKeyDestruction(pool, clock)
+	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity, keyDestruction)
 	exportBucket, err := newExportBucket(cfg, telemetry)
 	if err != nil {
 		cleanup4()

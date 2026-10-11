@@ -36,6 +36,14 @@ service PlatformAdminService {
 
   rpc QueryAdminLog(QueryAdminLogRequest) returns (QueryAdminLogResponse);
 
+  // Уничтожение ключей организации (FR-47a, US-707; R1.5.4): все версии
+  // ключа удаляются, и в той же транзакции пишется запись
+  // TENANT_KEYS_DESTROYED с субъектом и основанием. Вызывают шаг саги
+  // удаления данных организации и повтор журнала уничтожений после
+  // восстановления резервной копии. Идемпотентно: ключей уже нет —
+  // пустой ответ без новой записи.
+  rpc DestroyTenantKeys(DestroyTenantKeysRequest) returns (DestroyTenantKeysResponse);
+
   // ---- Журнал действий в организациях (FR-55a) ----
 
   // Запись события от владельца данных. Вызывается потребителем событий
@@ -80,6 +88,9 @@ enum AdminAction {
   // аудируется» несовместимо с утверждением «аудит просмотров не
   // ведётся», и противоречие устранено в пользу более строгого варианта.
   ADMIN_ACTION_CLIENT_DATA_VIEWED = 7;
+  // Уничтожение ключей организации (R1.5.4): субъект — автоматика (сага
+  // удаления) либо оператор восстановления копии.
+  ADMIN_ACTION_TENANT_KEYS_DESTROYED = 8;
 }
 
 enum ActivityAction {
@@ -174,6 +185,23 @@ message RecordAdminActionRequest {
 
 message RecordAdminActionResponse {
   string audit_id = 1;
+}
+
+message DestroyTenantKeysRequest {
+  string tenant_id = 1;
+  // SYSTEM (сага удаления) либо PLATFORM_OPERATOR (повтор журнала
+  // уничтожений после восстановления копии).
+  alveola.common.v1.Actor actor = 2;
+  // ORGANIZATION_DELETION_REQUEST | RESTORE_REPLAY.
+  string reason_code = 3;
+  // Заявка на удаление — correlation_id записи журнала.
+  string data_request_id = 4;
+}
+
+message DestroyTenantKeysResponse {
+  repeated int32 destroyed_versions = 1;
+  // Пусто — ключей уже не было, запись не понадобилась.
+  string audit_id = 2;
 }
 
 message BeginAdminActionRequest {

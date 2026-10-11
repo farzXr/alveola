@@ -487,7 +487,7 @@ load-test: ## Нагрузка: MQTT-профиль и интерфейс одн
 RESTORE := deploy/staging/restore.sh
 
 .PHONY: restore-drill
-restore-drill: ## Учебное восстановление staging: копия → уничтожение → восстановление на момент копии → проверка данных и RPO (KUBECONFIG, E2E_*)
+restore-drill: ## Учебное восстановление staging: копия → уничтожение → восстановление на момент копии → повтор журнала уничтожений ключей → проверка данных и RPO (KUBECONFIG, E2E_*, RESTORE_OPERATOR)
 	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Seed$$' -v ./test/e2e/
 	$(RESTORE) backup
 	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Marker$$' -v ./test/e2e/

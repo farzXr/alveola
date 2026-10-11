@@ -44,7 +44,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-13.
+// registry — все строки реестра в порядке И-1…И-14.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -84,6 +84,8 @@ var registry = []registryRow{
 	// исходящие таблицы (только опубликованные записи) и очередь
 	// неразобранных.
 	{ID: "И-13", Role: pg.RoleDataEraser, Tables: eraserTables, Check: checkDataEraser},
+	// Уничтожение ключей организации (R1.5.4): только platform.tenant_keys.
+	{ID: "И-14", Role: pg.RoleKeyShredder, Tables: []string{"platform.tenant_keys"}, Check: checkKeyShredder},
 }
 
 // eraserTables — таблицы строки И-13.
@@ -500,6 +502,56 @@ func checkDataEraser(t *testing.T, e *env) {
 		tag, err := tx.Exec(ctx, `DELETE FROM rules.alerts`)
 		require.NoError(t, err)
 		assert.Zero(t, tag.RowsAffected(), "без контекста роль строк не видит")
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
+}
+
+// checkKeyShredder — И-14 (R1.5.4): с контекстом организации A роль
+// удаляет версии ключа A и ни одной версии B; обёрнутых ключей не читает,
+// ключей не вставляет и не меняет, других таблиц не касается; без
+// контекста — ни строки. Удаление — в транзакции с откатом.
+func checkKeyShredder(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	a, b := e.tenants.A, e.tenants.B
+	var want int
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT count(*) FROM platform.tenant_keys WHERE tenant_id = $1`, a.ID).Scan(&want))
+	require.Positive(t, want, "фикстура: ключ организации A")
+
+	// И-14 tenant-isolation.md: уничтожение ключей организации A.
+	err := e.pool.InSystemTenantTx(ctx, pg.RoleKeyShredder, a.ID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `DELETE FROM platform.tenant_keys WHERE tenant_id = $1 OR tenant_id = $2 RETURNING version`,
+			a.ID, b.ID)
+		require.NoError(t, err)
+		versions, err := pgx.CollectRows(rows, pgx.RowTo[int32])
+		require.NoError(t, err)
+		assert.Len(t, versions, want, "уничтожены только версии ключа A")
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
+
+	for _, stmt := range []string{
+		`SELECT wrapped_key FROM platform.tenant_keys`,
+		`UPDATE platform.tenant_keys SET kek_id = 'x'`,
+		`INSERT INTO platform.tenant_keys (tenant_id, version, wrapped_key, kek_id) VALUES (gen_random_uuid(), 1, '\x00', 'k')`,
+		`DELETE FROM tenants.users`,
+		`DELETE FROM tenants.data_requests`,
+		`INSERT INTO audit.audit_log (audit_id, actor_type, actor_id, action, target_type, target_id, reason_code, phase, outcome)
+		 VALUES (gen_random_uuid(), 'SYSTEM', 'x', 'X', 'X', 'x', 'X', 'SINGLE', 'SUCCEEDED')`,
+	} {
+		// И-14 tenant-isolation.md: операция за пределами прав уничтожения.
+		err := e.pool.InSystemTenantTx(ctx, pg.RoleKeyShredder, a.ID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "уничтожение ключей: %s", stmt)
+	}
+
+	err = e.pool.InSystemTx(ctx, pg.RoleKeyShredder, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM platform.tenant_keys`)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "без контекста роль ключей не видит")
 		return errRollback
 	})
 	require.ErrorIs(t, err, errRollback)

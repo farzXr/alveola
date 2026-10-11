@@ -177,3 +177,16 @@ func (b *Bucket) RemovePrefix(ctx context.Context, prefix string) (int, error) {
 	}
 	return n, nil
 }
+
+// List — ключи объектов, начинающихся с prefix, в порядке ключей
+// (журнал уничтожений ключей организаций, R1.5.4).
+func (b *Bucket) List(ctx context.Context, prefix string) ([]string, error) {
+	var keys []string
+	for obj := range b.c.ListObjects(ctx, b.name, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		if obj.Err != nil {
+			return nil, fmt.Errorf("objectstore: перечень %s/%s: %w", b.name, prefix, obj.Err)
+		}
+		keys = append(keys, obj.Key)
+	}
+	return keys, nil
+}

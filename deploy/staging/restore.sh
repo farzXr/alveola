@@ -22,8 +22,12 @@
 #   restore   восстановление обоих хранилищ из копий: приложение
 #             останавливается, кластер PostgreSQL создаётся из бакета
 #             (bootstrap.recovery), узел ClickHouse — заново, данные —
-#             clickhouse-backup restore_remote; затем перезапуск Keycloak
-#             и запуск приложения
+#             clickhouse-backup restore_remote; затем перезапуск Keycloak,
+#             запуск приложения и повтор журнала уничтожений ключей
+#             организаций (alveola data replay-deletions, R1.5.4): копия,
+#             сделанная до удаления организации, вернула её ключи и
+#             строки — ключи уничтожаются снова, удаление исполняется
+#             заново
 #
 # Переменные:
 #   NAMESPACE       пространство имён (alveola)
@@ -37,6 +41,10 @@
 #   PG_BACKUP_ID    копия PostgreSQL (status.backupId объекта Backup) для
 #                   RESTORE_TARGET=backup; по умолчанию — последняя
 #   CH_BACKUP       имя копии ClickHouse; по умолчанию — последняя
+#   RESTORE_OPERATOR  для restore — идентификатор учётной записи
+#                   оператора восстановления в области alveola-platform
+#                   (UUID): субъект повторного уничтожения ключей в журнале
+#                   аудита (FR-47a, US-707)
 
 set -euo pipefail
 
@@ -260,8 +268,20 @@ restore_clickhouse() {
     state_set chBackup "$name"
 }
 
+# replay_deletions — повтор журнала уничтожений ключей сразу после запуска
+# приложения: первая операция на восстановленной базе (R1.5.4).
+replay_deletions() {
+    local d
+    d="$(k get deployment -l "$APP_SELECTOR" -o name | head -1)"
+    [[ -n "$d" ]] || die "нет Deployment приложения для повтора журнала уничтожений"
+    log "повтор журнала уничтожений ключей организаций (оператор ${RESTORE_OPERATOR})"
+    k exec "$d" -- /alveola data replay-deletions --operator "$RESTORE_OPERATOR"
+}
+
 cmd_restore() {
     local line name id stopped destroyed
+    [[ "${RESTORE_OPERATOR:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
+        die "RESTORE_OPERATOR: идентификатор учётной записи оператора восстановления (UUID)"
     line="$(last_pg_backup)"
     app_stop
     restore_postgres
@@ -270,6 +290,7 @@ cmd_restore() {
     k rollout restart deployment/keycloak >/dev/null
     k rollout status deployment/keycloak --timeout=10m
     app_start
+    replay_deletions
     destroyed="$(state_get destroyedAt)"
     if [[ "$RESTORE_TARGET" == "backup" && -n "$line" && -n "$destroyed" ]]; then
         # Учебное восстановление на момент копии: всё, что записано после

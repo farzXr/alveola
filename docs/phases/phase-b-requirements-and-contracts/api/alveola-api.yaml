@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.31"
+  version: "1.3.32"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -4755,7 +4755,11 @@ components:
             Значение alveola.admin.v1.AdminAction без префикса:
             TENANT_BLOCKED, TENANT_UNBLOCKED, LIMIT_OVERRIDE_SET,
             DEVICE_FORCE_REBOUND, CLAIM_CODE_RESET, CERTIFICATE_REVOKED,
-            CLIENT_DATA_VIEWED (чтение клиентских данных сотрудником, FR-35).
+            CLIENT_DATA_VIEWED (чтение клиентских данных сотрудником, FR-35),
+            TENANT_KEYS_DESTROYED (повтор уничтожения ключей удалённой
+            организации оператором после восстановления резервной копии,
+            FR-47a; уничтожение сагой удаления — действие автоматики, в
+            журнал операторов не выдаётся).
         targetType:
           type: string
           description: organization, device, audit_log либо platform.
@@ -4767,10 +4771,11 @@ components:
             произвольная строка позволяла внести в неизменяемую запись
             персональные данные, которые затем невозможно обезличить.
             Значения: SUPPORT_REQUEST, TERMS_VIOLATION, VIOLATION_RESOLVED,
-            OWNERSHIP_TRANSFER; у отклонённой попытки — причина отказа
-            MFA_REQUIRED либо PERMISSION_DENIED. Причина, введённая
-            сотрудником, хранится только зашифрованной ключом организации
-            и в журнале не показывается.
+            OWNERSHIP_TRANSFER, у TENANT_KEYS_DESTROYED — RESTORE_REPLAY; у
+            отклонённой попытки — причина отказа MFA_REQUIRED либо
+            PERMISSION_DENIED. Причина, введённая сотрудником, хранится
+            только зашифрованной ключом организации и в журнале не
+            показывается.
         occurredAt: { type: string, format: date-time }
         outcome:
           type: string
@@ -5143,3 +5148,10 @@ components:
 #       было с v1.2); описание createDataRequest — второй фактор (FR-2a),
 #       фраза подтверждения — название организации, переход организации в
 #       pendingDeletion, отказ заблокированной организации.
+#
+# v1.3.32 Уничтожение ключей организации (R1.5.4), 2026-10-06: описания
+#       AuditLogEntry.action и reasonCode — действие TENANT_KEYS_DESTROYED
+#       (admin.proto, ADMIN_ACTION_TENANT_KEYS_DESTROYED) с основанием
+#       RESTORE_REPLAY у повтора журнала уничтожений оператором; запись
+#       саги удаления (субъект — автоматика) журнал операторов не выдаёт.
+#       Схемы не изменены.

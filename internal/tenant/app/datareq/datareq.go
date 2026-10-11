@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -175,6 +176,82 @@ const (
 
 // openStatuses — незавершённые состояния: по умолчанию служебного перебора.
 var openStatuses = []domain.DataRequestStatus{domain.DataRequestPending, domain.DataRequestInProgress, domain.DataRequestReady}
+
+// ReplayDeletion — port.DataRequests (FR-47a, R1.5.4).
+func (s *Service) ReplayDeletion(ctx context.Context, req port.ReplayDeletionRequest) (port.ReplayDeletionResponse, error) {
+	if req.TenantID == uuid.Nil || req.RequestID == uuid.Nil {
+		return port.ReplayDeletionResponse{}, apperr.New(apperr.Invalid, "tenant: повтору удаления нужны организация и заявка")
+	}
+	now := s.clock.Now()
+	requestedAt := req.RequestedAt
+	if requestedAt.IsZero() || requestedAt.After(now) {
+		requestedAt = now
+	}
+	var (
+		out     domain.DataRequest
+		created bool
+	)
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		if err := s.scheduleDeletion(ctx, tx, requestedAt.Add(domain.OrganizationRequestTerm), now); err != nil {
+			return err
+		}
+		id := req.RequestID
+		r, err := s.repo.Get(ctx, tx, req.RequestID, true)
+		switch {
+		case errors.Is(err, domain.ErrDataRequestNotFound):
+		case err != nil:
+			return err
+		case r.Replay(now):
+			out = r
+			return s.repo.Update(ctx, tx, r)
+		default:
+			// Исполненная заявка: копия вернула то, что она удалила, —
+			// нужна новая.
+			if id, err = uuid.NewV7(); err != nil {
+				return err
+			}
+		}
+		if active, ok, err := s.repo.Active(ctx, tx, domain.DataRequestDeletion); err != nil || ok {
+			if err != nil || !active.Replay(now) {
+				out = active
+				return err
+			}
+			out = active
+			return s.repo.Update(ctx, tx, active)
+		}
+		r = domain.NewDataRequest(id, req.TenantID, domain.DataRequestDeletion, uuid.Nil, requestedAt)
+		if err := s.repo.Insert(ctx, tx, r); err != nil {
+			return err
+		}
+		out, created = r, true
+		return publishCreated(ctx, tx, s.events, r)
+	})
+	if err != nil {
+		return port.ReplayDeletionResponse{}, fmt.Errorf("tenant: повтор удаления организации %s: %w", req.TenantID, err)
+	}
+	return port.ReplayDeletionResponse{Request: Info(out), Created: created}, nil
+}
+
+// scheduleDeletion — организация контекста, если её строка есть, снова в
+// ожидании удаления (с событием tenant.status.changed); строки нет —
+// ничего.
+func (s *Service) scheduleDeletion(ctx context.Context, tx pgx.Tx, at, now time.Time) error {
+	t, err := s.tenants.Current(ctx, tx)
+	if errors.Is(err, domain.ErrTenantNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	previous := t.Status
+	if !t.ScheduleDeletion(at, now) {
+		return nil
+	}
+	if err := s.repo.ScheduleTenantDeletion(ctx, tx, t); err != nil {
+		return err
+	}
+	return tenants.PublishStatusChanged(ctx, tx, s.events, t, previous, now)
+}
 
 // RequestDataExport — port.DataRequests.
 func (s *Service) RequestDataExport(ctx context.Context, req port.RequestDataExportRequest) (port.RequestDataExportResponse, error) {

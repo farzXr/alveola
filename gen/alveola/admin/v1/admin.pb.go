@@ -39,6 +39,9 @@ const (
 	// аудируется» несовместимо с утверждением «аудит просмотров не
 	// ведётся», и противоречие устранено в пользу более строгого варианта.
 	AdminAction_ADMIN_ACTION_CLIENT_DATA_VIEWED AdminAction = 7
+	// Уничтожение ключей организации (R1.5.4): субъект — автоматика (сага
+	// удаления) либо оператор восстановления копии.
+	AdminAction_ADMIN_ACTION_TENANT_KEYS_DESTROYED AdminAction = 8
 )
 
 // Enum value maps for AdminAction.
@@ -52,16 +55,18 @@ var (
 		5: "ADMIN_ACTION_CLAIM_CODE_RESET",
 		6: "ADMIN_ACTION_CERTIFICATE_REVOKED",
 		7: "ADMIN_ACTION_CLIENT_DATA_VIEWED",
+		8: "ADMIN_ACTION_TENANT_KEYS_DESTROYED",
 	}
 	AdminAction_value = map[string]int32{
-		"ADMIN_ACTION_UNSPECIFIED":          0,
-		"ADMIN_ACTION_TENANT_BLOCKED":       1,
-		"ADMIN_ACTION_TENANT_UNBLOCKED":     2,
-		"ADMIN_ACTION_LIMIT_OVERRIDE_SET":   3,
-		"ADMIN_ACTION_DEVICE_FORCE_REBOUND": 4,
-		"ADMIN_ACTION_CLAIM_CODE_RESET":     5,
-		"ADMIN_ACTION_CERTIFICATE_REVOKED":  6,
-		"ADMIN_ACTION_CLIENT_DATA_VIEWED":   7,
+		"ADMIN_ACTION_UNSPECIFIED":           0,
+		"ADMIN_ACTION_TENANT_BLOCKED":        1,
+		"ADMIN_ACTION_TENANT_UNBLOCKED":      2,
+		"ADMIN_ACTION_LIMIT_OVERRIDE_SET":    3,
+		"ADMIN_ACTION_DEVICE_FORCE_REBOUND":  4,
+		"ADMIN_ACTION_CLAIM_CODE_RESET":      5,
+		"ADMIN_ACTION_CERTIFICATE_REVOKED":   6,
+		"ADMIN_ACTION_CLIENT_DATA_VIEWED":    7,
+		"ADMIN_ACTION_TENANT_KEYS_DESTROYED": 8,
 	}
 )
 
@@ -654,6 +659,131 @@ func (x *RecordAdminActionResponse) GetAuditId() string {
 	return ""
 }
 
+type DestroyTenantKeysRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// SYSTEM (сага удаления) либо PLATFORM_OPERATOR (повтор журнала
+	// уничтожений после восстановления копии).
+	Actor *v1.Actor `protobuf:"bytes,2,opt,name=actor,proto3" json:"actor,omitempty"`
+	// ORGANIZATION_DELETION_REQUEST | RESTORE_REPLAY.
+	ReasonCode string `protobuf:"bytes,3,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
+	// Заявка на удаление — correlation_id записи журнала.
+	DataRequestId string `protobuf:"bytes,4,opt,name=data_request_id,json=dataRequestId,proto3" json:"data_request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DestroyTenantKeysRequest) Reset() {
+	*x = DestroyTenantKeysRequest{}
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DestroyTenantKeysRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DestroyTenantKeysRequest) ProtoMessage() {}
+
+func (x *DestroyTenantKeysRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DestroyTenantKeysRequest.ProtoReflect.Descriptor instead.
+func (*DestroyTenantKeysRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *DestroyTenantKeysRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *DestroyTenantKeysRequest) GetActor() *v1.Actor {
+	if x != nil {
+		return x.Actor
+	}
+	return nil
+}
+
+func (x *DestroyTenantKeysRequest) GetReasonCode() string {
+	if x != nil {
+		return x.ReasonCode
+	}
+	return ""
+}
+
+func (x *DestroyTenantKeysRequest) GetDataRequestId() string {
+	if x != nil {
+		return x.DataRequestId
+	}
+	return ""
+}
+
+type DestroyTenantKeysResponse struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	DestroyedVersions []int32                `protobuf:"varint,1,rep,packed,name=destroyed_versions,json=destroyedVersions,proto3" json:"destroyed_versions,omitempty"`
+	// Пусто — ключей уже не было, запись не понадобилась.
+	AuditId       string `protobuf:"bytes,2,opt,name=audit_id,json=auditId,proto3" json:"audit_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DestroyTenantKeysResponse) Reset() {
+	*x = DestroyTenantKeysResponse{}
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DestroyTenantKeysResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DestroyTenantKeysResponse) ProtoMessage() {}
+
+func (x *DestroyTenantKeysResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DestroyTenantKeysResponse.ProtoReflect.Descriptor instead.
+func (*DestroyTenantKeysResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *DestroyTenantKeysResponse) GetDestroyedVersions() []int32 {
+	if x != nil {
+		return x.DestroyedVersions
+	}
+	return nil
+}
+
+func (x *DestroyTenantKeysResponse) GetAuditId() string {
+	if x != nil {
+		return x.AuditId
+	}
+	return ""
+}
+
 type BeginAdminActionRequest struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`
 	TenantId   string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -673,7 +803,7 @@ type BeginAdminActionRequest struct {
 
 func (x *BeginAdminActionRequest) Reset() {
 	*x = BeginAdminActionRequest{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[3]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -685,7 +815,7 @@ func (x *BeginAdminActionRequest) String() string {
 func (*BeginAdminActionRequest) ProtoMessage() {}
 
 func (x *BeginAdminActionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[3]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -698,7 +828,7 @@ func (x *BeginAdminActionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginAdminActionRequest.ProtoReflect.Descriptor instead.
 func (*BeginAdminActionRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{3}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *BeginAdminActionRequest) GetTenantId() string {
@@ -766,7 +896,7 @@ type BeginAdminActionResponse struct {
 
 func (x *BeginAdminActionResponse) Reset() {
 	*x = BeginAdminActionResponse{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[4]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -778,7 +908,7 @@ func (x *BeginAdminActionResponse) String() string {
 func (*BeginAdminActionResponse) ProtoMessage() {}
 
 func (x *BeginAdminActionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[4]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -791,7 +921,7 @@ func (x *BeginAdminActionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BeginAdminActionResponse.ProtoReflect.Descriptor instead.
 func (*BeginAdminActionResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{4}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BeginAdminActionResponse) GetCorrelationId() string {
@@ -816,7 +946,7 @@ type CompleteAdminActionRequest struct {
 
 func (x *CompleteAdminActionRequest) Reset() {
 	*x = CompleteAdminActionRequest{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[5]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -828,7 +958,7 @@ func (x *CompleteAdminActionRequest) String() string {
 func (*CompleteAdminActionRequest) ProtoMessage() {}
 
 func (x *CompleteAdminActionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[5]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -841,7 +971,7 @@ func (x *CompleteAdminActionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteAdminActionRequest.ProtoReflect.Descriptor instead.
 func (*CompleteAdminActionRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{5}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CompleteAdminActionRequest) GetCorrelationId() string {
@@ -881,7 +1011,7 @@ type CompleteAdminActionResponse struct {
 
 func (x *CompleteAdminActionResponse) Reset() {
 	*x = CompleteAdminActionResponse{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[6]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -893,7 +1023,7 @@ func (x *CompleteAdminActionResponse) String() string {
 func (*CompleteAdminActionResponse) ProtoMessage() {}
 
 func (x *CompleteAdminActionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[6]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -906,7 +1036,7 @@ func (x *CompleteAdminActionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompleteAdminActionResponse.ProtoReflect.Descriptor instead.
 func (*CompleteAdminActionResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{6}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *CompleteAdminActionResponse) GetAuditId() string {
@@ -931,7 +1061,7 @@ type QueryAdminLogRequest struct {
 
 func (x *QueryAdminLogRequest) Reset() {
 	*x = QueryAdminLogRequest{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[7]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -943,7 +1073,7 @@ func (x *QueryAdminLogRequest) String() string {
 func (*QueryAdminLogRequest) ProtoMessage() {}
 
 func (x *QueryAdminLogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[7]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -956,7 +1086,7 @@ func (x *QueryAdminLogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryAdminLogRequest.ProtoReflect.Descriptor instead.
 func (*QueryAdminLogRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{7}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *QueryAdminLogRequest) GetTenantId() string {
@@ -1004,7 +1134,7 @@ type QueryAdminLogResponse struct {
 
 func (x *QueryAdminLogResponse) Reset() {
 	*x = QueryAdminLogResponse{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[8]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1016,7 +1146,7 @@ func (x *QueryAdminLogResponse) String() string {
 func (*QueryAdminLogResponse) ProtoMessage() {}
 
 func (x *QueryAdminLogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[8]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1029,7 +1159,7 @@ func (x *QueryAdminLogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryAdminLogResponse.ProtoReflect.Descriptor instead.
 func (*QueryAdminLogResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{8}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *QueryAdminLogResponse) GetEntries() []*AdminLogEntry {
@@ -1063,7 +1193,7 @@ type ActivityLogEntry struct {
 
 func (x *ActivityLogEntry) Reset() {
 	*x = ActivityLogEntry{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[9]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1075,7 +1205,7 @@ func (x *ActivityLogEntry) String() string {
 func (*ActivityLogEntry) ProtoMessage() {}
 
 func (x *ActivityLogEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[9]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1088,7 +1218,7 @@ func (x *ActivityLogEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActivityLogEntry.ProtoReflect.Descriptor instead.
 func (*ActivityLogEntry) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{9}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ActivityLogEntry) GetActivityId() string {
@@ -1166,7 +1296,7 @@ type RecordActivityRequest struct {
 
 func (x *RecordActivityRequest) Reset() {
 	*x = RecordActivityRequest{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[10]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1178,7 +1308,7 @@ func (x *RecordActivityRequest) String() string {
 func (*RecordActivityRequest) ProtoMessage() {}
 
 func (x *RecordActivityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[10]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1191,7 +1321,7 @@ func (x *RecordActivityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordActivityRequest.ProtoReflect.Descriptor instead.
 func (*RecordActivityRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{10}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RecordActivityRequest) GetEventId() string {
@@ -1217,7 +1347,7 @@ type RecordActivityResponse struct {
 
 func (x *RecordActivityResponse) Reset() {
 	*x = RecordActivityResponse{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[11]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1229,7 +1359,7 @@ func (x *RecordActivityResponse) String() string {
 func (*RecordActivityResponse) ProtoMessage() {}
 
 func (x *RecordActivityResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[11]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1242,7 +1372,7 @@ func (x *RecordActivityResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordActivityResponse.ProtoReflect.Descriptor instead.
 func (*RecordActivityResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{11}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RecordActivityResponse) GetDuplicate() bool {
@@ -1266,7 +1396,7 @@ type QueryActivityLogRequest struct {
 
 func (x *QueryActivityLogRequest) Reset() {
 	*x = QueryActivityLogRequest{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[12]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1278,7 +1408,7 @@ func (x *QueryActivityLogRequest) String() string {
 func (*QueryActivityLogRequest) ProtoMessage() {}
 
 func (x *QueryActivityLogRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[12]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1291,7 +1421,7 @@ func (x *QueryActivityLogRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryActivityLogRequest.ProtoReflect.Descriptor instead.
 func (*QueryActivityLogRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{12}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *QueryActivityLogRequest) GetTenantId() string {
@@ -1346,7 +1476,7 @@ type QueryActivityLogResponse struct {
 
 func (x *QueryActivityLogResponse) Reset() {
 	*x = QueryActivityLogResponse{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[13]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1358,7 +1488,7 @@ func (x *QueryActivityLogResponse) String() string {
 func (*QueryActivityLogResponse) ProtoMessage() {}
 
 func (x *QueryActivityLogResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[13]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1371,7 +1501,7 @@ func (x *QueryActivityLogResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryActivityLogResponse.ProtoReflect.Descriptor instead.
 func (*QueryActivityLogResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{13}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *QueryActivityLogResponse) GetEntries() []*ActivityLogEntry {
@@ -1402,7 +1532,7 @@ type RecordPlatformAlertRequest struct {
 
 func (x *RecordPlatformAlertRequest) Reset() {
 	*x = RecordPlatformAlertRequest{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[14]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1414,7 +1544,7 @@ func (x *RecordPlatformAlertRequest) String() string {
 func (*RecordPlatformAlertRequest) ProtoMessage() {}
 
 func (x *RecordPlatformAlertRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[14]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1427,7 +1557,7 @@ func (x *RecordPlatformAlertRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordPlatformAlertRequest.ProtoReflect.Descriptor instead.
 func (*RecordPlatformAlertRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{14}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RecordPlatformAlertRequest) GetAlertName() string {
@@ -1481,7 +1611,7 @@ type RecordPlatformAlertResponse struct {
 
 func (x *RecordPlatformAlertResponse) Reset() {
 	*x = RecordPlatformAlertResponse{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[15]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1493,7 +1623,7 @@ func (x *RecordPlatformAlertResponse) String() string {
 func (*RecordPlatformAlertResponse) ProtoMessage() {}
 
 func (x *RecordPlatformAlertResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[15]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1506,7 +1636,7 @@ func (x *RecordPlatformAlertResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordPlatformAlertResponse.ProtoReflect.Descriptor instead.
 func (*RecordPlatformAlertResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{15}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *RecordPlatformAlertResponse) GetIncidentId() string {
@@ -1524,7 +1654,7 @@ type GetPlatformStatusRequest struct {
 
 func (x *GetPlatformStatusRequest) Reset() {
 	*x = GetPlatformStatusRequest{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[16]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1536,7 +1666,7 @@ func (x *GetPlatformStatusRequest) String() string {
 func (*GetPlatformStatusRequest) ProtoMessage() {}
 
 func (x *GetPlatformStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[16]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1549,7 +1679,7 @@ func (x *GetPlatformStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPlatformStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetPlatformStatusRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{16}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{18}
 }
 
 type GetPlatformStatusResponse struct {
@@ -1566,7 +1696,7 @@ type GetPlatformStatusResponse struct {
 
 func (x *GetPlatformStatusResponse) Reset() {
 	*x = GetPlatformStatusResponse{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[17]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1578,7 +1708,7 @@ func (x *GetPlatformStatusResponse) String() string {
 func (*GetPlatformStatusResponse) ProtoMessage() {}
 
 func (x *GetPlatformStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[17]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1591,7 +1721,7 @@ func (x *GetPlatformStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPlatformStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetPlatformStatusResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{17}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetPlatformStatusResponse) GetState() PlatformState {
@@ -1644,7 +1774,7 @@ type MaintenanceWindow struct {
 
 func (x *MaintenanceWindow) Reset() {
 	*x = MaintenanceWindow{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[18]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1656,7 +1786,7 @@ func (x *MaintenanceWindow) String() string {
 func (*MaintenanceWindow) ProtoMessage() {}
 
 func (x *MaintenanceWindow) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[18]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1669,7 +1799,7 @@ func (x *MaintenanceWindow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MaintenanceWindow.ProtoReflect.Descriptor instead.
 func (*MaintenanceWindow) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{18}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *MaintenanceWindow) GetFrom() *timestamppb.Timestamp {
@@ -1713,7 +1843,7 @@ type PlatformIncident struct {
 
 func (x *PlatformIncident) Reset() {
 	*x = PlatformIncident{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[19]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1725,7 +1855,7 @@ func (x *PlatformIncident) String() string {
 func (*PlatformIncident) ProtoMessage() {}
 
 func (x *PlatformIncident) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[19]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1738,7 +1868,7 @@ func (x *PlatformIncident) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlatformIncident.ProtoReflect.Descriptor instead.
 func (*PlatformIncident) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{19}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *PlatformIncident) GetIncidentId() string {
@@ -1796,7 +1926,7 @@ type RecordScheduledRunRequest struct {
 
 func (x *RecordScheduledRunRequest) Reset() {
 	*x = RecordScheduledRunRequest{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[20]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1808,7 +1938,7 @@ func (x *RecordScheduledRunRequest) String() string {
 func (*RecordScheduledRunRequest) ProtoMessage() {}
 
 func (x *RecordScheduledRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[20]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1821,7 +1951,7 @@ func (x *RecordScheduledRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordScheduledRunRequest.ProtoReflect.Descriptor instead.
 func (*RecordScheduledRunRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{20}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *RecordScheduledRunRequest) GetJobName() string {
@@ -1884,7 +2014,7 @@ type RecordScheduledRunResponse struct {
 
 func (x *RecordScheduledRunResponse) Reset() {
 	*x = RecordScheduledRunResponse{}
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[21]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1896,7 +2026,7 @@ func (x *RecordScheduledRunResponse) String() string {
 func (*RecordScheduledRunResponse) ProtoMessage() {}
 
 func (x *RecordScheduledRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_admin_v1_admin_proto_msgTypes[21]
+	mi := &file_alveola_admin_v1_admin_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1909,7 +2039,7 @@ func (x *RecordScheduledRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RecordScheduledRunResponse.ProtoReflect.Descriptor instead.
 func (*RecordScheduledRunResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{21}
+	return file_alveola_admin_v1_admin_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *RecordScheduledRunResponse) GetRunId() string {
@@ -1965,7 +2095,16 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	"\rreason_detail\x18\n" +
 	" \x01(\tR\freasonDetail\"6\n" +
 	"\x19RecordAdminActionResponse\x12\x19\n" +
-	"\baudit_id\x18\x01 \x01(\tR\aauditId\"\xc4\x02\n" +
+	"\baudit_id\x18\x01 \x01(\tR\aauditId\"\xb0\x01\n" +
+	"\x18DestroyTenantKeysRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12.\n" +
+	"\x05actor\x18\x02 \x01(\v2\x18.alveola.common.v1.ActorR\x05actor\x12\x1f\n" +
+	"\vreason_code\x18\x03 \x01(\tR\n" +
+	"reasonCode\x12&\n" +
+	"\x0fdata_request_id\x18\x04 \x01(\tR\rdataRequestId\"e\n" +
+	"\x19DestroyTenantKeysResponse\x12-\n" +
+	"\x12destroyed_versions\x18\x01 \x03(\x05R\x11destroyedVersions\x12\x19\n" +
+	"\baudit_id\x18\x02 \x01(\tR\aauditId\"\xc4\x02\n" +
 	"\x17BeginAdminActionRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12.\n" +
 	"\x05actor\x18\x02 \x01(\v2\x18.alveola.common.v1.ActorR\x05actor\x125\n" +
@@ -2075,7 +2214,7 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	"\aattempt\x18\a \x01(\x05R\aattempt\"O\n" +
 	"\x1aRecordScheduledRunResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x1a\n" +
-	"\baccepted\x18\x02 \x01(\bR\baccepted*\xa9\x02\n" +
+	"\baccepted\x18\x02 \x01(\bR\baccepted*\xd1\x02\n" +
 	"\vAdminAction\x12\x1c\n" +
 	"\x18ADMIN_ACTION_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bADMIN_ACTION_TENANT_BLOCKED\x10\x01\x12!\n" +
@@ -2084,7 +2223,8 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	"!ADMIN_ACTION_DEVICE_FORCE_REBOUND\x10\x04\x12!\n" +
 	"\x1dADMIN_ACTION_CLAIM_CODE_RESET\x10\x05\x12$\n" +
 	" ADMIN_ACTION_CERTIFICATE_REVOKED\x10\x06\x12#\n" +
-	"\x1fADMIN_ACTION_CLIENT_DATA_VIEWED\x10\a*\xcd\x05\n" +
+	"\x1fADMIN_ACTION_CLIENT_DATA_VIEWED\x10\a\x12&\n" +
+	"\"ADMIN_ACTION_TENANT_KEYS_DESTROYED\x10\b*\xcd\x05\n" +
 	"\x0eActivityAction\x12\x1f\n" +
 	"\x1bACTIVITY_ACTION_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cACTIVITY_ACTION_ROLE_GRANTED\x10\x01\x12 \n" +
@@ -2120,12 +2260,13 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	"\x1aPLATFORM_STATE_OPERATIONAL\x10\x01\x12\x1b\n" +
 	"\x17PLATFORM_STATE_DEGRADED\x10\x02\x12\x1f\n" +
 	"\x1bPLATFORM_STATE_MAJOR_OUTAGE\x10\x03\x12\x1e\n" +
-	"\x1aPLATFORM_STATE_MAINTENANCE\x10\x042\xe8\a\n" +
+	"\x1aPLATFORM_STATE_MAINTENANCE\x10\x042\xd6\b\n" +
 	"\x14PlatformAdminService\x12l\n" +
 	"\x11RecordAdminAction\x12*.alveola.admin.v1.RecordAdminActionRequest\x1a+.alveola.admin.v1.RecordAdminActionResponse\x12i\n" +
 	"\x10BeginAdminAction\x12).alveola.admin.v1.BeginAdminActionRequest\x1a*.alveola.admin.v1.BeginAdminActionResponse\x12r\n" +
 	"\x13CompleteAdminAction\x12,.alveola.admin.v1.CompleteAdminActionRequest\x1a-.alveola.admin.v1.CompleteAdminActionResponse\x12`\n" +
-	"\rQueryAdminLog\x12&.alveola.admin.v1.QueryAdminLogRequest\x1a'.alveola.admin.v1.QueryAdminLogResponse\x12c\n" +
+	"\rQueryAdminLog\x12&.alveola.admin.v1.QueryAdminLogRequest\x1a'.alveola.admin.v1.QueryAdminLogResponse\x12l\n" +
+	"\x11DestroyTenantKeys\x12*.alveola.admin.v1.DestroyTenantKeysRequest\x1a+.alveola.admin.v1.DestroyTenantKeysResponse\x12c\n" +
 	"\x0eRecordActivity\x12'.alveola.admin.v1.RecordActivityRequest\x1a(.alveola.admin.v1.RecordActivityResponse\x12i\n" +
 	"\x10QueryActivityLog\x12).alveola.admin.v1.QueryActivityLogRequest\x1a*.alveola.admin.v1.QueryActivityLogResponse\x12r\n" +
 	"\x13RecordPlatformAlert\x12,.alveola.admin.v1.RecordPlatformAlertRequest\x1a-.alveola.admin.v1.RecordPlatformAlertResponse\x12l\n" +
@@ -2147,7 +2288,7 @@ func file_alveola_admin_v1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_alveola_admin_v1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_alveola_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_alveola_admin_v1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
 var file_alveola_admin_v1_admin_proto_goTypes = []any{
 	(AdminAction)(0),                    // 0: alveola.admin.v1.AdminAction
 	(ActivityAction)(0),                 // 1: alveola.admin.v1.ActivityAction
@@ -2157,96 +2298,101 @@ var file_alveola_admin_v1_admin_proto_goTypes = []any{
 	(*AdminLogEntry)(nil),               // 5: alveola.admin.v1.AdminLogEntry
 	(*RecordAdminActionRequest)(nil),    // 6: alveola.admin.v1.RecordAdminActionRequest
 	(*RecordAdminActionResponse)(nil),   // 7: alveola.admin.v1.RecordAdminActionResponse
-	(*BeginAdminActionRequest)(nil),     // 8: alveola.admin.v1.BeginAdminActionRequest
-	(*BeginAdminActionResponse)(nil),    // 9: alveola.admin.v1.BeginAdminActionResponse
-	(*CompleteAdminActionRequest)(nil),  // 10: alveola.admin.v1.CompleteAdminActionRequest
-	(*CompleteAdminActionResponse)(nil), // 11: alveola.admin.v1.CompleteAdminActionResponse
-	(*QueryAdminLogRequest)(nil),        // 12: alveola.admin.v1.QueryAdminLogRequest
-	(*QueryAdminLogResponse)(nil),       // 13: alveola.admin.v1.QueryAdminLogResponse
-	(*ActivityLogEntry)(nil),            // 14: alveola.admin.v1.ActivityLogEntry
-	(*RecordActivityRequest)(nil),       // 15: alveola.admin.v1.RecordActivityRequest
-	(*RecordActivityResponse)(nil),      // 16: alveola.admin.v1.RecordActivityResponse
-	(*QueryActivityLogRequest)(nil),     // 17: alveola.admin.v1.QueryActivityLogRequest
-	(*QueryActivityLogResponse)(nil),    // 18: alveola.admin.v1.QueryActivityLogResponse
-	(*RecordPlatformAlertRequest)(nil),  // 19: alveola.admin.v1.RecordPlatformAlertRequest
-	(*RecordPlatformAlertResponse)(nil), // 20: alveola.admin.v1.RecordPlatformAlertResponse
-	(*GetPlatformStatusRequest)(nil),    // 21: alveola.admin.v1.GetPlatformStatusRequest
-	(*GetPlatformStatusResponse)(nil),   // 22: alveola.admin.v1.GetPlatformStatusResponse
-	(*MaintenanceWindow)(nil),           // 23: alveola.admin.v1.MaintenanceWindow
-	(*PlatformIncident)(nil),            // 24: alveola.admin.v1.PlatformIncident
-	(*RecordScheduledRunRequest)(nil),   // 25: alveola.admin.v1.RecordScheduledRunRequest
-	(*RecordScheduledRunResponse)(nil),  // 26: alveola.admin.v1.RecordScheduledRunResponse
-	nil,                                 // 27: alveola.admin.v1.RecordPlatformAlertRequest.LabelsEntry
-	(*v1.Actor)(nil),                    // 28: alveola.common.v1.Actor
-	(*timestamppb.Timestamp)(nil),       // 29: google.protobuf.Timestamp
-	(*v1.TimeRange)(nil),                // 30: alveola.common.v1.TimeRange
-	(*v1.PageRequest)(nil),              // 31: alveola.common.v1.PageRequest
-	(*v1.PageResponse)(nil),             // 32: alveola.common.v1.PageResponse
-	(*v1.SiteFilter)(nil),               // 33: alveola.common.v1.SiteFilter
+	(*DestroyTenantKeysRequest)(nil),    // 8: alveola.admin.v1.DestroyTenantKeysRequest
+	(*DestroyTenantKeysResponse)(nil),   // 9: alveola.admin.v1.DestroyTenantKeysResponse
+	(*BeginAdminActionRequest)(nil),     // 10: alveola.admin.v1.BeginAdminActionRequest
+	(*BeginAdminActionResponse)(nil),    // 11: alveola.admin.v1.BeginAdminActionResponse
+	(*CompleteAdminActionRequest)(nil),  // 12: alveola.admin.v1.CompleteAdminActionRequest
+	(*CompleteAdminActionResponse)(nil), // 13: alveola.admin.v1.CompleteAdminActionResponse
+	(*QueryAdminLogRequest)(nil),        // 14: alveola.admin.v1.QueryAdminLogRequest
+	(*QueryAdminLogResponse)(nil),       // 15: alveola.admin.v1.QueryAdminLogResponse
+	(*ActivityLogEntry)(nil),            // 16: alveola.admin.v1.ActivityLogEntry
+	(*RecordActivityRequest)(nil),       // 17: alveola.admin.v1.RecordActivityRequest
+	(*RecordActivityResponse)(nil),      // 18: alveola.admin.v1.RecordActivityResponse
+	(*QueryActivityLogRequest)(nil),     // 19: alveola.admin.v1.QueryActivityLogRequest
+	(*QueryActivityLogResponse)(nil),    // 20: alveola.admin.v1.QueryActivityLogResponse
+	(*RecordPlatformAlertRequest)(nil),  // 21: alveola.admin.v1.RecordPlatformAlertRequest
+	(*RecordPlatformAlertResponse)(nil), // 22: alveola.admin.v1.RecordPlatformAlertResponse
+	(*GetPlatformStatusRequest)(nil),    // 23: alveola.admin.v1.GetPlatformStatusRequest
+	(*GetPlatformStatusResponse)(nil),   // 24: alveola.admin.v1.GetPlatformStatusResponse
+	(*MaintenanceWindow)(nil),           // 25: alveola.admin.v1.MaintenanceWindow
+	(*PlatformIncident)(nil),            // 26: alveola.admin.v1.PlatformIncident
+	(*RecordScheduledRunRequest)(nil),   // 27: alveola.admin.v1.RecordScheduledRunRequest
+	(*RecordScheduledRunResponse)(nil),  // 28: alveola.admin.v1.RecordScheduledRunResponse
+	nil,                                 // 29: alveola.admin.v1.RecordPlatformAlertRequest.LabelsEntry
+	(*v1.Actor)(nil),                    // 30: alveola.common.v1.Actor
+	(*timestamppb.Timestamp)(nil),       // 31: google.protobuf.Timestamp
+	(*v1.TimeRange)(nil),                // 32: alveola.common.v1.TimeRange
+	(*v1.PageRequest)(nil),              // 33: alveola.common.v1.PageRequest
+	(*v1.PageResponse)(nil),             // 34: alveola.common.v1.PageResponse
+	(*v1.SiteFilter)(nil),               // 35: alveola.common.v1.SiteFilter
 }
 var file_alveola_admin_v1_admin_proto_depIdxs = []int32{
-	28, // 0: alveola.admin.v1.AdminLogEntry.actor:type_name -> alveola.common.v1.Actor
+	30, // 0: alveola.admin.v1.AdminLogEntry.actor:type_name -> alveola.common.v1.Actor
 	0,  // 1: alveola.admin.v1.AdminLogEntry.action:type_name -> alveola.admin.v1.AdminAction
 	2,  // 2: alveola.admin.v1.AdminLogEntry.phase:type_name -> alveola.admin.v1.ActionPhase
 	3,  // 3: alveola.admin.v1.AdminLogEntry.outcome:type_name -> alveola.admin.v1.ActionOutcome
-	29, // 4: alveola.admin.v1.AdminLogEntry.occurred_at:type_name -> google.protobuf.Timestamp
-	28, // 5: alveola.admin.v1.RecordAdminActionRequest.actor:type_name -> alveola.common.v1.Actor
+	31, // 4: alveola.admin.v1.AdminLogEntry.occurred_at:type_name -> google.protobuf.Timestamp
+	30, // 5: alveola.admin.v1.RecordAdminActionRequest.actor:type_name -> alveola.common.v1.Actor
 	0,  // 6: alveola.admin.v1.RecordAdminActionRequest.action:type_name -> alveola.admin.v1.AdminAction
 	3,  // 7: alveola.admin.v1.RecordAdminActionRequest.outcome:type_name -> alveola.admin.v1.ActionOutcome
-	28, // 8: alveola.admin.v1.BeginAdminActionRequest.actor:type_name -> alveola.common.v1.Actor
-	0,  // 9: alveola.admin.v1.BeginAdminActionRequest.action:type_name -> alveola.admin.v1.AdminAction
-	3,  // 10: alveola.admin.v1.CompleteAdminActionRequest.outcome:type_name -> alveola.admin.v1.ActionOutcome
-	0,  // 11: alveola.admin.v1.QueryAdminLogRequest.actions:type_name -> alveola.admin.v1.AdminAction
-	30, // 12: alveola.admin.v1.QueryAdminLogRequest.range:type_name -> alveola.common.v1.TimeRange
-	31, // 13: alveola.admin.v1.QueryAdminLogRequest.page:type_name -> alveola.common.v1.PageRequest
-	5,  // 14: alveola.admin.v1.QueryAdminLogResponse.entries:type_name -> alveola.admin.v1.AdminLogEntry
-	32, // 15: alveola.admin.v1.QueryAdminLogResponse.page:type_name -> alveola.common.v1.PageResponse
-	28, // 16: alveola.admin.v1.ActivityLogEntry.actor:type_name -> alveola.common.v1.Actor
-	1,  // 17: alveola.admin.v1.ActivityLogEntry.action:type_name -> alveola.admin.v1.ActivityAction
-	29, // 18: alveola.admin.v1.ActivityLogEntry.occurred_at:type_name -> google.protobuf.Timestamp
-	14, // 19: alveola.admin.v1.RecordActivityRequest.entry:type_name -> alveola.admin.v1.ActivityLogEntry
-	1,  // 20: alveola.admin.v1.QueryActivityLogRequest.actions:type_name -> alveola.admin.v1.ActivityAction
-	33, // 21: alveola.admin.v1.QueryActivityLogRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
-	30, // 22: alveola.admin.v1.QueryActivityLogRequest.range:type_name -> alveola.common.v1.TimeRange
-	31, // 23: alveola.admin.v1.QueryActivityLogRequest.page:type_name -> alveola.common.v1.PageRequest
-	14, // 24: alveola.admin.v1.QueryActivityLogResponse.entries:type_name -> alveola.admin.v1.ActivityLogEntry
-	32, // 25: alveola.admin.v1.QueryActivityLogResponse.page:type_name -> alveola.common.v1.PageResponse
-	27, // 26: alveola.admin.v1.RecordPlatformAlertRequest.labels:type_name -> alveola.admin.v1.RecordPlatformAlertRequest.LabelsEntry
-	29, // 27: alveola.admin.v1.RecordPlatformAlertRequest.started_at:type_name -> google.protobuf.Timestamp
-	29, // 28: alveola.admin.v1.RecordPlatformAlertRequest.resolved_at:type_name -> google.protobuf.Timestamp
-	4,  // 29: alveola.admin.v1.GetPlatformStatusResponse.state:type_name -> alveola.admin.v1.PlatformState
-	23, // 30: alveola.admin.v1.GetPlatformStatusResponse.maintenance:type_name -> alveola.admin.v1.MaintenanceWindow
-	24, // 31: alveola.admin.v1.GetPlatformStatusResponse.incidents:type_name -> alveola.admin.v1.PlatformIncident
-	29, // 32: alveola.admin.v1.MaintenanceWindow.from:type_name -> google.protobuf.Timestamp
-	29, // 33: alveola.admin.v1.MaintenanceWindow.to:type_name -> google.protobuf.Timestamp
-	29, // 34: alveola.admin.v1.PlatformIncident.started_at:type_name -> google.protobuf.Timestamp
-	29, // 35: alveola.admin.v1.PlatformIncident.resolved_at:type_name -> google.protobuf.Timestamp
-	3,  // 36: alveola.admin.v1.RecordScheduledRunRequest.outcome:type_name -> alveola.admin.v1.ActionOutcome
-	29, // 37: alveola.admin.v1.RecordScheduledRunRequest.started_at:type_name -> google.protobuf.Timestamp
-	29, // 38: alveola.admin.v1.RecordScheduledRunRequest.finished_at:type_name -> google.protobuf.Timestamp
-	6,  // 39: alveola.admin.v1.PlatformAdminService.RecordAdminAction:input_type -> alveola.admin.v1.RecordAdminActionRequest
-	8,  // 40: alveola.admin.v1.PlatformAdminService.BeginAdminAction:input_type -> alveola.admin.v1.BeginAdminActionRequest
-	10, // 41: alveola.admin.v1.PlatformAdminService.CompleteAdminAction:input_type -> alveola.admin.v1.CompleteAdminActionRequest
-	12, // 42: alveola.admin.v1.PlatformAdminService.QueryAdminLog:input_type -> alveola.admin.v1.QueryAdminLogRequest
-	15, // 43: alveola.admin.v1.PlatformAdminService.RecordActivity:input_type -> alveola.admin.v1.RecordActivityRequest
-	17, // 44: alveola.admin.v1.PlatformAdminService.QueryActivityLog:input_type -> alveola.admin.v1.QueryActivityLogRequest
-	19, // 45: alveola.admin.v1.PlatformAdminService.RecordPlatformAlert:input_type -> alveola.admin.v1.RecordPlatformAlertRequest
-	21, // 46: alveola.admin.v1.PlatformAdminService.GetPlatformStatus:input_type -> alveola.admin.v1.GetPlatformStatusRequest
-	25, // 47: alveola.admin.v1.PlatformAdminService.RecordScheduledRun:input_type -> alveola.admin.v1.RecordScheduledRunRequest
-	7,  // 48: alveola.admin.v1.PlatformAdminService.RecordAdminAction:output_type -> alveola.admin.v1.RecordAdminActionResponse
-	9,  // 49: alveola.admin.v1.PlatformAdminService.BeginAdminAction:output_type -> alveola.admin.v1.BeginAdminActionResponse
-	11, // 50: alveola.admin.v1.PlatformAdminService.CompleteAdminAction:output_type -> alveola.admin.v1.CompleteAdminActionResponse
-	13, // 51: alveola.admin.v1.PlatformAdminService.QueryAdminLog:output_type -> alveola.admin.v1.QueryAdminLogResponse
-	16, // 52: alveola.admin.v1.PlatformAdminService.RecordActivity:output_type -> alveola.admin.v1.RecordActivityResponse
-	18, // 53: alveola.admin.v1.PlatformAdminService.QueryActivityLog:output_type -> alveola.admin.v1.QueryActivityLogResponse
-	20, // 54: alveola.admin.v1.PlatformAdminService.RecordPlatformAlert:output_type -> alveola.admin.v1.RecordPlatformAlertResponse
-	22, // 55: alveola.admin.v1.PlatformAdminService.GetPlatformStatus:output_type -> alveola.admin.v1.GetPlatformStatusResponse
-	26, // 56: alveola.admin.v1.PlatformAdminService.RecordScheduledRun:output_type -> alveola.admin.v1.RecordScheduledRunResponse
-	48, // [48:57] is the sub-list for method output_type
-	39, // [39:48] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	30, // 8: alveola.admin.v1.DestroyTenantKeysRequest.actor:type_name -> alveola.common.v1.Actor
+	30, // 9: alveola.admin.v1.BeginAdminActionRequest.actor:type_name -> alveola.common.v1.Actor
+	0,  // 10: alveola.admin.v1.BeginAdminActionRequest.action:type_name -> alveola.admin.v1.AdminAction
+	3,  // 11: alveola.admin.v1.CompleteAdminActionRequest.outcome:type_name -> alveola.admin.v1.ActionOutcome
+	0,  // 12: alveola.admin.v1.QueryAdminLogRequest.actions:type_name -> alveola.admin.v1.AdminAction
+	32, // 13: alveola.admin.v1.QueryAdminLogRequest.range:type_name -> alveola.common.v1.TimeRange
+	33, // 14: alveola.admin.v1.QueryAdminLogRequest.page:type_name -> alveola.common.v1.PageRequest
+	5,  // 15: alveola.admin.v1.QueryAdminLogResponse.entries:type_name -> alveola.admin.v1.AdminLogEntry
+	34, // 16: alveola.admin.v1.QueryAdminLogResponse.page:type_name -> alveola.common.v1.PageResponse
+	30, // 17: alveola.admin.v1.ActivityLogEntry.actor:type_name -> alveola.common.v1.Actor
+	1,  // 18: alveola.admin.v1.ActivityLogEntry.action:type_name -> alveola.admin.v1.ActivityAction
+	31, // 19: alveola.admin.v1.ActivityLogEntry.occurred_at:type_name -> google.protobuf.Timestamp
+	16, // 20: alveola.admin.v1.RecordActivityRequest.entry:type_name -> alveola.admin.v1.ActivityLogEntry
+	1,  // 21: alveola.admin.v1.QueryActivityLogRequest.actions:type_name -> alveola.admin.v1.ActivityAction
+	35, // 22: alveola.admin.v1.QueryActivityLogRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
+	32, // 23: alveola.admin.v1.QueryActivityLogRequest.range:type_name -> alveola.common.v1.TimeRange
+	33, // 24: alveola.admin.v1.QueryActivityLogRequest.page:type_name -> alveola.common.v1.PageRequest
+	16, // 25: alveola.admin.v1.QueryActivityLogResponse.entries:type_name -> alveola.admin.v1.ActivityLogEntry
+	34, // 26: alveola.admin.v1.QueryActivityLogResponse.page:type_name -> alveola.common.v1.PageResponse
+	29, // 27: alveola.admin.v1.RecordPlatformAlertRequest.labels:type_name -> alveola.admin.v1.RecordPlatformAlertRequest.LabelsEntry
+	31, // 28: alveola.admin.v1.RecordPlatformAlertRequest.started_at:type_name -> google.protobuf.Timestamp
+	31, // 29: alveola.admin.v1.RecordPlatformAlertRequest.resolved_at:type_name -> google.protobuf.Timestamp
+	4,  // 30: alveola.admin.v1.GetPlatformStatusResponse.state:type_name -> alveola.admin.v1.PlatformState
+	25, // 31: alveola.admin.v1.GetPlatformStatusResponse.maintenance:type_name -> alveola.admin.v1.MaintenanceWindow
+	26, // 32: alveola.admin.v1.GetPlatformStatusResponse.incidents:type_name -> alveola.admin.v1.PlatformIncident
+	31, // 33: alveola.admin.v1.MaintenanceWindow.from:type_name -> google.protobuf.Timestamp
+	31, // 34: alveola.admin.v1.MaintenanceWindow.to:type_name -> google.protobuf.Timestamp
+	31, // 35: alveola.admin.v1.PlatformIncident.started_at:type_name -> google.protobuf.Timestamp
+	31, // 36: alveola.admin.v1.PlatformIncident.resolved_at:type_name -> google.protobuf.Timestamp
+	3,  // 37: alveola.admin.v1.RecordScheduledRunRequest.outcome:type_name -> alveola.admin.v1.ActionOutcome
+	31, // 38: alveola.admin.v1.RecordScheduledRunRequest.started_at:type_name -> google.protobuf.Timestamp
+	31, // 39: alveola.admin.v1.RecordScheduledRunRequest.finished_at:type_name -> google.protobuf.Timestamp
+	6,  // 40: alveola.admin.v1.PlatformAdminService.RecordAdminAction:input_type -> alveola.admin.v1.RecordAdminActionRequest
+	10, // 41: alveola.admin.v1.PlatformAdminService.BeginAdminAction:input_type -> alveola.admin.v1.BeginAdminActionRequest
+	12, // 42: alveola.admin.v1.PlatformAdminService.CompleteAdminAction:input_type -> alveola.admin.v1.CompleteAdminActionRequest
+	14, // 43: alveola.admin.v1.PlatformAdminService.QueryAdminLog:input_type -> alveola.admin.v1.QueryAdminLogRequest
+	8,  // 44: alveola.admin.v1.PlatformAdminService.DestroyTenantKeys:input_type -> alveola.admin.v1.DestroyTenantKeysRequest
+	17, // 45: alveola.admin.v1.PlatformAdminService.RecordActivity:input_type -> alveola.admin.v1.RecordActivityRequest
+	19, // 46: alveola.admin.v1.PlatformAdminService.QueryActivityLog:input_type -> alveola.admin.v1.QueryActivityLogRequest
+	21, // 47: alveola.admin.v1.PlatformAdminService.RecordPlatformAlert:input_type -> alveola.admin.v1.RecordPlatformAlertRequest
+	23, // 48: alveola.admin.v1.PlatformAdminService.GetPlatformStatus:input_type -> alveola.admin.v1.GetPlatformStatusRequest
+	27, // 49: alveola.admin.v1.PlatformAdminService.RecordScheduledRun:input_type -> alveola.admin.v1.RecordScheduledRunRequest
+	7,  // 50: alveola.admin.v1.PlatformAdminService.RecordAdminAction:output_type -> alveola.admin.v1.RecordAdminActionResponse
+	11, // 51: alveola.admin.v1.PlatformAdminService.BeginAdminAction:output_type -> alveola.admin.v1.BeginAdminActionResponse
+	13, // 52: alveola.admin.v1.PlatformAdminService.CompleteAdminAction:output_type -> alveola.admin.v1.CompleteAdminActionResponse
+	15, // 53: alveola.admin.v1.PlatformAdminService.QueryAdminLog:output_type -> alveola.admin.v1.QueryAdminLogResponse
+	9,  // 54: alveola.admin.v1.PlatformAdminService.DestroyTenantKeys:output_type -> alveola.admin.v1.DestroyTenantKeysResponse
+	18, // 55: alveola.admin.v1.PlatformAdminService.RecordActivity:output_type -> alveola.admin.v1.RecordActivityResponse
+	20, // 56: alveola.admin.v1.PlatformAdminService.QueryActivityLog:output_type -> alveola.admin.v1.QueryActivityLogResponse
+	22, // 57: alveola.admin.v1.PlatformAdminService.RecordPlatformAlert:output_type -> alveola.admin.v1.RecordPlatformAlertResponse
+	24, // 58: alveola.admin.v1.PlatformAdminService.GetPlatformStatus:output_type -> alveola.admin.v1.GetPlatformStatusResponse
+	28, // 59: alveola.admin.v1.PlatformAdminService.RecordScheduledRun:output_type -> alveola.admin.v1.RecordScheduledRunResponse
+	50, // [50:60] is the sub-list for method output_type
+	40, // [40:50] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_alveola_admin_v1_admin_proto_init() }
@@ -2260,7 +2406,7 @@ func file_alveola_admin_v1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_admin_v1_admin_proto_rawDesc), len(file_alveola_admin_v1_admin_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   23,
+			NumMessages:   25,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -200,12 +200,15 @@ func steps(s []domain.DeletionStep) []byte {
 	return raw
 }
 
-// ScheduleTenantDeletion — datareq.Repository: статус, срок удаления и
-// окончание пробного периода организации контекста.
+// ScheduleTenantDeletion — datareq.Repository: статус, срок удаления,
+// окончание пробного периода организации контекста и сброшенные
+// статус до блокировки и основание (Tenant.ScheduleDeletion).
 func (DataRequestRepo) ScheduleTenantDeletion(ctx context.Context, tx pgx.Tx, t domain.Tenant) error {
 	tag, err := tx.Exec(ctx, `
-		UPDATE tenants.tenants SET status = $2, deletion_scheduled_at = $3, trial_ends_at = $4
-		WHERE tenant_id = $1`, t.ID, string(t.Status), nullTimeValue(t.DeletionScheduledAt), nullTimeValue(t.TrialEndsAt))
+		UPDATE tenants.tenants SET status = $2, deletion_scheduled_at = $3, trial_ends_at = $4,
+		    blocked_from_status = $5, status_reason = $6
+		WHERE tenant_id = $1`, t.ID, string(t.Status), nullTimeValue(t.DeletionScheduledAt), nullTimeValue(t.TrialEndsAt),
+		nullString(string(t.BlockedFrom)), nullString(t.StatusReason))
 	if err != nil {
 		return fmt.Errorf("tenants.tenants: ожидание удаления: %w", err)
 	}

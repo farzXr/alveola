@@ -9,22 +9,28 @@ import (
 
 	"github.com/google/uuid"
 
+	adminport "alveola/internal/admin/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/jobs"
+	"alveola/internal/platform/objectstore"
 	"alveola/internal/platform/pg"
+	schedulerobjstore "alveola/internal/scheduler/adapter/objstore"
 	"alveola/internal/scheduler/app/datareq"
 	tenantport "alveola/internal/tenant/port"
 )
 
 // dataUsage — справка служебной подкоманды data.
 const dataUsage = `использование:
-  alveola data retry --tenant <tenant_id> --request <request_id>`
+  alveola data retry --tenant <tenant_id> --request <request_id>
+  alveola data replay-deletions --operator <operator_id>`
 
-// dataCmd — служебные операции над заявками на данные организации
-// (R1.5.3): возобновление прерванного удаления (13-runbook.md, 4.34 —
-// после устранения причины отказа шага). В кластере — kubectl exec в под
+// dataCmd — служебные операции над заявками на данные организации:
+// возобновление прерванного удаления (R1.5.3; 13-runbook.md, 4.34 —
+// после устранения причины отказа шага) и повтор журнала уничтожений
+// ключей после восстановления резервной копии (R1.5.4; 4.42,
+// deploy/staging/restore.sh). В кластере — kubectl exec в под
 // приложения.
 func dataCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 {
@@ -37,6 +43,8 @@ func dataCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	switch args[0] {
 	case "retry":
 		return dataRetry(ctx, cfg, args[1:], stdout)
+	case "replay-deletions":
+		return dataReplayDeletions(ctx, cfg, args[1:], stdout)
 	default:
 		return fmt.Errorf("data: неизвестная операция %q\n%s", args[0], dataUsage)
 	}
@@ -97,5 +105,85 @@ func dataRetry(ctx context.Context, cfg config.Config, args []string, stdout io.
 		return err
 	}
 	_, err = fmt.Fprintf(stdout, "request_id: %s\nstatus: %s\njob: scheduled\n", requestID, status)
+	return err
+}
+
+// dataReplayDeletions повторяет журнал уничтожений ключей после
+// восстановления резервной копии базы (FR-47a, US-707; R1.5.4). Копия,
+// сделанная до удаления организации, вернула её обёрнутые ключи и строки;
+// журнал вне базы (key-destructions/ в бакете datalifecycle.bucket)
+// восстановлением не откатывается. Для каждой записи:
+//
+//  1. ключи организации уничтожаются снова — с записью в журнал аудита,
+//     субъект — оператор восстановления (--operator, идентификатор его
+//     учётной записи платформы), основание — RESTORE_REPLAY: с этого
+//     момента шифротексты организации из копии нечитаемы;
+//  2. заявка на удаление возобновляется заново (port.ReplayDeletion), а
+//     её задание — в очередь планировщика: сага удаляет возвращённые
+//     копией строки, показания ClickHouse, учётные записи Keycloak.
+//
+// Повтор безопасен: уничтоженных ключей нет — без новой записи аудита,
+// задание уникально по заявке.
+func dataReplayDeletions(ctx context.Context, cfg config.Config, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("data replay-deletions", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	operatorArg := fs.String("operator", "", "оператор восстановления")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w\n%s", err, dataUsage)
+	}
+	// Идентификатор учётной записи, а не адрес: в журнале аудита
+	// персональных данных открытым текстом нет.
+	operator, err := uuid.Parse(*operatorArg)
+	if err != nil {
+		return fmt.Errorf("data replay-deletions: --operator — идентификатор учётной записи оператора (UUID)\n%s", dataUsage)
+	}
+	if cfg.DataLifecycle.Bucket == "" {
+		return datareq.ErrNoKeyJournal
+	}
+	bucket, err := objectstore.Open(cfg.ObjectStore, cfg.DataLifecycle.Bucket)
+	if err != nil {
+		return err
+	}
+	entries, err := schedulerobjstore.NewJournal(bucket).List(ctx)
+	if err != nil {
+		return err
+	}
+	pool, cleanup, err := pg.New(ctx, cfg.PG)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	clk := clock.System{}
+	tenants, err := newTenantOutboxService(pool, clk)
+	if err != nil {
+		return err
+	}
+	queue, err := jobs.NewInsertOnly(pool, "scheduler")
+	if err != nil {
+		return err
+	}
+	keys, planner := newKeyDestruction(pool, clk), datareq.NewPlanner(pool.InPlatformTx, queue)
+	for _, e := range entries {
+		destroyed, err := keys.DestroyTenantKeys(ctx, adminport.DestroyTenantKeysRequest{
+			TenantID: e.TenantID, DestroyedBy: adminport.KeyDestroyerOperator, DestroyedByID: operator.String(),
+			Reason: adminport.KeyReasonRestoreReplay, DataRequestID: e.RequestID,
+		})
+		if err != nil {
+			return err
+		}
+		replayed, err := tenants.ReplayDeletion(ctx, tenantport.ReplayDeletionRequest{
+			TenantID: e.TenantID, RequestID: e.RequestID, RequestedAt: e.RequestedAt})
+		if err != nil {
+			return err
+		}
+		if err := planner.Plan(ctx, tenantport.DataRequestDeletion, replayed.Request.RequestID, e.TenantID); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(stdout, "tenant_id: %s\nrequest_id: %s\nkeys_destroyed: %d\n", e.TenantID,
+			replayed.Request.RequestID, len(destroyed.DestroyedVersions)); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprintf(stdout, "replayed: %d\n", len(entries))
 	return err
 }

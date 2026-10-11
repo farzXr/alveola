@@ -59,6 +59,27 @@ func (r *AuditRepo) Append(ctx context.Context, e audit.Entry) error {
 	return nil
 }
 
+// AppendTx добавляет запись в транзакции действия tx: переключает её на
+// роль записи журнала (pg.EnterAuditWriter) и вставляет запись. Действие
+// и запись — одна транзакция (уничтожение ключа организации, R1.5.4);
+// после вызова в tx доступна только вставка в журнал.
+func (r *AuditRepo) AppendTx(ctx context.Context, tx pgx.Tx, e audit.Entry) error {
+	if err := e.Validate(); err != nil {
+		return err
+	}
+	if err := pg.EnterAuditWriter(ctx, tx); err != nil {
+		return err
+	}
+	insert := psql.Insert(
+		im.Into(models.AuditLogs.NameAsExpr(), models.AuditLogs.Columns.Names()...),
+		toSetter(e),
+	)
+	if _, err := insert.Exec(ctx, pg.Bob(tx)); err != nil {
+		return fmt.Errorf("журнал аудита: %w", err)
+	}
+	return nil
+}
+
 func toSetter(e audit.Entry) *models.AuditLogSetter {
 	actorType, phase := string(e.Actor.Type), string(e.Phase)
 	occurred := e.OccurredAt.UTC()
@@ -108,7 +129,11 @@ const auditColumns = `audit_id, tenant_id, tenant_name_ciphertext, actor_type, a
 	target_id, reason_code, before_state_ciphertext, after_state_ciphertext, phase, correlation_id, outcome, occurred_at`
 
 // Query — audit.Reader: записи по отбору, новые первыми (индексы
-// audit_log_tenant_occurred_idx и audit_log_actor_occurred_idx).
+// audit_log_tenant_occurred_idx и audit_log_actor_occurred_idx). Только
+// записи сотрудников платформы (журнал операторов, actorType
+// platformOperator контракта): запись автоматики — уничтожение ключей
+// организации сагой удаления (субъект SYSTEM, R1.5.4) — в таблице есть, но
+// действием оператора не является.
 func (r *AuditReader) Query(ctx context.Context, f audit.Filter) ([]audit.Entry, error) {
 	var (
 		tenant       *uuid.UUID
@@ -143,7 +168,8 @@ func (r *AuditReader) Query(ctx context.Context, f audit.Filter) ([]audit.Entry,
 	// И-9 tenant-isolation.md: чтение журнала операторов поперёк организаций.
 	err := r.pool.InSystemTx(ctx, pg.RoleAuditReader, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT `+auditColumns+` FROM audit.audit_log
-			WHERE ($1::uuid IS NULL OR tenant_id = $1)
+			WHERE actor_type = 'PLATFORM_OPERATOR'
+			  AND ($1::uuid IS NULL OR tenant_id = $1)
 			  AND (cardinality($2::text[]) = 0 OR action = ANY ($2))
 			  AND ($3::text IS NULL OR actor_id = $3)
 			  AND ($4::timestamptz IS NULL OR occurred_at >= $4)

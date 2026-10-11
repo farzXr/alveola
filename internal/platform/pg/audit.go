@@ -41,3 +41,12 @@ func (a *AuditPool) InTx(ctx context.Context, fn func(pgx.Tx) error) error {
 		return fn(tx)
 	})
 }
+
+// EnterAuditWriter переключает транзакцию tx на роль записи журнала
+// аудита (SET LOCAL ROLE): действие и его запись в журнале — одна
+// транзакция (уничтожение ключа организации, R1.5.4). Чтения роли не
+// выдано; после переключения в транзакции — только вставка в
+// audit.audit_log.
+func EnterAuditWriter(ctx context.Context, tx pgx.Tx) error {
+	return setLocalRole(ctx, tx, auditWriterRole)
+}

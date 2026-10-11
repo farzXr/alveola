@@ -23,6 +23,7 @@ const (
 	PlatformAdminService_BeginAdminAction_FullMethodName    = "/alveola.admin.v1.PlatformAdminService/BeginAdminAction"
 	PlatformAdminService_CompleteAdminAction_FullMethodName = "/alveola.admin.v1.PlatformAdminService/CompleteAdminAction"
 	PlatformAdminService_QueryAdminLog_FullMethodName       = "/alveola.admin.v1.PlatformAdminService/QueryAdminLog"
+	PlatformAdminService_DestroyTenantKeys_FullMethodName   = "/alveola.admin.v1.PlatformAdminService/DestroyTenantKeys"
 	PlatformAdminService_RecordActivity_FullMethodName      = "/alveola.admin.v1.PlatformAdminService/RecordActivity"
 	PlatformAdminService_QueryActivityLog_FullMethodName    = "/alveola.admin.v1.PlatformAdminService/QueryActivityLog"
 	PlatformAdminService_RecordPlatformAlert_FullMethodName = "/alveola.admin.v1.PlatformAdminService/RecordPlatformAlert"
@@ -58,6 +59,13 @@ type PlatformAdminServiceClient interface {
 	BeginAdminAction(ctx context.Context, in *BeginAdminActionRequest, opts ...grpc.CallOption) (*BeginAdminActionResponse, error)
 	CompleteAdminAction(ctx context.Context, in *CompleteAdminActionRequest, opts ...grpc.CallOption) (*CompleteAdminActionResponse, error)
 	QueryAdminLog(ctx context.Context, in *QueryAdminLogRequest, opts ...grpc.CallOption) (*QueryAdminLogResponse, error)
+	// Уничтожение ключей организации (FR-47a, US-707; R1.5.4): все версии
+	// ключа удаляются, и в той же транзакции пишется запись
+	// TENANT_KEYS_DESTROYED с субъектом и основанием. Вызывают шаг саги
+	// удаления данных организации и повтор журнала уничтожений после
+	// восстановления резервной копии. Идемпотентно: ключей уже нет —
+	// пустой ответ без новой записи.
+	DestroyTenantKeys(ctx context.Context, in *DestroyTenantKeysRequest, opts ...grpc.CallOption) (*DestroyTenantKeysResponse, error)
 	// Запись события от владельца данных. Вызывается потребителем событий
 	// из outbox владельца, а не самим владельцем напрямую: межсхемная
 	// запись запрещена, а требование «аудит в той же транзакции» для записи
@@ -122,6 +130,16 @@ func (c *platformAdminServiceClient) QueryAdminLog(ctx context.Context, in *Quer
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(QueryAdminLogResponse)
 	err := c.cc.Invoke(ctx, PlatformAdminService_QueryAdminLog_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *platformAdminServiceClient) DestroyTenantKeys(ctx context.Context, in *DestroyTenantKeysRequest, opts ...grpc.CallOption) (*DestroyTenantKeysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DestroyTenantKeysResponse)
+	err := c.cc.Invoke(ctx, PlatformAdminService_DestroyTenantKeys_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +224,13 @@ type PlatformAdminServiceServer interface {
 	BeginAdminAction(context.Context, *BeginAdminActionRequest) (*BeginAdminActionResponse, error)
 	CompleteAdminAction(context.Context, *CompleteAdminActionRequest) (*CompleteAdminActionResponse, error)
 	QueryAdminLog(context.Context, *QueryAdminLogRequest) (*QueryAdminLogResponse, error)
+	// Уничтожение ключей организации (FR-47a, US-707; R1.5.4): все версии
+	// ключа удаляются, и в той же транзакции пишется запись
+	// TENANT_KEYS_DESTROYED с субъектом и основанием. Вызывают шаг саги
+	// удаления данных организации и повтор журнала уничтожений после
+	// восстановления резервной копии. Идемпотентно: ключей уже нет —
+	// пустой ответ без новой записи.
+	DestroyTenantKeys(context.Context, *DestroyTenantKeysRequest) (*DestroyTenantKeysResponse, error)
 	// Запись события от владельца данных. Вызывается потребителем событий
 	// из outbox владельца, а не самим владельцем напрямую: межсхемная
 	// запись запрещена, а требование «аудит в той же транзакции» для записи
@@ -247,6 +272,9 @@ func (UnimplementedPlatformAdminServiceServer) CompleteAdminAction(context.Conte
 }
 func (UnimplementedPlatformAdminServiceServer) QueryAdminLog(context.Context, *QueryAdminLogRequest) (*QueryAdminLogResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method QueryAdminLog not implemented")
+}
+func (UnimplementedPlatformAdminServiceServer) DestroyTenantKeys(context.Context, *DestroyTenantKeysRequest) (*DestroyTenantKeysResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DestroyTenantKeys not implemented")
 }
 func (UnimplementedPlatformAdminServiceServer) RecordActivity(context.Context, *RecordActivityRequest) (*RecordActivityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RecordActivity not implemented")
@@ -352,6 +380,24 @@ func _PlatformAdminService_QueryAdminLog_Handler(srv interface{}, ctx context.Co
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PlatformAdminServiceServer).QueryAdminLog(ctx, req.(*QueryAdminLogRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PlatformAdminService_DestroyTenantKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DestroyTenantKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PlatformAdminServiceServer).DestroyTenantKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PlatformAdminService_DestroyTenantKeys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PlatformAdminServiceServer).DestroyTenantKeys(ctx, req.(*DestroyTenantKeysRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -468,6 +514,10 @@ var PlatformAdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "QueryAdminLog",
 			Handler:    _PlatformAdminService_QueryAdminLog_Handler,
+		},
+		{
+			MethodName: "DestroyTenantKeys",
+			Handler:    _PlatformAdminService_DestroyTenantKeys_Handler,
 		},
 		{
 			MethodName: "RecordActivity",

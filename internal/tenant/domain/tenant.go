@@ -236,11 +236,17 @@ func (t *Tenant) Reinstate() (changed bool) {
 // Уже ожидающая удаления — без изменений (changed = false). Пробному
 // тарифу без окончания пробного периода (адрес владельца не подтверждён)
 // оно проставляется моментом now — ограничение tenants_trial_ends_check.
+// Административная блокировка заменяется ожиданием удаления: статус до
+// блокировки и основание сбрасываются (tenants_blocked_from_check). Заявку
+// заблокированная не подаёт (datareq.RequestDataDeletion), но повтор
+// удаления после восстановления копии (R1.5.4) застаёт организацию такой,
+// какой она была в копии, — в том числе заблокированной.
 func (t *Tenant) ScheduleDeletion(at, now time.Time) (changed bool) {
 	if t.Status == StatusPendingDeletion {
 		return false
 	}
 	t.Status, t.DeletionScheduledAt = StatusPendingDeletion, at.UTC()
+	t.BlockedFrom, t.StatusReason = "", ""
 	if t.Plan == PlanTrial && t.TrialEndsAt.IsZero() {
 		t.TrialEndsAt = now.UTC()
 	}

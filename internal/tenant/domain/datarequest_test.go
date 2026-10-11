@@ -134,4 +134,44 @@ func TestTenant_ScheduleDeletion(t *testing.T) {
 	assert.Equal(t, requested, tn.TrialEndsAt)
 	assert.False(t, tn.ScheduleDeletion(at.Add(time.Hour), requested))
 	assert.Equal(t, at, tn.DeletionScheduledAt)
+
+	// Заблокированная в восстановленной копии (повтор удаления, R1.5.4):
+	// статус до блокировки и основание сбрасываются.
+	blocked, err := NewRegisteredTenant(uuid.New(), "Гимназия", requested)
+	require.NoError(t, err)
+	_, err = blocked.Block("массовая рассылка")
+	require.NoError(t, err)
+	assert.True(t, blocked.ScheduleDeletion(at, requested))
+	assert.Equal(t, StatusPendingDeletion, blocked.Status)
+	assert.Empty(t, blocked.BlockedFrom)
+	assert.Empty(t, blocked.StatusReason)
+}
+
+// R1.5.4: заявка на удаление после восстановления копии исполняется
+// заново — шаги сначала, отказ снимается; исполненная заявка и выгрузка
+// не меняются.
+func TestDataRequest_Replay(t *testing.T) {
+	t.Parallel()
+	later := requested.Add(time.Hour)
+	del := NewDataRequest(uuid.New(), uuid.New(), DataRequestDeletion, uuid.Nil, requested)
+	_, err := del.Apply(DataRequestUpdate{Status: DataRequestFailed, FailureReason: "шаг identity",
+		Steps: []DeletionStep{{Owner: "devices", Status: DeletionStepDone, Attempts: 1}}}, requested)
+	require.NoError(t, err)
+	assert.True(t, del.Replay(later))
+	assert.Equal(t, DataRequestInProgress, del.Status)
+	assert.Empty(t, del.Steps)
+	assert.NotNil(t, del.Steps, "пустой перечень, а не NULL")
+	assert.Empty(t, del.FailureReason)
+	assert.True(t, del.CompletedAt.IsZero())
+	assert.Equal(t, later, del.UpdatedAt)
+
+	pending := NewDataRequest(uuid.New(), uuid.New(), DataRequestDeletion, uuid.Nil, requested)
+	assert.True(t, pending.Replay(later))
+	assert.Equal(t, DataRequestPending, pending.Status)
+
+	_, err = del.Apply(DataRequestUpdate{Status: DataRequestCompleted}, later)
+	require.NoError(t, err)
+	assert.False(t, del.Replay(later), "исполненная — новая заявка")
+	exp := NewDataRequest(uuid.New(), uuid.New(), DataRequestExport, uuid.New(), requested)
+	assert.False(t, exp.Replay(later))
 }

@@ -198,6 +198,21 @@ func (r *DataRequest) Apply(u DataRequestUpdate, now time.Time) (changed bool, e
 	return true, nil
 }
 
+// Replay — заявка на удаление после восстановления резервной копии
+// (R1.5.4): копия могла вернуть удалённые строки, и шаги, отмеченные
+// выполненными, исполняются заново; заявка с отказом снова исполняется.
+// Исполненная заявка и выгрузка не меняются (changed = false).
+func (r *DataRequest) Replay(now time.Time) (changed bool) {
+	if r.Kind != DataRequestDeletion || r.Status == DataRequestCompleted {
+		return false
+	}
+	if r.Status == DataRequestFailed {
+		r.Status = DataRequestInProgress
+	}
+	r.Steps, r.FailureReason, r.CompletedAt, r.UpdatedAt = []DeletionStep{}, "", time.Time{}, now.UTC()
+	return true
+}
+
 // resumedSteps — шаги возобновлённой заявки: FAILED → PENDING без
 // причины отказа; число попыток сохраняется.
 func resumedSteps(steps []DeletionStep) []DeletionStep {

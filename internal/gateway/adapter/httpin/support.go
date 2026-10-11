@@ -156,7 +156,9 @@ var (
 
 // auditLogEntry — запись журнала в типе контракта. Актор журнала
 // операторов — всегда сотрудник платформы (actorType platformOperator):
-// другие субъекты сюда не пишутся (admin.Service отвергает их запись).
+// другие субъекты сюда не пишутся (admin.Service отвергает их запись), а
+// запись автоматики — уничтожение ключей сагой удаления (R1.5.4) — журнал
+// операторов не выдаёт (admin adapter/repo.AuditReader.Query).
 func auditLogEntry(e adminport.AdminLogEntry) api.AuditLogEntry {
 	actorID, reason, target := e.Actor.ID, string(e.ReasonCode), e.TargetID
 	out := api.AuditLogEntry{

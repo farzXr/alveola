@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	adminport "alveola/internal/admin/port"
+	adminmocks "alveola/internal/admin/port/mocks"
 	deviceport "alveola/internal/device/identity/port"
 	devicemocks "alveola/internal/device/identity/port/mocks"
 	runtimeport "alveola/internal/device/runtime/port"
@@ -42,6 +44,10 @@ type saga struct {
 	calls    []string
 	fail     map[string]error
 	pending  int64
+	// journal, keyRequests — записи журнала уничтожений и запросы
+	// уничтожения ключей (R1.5.4).
+	journal     []datareq.KeyDestruction
+	keyRequests []adminport.DestroyTenantKeysRequest
 }
 
 func (s *saga) step(name string) error {
@@ -105,8 +111,20 @@ func newSaga(t *testing.T) *saga {
 	outbox := mocks.NewOutboxEraser(t)
 	outbox.EXPECT().PurgeTenant(mock.Anything, s.request.TenantID).RunAndReturn(
 		func(context.Context, uuid.UUID) (int64, int64, error) { return 3, s.pending, s.step("outbox") }).Maybe()
+	journal := mocks.NewKeyJournal(t)
+	journal.EXPECT().Record(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, e datareq.KeyDestruction) error {
+			s.journal = append(s.journal, e)
+			return s.step("journal")
+		}).Maybe()
+	keys := adminmocks.NewKeyDestruction(t)
+	keys.EXPECT().DestroyTenantKeys(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.DestroyTenantKeysRequest) (adminport.DestroyTenantKeysResponse, error) {
+			s.keyRequests = append(s.keyRequests, req)
+			return adminport.DestroyTenantKeysResponse{DestroyedVersions: []int32{1}}, s.step("tenant_keys")
+		}).Maybe()
 	s.owners = datareq.Owners{Tenants: tenants, Devices: devices, Runtime: runtime, Telemetry: telemetry, Rules: rules,
-		Notifications: notifications, Identity: identity, Archives: archives, Outbox: outbox}
+		Notifications: notifications, Identity: identity, Archives: archives, Outbox: outbox, Keys: keys, Journal: journal}
 	return s
 }
 
@@ -136,7 +154,7 @@ func TestDelete_AllStepsInOrder(t *testing.T) {
 	s := newSaga(t)
 	d := s.deleter()
 	assert.Equal(t, []string{"devices", "device_commands", "telemetry", "monitoring", "notifications", "sites", "authz",
-		"organization", "identity", "exports", "outbox"}, d.Steps())
+		"organization", "identity", "exports", "outbox", "tenant_keys"}, d.Steps())
 
 	// Первый прогон: показания ждут тишины после отвязки устройств.
 	_, err := d.Delete(t.Context(), s.args(), fence(t), false)
@@ -153,7 +171,7 @@ func TestDelete_AllStepsInOrder(t *testing.T) {
 	_, err = d.Delete(t.Context(), s.args(), fence(t), false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"devices", "device_commands", "telemetry", "monitoring", "notifications", "tenant:SITES",
-		"tenant:ORGANIZATION", "identity", "exports", "outbox"}, s.calls)
+		"tenant:ORGANIZATION", "identity", "exports", "outbox", "journal", "tenant_keys"}, s.calls)
 	assert.Equal(t, tenantport.DeletionStepSkipped, s.statusOf("authz").Status, "встроенный движок")
 	assert.Equal(t, tenantport.DataRequestCompleted, s.request.Status)
 	for _, st := range s.request.Steps {
@@ -163,7 +181,7 @@ func TestDelete_AllStepsInOrder(t *testing.T) {
 	// Повтор задания после исполнения — ничего не делает.
 	_, err = d.Delete(t.Context(), s.args(), fence(t), false)
 	require.NoError(t, err)
-	assert.Len(t, s.calls, 10)
+	assert.Len(t, s.calls, 12)
 }
 
 // Отказ шага — повтор с попыткой и причиной в заявке, заявка
@@ -240,7 +258,39 @@ func TestDelete_RelationsSweptAfterOutbox(t *testing.T) {
 	_, err := s.deleter().Delete(t.Context(), s.args(), fence(t), false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"device_commands", "telemetry", "monitoring", "notifications", "tenant:SITES", "authz",
-		"tenant:ORGANIZATION", "identity", "exports", "outbox", "authz"}, s.calls)
+		"tenant:ORGANIZATION", "identity", "exports", "outbox", "authz", "journal", "tenant_keys"}, s.calls)
 	assert.Equal(t, tenantport.DeletionStepDone, s.statusOf("authz").Status)
 	assert.Equal(t, tenantport.DataRequestCompleted, s.request.Status)
+}
+
+// FR-47a (R1.5.4): ключи организации уничтожаются последним шагом —
+// сначала запись в журнал уничтожений вне базы (организация, заявка,
+// срок), затем уничтожение с субъектом «сага» и основанием «заявка на
+// удаление»; без журнала ключ не уничтожается — шаг отказывает.
+func TestDelete_TenantKeysAfterJournal(t *testing.T) {
+	t.Parallel()
+	s := newSaga(t)
+	s.request.Steps = []tenantport.DeletionStep{{Owner: "devices", Status: tenantport.DeletionStepDone, Attempts: 1,
+		CompletedAt: new(t0.Add(-time.Hour))}}
+	_, err := s.deleter().Delete(t.Context(), s.args(), fence(t), false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"journal", "tenant_keys"}, s.calls[len(s.calls)-2:], "журнал — до уничтожения")
+	require.Len(t, s.journal, 1)
+	assert.Equal(t, datareq.KeyDestruction{TenantID: s.request.TenantID, RequestID: s.request.RequestID,
+		RequestedAt: t0, RecordedAt: t0}, s.journal[0])
+	require.Len(t, s.keyRequests, 1)
+	assert.Equal(t, adminport.DestroyTenantKeysRequest{TenantID: s.request.TenantID, DestroyedBy: adminport.KeyDestroyerSystem,
+		DestroyedByID: datareq.SagaActor, Reason: adminport.KeyReasonOrganizationDeletion, DataRequestID: s.request.RequestID},
+		s.keyRequests[0])
+	assert.Equal(t, tenantport.DeletionStepDone, s.statusOf("tenant_keys").Status)
+
+	// Журнал не настроен: шаг отказывает, ключ цел.
+	s2 := newSaga(t)
+	s2.request.Steps = []tenantport.DeletionStep{{Owner: "devices", Status: tenantport.DeletionStepDone, Attempts: 1,
+		CompletedAt: new(t0.Add(-time.Hour))}}
+	s2.owners.Journal = nil
+	_, err = s2.deleter().Delete(t.Context(), s2.args(), fence(t), false)
+	require.ErrorIs(t, err, datareq.ErrNoKeyJournal)
+	assert.Empty(t, s2.keyRequests)
+	assert.Contains(t, s2.statusOf("tenant_keys").FailureReason, "журнал уничтожений")
 }

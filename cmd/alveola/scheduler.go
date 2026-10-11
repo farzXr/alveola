@@ -4,6 +4,9 @@ import (
 	"context"
 	"time"
 
+	adminrepo "alveola/internal/admin/adapter/repo"
+	"alveola/internal/admin/app/keyshred"
+	adminport "alveola/internal/admin/port"
 	deviceport "alveola/internal/device/identity/port"
 	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/gateway/adapter/exportlink"
@@ -55,14 +58,23 @@ type SchedulerSources struct {
 	Runtime runtimeport.DeviceRuntime
 	// Identity — учётные записи и профили (R1.5.3).
 	Identity identityport.Identity
+	// Keys — уничтожение ключей организации (модуль admin, R1.5.4).
+	Keys adminport.KeyDestruction
 }
 
 // newSchedulerSources — порты владельцев данных для планировщика.
 func newSchedulerSources(tenants tenantport.Tenant, devices deviceport.DeviceRegistry, rules monitoringport.MonitoringRules,
 	notifications notificationport.Notifications, telemetry aggregationport.TelemetryAggregation,
-	runtime runtimeport.DeviceRuntime, identity identityport.Identity) SchedulerSources {
+	runtime runtimeport.DeviceRuntime, identity identityport.Identity, keys adminport.KeyDestruction) SchedulerSources {
 	return SchedulerSources{Tenants: tenants, Devices: devices, Rules: rules, Notifications: notifications, Telemetry: telemetry,
-		Runtime: runtime, Identity: identity}
+		Runtime: runtime, Identity: identity, Keys: keys}
+}
+
+// newKeyDestruction — уничтожение ключей организации с записью в журнал
+// аудита в той же транзакции (модуль admin, R1.5.4): шаг tenant_keys саги
+// и alveola data replay-deletions.
+func newKeyDestruction(pool *pg.Pool, clk clock.Clock) adminport.KeyDestruction {
+	return keyshred.New(pool, adminrepo.NewAuditRepo(pool), clk)
 }
 
 // newRelationsPurger — шаг саги «отношения в движке авторизации»
@@ -88,7 +100,8 @@ func newRelationsPurger(cfg config.Config) (datareq.RelationsPurger, error) {
 // tenant.data-request.created ставит задание, архивы — в бакете
 // datalifecycle.bucket, сроки — наблюдатель с показателем
 // AL-SCHED-FR47. Заявки на удаление (R1.5.3) — сага по владельцам
-// данных.
+// данных; ключи организации (R1.5.4) — последним шагом, после записи в
+// журнал уничтожений в том же бакете (key-destructions/).
 func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src SchedulerSources, exports ExportBucket,
 	clk clock.Clock, tel *otel.Telemetry) (*SchedulerJobs, error) {
 	defs := schedulerjobs.Definitions()
@@ -108,9 +121,13 @@ func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src Sch
 	if err := bus.Subscribe(schedulerbus.NewDataRequests(planner).Subscription()); err != nil {
 		return nil, err
 	}
-	var archives datareq.Archives
+	var (
+		archives datareq.Archives
+		journal  datareq.KeyJournal
+	)
 	if exports.Bucket != nil {
 		archives = schedulerobjstore.New(exports.Bucket)
+		journal = schedulerobjstore.NewJournal(exports.Bucket)
 	}
 	executor := datareq.NewExecutor(datareq.ExecutorDeps{
 		Tenants: src.Tenants,
@@ -129,7 +146,7 @@ func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src Sch
 	deleter := datareq.NewDeleter(datareq.Owners{
 		Tenants: src.Tenants, Devices: src.Devices, Runtime: src.Runtime, Telemetry: src.Telemetry, Rules: src.Rules,
 		Notifications: src.Notifications, Identity: src.Identity, Relations: relations, Archives: archives,
-		Outbox: schedulerrepo.NewOutboxEraser(pool),
+		Outbox: schedulerrepo.NewOutboxEraser(pool), Keys: src.Keys, Journal: journal,
 	}, cfg.DataLifecycle.QuietPeriod, clk, tel.Logger)
 	guard := lease.New(runs, cfg.App.InstanceID, clk, reporter)
 	if err := schedulerjobs.Register(c, defs, schedulerjobs.Deps{

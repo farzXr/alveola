@@ -1447,6 +1447,63 @@ func (_c *Tenant_RenameSite_Call) RunAndReturn(run func(context.Context, port.Re
 	return _c
 }
 
+// ReplayDeletion provides a mock function with given fields: ctx, req
+func (_m *Tenant) ReplayDeletion(ctx context.Context, req port.ReplayDeletionRequest) (port.ReplayDeletionResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ReplayDeletion")
+	}
+
+	var r0 port.ReplayDeletionResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ReplayDeletionRequest) (port.ReplayDeletionResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ReplayDeletionRequest) port.ReplayDeletionResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ReplayDeletionResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ReplayDeletionRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_ReplayDeletion_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ReplayDeletion'
+type Tenant_ReplayDeletion_Call struct {
+	*mock.Call
+}
+
+// ReplayDeletion is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ReplayDeletionRequest
+func (_e *Tenant_Expecter) ReplayDeletion(ctx interface{}, req interface{}) *Tenant_ReplayDeletion_Call {
+	return &Tenant_ReplayDeletion_Call{Call: _e.mock.On("ReplayDeletion", ctx, req)}
+}
+
+func (_c *Tenant_ReplayDeletion_Call) Run(run func(ctx context.Context, req port.ReplayDeletionRequest)) *Tenant_ReplayDeletion_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ReplayDeletionRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_ReplayDeletion_Call) Return(_a0 port.ReplayDeletionResponse, _a1 error) *Tenant_ReplayDeletion_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_ReplayDeletion_Call) RunAndReturn(run func(context.Context, port.ReplayDeletionRequest) (port.ReplayDeletionResponse, error)) *Tenant_ReplayDeletion_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RequestDataDeletion provides a mock function with given fields: ctx, req
 func (_m *Tenant) RequestDataDeletion(ctx context.Context, req port.RequestDataDeletionRequest) (port.RequestDataDeletionResponse, error) {
 	ret := _m.Called(ctx, req)

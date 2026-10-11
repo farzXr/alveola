@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -26,7 +27,7 @@ import (
 // Рабочей роли разрешены только чтение и вставка: изменить или удалить
 // ключ приложение не может. Уничтожение ключа при удалении данных
 // организации (FR-47a) — отдельная операция с записью в журнал аудита
-// (R1.5.4).
+// (R1.5.4): Destroy в транзакции роли alveola_key_shredder.
 type Store struct {
 	pool *pg.Pool
 }
@@ -71,6 +72,29 @@ func (s *Store) Insert(ctx context.Context, tenantID uuid.UUID, k crypto.Wrapped
 		return false, fmt.Errorf("platform.tenant_keys: запись: %w", err)
 	}
 	return created, nil
+}
+
+// Destroy удаляет все версии ключа организации из контекста транзакции
+// tx и возвращает номера уничтоженных версий (по возрастанию); ключей нет
+// — пустой перечень. tx — транзакция роли alveola_key_shredder с
+// контекстом организации (pg.InSystemTenantTx, строка И-14): рабочей роли
+// удаление ключей не выдано. После уничтожения шифротексты организации
+// не расшифровываются нигде — ни в строках, ни в резервных копиях,
+// восстановленных после повтора журнала уничтожений (R1.5.4).
+func Destroy(ctx context.Context, tx pgx.Tx) ([]int32, error) {
+	rows, err := tx.Query(ctx, `
+		DELETE FROM platform.tenant_keys
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+		RETURNING version`)
+	if err != nil {
+		return nil, fmt.Errorf("platform.tenant_keys: уничтожение: %w", err)
+	}
+	versions, err := pgx.CollectRows(rows, pgx.RowTo[int32])
+	if err != nil {
+		return nil, fmt.Errorf("platform.tenant_keys: уничтожение: %w", err)
+	}
+	slices.Sort(versions)
+	return versions, nil
 }
 
 func (s *Store) one(ctx context.Context, tenantID uuid.UUID, query string, args ...any) (crypto.WrappedKey, bool, error) {
