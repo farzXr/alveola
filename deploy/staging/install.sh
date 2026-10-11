@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 #
-# Хранилища, брокер и SMTP-заглушка staging (R0.3.9): операторы
-# CloudNativePG и Altinity, секреты, ConfigMap брокера и манифесты
-# deploy/staging. Выполняет администратор кластера с административным
-# kubeconfig (R0.0.4, шаг 4) — у конвейера нет прав на CRD и
-# кластерные ресурсы. Повторный запуск безопасен: существующие секреты
+# Хранилища, брокер, SMTP-заглушка и Keycloak staging (R0.3.9, R0.4.1):
+# операторы CloudNativePG и Altinity, секреты, ConfigMap брокера и
+# областей Keycloak, манифесты deploy/staging. Выполняет администратор
+# кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
+# нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
 #
 # Использование:
@@ -82,6 +82,25 @@ if ! secret_exists emqx; then
         --from-file=auth-bootstrap.csv="$tmp"
 fi
 
+# Keycloak (R0.4.1): владелец базы keycloak, администратор области master
+# (только первый запуск) и секреты клиентов областей (подстановки
+# KC_*_CLIENT_SECRET, deploy/keycloak/README.md).
+if ! secret_exists keycloak-db; then
+    log "секрет keycloak-db"
+    kubectl -n "$NS" create secret generic keycloak-db --type=kubernetes.io/basic-auth \
+        --from-literal=username=keycloak --from-literal=password="$(rand)"
+fi
+if ! secret_exists keycloak-admin; then
+    log "секрет keycloak-admin"
+    kubectl -n "$NS" create secret generic keycloak-admin \
+        --from-literal=username=admin --from-literal=password="$(rand)"
+fi
+if ! secret_exists keycloak-clients; then
+    log "секрет keycloak-clients"
+    kubectl -n "$NS" create secret generic keycloak-clients \
+        --from-literal=bff="$(rand)" --from-literal=support="$(rand)" --from-literal=admin="$(rand)"
+fi
+
 # Секреты приложения собираются из секретов хранилищ: пароль задаётся в
 # одном месте. TLS к PostgreSQL CloudNativePG включает сам (sslmode=require).
 owner_pw="$(secret_value alveola-pg-owner password)"
@@ -119,6 +138,13 @@ kubectl -n "$NS" create configmap emqx-config \
     --from-file=acl.conf="$ROOT/deploy/emqx/acl.conf" \
     --dry-run=client -o yaml | kubectl apply -f -
 
+# --- 3а. Области Keycloak — из deploy/keycloak, как в dev и тестах --------
+log "ConfigMap keycloak-realms"
+kubectl -n "$NS" create configmap keycloak-realms \
+    --from-file=alveola-realm.json="$ROOT/deploy/keycloak/alveola-realm.json" \
+    --from-file=alveola-platform-realm.json="$ROOT/deploy/keycloak/alveola-platform-realm.json" \
+    --dry-run=client -o yaml | kubectl apply -f -
+
 # --- 4. Манифесты -------------------------------------------------------
 log "манифесты deploy/staging"
 kubectl apply -k "$ROOT/deploy/staging"
@@ -143,6 +169,7 @@ kubectl -n "$NS" wait cluster.postgresql.cnpg.io/alveola-pg --for=condition=Read
 kubectl -n "$NS" rollout status statefulset/emqx --timeout=300s
 kubectl -n "$NS" rollout status statefulset/redis --timeout=300s
 kubectl -n "$NS" rollout status deployment/mailpit --timeout=300s
+kubectl -n "$NS" rollout status deployment/keycloak --timeout=600s
 for _ in $(seq 1 60); do
     status="$(kubectl -n "$NS" get chi alveola -o jsonpath='{.status.status}' 2>/dev/null || true)"
     [[ "$status" == "Completed" ]] && break
@@ -150,4 +177,4 @@ for _ in $(seq 1 60); do
 done
 [[ "$status" == "Completed" ]] || { echo "ClickHouseInstallation alveola не готов: ${status:-нет статуса}" >&2; exit 1; }
 kubectl -n "$NS" rollout status statefulset/chi-alveola-alveola-0-0 --timeout=300s
-log "готово: хранилища staging работают; приложение — helm upgrade --install (R0.3.9, раздел 3)"
+log "готово: хранилища и Keycloak staging работают; приложение — helm upgrade --install (R0.3.9, раздел 3)"

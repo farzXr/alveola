@@ -25,6 +25,10 @@ type MailpitServer struct {
 	SMTPAddr string
 	// APIURL — http://host:port веб-интерфейса и API.
 	APIURL string
+	// InternalSMTPAddr — ip:port приёма писем в сети Docker по умолчанию:
+	// по нему письма отправляют другие контейнеры (Keycloak, R0.4.1), для
+	// которых адрес SMTPAddr на хосте недоступен.
+	InternalSMTPAddr string
 }
 
 // MailpitMessage — письмо в выдаче поиска Mailpit (/api/v1/search).
@@ -75,9 +79,14 @@ func startMailpit() (MailpitServer, error) {
 	if err != nil {
 		return MailpitServer{}, err
 	}
+	ip, err := c.ContainerIP(ctx)
+	if err != nil {
+		return MailpitServer{}, err
+	}
 	return MailpitServer{
-		SMTPAddr: net.JoinHostPort(host, smtpPort.Port()),
-		APIURL:   "http://" + net.JoinHostPort(host, apiPort.Port()),
+		SMTPAddr:         net.JoinHostPort(host, smtpPort.Port()),
+		APIURL:           "http://" + net.JoinHostPort(host, apiPort.Port()),
+		InternalSMTPAddr: net.JoinHostPort(ip, "1025"),
 	}, nil
 }
 

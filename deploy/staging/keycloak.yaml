@@ -1,0 +1,169 @@
+# Keycloak staging (R0.4.1; 13a-technology-stack.md, раздел 6.1; решение
+# Р-8): официальный образ, тот же, что в dev и тестах
+# (00-conventions.md, раздел 3.3), в рабочем режиме (start, а не
+# start-dev). База — отдельная база keycloak в кластере CloudNativePG
+# alveola-pg (postgres.yaml): данные IdP входят в контур персональных
+# данных и в резервное копирование кластера (NFR-SEC-4).
+#
+# Области импортируются из ConfigMap keycloak-realms (файлы
+# deploy/keycloak/*.json, создаёт install.sh), если их ещё нет в базе.
+# Административная консоль наружу не публикуется: Ingress пропускает
+# только /realms/ и /resources/, консоль — через
+#   kubectl -n alveola port-forward svc/keycloak 8080
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: keycloak
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      # Корневая ФС только для чтения, а start пересобирает Keycloak под
+      # параметры сборки (база postgres) в lib/quarkus: каталог копируется
+      # из образа в том emptyDir, и пересборка пишет туда. Копируется
+      # содержимое (/*), а не каталог «.»: cp -a выставил бы время и
+      # самому тому, а он принадлежит root — «Operation not permitted», и
+      # под не стартует.
+      initContainers:
+        - name: quarkus
+          image: quay.io/keycloak/keycloak:26.3
+          command: ["bash", "-c", "cp -a /opt/keycloak/lib/quarkus/* /quarkus/"]
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: quarkus, mountPath: /quarkus}
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.3
+          args: ["start", "--import-realm"]
+          env:
+            - {name: KC_DB, value: postgres}
+            # TLS к PostgreSQL CloudNativePG включает сам.
+            - {name: KC_DB_URL, value: "jdbc:postgresql://alveola-pg-rw:5432/keycloak?sslmode=require"}
+            - name: KC_DB_USERNAME
+              valueFrom: {secretKeyRef: {name: keycloak-db, key: username}}
+            - name: KC_DB_PASSWORD
+              valueFrom: {secretKeyRef: {name: keycloak-db, key: password}}
+            # Внешний адрес — издатель токенов (iss): по нему токен
+            # проверяет приложение и на него уходит браузер при входе.
+            - {name: KC_HOSTNAME, value: "https://auth.staging.alveola.ru"}
+            # TLS завершается на Ingress; адрес клиента — из X-Forwarded-*.
+            - {name: KC_HTTP_ENABLED, value: "true"}
+            - {name: KC_PROXY_HEADERS, value: xforwarded}
+            - {name: KC_HEALTH_ENABLED, value: "true"}
+            # Администратор области master — только при первом запуске
+            # (пустая база); затем — учётные записи консоли.
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
+              valueFrom: {secretKeyRef: {name: keycloak-admin, key: username}}
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: keycloak-admin, key: password}}
+            # Подстановки файлов областей (deploy/keycloak/README.md).
+            - {name: KC_SMTP_HOST, value: mailpit}
+            - {name: KC_SMTP_PORT, value: "1025"}
+            - {name: KC_SMTP_FROM, value: noreply@staging.alveola.ru}
+            - {name: KC_BFF_WEB_ORIGIN, value: "https://api.staging.alveola.ru"}
+            - name: KC_BFF_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: keycloak-clients, key: bff}}
+            - name: KC_SUPPORT_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: keycloak-clients, key: support}}
+            - name: KC_ADMIN_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: keycloak-clients, key: admin}}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 9000}
+          # Первый запуск — пересборка и создание схемы базы: до трёх минут.
+          startupProbe:
+            httpGet: {path: /health/started, port: management}
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: {path: /health/ready, port: management}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /health/live, port: management}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 250m, memory: 768Mi}
+            limits: {cpu: "1", memory: 1536Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: quarkus, mountPath: /opt/keycloak/lib/quarkus}
+            - {name: data, mountPath: /opt/keycloak/data}
+            - {name: realms, mountPath: /opt/keycloak/data/import, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: quarkus
+          emptyDir: {sizeLimit: 256Mi}
+        - name: data
+          emptyDir: {sizeLimit: 256Mi}
+        - name: realms
+          configMap: {name: keycloak-realms}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  selector:
+    app.kubernetes.io/name: keycloak
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+# Вход пользователей и выдача токенов: браузер и приложение обращаются
+# к Keycloak по одному внешнему имени — издатель токена должен совпадать.
+# Сертификат keycloak-tls выпускает администратор (как для API).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: keycloak
+  labels:
+    app.kubernetes.io/name: keycloak
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: ["auth.staging.alveola.ru"]
+      secretName: keycloak-tls
+  rules:
+    - host: auth.staging.alveola.ru
+      http:
+        paths:
+          - path: /realms/
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port: {name: http}
+          - path: /resources/
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port: {name: http}

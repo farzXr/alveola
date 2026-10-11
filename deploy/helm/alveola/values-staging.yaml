@@ -35,9 +35,21 @@ config:
     from: noreply@staging.alveola.ru
     tls: none
     alert_recipient: alerts@staging.alveola.ru
-  # Область Keycloak staging — R0.4.1; до неё токены клиентского API в
-  # staging не выпускаются (API отвечает 401/503), путь
-  # «устройство → тревога → письмо» от Keycloak не зависит.
+  # Keycloak staging (deploy/staging/keycloak.yaml, R0.4.1). Издатель
+  # токена — внешний адрес Keycloak: по нему же уходит браузер при входе,
+  # и приложение обращается к нему через Ingress-контроллер (extraEgress
+  # ниже) — издатель в токене и в настройке обязан совпадать.
   oidc:
-    issuer_url: http://keycloak:8080/realms/alveola
-    platform_issuer_url: http://keycloak:8080/realms/alveola-platform
+    issuer_url: https://auth.staging.alveola.ru/realms/alveola
+    platform_issuer_url: https://auth.staging.alveola.ru/realms/alveola-platform
+
+networkPolicy:
+  # Документ обнаружения, ключи и обмен кода Keycloak — по внешнему имени
+  # через Ingress-контроллер staging.
+  extraEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 443

@@ -32,6 +32,10 @@ spec:
         - podSelector:
             matchLabels:
               cnpg.io/cluster: alveola-pg
+        # Keycloak — своя база keycloak (R0.4.1).
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
       ports:
         - port: 5432
     # Оператор CloudNativePG опрашивает менеджер экземпляра.
@@ -109,4 +113,46 @@ spec:
               app.kubernetes.io/name: alveola
       ports:
         - port: 6379
+        - port: 1025
+---
+# Keycloak (R0.4.1): вход пользователей и выдача токенов — через
+# Ingress-контроллер; административный API (keycloak_admin.base_url,
+# R0.4.3) — от подов приложения напрямую.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8080
+---
+# Письма областей Keycloak (подтверждение адреса, восстановление
+# доступа) — в SMTP-заглушку staging.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-to-mailpit
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mailpit
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
         - port: 1025

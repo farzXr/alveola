@@ -7,6 +7,10 @@
 # dev и тестах (00-conventions.md, раздел 10.1): alveola_owner — владелец
 # базы и схем (миграции, CREATEROLE), alveola — процесс приложения.
 # Пароли — Secret alveola-pg-owner и alveola-pg-app (install.sh).
+#
+# Keycloak (R0.4.1) — отдельная база keycloak с собственным владельцем в
+# том же кластере: без прав на базу alveola, с тем же резервным
+# копированием (данные IdP — персональные данные, NFR-SEC-4).
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -69,3 +73,28 @@ spec:
         inherit: true
         passwordSecret:
           name: alveola-pg-app
+      # Владелец базы keycloak (Database ниже); пароль — Secret keycloak-db.
+      - name: keycloak
+        ensure: present
+        login: true
+        createrole: false
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: true
+        passwordSecret:
+          name: keycloak-db
+---
+# База Keycloak (R0.4.1). Оператор создаёт её после роли keycloak.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: keycloak
+spec:
+  cluster:
+    name: alveola-pg
+  name: keycloak
+  owner: keycloak
+  encoding: UTF8
+  ensure: present
