@@ -144,7 +144,7 @@ ps: ## Состояние сервисов локального окружени
 # --- Кодогенерация -----------------------------------------------------
 
 .PHONY: gen
-gen: gen-api gen-proto gen-wire ## Вся кодогенерация (повторный запуск не даёт диффа)
+gen: gen-api gen-proto gen-wire gen-db ## Вся кодогенерация (повторный запуск не даёт диффа)
 
 .PHONY: gen-api
 gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen)
@@ -159,9 +159,15 @@ gen-proto: ## Go-код gRPC из .proto → gen/ (buf, protoc-gen-go, protoc-ge
 gen-wire: ## Граф зависимостей Wire → cmd/alveola/wire_gen.go
 	$(GO) tool wire gen ./cmd/alveola
 
+.PHONY: gen-db
+gen-db: ## Модели Bob из схемы после миграций во временном PostgreSQL (нужен Docker)
+	bash scripts/gen-db.sh
+
 # Каталоги и файлы, которые порождает make gen; gen-check сверяет их с
-# индексом git.
-GENERATED := api gen cmd/alveola/wire_gen.go
+# индексом git. Каталоги моделей Bob ищутся при выполнении (присваивание
+# «=», а не «:=»): к этому моменту gen-db уже создал новые.
+GENERATED = api gen cmd/alveola/wire_gen.go \
+	$(shell find internal -type d \( -name models -o -name dberrors \) -not -path '*/node_modules/*' 2>/dev/null)
 
 .PHONY: gen-check
 gen-check: gen ## Сгенерированный код совпадает с контрактом (нет диффа после make gen)

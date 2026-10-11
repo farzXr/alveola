@@ -1,0 +1,53 @@
+# Модели Bob для служебных таблиц тестов (схема testkit) — make gen-db
+# (R0.2.5). Таблицы модулей получают такой же файл рядом со своим
+# adapter/repo: internal/<модуль>/adapter/repo/bobgen.yaml.
+#
+# Строка подключения передаётся переменной PSQL_DSN из scripts/gen-db.sh
+# и в файле не хранится.
+
+psql:
+  # Сопоставление ошибок (dberrors) — по типам pgx/v5 (pgconn.PgError),
+  # которым работает приложение. Документация Bob называет значение
+  # github.com/jackc/pgx/v5, но генератор v0.50 принимает только
+  # github.com/lib/pq и github.com/jackc/pgx/v5/stdlib.
+  driver: github.com/jackc/pgx/v5/stdlib
+  schemas:
+    - testkit
+  # Bob не пишет схему в запросы для «общей» схемы — по умолчанию первой
+  # из schemas. Запрос к "tenant_probe" без схемы зависел бы от
+  # search_path соединения; поэтому общая схема — public, где таблиц
+  # приложения нет, и имена в запросах всегда полные: "testkit"."tenant_probe".
+  shared_schema: public
+  # Идентификаторы — github.com/google/uuid (00-conventions.md, раздел 6).
+  uuid_pkg: google
+
+# Без псевдонима имя модели получает префикс схемы (TestkitTenantProbe):
+# так Bob различает одноимённые таблицы разных схем. В одном файле
+# bobgen.yaml — одна схема, поэтому префикс убирается псевдонимом.
+aliases:
+  testkit.tenant_probe:
+    up_singular: TenantProbe
+    up_plural: TenantProbes
+    down_singular: tenantProbe
+    down_plural: tenantProbes
+
+# Типы стандартной библиотеки: указатели для необязательных значений и
+# sql.Null[T] для допускающих NULL. Без дополнительной зависимости
+# github.com/aarondl/opt.
+type_system: database/sql
+
+# Только модели с построителем условий: фабрики тянут генератор
+# случайных данных, загрузчики связей не нужны — межсхемных связей нет
+# по построению (06-data-contracts.md, раздел 4.1).
+plugins_preset: none
+plugins:
+  enums:
+    disabled: false
+  models:
+    disabled: false
+  where:
+    disabled: false
+  dberrors:
+    disabled: false
+
+no_tests: true
