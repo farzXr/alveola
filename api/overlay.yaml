@@ -1,0 +1,26 @@
+# OpenAPI Overlay 1.0, применяемый oapi-codegen к alveola-api.yaml перед
+# генерацией. Контракт в docs/ остаётся источником истины и не меняется:
+# здесь только указания генератору (расширения x-go-*), на клиентов API
+# и на документ они не влияют.
+#
+# Каждое действие — обход конкретного ограничения генератора с
+# объяснением. strict: true в oapi-codegen.yaml делает ошибкой цель,
+# которая ничего не нашла: если схему переименуют, генерация упадёт, а не
+# продолжит молча без правки.
+overlay: 1.0.0
+info:
+  title: Указания oapi-codegen для alveola-api.yaml
+  version: 1.0.0
+
+actions:
+  # У схемы Device свойство status — встроенное перечисление
+  # (provisioned, bound, unbound, blocked). Генератор называет тип
+  # встроенного перечисления по схеме и свойству — DeviceStatus, — и это
+  # имя совпадает со схемой DeviceStatus (состояние подключения). Без
+  # явного имени генерация прерывается ошибкой «duplicate typename
+  # 'DeviceStatus'». Имя DeviceLifecycleStatus отражает смысл: этап
+  # жизненного цикла устройства, в .proto — перечисление DeviceStatus
+  # пакета deviceidentity.v1.
+  - target: $.components.schemas.Device.properties.status
+    update:
+      x-go-type-name: DeviceLifecycleStatus

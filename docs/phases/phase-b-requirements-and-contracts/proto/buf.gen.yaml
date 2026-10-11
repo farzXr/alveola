@@ -1,3 +1,12 @@
+# Генерация Go-кода из контрактов gRPC. Запускается из этого каталога
+# целью make gen-proto, поэтому out указан относительно него: результат
+# попадает в gen/ в корне репозитория.
+#
+# Плагины локальные и вызываются через go tool: их версии закреплены
+# директивой tool в go.mod и контрольными суммами в go.sum
+# (00-conventions.md, раздел 3.1). Удалённые плагины buf.build без
+# указания версии брали бы последнюю на момент запуска, и повторная
+# генерация на другой машине давала бы дифф в заголовках файлов.
 version: v2
 
 managed:
@@ -7,10 +16,10 @@ managed:
       value: alveola/gen
 
 plugins:
-  - remote: buf.build/protocolbuffers/go
+  - local: ["go", "tool", "protoc-gen-go"]
     out: ../../../../gen
     opt: paths=source_relative
-  - remote: buf.build/grpc/go
+  - local: ["go", "tool", "protoc-gen-go-grpc"]
     out: ../../../../gen
     opt:
       - paths=source_relative

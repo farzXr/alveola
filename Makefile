@@ -26,6 +26,11 @@ GOLANGCI_LINT ?= golangci-lint
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
+# Контракты читаются из docs/ и не копируются (00-conventions.md, раздел 1).
+CONTRACTS_DIR := docs/phases/phase-b-requirements-and-contracts
+OPENAPI_SPEC  := $(CONTRACTS_DIR)/api/alveola-api.yaml
+PROTO_DIR     := $(CONTRACTS_DIR)/proto
+
 .PHONY: help
 help: ## Показать список целей
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -37,6 +42,31 @@ bin: ## Собрать исполняемый файл bin/alveola (статич
 .PHONY: vet
 vet: ## go vet по всему модулю
 	$(GO) vet ./...
+
+.PHONY: gen
+gen: gen-api gen-proto ## Вся кодогенерация (повторный запуск не даёт диффа)
+
+.PHONY: gen-api
+gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen)
+	$(GO) tool oapi-codegen -config api/oapi-codegen.yaml $(OPENAPI_SPEC)
+
+.PHONY: gen-proto
+gen-proto: ## Go-код gRPC из .proto → gen/ (buf, protoc-gen-go, protoc-gen-go-grpc)
+	rm -rf gen
+	cd $(PROTO_DIR) && $(GO) tool buf generate
+
+.PHONY: gen-check
+gen-check: gen ## Сгенерированный код совпадает с контрактом (нет диффа после make gen)
+	@# Сравнение с индексом git, а не с последним коммитом: локально
+	@# достаточно добавить результат генерации (git add), в CI индекс
+	@# совпадает с коммитом. Новые файлы ловит ls-files --others.
+	@changes="$$(git diff --name-only -- api gen; git ls-files --others --exclude-standard -- api gen)"; \
+	if [ -n "$$changes" ]; then \
+		echo "сгенерированный код расходится с контрактом; выполните make gen и закоммитьте:"; \
+		echo "$$changes"; \
+		exit 1; \
+	fi; \
+	echo "сгенерированный код соответствует контрактам"
 
 .PHONY: lint
 lint: lint-go lint-boundaries ## Все статические проверки

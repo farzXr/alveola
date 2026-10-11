@@ -34,6 +34,9 @@ CASES=(
     "internal/telemetry/ingestion/domain|alveola/internal/platform/msgbus|deny:domain-purity"
     "internal/platform/pg|alveola/internal/tenant/port|deny:platform-purity"
     "internal/platform/pg|alveola/internal/platform/config|allow"
+    "internal/monitoring/app|alveola/gen/alveola/monitoringrules/v1|deny:generated-in-adapters-only"
+    "internal/tenant/domain|alveola/api|deny:generated-in-adapters-only"
+    "internal/monitoring/adapter|alveola/gen/alveola/monitoringrules/v1|allow"
 )
 
 created=()
