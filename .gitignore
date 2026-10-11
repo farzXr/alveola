@@ -15,3 +15,10 @@ docs/diagrams/**/*.png
 /vendor/
 *.test
 *.out
+
+# Локальная конфигурация с секретами: в репозитории только .env.example
+.env
+
+# Покрытие и профили
+/coverage.*
+*.prof
