@@ -9,6 +9,16 @@ psql:
     - notifications
   shared_schema: public
   uuid_pkg: google
+  # Моделей не получают таблицы очереди river (ими управляет клиент river,
+  # R0.8.2).
+  except:
+    notifications.river_client:
+    notifications.river_client_queue:
+    notifications.river_job:
+    notifications.river_leader:
+    notifications.river_migration:
+    notifications.river_notification:
+    notifications.river_queue:
 
 aliases:
   notifications.notification_deliveries:

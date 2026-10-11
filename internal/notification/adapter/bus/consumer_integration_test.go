@@ -15,14 +15,17 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric/noop"
 
 	"alveola/internal/notification/adapter/bus"
 	"alveola/internal/notification/adapter/email"
+	notificationjobs "alveola/internal/notification/adapter/jobs"
 	"alveola/internal/notification/adapter/repo"
 	"alveola/internal/notification/app/delivery"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
@@ -34,7 +37,7 @@ func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 
 // Результат задачи R0.3.6: событие AlertTriggered, прошедшее шину,
 // превращается в письмо в SMTP-заглушке и запись журнала доставки
-// SENT. Второе событие с той же парой (alert_id, repeat_index) — та же
+// SENT (с R0.8.2 — через задание очереди доставки). Второе событие с той же парой (alert_id, repeat_index) — та же
 // тревога, доставленная повторно, — второго письма не даёт; напоминание
 // (repeat_index = 1) — законное второе письмо.
 func TestConsumer_AlertTriggeredToMailpit(t *testing.T) {
@@ -60,17 +63,23 @@ func TestConsumer_AlertTriggeredToMailpit(t *testing.T) {
 	require.NoError(t, err)
 	tmpl, err := email.ParseTemplates()
 	require.NoError(t, err)
-	svc := delivery.New(pool, repo.New(),
-		email.New(relay, tmpl, email.Config{From: "noreply@alveola.local", BaseURL: "http://localhost:8000"}),
-		recipient, clk, slog.New(slog.DiscardHandler))
+	// Очередь доставки (R0.8.2): обработчик события ставит задание, письмо
+	// отправляет исполнитель задания.
+	q, err := jobs.New(pool, jobs.Config{Schema: "notifications", FetchPollInterval: 100 * time.Millisecond})
+	require.NoError(t, err)
+	svc := delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: q,
+		Email:     email.New(relay, tmpl, email.Config{From: "noreply@alveola.local", BaseURL: "http://localhost:8000"}),
+		Recipient: recipient, Clock: clk, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, notificationjobs.Register(q, svc, notificationjobs.Options{Clock: clk, Meter: noop.NewMeterProvider()}))
 	require.NoError(t, b.Subscribe(bus.New(svc).Subscription()))
 	in, err := b.Publisher(outbox.Table("testkit"))
 	require.NoError(t, err)
 
 	runCtx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); assert.NoError(t, b.Run(runCtx)) }()
-	t.Cleanup(func() { cancel(); <-done })
+	done := make(chan struct{}, 2)
+	go func() { defer func() { done <- struct{}{} }(); assert.NoError(t, b.Run(runCtx)) }()
+	go func() { defer func() { done <- struct{}{} }(); assert.NoError(t, q.Run(runCtx)) }()
+	t.Cleanup(func() { cancel(); <-done; <-done })
 
 	tenant := uuid.New()
 	v, e := triggered(t, tenant)

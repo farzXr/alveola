@@ -62,6 +62,13 @@ var goMigrations = []goMigration{
 	// неоплату (FR-43, R3). Схема и GRANT USAGE для alveola_app — из
 	// 0030101_tenants_schema.sql.
 	riverMigration(40403, "0040403_tenants_river.go", "tenants", 0, riverSchemaVersion),
+	// R0.8.2: очередь доставки Notifications в схеме notifications —
+	// таблица-очередь оповещений (16-roadmap-backlog.md, раздел 2.1: на
+	// R0–R1 «таблица-очередь + outbox, приоритет сортировкой»; RabbitMQ —
+	// R2, решение Р-12). Задание ставится в одной транзакции с записью
+	// журнала доставки. Схема и GRANT USAGE для alveola_app — из
+	// 0030601_notifications_schema.sql.
+	riverMigration(80201, "0080201_notifications_river.go", "notifications", 0, riverSchemaVersion),
 }
 
 // riverMigration — Go-миграция, переводящая таблицы river в схеме schema

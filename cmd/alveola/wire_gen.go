@@ -106,6 +106,14 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	notificationJobs, err := newNotificationJobs(pool, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	adapter, err := newEmail(cfg, clock)
 	if err != nil {
 		cleanup4()
@@ -114,7 +122,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumer, err := newNotifications(cfg, pool, bus, adapter, clock, logger)
+	consumer, err := newNotifications(cfg, pool, bus, notificationJobs, adapter, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -297,6 +305,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		SchedulerRetention:  busTenantStatus,
 		TenantJobs:          tenantJobs,
 		MonitoringJobs:      monitoringJobs,
+		NotificationJobs:    notificationJobs,
 		Recovery:            recoveryService,
 		Runtime:             deviceRuntime,
 		Public:              publicServer,

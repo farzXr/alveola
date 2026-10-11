@@ -55,6 +55,7 @@ import (
 	notificationbus "alveola/internal/notification/adapter/bus"
 	notificationcache "alveola/internal/notification/adapter/cache"
 	notificationemail "alveola/internal/notification/adapter/email"
+	notificationjobs "alveola/internal/notification/adapter/jobs"
 	notificationrepo "alveola/internal/notification/adapter/repo"
 	notificationapp "alveola/internal/notification/app"
 	notificationchannels "alveola/internal/notification/app/channels"
@@ -692,13 +693,29 @@ func newEmail(cfg config.Config, clk clock.Clock) (*notificationemail.Adapter, e
 	}), nil
 }
 
-// newNotifications собирает модуль Notifications (R0.3.6): подписка на
-// alerts.events, письмо по AlertTriggered на адрес smtp.alert_recipient,
-// журнал доставки notifications.notification_deliveries. Подписка
-// регистрируется до запуска шины.
-func newNotifications(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, sender *notificationemail.Adapter,
-	clk clock.Clock, logger *slog.Logger) (*notificationbus.Consumer, error) {
-	svc := notificationdelivery.New(pool, notificationrepo.New(), sender, cfg.SMTP.AlertRecipient, clk, logger)
+// newNotificationJobs — очередь доставки модуля Notifications в схеме
+// notifications (R0.8.2): таблица-очередь оповещений с очередями critical
+// и default. Таблицы — Go-миграция 0080201_notifications_river.go.
+func newNotificationJobs(pool *pg.Pool, logger *slog.Logger) (*NotificationJobs, error) {
+	c, err := jobs.New(pool, jobs.Config{Schema: "notifications", Logger: logger})
+	if err != nil {
+		return nil, err
+	}
+	return &NotificationJobs{c}, nil
+}
+
+// newNotifications собирает модуль Notifications (R0.3.6, R0.8.2):
+// подписка на alerts.events — запись журнала доставки и задание очереди
+// notifications в одной транзакции; исполнитель задания отправляет
+// письмо на адрес smtp.alert_recipient. Подписка и исполнитель
+// регистрируются до запуска шины и очереди.
+func newNotifications(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs,
+	sender *notificationemail.Adapter, clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
+	svc := notificationdelivery.New(notificationdelivery.Deps{Pool: pool, Deliveries: notificationrepo.New(),
+		Queue: q.Client, Email: sender, Recipient: cfg.SMTP.AlertRecipient, Clock: clk, Logger: tel.Logger})
+	if err := notificationjobs.Register(q.Client, svc, notificationjobs.Options{Clock: clk, Meter: tel.MeterProvider}); err != nil {
+		return nil, err
+	}
 	consumer := notificationbus.New(svc)
 	if err := bus.Subscribe(consumer.Subscription()); err != nil {
 		return nil, err

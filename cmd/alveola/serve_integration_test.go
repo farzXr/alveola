@@ -194,6 +194,14 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	monitoringJobs, err := newMonitoringJobs(pool, tel.Logger)
 	require.NoError(t, err)
+	notificationJobs, err := newNotificationJobs(pool, tel.Logger)
+	require.NoError(t, err)
+	// Исполнитель доставки регистрирует модуль Notifications: клиент river
+	// без исполнителей не запускается.
+	email, err := newEmail(cfg, newClock())
+	require.NoError(t, err)
+	_, err = newNotifications(cfg, pool, bus, notificationJobs, email, newClock(), tel)
+	require.NoError(t, err)
 	lifecycle, err := newAlertLifecycle(pool, bus, monitoringJobs, newClock())
 	require.NoError(t, err)
 	monitoring, err := newMonitoring(lifecycle, bus, newClock(), tel)
@@ -215,11 +223,14 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 		Monitoring:     monitoring,
 		TenantJobs:     tenantJobs,
 		MonitoringJobs: monitoringJobs,
-		Recovery:       newRecovery(cfg, kc, tel.Logger),
-		Runtime:        runtime,
-		Public:         PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
-		Support:        support,
-		Ops:            newOpsServer(cfg, tel, health, pw, hook),
+		// Очередь доставки (R0.8.2): App.Run запускает её наравне с
+		// остальными очередями.
+		NotificationJobs: notificationJobs,
+		Recovery:         newRecovery(cfg, kc, tel.Logger),
+		Runtime:          runtime,
+		Public:           PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
+		Support:          support,
+		Ops:              newOpsServer(cfg, tel, health, pw, hook),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)

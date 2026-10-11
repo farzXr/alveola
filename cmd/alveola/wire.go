@@ -38,6 +38,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newAlertLifecycle,
 		newMonitoring,
 		newEmail,
+		newNotificationJobs,
 		newNotifications,
 		newNotificationSystem,
 		newTenantKeys,
