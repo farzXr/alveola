@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"alveola/internal/identity/app/profiles"
+	"alveola/internal/identity/app/recovery"
 	"alveola/internal/identity/port"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/pg"
@@ -15,11 +16,18 @@ import (
 // порт реализует gRPC-клиент.
 type Service struct {
 	profiles *profiles.Service
+	recovery *recovery.Service
 }
 
-// New собирает сервис модуля.
-func New(pool *pg.Pool, repo profiles.Repository, clk clock.Clock) *Service {
-	return &Service{profiles: profiles.New(pool, repo, clk)}
+// New собирает сервис модуля. recovery — восстановление доступа; его
+// цикл обработки (recovery.Service.Run) запускает приложение.
+func New(pool *pg.Pool, repo profiles.Repository, rec *recovery.Service, clk clock.Clock) *Service {
+	return &Service{profiles: profiles.New(pool, repo, clk), recovery: rec}
+}
+
+// RequestPasswordReset — port.Identity.
+func (s *Service) RequestPasswordReset(ctx context.Context, req port.RequestPasswordResetRequest) (port.RequestPasswordResetResponse, error) {
+	return s.recovery.RequestPasswordReset(ctx, req)
 }
 
 // ResolveSubject — port.Identity.

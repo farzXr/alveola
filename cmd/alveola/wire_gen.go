@@ -85,7 +85,14 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	members, err := newIdentityMembers(cfg, bus, logger)
+	keycloakAdmin, err := newKeycloakAdmin(cfg)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	members, err := newIdentityMembers(cfg, keycloakAdmin, bus, logger)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -113,6 +120,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	recoveryService := newRecovery(cfg, keycloakAdmin, logger)
 	problemWriter := newProblemWriter(logger)
 	authenticator, err := newAuthenticator(cfg)
 	if err != nil {
@@ -122,7 +130,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	universalClient, cleanup4 := newRedis(cfg, health)
-	identity := newIdentity(pool, clock)
+	identity := newIdentity(pool, recoveryService, clock)
 	manager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
 	if err != nil {
 		cleanup4()
@@ -135,7 +143,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	binder := newBinder(tenant, clock, logger)
 	authorizer := newAuthorizer(service)
 	telemetryAggregation := newTelemetryAggregation(conn)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, universalClient, telemetryAggregation)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -163,6 +171,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		IdentityMembers:    members,
 		DeviceTenantStatus: tenantStatus,
 		TenantJobs:         tenantJobs,
+		Recovery:           recoveryService,
 		Public:             publicServer,
 		Support:            supportServer,
 		Ops:                opsServer,

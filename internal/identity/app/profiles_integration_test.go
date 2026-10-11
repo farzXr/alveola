@@ -38,7 +38,8 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	t.Cleanup(closePool)
 	clk := clock.NewFake(time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC))
-	return &env{db: db, pool: pool, clock: clk, svc: app.New(pool, repo.NewProfileRepo(), clk)}
+	// Восстановление доступа в этих тестах не вызывается.
+	return &env{db: db, pool: pool, clock: clk, svc: app.New(pool, repo.NewProfileRepo(), nil, clk)}
 }
 
 // Первый вход пользователя организации создаёт профиль (just-in-time),

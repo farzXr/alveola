@@ -21,7 +21,21 @@ type Identity interface {
 	// профиля не получает — ответ строится из утверждений (Created =
 	// false, профиль не сохранён).
 	ResolveSubject(ctx context.Context, req ResolveSubjectRequest) (ResolveSubjectResponse, error)
+	// RequestPasswordReset — восстановление доступа (FR-6, R0.4.5):
+	// провайдер отправит письмо со ссылкой на смену пароля, если учётная
+	// запись с адресом есть. Ответ не зависит от её существования и
+	// возвращается до обращения к провайдеру; неверный формат адреса —
+	// apperr.Invalid.
+	RequestPasswordReset(ctx context.Context, req RequestPasswordResetRequest) (RequestPasswordResetResponse, error)
 }
+
+// RequestPasswordResetRequest — alveola.identity.v1.RequestPasswordResetRequest.
+type RequestPasswordResetRequest struct {
+	Email string
+}
+
+// RequestPasswordResetResponse — alveola.identity.v1.RequestPasswordResetResponse.
+type RequestPasswordResetResponse struct{}
 
 // ResolveSubjectRequest — alveola.identity.v1.ResolveSubjectRequest.
 type ResolveSubjectRequest struct {

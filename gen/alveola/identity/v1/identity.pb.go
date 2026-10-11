@@ -1177,6 +1177,86 @@ func (x *StepUpChallenge) GetAuthorizeUrl() string {
 	return ""
 }
 
+type RequestPasswordResetRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Email         string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RequestPasswordResetRequest) Reset() {
+	*x = RequestPasswordResetRequest{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestPasswordResetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestPasswordResetRequest) ProtoMessage() {}
+
+func (x *RequestPasswordResetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestPasswordResetRequest.ProtoReflect.Descriptor instead.
+func (*RequestPasswordResetRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *RequestPasswordResetRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+type RequestPasswordResetResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RequestPasswordResetResponse) Reset() {
+	*x = RequestPasswordResetResponse{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RequestPasswordResetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RequestPasswordResetResponse) ProtoMessage() {}
+
+func (x *RequestPasswordResetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RequestPasswordResetResponse.ProtoReflect.Descriptor instead.
+func (*RequestPasswordResetResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{19}
+}
+
 var File_alveola_identity_v1_identity_proto protoreflect.FileDescriptor
 
 const file_alveola_identity_v1_identity_proto_rawDesc = "" +
@@ -1261,7 +1341,10 @@ const file_alveola_identity_v1_identity_proto_rawDesc = "" +
 	"\x0fStepUpChallenge\x12!\n" +
 	"\frequired_acr\x18\x01 \x01(\tR\vrequiredAcr\x12\x1e\n" +
 	"\vmax_age_sec\x18\x02 \x01(\x05R\tmaxAgeSec\x12#\n" +
-	"\rauthorize_url\x18\x03 \x01(\tR\fauthorizeUrl2\xdb\x06\n" +
+	"\rauthorize_url\x18\x03 \x01(\tR\fauthorizeUrl\"3\n" +
+	"\x1bRequestPasswordResetRequest\x12\x14\n" +
+	"\x05email\x18\x01 \x01(\tR\x05email\"\x1e\n" +
+	"\x1cRequestPasswordResetResponse2\xd8\a\n" +
 	"\x0fIdentityService\x12i\n" +
 	"\x0eResolveSubject\x12*.alveola.identity.v1.ResolveSubjectRequest\x1a+.alveola.identity.v1.ResolveSubjectResponse\x12]\n" +
 	"\n" +
@@ -1272,7 +1355,8 @@ const file_alveola_identity_v1_identity_proto_rawDesc = "" +
 	"\n" +
 	"DeleteUser\x12&.alveola.identity.v1.DeleteUserRequest\x1a'.alveola.identity.v1.DeleteUserResponse\x12i\n" +
 	"\x0eDeleteByTenant\x12*.alveola.identity.v1.DeleteByTenantRequest\x1a+.alveola.identity.v1.DeleteByTenantResponse\x12c\n" +
-	"\fVerifyStepUp\x12(.alveola.identity.v1.VerifyStepUpRequest\x1a).alveola.identity.v1.VerifyStepUpResponseB\xc2\x01\n" +
+	"\fVerifyStepUp\x12(.alveola.identity.v1.VerifyStepUpRequest\x1a).alveola.identity.v1.VerifyStepUpResponse\x12{\n" +
+	"\x14RequestPasswordReset\x120.alveola.identity.v1.RequestPasswordResetRequest\x1a1.alveola.identity.v1.RequestPasswordResetResponseB\xc2\x01\n" +
 	"\x17com.alveola.identity.v1B\rIdentityProtoP\x01Z*alveola/gen/alveola/identity/v1;identityv1\xa2\x02\x03AIX\xaa\x02\x13Alveola.Identity.V1\xca\x02\x13Alveola\\Identity\\V1\xe2\x02\x1fAlveola\\Identity\\V1\\GPBMetadata\xea\x02\x15Alveola::Identity::V1b\x06proto3"
 
 var (
@@ -1287,7 +1371,7 @@ func file_alveola_identity_v1_identity_proto_rawDescGZIP() []byte {
 	return file_alveola_identity_v1_identity_proto_rawDescData
 }
 
-var file_alveola_identity_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_alveola_identity_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_alveola_identity_v1_identity_proto_goTypes = []any{
 	(*Profile)(nil),                         // 0: alveola.identity.v1.Profile
 	(*ResolveSubjectRequest)(nil),           // 1: alveola.identity.v1.ResolveSubjectRequest
@@ -1307,18 +1391,20 @@ var file_alveola_identity_v1_identity_proto_goTypes = []any{
 	(*VerifyStepUpRequest)(nil),             // 15: alveola.identity.v1.VerifyStepUpRequest
 	(*VerifyStepUpResponse)(nil),            // 16: alveola.identity.v1.VerifyStepUpResponse
 	(*StepUpChallenge)(nil),                 // 17: alveola.identity.v1.StepUpChallenge
-	(*timestamppb.Timestamp)(nil),           // 18: google.protobuf.Timestamp
-	(v1.OrgRole)(0),                         // 19: alveola.common.v1.OrgRole
-	(*v1.Actor)(nil),                        // 20: alveola.common.v1.Actor
+	(*RequestPasswordResetRequest)(nil),     // 18: alveola.identity.v1.RequestPasswordResetRequest
+	(*RequestPasswordResetResponse)(nil),    // 19: alveola.identity.v1.RequestPasswordResetResponse
+	(*timestamppb.Timestamp)(nil),           // 20: google.protobuf.Timestamp
+	(v1.OrgRole)(0),                         // 21: alveola.common.v1.OrgRole
+	(*v1.Actor)(nil),                        // 22: alveola.common.v1.Actor
 }
 var file_alveola_identity_v1_identity_proto_depIdxs = []int32{
-	18, // 0: alveola.identity.v1.Profile.created_at:type_name -> google.protobuf.Timestamp
-	18, // 1: alveola.identity.v1.Profile.last_login_at:type_name -> google.protobuf.Timestamp
+	20, // 0: alveola.identity.v1.Profile.created_at:type_name -> google.protobuf.Timestamp
+	20, // 1: alveola.identity.v1.Profile.last_login_at:type_name -> google.protobuf.Timestamp
 	0,  // 2: alveola.identity.v1.ResolveSubjectResponse.profile:type_name -> alveola.identity.v1.Profile
-	19, // 3: alveola.identity.v1.ResolveSubjectResponse.org_role:type_name -> alveola.common.v1.OrgRole
+	21, // 3: alveola.identity.v1.ResolveSubjectResponse.org_role:type_name -> alveola.common.v1.OrgRole
 	0,  // 4: alveola.identity.v1.GetProfileResponse.profile:type_name -> alveola.identity.v1.Profile
 	0,  // 5: alveola.identity.v1.UpdateProfileResponse.profile:type_name -> alveola.identity.v1.Profile
-	20, // 6: alveola.identity.v1.DisableUserRequest.actor:type_name -> alveola.common.v1.Actor
+	22, // 6: alveola.identity.v1.DisableUserRequest.actor:type_name -> alveola.common.v1.Actor
 	17, // 7: alveola.identity.v1.VerifyStepUpResponse.challenge:type_name -> alveola.identity.v1.StepUpChallenge
 	1,  // 8: alveola.identity.v1.IdentityService.ResolveSubject:input_type -> alveola.identity.v1.ResolveSubjectRequest
 	3,  // 9: alveola.identity.v1.IdentityService.GetProfile:input_type -> alveola.identity.v1.GetProfileRequest
@@ -1328,16 +1414,18 @@ var file_alveola_identity_v1_identity_proto_depIdxs = []int32{
 	11, // 13: alveola.identity.v1.IdentityService.DeleteUser:input_type -> alveola.identity.v1.DeleteUserRequest
 	13, // 14: alveola.identity.v1.IdentityService.DeleteByTenant:input_type -> alveola.identity.v1.DeleteByTenantRequest
 	15, // 15: alveola.identity.v1.IdentityService.VerifyStepUp:input_type -> alveola.identity.v1.VerifyStepUpRequest
-	2,  // 16: alveola.identity.v1.IdentityService.ResolveSubject:output_type -> alveola.identity.v1.ResolveSubjectResponse
-	4,  // 17: alveola.identity.v1.IdentityService.GetProfile:output_type -> alveola.identity.v1.GetProfileResponse
-	6,  // 18: alveola.identity.v1.IdentityService.UpdateProfile:output_type -> alveola.identity.v1.UpdateProfileResponse
-	8,  // 19: alveola.identity.v1.IdentityService.CreateUserForInvitation:output_type -> alveola.identity.v1.CreateUserForInvitationResponse
-	10, // 20: alveola.identity.v1.IdentityService.DisableUser:output_type -> alveola.identity.v1.DisableUserResponse
-	12, // 21: alveola.identity.v1.IdentityService.DeleteUser:output_type -> alveola.identity.v1.DeleteUserResponse
-	14, // 22: alveola.identity.v1.IdentityService.DeleteByTenant:output_type -> alveola.identity.v1.DeleteByTenantResponse
-	16, // 23: alveola.identity.v1.IdentityService.VerifyStepUp:output_type -> alveola.identity.v1.VerifyStepUpResponse
-	16, // [16:24] is the sub-list for method output_type
-	8,  // [8:16] is the sub-list for method input_type
+	18, // 16: alveola.identity.v1.IdentityService.RequestPasswordReset:input_type -> alveola.identity.v1.RequestPasswordResetRequest
+	2,  // 17: alveola.identity.v1.IdentityService.ResolveSubject:output_type -> alveola.identity.v1.ResolveSubjectResponse
+	4,  // 18: alveola.identity.v1.IdentityService.GetProfile:output_type -> alveola.identity.v1.GetProfileResponse
+	6,  // 19: alveola.identity.v1.IdentityService.UpdateProfile:output_type -> alveola.identity.v1.UpdateProfileResponse
+	8,  // 20: alveola.identity.v1.IdentityService.CreateUserForInvitation:output_type -> alveola.identity.v1.CreateUserForInvitationResponse
+	10, // 21: alveola.identity.v1.IdentityService.DisableUser:output_type -> alveola.identity.v1.DisableUserResponse
+	12, // 22: alveola.identity.v1.IdentityService.DeleteUser:output_type -> alveola.identity.v1.DeleteUserResponse
+	14, // 23: alveola.identity.v1.IdentityService.DeleteByTenant:output_type -> alveola.identity.v1.DeleteByTenantResponse
+	16, // 24: alveola.identity.v1.IdentityService.VerifyStepUp:output_type -> alveola.identity.v1.VerifyStepUpResponse
+	19, // 25: alveola.identity.v1.IdentityService.RequestPasswordReset:output_type -> alveola.identity.v1.RequestPasswordResetResponse
+	17, // [17:26] is the sub-list for method output_type
+	8,  // [8:17] is the sub-list for method input_type
 	8,  // [8:8] is the sub-list for extension type_name
 	8,  // [8:8] is the sub-list for extension extendee
 	0,  // [0:8] is the sub-list for field type_name
@@ -1354,7 +1442,7 @@ func file_alveola_identity_v1_identity_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_identity_v1_identity_proto_rawDesc), len(file_alveola_identity_v1_identity_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   18,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

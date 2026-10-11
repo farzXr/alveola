@@ -28,6 +28,7 @@ import (
 	identityrepo "alveola/internal/identity/adapter/repo"
 	identityapp "alveola/internal/identity/app"
 	identityonboarding "alveola/internal/identity/app/onboarding"
+	"alveola/internal/identity/app/recovery"
 	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
@@ -205,9 +206,30 @@ func newAuthorizer(svc *tenantapp.Service) authz.Authorizer {
 	return authz.NewEmbedded(svc.RoleSource(), authz.Locators{})
 }
 
-// newIdentity — порт модуля identity (R0.4.3): профили пользователей.
-func newIdentity(pool *pg.Pool, clk clock.Clock) identityport.Identity {
-	return identityapp.New(pool, identityrepo.NewProfileRepo(), clk)
+// newKeycloakAdmin — административный API управляемой области (R0.4.3):
+// один клиент (и один кэш токена сервисной учётной записи) на модуль
+// identity.
+func newKeycloakAdmin(cfg config.Config) (*idp.KeycloakAdmin, error) {
+	return idp.New(cfg.KeycloakAdmin, nil)
+}
+
+// newRecovery — восстановление доступа модуля identity (R0.4.5): очередь
+// запросов, цикл обработки которой запускает App.Run. После смены пароля
+// Keycloak возвращает пользователя на вход веб-клиента.
+func newRecovery(cfg config.Config, kc *idp.KeycloakAdmin, logger *slog.Logger) *recovery.Service {
+	return recovery.New(kc, cfg.OIDC.ClientID, loginURL(cfg), logger)
+}
+
+// loginURL — вход веб-клиента: куда Keycloak возвращает пользователя после
+// подтверждения адреса и смены пароля.
+func loginURL(cfg config.Config) string {
+	return strings.TrimSuffix(cfg.HTTP.PublicBaseURL, "/") + httpin.BaseURL + "/auth/login"
+}
+
+// newIdentity — порт модуля identity: профили пользователей (R0.4.3),
+// восстановление доступа (R0.4.5).
+func newIdentity(pool *pg.Pool, rec *recovery.Service, clk clock.Clock) identityport.Identity {
+	return identityapp.New(pool, identityrepo.NewProfileRepo(), rec, clk)
 }
 
 // newIdentityMembers — подписчик tenant.member.changed модуля identity
@@ -215,12 +237,8 @@ func newIdentity(pool *pg.Pool, clk clock.Clock) identityport.Identity {
 // адреса — через административный API Keycloak. После подтверждения
 // Keycloak возвращает пользователя на вход веб-клиента. Подписка
 // регистрируется до запуска шины.
-func newIdentityMembers(cfg config.Config, bus *inproc.Bus, logger *slog.Logger) (*identitybus.Members, error) {
-	kc, err := idp.New(cfg.KeycloakAdmin, nil)
-	if err != nil {
-		return nil, err
-	}
-	onb := identityonboarding.New(kc, cfg.OIDC.ClientID, strings.TrimSuffix(cfg.HTTP.PublicBaseURL, "/")+httpin.BaseURL+"/auth/login", logger)
+func newIdentityMembers(cfg config.Config, kc *idp.KeycloakAdmin, bus *inproc.Bus, logger *slog.Logger) (*identitybus.Members, error) {
+	onb := identityonboarding.New(kc, cfg.OIDC.ClientID, loginURL(cfg), logger)
 	members := identitybus.NewMembers(onb)
 	if err := bus.Subscribe(members.Subscription()); err != nil {
 		return nil, err
@@ -258,21 +276,25 @@ func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) 
 // доступа области клиентов в заголовке Authorization (bearerAuth) либо
 // сессия BFF в куке (bffSession, R0.4.2); контекст организации и её
 // состояние — tenantctx; ключ Idempotency-Key изменяющих операций — в
-// Redis (R0.4.3).
+// Redis (R0.4.3); восстановление доступа — без аутентификации (R0.4.5).
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
-	rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation) (PublicServer, error) {
+	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Authz: authorizer, Sessions: sessions, Confirmer: binder,
 	})
+	public := bff.Public()
+	for pattern, h := range httpin.NewRecovery(identity, pw).Public() {
+		public[pattern] = h
+	}
 	httpin.Register(mux, srv, pw, tel.Logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, session.Origins(cfg), authn.Middleware(a, pw, authn.RealmClient), pw),
 		Tenant:      binder.Middleware(pw),
 		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
-		Public:      bff.Public(),
+		Public:      public,
 		Custom:      bff.Custom(),
 	})
 	h, err := apiStack(mux, cfg, tel, pw)

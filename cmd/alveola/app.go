@@ -8,6 +8,7 @@ import (
 
 	devicebus "alveola/internal/device/identity/adapter/bus"
 	identitybus "alveola/internal/identity/adapter/bus"
+	"alveola/internal/identity/app/recovery"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	notificationbus "alveola/internal/notification/adapter/bus"
 	"alveola/internal/platform/httpx"
@@ -57,9 +58,11 @@ type App struct {
 	// TenantJobs — задания модуля tenant: окончание пробного периода
 	// (R0.4.4).
 	TenantJobs *TenantJobs
-	Public     PublicServer
-	Support    SupportServer
-	Ops        OpsServer
+	// Recovery — очередь восстановления доступа модуля identity (R0.4.5).
+	Recovery *recovery.Service
+	Public   PublicServer
+	Support  SupportServer
+	Ops      OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа
@@ -95,6 +98,9 @@ func (a *App) Run(ctx context.Context) error {
 	// Задания модуля tenant (окончание пробного периода). При остановке
 	// дожидаются выполняемых заданий (не дольше 10 с).
 	g.Go(func() error { return a.TenantJobs.Run(gctx) })
+
+	// Восстановление доступа: письма Keycloak по запросам из очереди.
+	g.Go(func() error { return a.Recovery.Run(gctx) })
 
 	// Конвейер приёма телеметрии: подписка MQTT. При остановке
 	// отключается от брокера; неподтверждённое сообщение брокер

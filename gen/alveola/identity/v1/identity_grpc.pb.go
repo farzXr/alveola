@@ -27,6 +27,7 @@ const (
 	IdentityService_DeleteUser_FullMethodName              = "/alveola.identity.v1.IdentityService/DeleteUser"
 	IdentityService_DeleteByTenant_FullMethodName          = "/alveola.identity.v1.IdentityService/DeleteByTenant"
 	IdentityService_VerifyStepUp_FullMethodName            = "/alveola.identity.v1.IdentityService/VerifyStepUp"
+	IdentityService_RequestPasswordReset_FullMethodName    = "/alveola.identity.v1.IdentityService/RequestPasswordReset"
 )
 
 // IdentityServiceClient is the client API for IdentityService service.
@@ -53,9 +54,10 @@ const (
 //     находится в периметре и хеши хранит. Верно: прикладные сервисы
 //     паролей не обрабатывают.
 //
-// Заголовок x-tenant-id обязателен, КРОМЕ методов ResolveSubject и
-// CreateUserForInvitation: на первом входе и при приёме приглашения
-// организация ещё не известна.
+// Заголовок x-tenant-id обязателен, КРОМЕ методов ResolveSubject,
+// CreateUserForInvitation и RequestPasswordReset: на первом входе, при
+// приёме приглашения и при восстановлении доступа организация ещё не
+// известна.
 type IdentityServiceClient interface {
 	// Разрешение субъекта токена в профиль платформы при первом входе.
 	// Если профиля нет, он создаётся из утверждений провайдера.
@@ -81,6 +83,14 @@ type IdentityServiceClient interface {
 	// Проверка второго фактора для операций, требующих повышения уровня
 	// аутентификации (FR-4).
 	VerifyStepUp(ctx context.Context, in *VerifyStepUpRequest, opts ...grpc.CallOption) (*VerifyStepUpResponse, error)
+	// Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой
+	// на смену пароля, если учётная запись с этим адресом есть. Пароль через
+	// платформу не проходит (NFR-SEC-4). Ответ НЕ зависит от существования
+	// учётной записи и возвращается до обращения к провайдеру: иначе метод
+	// становится средством проверки наличия адреса в системе — по ответу
+	// либо по времени ответа. Вызывается без x-tenant-id: пользователь не
+	// вошёл, организация неизвестна.
+	RequestPasswordReset(ctx context.Context, in *RequestPasswordResetRequest, opts ...grpc.CallOption) (*RequestPasswordResetResponse, error)
 }
 
 type identityServiceClient struct {
@@ -171,6 +181,16 @@ func (c *identityServiceClient) VerifyStepUp(ctx context.Context, in *VerifyStep
 	return out, nil
 }
 
+func (c *identityServiceClient) RequestPasswordReset(ctx context.Context, in *RequestPasswordResetRequest, opts ...grpc.CallOption) (*RequestPasswordResetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestPasswordResetResponse)
+	err := c.cc.Invoke(ctx, IdentityService_RequestPasswordReset_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // IdentityServiceServer is the server API for IdentityService service.
 // All implementations must embed UnimplementedIdentityServiceServer
 // for forward compatibility.
@@ -195,9 +215,10 @@ func (c *identityServiceClient) VerifyStepUp(ctx context.Context, in *VerifyStep
 //     находится в периметре и хеши хранит. Верно: прикладные сервисы
 //     паролей не обрабатывают.
 //
-// Заголовок x-tenant-id обязателен, КРОМЕ методов ResolveSubject и
-// CreateUserForInvitation: на первом входе и при приёме приглашения
-// организация ещё не известна.
+// Заголовок x-tenant-id обязателен, КРОМЕ методов ResolveSubject,
+// CreateUserForInvitation и RequestPasswordReset: на первом входе, при
+// приёме приглашения и при восстановлении доступа организация ещё не
+// известна.
 type IdentityServiceServer interface {
 	// Разрешение субъекта токена в профиль платформы при первом входе.
 	// Если профиля нет, он создаётся из утверждений провайдера.
@@ -223,6 +244,14 @@ type IdentityServiceServer interface {
 	// Проверка второго фактора для операций, требующих повышения уровня
 	// аутентификации (FR-4).
 	VerifyStepUp(context.Context, *VerifyStepUpRequest) (*VerifyStepUpResponse, error)
+	// Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой
+	// на смену пароля, если учётная запись с этим адресом есть. Пароль через
+	// платформу не проходит (NFR-SEC-4). Ответ НЕ зависит от существования
+	// учётной записи и возвращается до обращения к провайдеру: иначе метод
+	// становится средством проверки наличия адреса в системе — по ответу
+	// либо по времени ответа. Вызывается без x-tenant-id: пользователь не
+	// вошёл, организация неизвестна.
+	RequestPasswordReset(context.Context, *RequestPasswordResetRequest) (*RequestPasswordResetResponse, error)
 	mustEmbedUnimplementedIdentityServiceServer()
 }
 
@@ -256,6 +285,9 @@ func (UnimplementedIdentityServiceServer) DeleteByTenant(context.Context, *Delet
 }
 func (UnimplementedIdentityServiceServer) VerifyStepUp(context.Context, *VerifyStepUpRequest) (*VerifyStepUpResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method VerifyStepUp not implemented")
+}
+func (UnimplementedIdentityServiceServer) RequestPasswordReset(context.Context, *RequestPasswordResetRequest) (*RequestPasswordResetResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestPasswordReset not implemented")
 }
 func (UnimplementedIdentityServiceServer) mustEmbedUnimplementedIdentityServiceServer() {}
 func (UnimplementedIdentityServiceServer) testEmbeddedByValue()                         {}
@@ -422,6 +454,24 @@ func _IdentityService_VerifyStepUp_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _IdentityService_RequestPasswordReset_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestPasswordResetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).RequestPasswordReset(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_RequestPasswordReset_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).RequestPasswordReset(ctx, req.(*RequestPasswordResetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // IdentityService_ServiceDesc is the grpc.ServiceDesc for IdentityService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -460,6 +510,10 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "VerifyStepUp",
 			Handler:    _IdentityService_VerifyStepUp_Handler,
+		},
+		{
+			MethodName: "RequestPasswordReset",
+			Handler:    _IdentityService_RequestPasswordReset_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

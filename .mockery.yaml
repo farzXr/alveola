@@ -59,6 +59,11 @@ packages:
   alveola/internal/identity/app/onboarding:
     interfaces:
       Provisioner:
+  # Восстановление доступа (R0.4.5): ответ и обработка проверяются без
+  # Keycloak.
+  alveola/internal/identity/app/recovery:
+    interfaces:
+      Provisioner:
   # Потребитель tenant.status.changed модуля device/identity (R0.4.4):
   # разбор события проверяется без базы.
   alveola/internal/device/identity/adapter/bus:

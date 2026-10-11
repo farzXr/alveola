@@ -27,9 +27,10 @@ import "alveola/common/v1/common.proto";
 //    находится в периметре и хеши хранит. Верно: прикладные сервисы
 //    паролей не обрабатывают.
 //
-// Заголовок x-tenant-id обязателен, КРОМЕ методов ResolveSubject и
-// CreateUserForInvitation: на первом входе и при приёме приглашения
-// организация ещё не известна.
+// Заголовок x-tenant-id обязателен, КРОМЕ методов ResolveSubject,
+// CreateUserForInvitation и RequestPasswordReset: на первом входе, при
+// приёме приглашения и при восстановлении доступа организация ещё не
+// известна.
 service IdentityService {
   // Разрешение субъекта токена в профиль платформы при первом входе.
   // Если профиля нет, он создаётся из утверждений провайдера.
@@ -61,6 +62,15 @@ service IdentityService {
   // Проверка второго фактора для операций, требующих повышения уровня
   // аутентификации (FR-4).
   rpc VerifyStepUp(VerifyStepUpRequest) returns (VerifyStepUpResponse);
+
+  // Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой
+  // на смену пароля, если учётная запись с этим адресом есть. Пароль через
+  // платформу не проходит (NFR-SEC-4). Ответ НЕ зависит от существования
+  // учётной записи и возвращается до обращения к провайдеру: иначе метод
+  // становится средством проверки наличия адреса в системе — по ответу
+  // либо по времени ответа. Вызывается без x-tenant-id: пользователь не
+  // вошёл, организация неизвестна.
+  rpc RequestPasswordReset(RequestPasswordResetRequest) returns (RequestPasswordResetResponse);
 }
 
 message Profile {
@@ -216,3 +226,9 @@ message StepUpChallenge {
   int32 max_age_sec = 2;
   string authorize_url = 3;
 }
+
+message RequestPasswordResetRequest {
+  string email = 1;
+}
+
+message RequestPasswordResetResponse {}

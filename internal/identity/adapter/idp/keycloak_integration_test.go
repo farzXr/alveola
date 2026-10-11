@@ -4,6 +4,7 @@ package idp_test
 
 import (
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -63,4 +64,29 @@ func TestKeycloakAdmin_Onboarding(t *testing.T) {
 
 	_, err = a.GetUser(ctx, uuid.NewString())
 	assert.ErrorIs(t, err, domain.ErrAccountNotFound)
+}
+
+// Восстановление доступа (R0.4.5): поиск учётной записи по точному
+// адресу и письмо Keycloak со ссылкой на смену пароля.
+func TestKeycloakAdmin_PasswordReset(t *testing.T) {
+	t.Parallel()
+	a, kc := newAdmin(t)
+	ctx := t.Context()
+	email := "reset-" + uuid.NewString()[:8] + "@example.test"
+	const password = "Старый-пароль-123" //nolint:gosec // пароль учётной записи тестового Keycloak
+	id := kc.Admin().CreateUser(t, testkit.KeycloakClientRealm, testkit.KeycloakUser{Email: email, Password: password, EmailVerified: true})
+
+	acc, err := a.FindByEmail(ctx, strings.ToUpper(email))
+	require.NoError(t, err, "адрес без учёта регистра")
+	assert.Equal(t, id, acc.ID)
+	_, err = a.FindByEmail(ctx, "reset-@example.test")
+	assert.ErrorIs(t, err, domain.ErrAccountNotFound, "подстрока адреса — не совпадение")
+
+	redirect := "http://127.0.0.1:1/api/v1/auth/login"
+	kc.Admin().AllowRedirect(t, testkit.KeycloakClientRealm, testkit.KeycloakBFFClient, redirect)
+	require.NoError(t, a.ExecuteActionsEmail(ctx, id, []string{"UPDATE_PASSWORD"}, 30*time.Minute, testkit.KeycloakBFFClient, redirect))
+	msgs := kc.Mailpit.WaitFor(t, email, 1, 30*time.Second)
+	text, err := kc.Mailpit.Text(ctx, msgs[0].ID)
+	require.NoError(t, err)
+	assert.Contains(t, text, "/login-actions/action-token?key=", "ссылка на действие")
 }

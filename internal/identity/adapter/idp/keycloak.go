@@ -17,6 +17,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/google/uuid"
 
 	"alveola/internal/identity/app/onboarding"
+	"alveola/internal/identity/app/recovery"
 	"alveola/internal/identity/domain"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/config"
@@ -42,7 +44,10 @@ type KeycloakAdmin struct {
 	exp   time.Time
 }
 
-var _ onboarding.Provisioner = (*KeycloakAdmin)(nil)
+var (
+	_ onboarding.Provisioner = (*KeycloakAdmin)(nil)
+	_ recovery.Provisioner   = (*KeycloakAdmin)(nil)
+)
 
 // New возвращает клиента по разделу конфигурации keycloak_admin.
 func New(cfg config.KeycloakAdmin, httpClient *http.Client) (*KeycloakAdmin, error) {
@@ -132,6 +137,34 @@ func (k *KeycloakAdmin) SetAttribute(ctx context.Context, id, name, value string
 func (k *KeycloakAdmin) SendVerifyEmail(ctx context.Context, id, clientID, redirectURI string) error {
 	q := url.Values{"client_id": {clientID}, "redirect_uri": {redirectURI}}
 	return k.call(ctx, http.MethodPut, "/users/"+url.PathEscape(id)+"/send-verify-email?"+q.Encode(), nil, http.StatusNoContent, nil)
+}
+
+// FindByEmail — recovery.Provisioner: поиск по точному совпадению адреса
+// (exact=true; без него Keycloak ищет подстроку).
+func (k *KeycloakAdmin) FindByEmail(ctx context.Context, email string) (domain.Account, error) {
+	q := url.Values{"email": {email}, "exact": {"true"}, "max": {"2"}}
+	var users []user
+	if err := k.call(ctx, http.MethodGet, "/users?"+q.Encode(), nil, http.StatusOK, &users); err != nil {
+		return domain.Account{}, err
+	}
+	if len(users) != 1 {
+		// Адреса в области уникальны (duplicateEmailsAllowed = false):
+		// не одна запись — значит, нет ни одной.
+		return domain.Account{}, domain.ErrAccountNotFound
+	}
+	return account(users[0]), nil
+}
+
+// ExecuteActionsEmail — recovery.Provisioner: письмо Keycloak со ссылкой
+// на обязательные действия (UPDATE_PASSWORD).
+func (k *KeycloakAdmin) ExecuteActionsEmail(ctx context.Context, id string, actions []string, lifespan time.Duration,
+	clientID, redirectURI string) error {
+	q := url.Values{
+		"lifespan":     {strconv.Itoa(int(lifespan / time.Second))},
+		"client_id":    {clientID},
+		"redirect_uri": {redirectURI},
+	}
+	return k.call(ctx, http.MethodPut, "/users/"+url.PathEscape(id)+"/execute-actions-email?"+q.Encode(), actions, http.StatusNoContent, nil)
 }
 
 func account(u user) domain.Account {

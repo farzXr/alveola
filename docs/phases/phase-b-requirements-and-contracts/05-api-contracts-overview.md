@@ -318,6 +318,7 @@
 | `TenantService.HandlePaymentEvent` | Вызов от внешнего провайдера |
 | `IdentityService.ResolveSubject` | Первый вход: членство неизвестно |
 | `IdentityService.CreateUserForInvitation` | Учётной записи ещё нет |
+| `IdentityService.RequestPasswordReset` | Пользователь не вошёл; учётная запись ищется по адресу у провайдера идентификации, запроса к базе платформы нет (R0.4.5) |
 | `PlatformAdminService.QueryAdminLog` | Чтение поперёк организаций |
 | `PlatformAdminService.RecordPlatformAlert` | Вызов от средств наблюдаемости |
 | `PlatformAdminService.GetPlatformStatus` | Сводка одинакова для всех |

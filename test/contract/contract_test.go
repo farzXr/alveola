@@ -43,6 +43,8 @@ import (
 	"alveola/internal/gateway/adapter/sessionstore"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/tenantctx"
+	identityport "alveola/internal/identity/port"
+	identitymocks "alveola/internal/identity/port/mocks"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	authzmocks "alveola/internal/platform/authz/mocks"
@@ -66,7 +68,8 @@ import (
 // сети). Ответ startLogin проверяют интеграционные тесты BFF
 // (internal/gateway/adapter/httpin, US-103): код 302, Location, PKCE, 400
 // на абсолютный returnTo.
-var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization"}
+var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
+	"requestPasswordReset"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -152,6 +155,15 @@ func TestSchemathesis(t *testing.T) {
 	sessions := session.NewManager(sessionstore.New(rdb, cipher), exchanger, a, clock.System{}, time.Hour, logger)
 	cookies := session.NewCookies(config.Session{CookieName: "__Host-sid", TTL: time.Hour, Secure: true})
 	bff := httpin.NewBFF(sessions, cookies, pw)
+	// Восстановление доступа: порт identity принимает любой корректный
+	// адрес (очередь — в модуле identity, R0.4.5).
+	identity := identitymocks.NewIdentity(t)
+	identity.EXPECT().RequestPasswordReset(mock.Anything, mock.Anything).
+		Return(identityport.RequestPasswordResetResponse{}, nil).Maybe()
+	public := bff.Public()
+	for pattern, h := range httpin.NewRecovery(identity, pw).Public() {
+		public[pattern] = h
+	}
 
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
@@ -162,7 +174,7 @@ func TestSchemathesis(t *testing.T) {
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
 		Tenant:      binder.Middleware(pw),
 		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
-		Public:      bff.Public(),
+		Public:      public,
 		Custom:      bff.Custom(),
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
