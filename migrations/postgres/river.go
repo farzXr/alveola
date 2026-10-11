@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/riverqueue/river/riverdriver/riverdatabasesql"
 	"github.com/riverqueue/river/rivermigrate"
@@ -156,6 +157,36 @@ func riverGrants(ctx context.Context, db *sql.DB, schema string) ([]string, erro
 		return nil, fmt.Errorf("river: объекты схемы %s: %w", schema, err)
 	}
 	return grants, nil
+}
+
+// MigrateRiverSchema создаёт схему schema (если её нет) с таблицами river
+// текущей закреплённой версии и правами рабочей роли — тем же кодом, что
+// Go-миграция, но вне перечня goose. Для интеграционных тестов
+// platform/jobs и модулей, которым нужна очередь в отдельной схеме базы
+// теста; в dev и в кластере таблицы создаёт только alveola migrate.
+// dsn — владелец схем (pg.migrate_dsn).
+func MigrateRiverSchema(ctx context.Context, dsn, schema string) (err error) {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		// Как в Run: текст ошибки разбора содержит строку подключения.
+		return errors.New("pg.migrate_dsn: строка подключения не разбирается")
+	}
+	db := stdlib.OpenDB(*cfg)
+	defer func() { err = errors.Join(err, db.Close()) }()
+	s := pgx.Identifier{schema}.Sanitize()
+	for _, q := range []string{
+		`CREATE SCHEMA IF NOT EXISTS ` + s,
+		`REVOKE ALL ON SCHEMA ` + s + ` FROM PUBLIC`,
+		`GRANT USAGE ON SCHEMA ` + s + ` TO alveola_app`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			return fmt.Errorf("river: схема %s: %w", schema, err)
+		}
+	}
+	if err := migrateRiver(ctx, db, schema, rivermigrate.DirectionUp, riverSchemaVersion); err != nil {
+		return err
+	}
+	return grantRiver(ctx, db, schema)
 }
 
 // sourceName — имя миграции для вывода: путь SQL-файла либо имя

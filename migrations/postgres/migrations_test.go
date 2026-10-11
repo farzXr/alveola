@@ -29,3 +29,9 @@ func TestRun_BadDSNDoesNotLeakSecret(t *testing.T) {
 	t.Parallel()
 	assertNoDSN(t, pgmigrations.Run(t.Context(), badOwnerDSN, pgmigrations.CommandStatus, io.Discard))
 }
+
+// R0.2.11: то же для схем очереди в тестах.
+func TestMigrateRiverSchema_BadDSNDoesNotLeakSecret(t *testing.T) {
+	t.Parallel()
+	assertNoDSN(t, pgmigrations.MigrateRiverSchema(t.Context(), badOwnerDSN, "jobs"))
+}

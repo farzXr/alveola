@@ -1,0 +1,207 @@
+package jobs
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
+
+	"alveola/internal/platform/pg"
+)
+
+// Типы river, которыми пользуются модули. Псевдонимы, а не обёртки:
+// работник задания — обычный river.Worker, и документация river к нему
+// применима без перевода.
+type (
+	// JobArgs — аргументы задания; Kind() — его тип.
+	JobArgs = river.JobArgs
+	// Job — задание с аргументами T.
+	Job[T JobArgs] = river.Job[T]
+	// Worker — исполнитель заданий типа T.
+	Worker[T JobArgs] = river.Worker[T]
+	// WorkerDefaults — встраиваемые умолчания исполнителя.
+	WorkerDefaults[T JobArgs] = river.WorkerDefaults[T]
+	// InsertOpts — параметры постановки: очередь, приоритет, уникальность.
+	InsertOpts = river.InsertOpts
+	// UniqueOpts — уникальность задания (взаимное исключение прогонов
+	// одного типа, 10k/README.md).
+	UniqueOpts = river.UniqueOpts
+	// PeriodicJob — периодическое задание.
+	PeriodicJob = river.PeriodicJob
+)
+
+// Очереди. Имя очереди задаёт пул воркеров, а не порядок выборки:
+// критичное задание выполняется своими воркерами, даже когда все воркеры
+// очереди по умолчанию заняты долгими заданиями.
+const (
+	// QueueCritical — задания, задержка которых видна пользователю или
+	// влияет на SLO (напоминание о тревоге, R0.7.4).
+	QueueCritical = "critical"
+	// QueueDefault — остальные (очистка, пересчёт, выгрузка).
+	QueueDefault = river.QueueDefault
+)
+
+// Config — параметры клиента очереди одной схемы.
+type Config struct {
+	// Schema — схема таблиц river модуля-владельца (scheduler, rules).
+	// Таблицы создаёт Go-миграция (migrations/postgres/river.go).
+	Schema string
+	// CriticalWorkers — воркеров очереди critical (10).
+	CriticalWorkers int
+	// DefaultWorkers — воркеров очереди default (5).
+	DefaultWorkers int
+	// FetchPollInterval — период опроса очереди (1 с, умолчание river).
+	FetchPollInterval time.Duration
+	// Logger — журнал; по умолчанию slog.Default().
+	Logger *slog.Logger
+}
+
+// schemaName — допустимое имя схемы (как у outbox.Table).
+var schemaName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
+
+// Enqueuer — постановка задания в транзакции доменного изменения
+// (10k/01-job-queue-client.puml). Метода без транзакции нет: задание,
+// поставленное отдельно от изменения, — то окно, в котором «запрос на
+// удаление данных создан, а задание не поставлено».
+type Enqueuer interface {
+	Enqueue(ctx context.Context, tx pgx.Tx, args JobArgs, opts *InsertOpts) error
+	EnqueueAt(ctx context.Context, tx pgx.Tx, args JobArgs, at time.Time) error
+}
+
+// Client — клиент очереди заданий одной схемы. Исполнители и
+// периодические задания регистрируются до Run.
+type Client struct {
+	river   *river.Client[pgx.Tx]
+	workers *river.Workers
+
+	mu      sync.Mutex
+	running bool
+}
+
+// ErrStarted — регистрация после запуска клиента.
+var ErrStarted = errors.New("jobs: клиент уже запущен; исполнители и периодические задания регистрируются до Run")
+
+// New создаёт клиент очереди схемы cfg.Schema поверх пула приложения.
+func New(pool *pg.Pool, cfg Config) (*Client, error) {
+	if !schemaName.MatchString(cfg.Schema) {
+		return nil, fmt.Errorf("jobs: недопустимое имя схемы %q", cfg.Schema)
+	}
+	if cfg.CriticalWorkers <= 0 {
+		cfg.CriticalWorkers = 10
+	}
+	if cfg.DefaultWorkers <= 0 {
+		cfg.DefaultWorkers = 5
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	workers := river.NewWorkers()
+	client, err := river.NewClient(pool.RiverDriver(), &river.Config{
+		Schema: cfg.Schema,
+		Queues: map[string]river.QueueConfig{
+			QueueCritical: {MaxWorkers: cfg.CriticalWorkers},
+			QueueDefault:  {MaxWorkers: cfg.DefaultWorkers},
+		},
+		Workers:           workers,
+		FetchPollInterval: cfg.FetchPollInterval,
+		Logger:            cfg.Logger,
+		// Переиндексация river требует владения индексами, а клиент
+		// работает пользователем приложения: выключена.
+		ReindexerIndexNames: []string{},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("jobs: клиент river схемы %s: %w", cfg.Schema, err)
+	}
+	return &Client{river: client, workers: workers}, nil
+}
+
+// Register регистрирует исполнитель заданий типа T. Функция, а не метод:
+// у методов Go нет параметров типа.
+func Register[T JobArgs](c *Client, w Worker[T]) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.running {
+		return ErrStarted
+	}
+	return river.AddWorkerSafely(c.workers, w)
+}
+
+// Periodic регистрирует периодическое задание. Его ставит только лидер
+// — один клиент схемы из всех реплик (river выбирает лидера сам, по
+// таблице river_leader схемы).
+func (c *Client) Periodic(j *PeriodicJob) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.running {
+		return ErrStarted
+	}
+	c.river.PeriodicJobs().Add(j)
+	return nil
+}
+
+// Every — периодическое задание с интервалом interval. id — устойчивый
+// идентификатор (river сохраняет по нему расписание между перезапусками
+// лидера). Задание уникально в пределах интервала (UniqueOpts.ByPeriod):
+// при смене лидера, когда прежний ещё не узнал об этом, второе задание
+// того же периода не ставится.
+func Every(interval time.Duration, id string, args func() JobArgs) *PeriodicJob {
+	return river.NewPeriodicJob(river.PeriodicInterval(interval),
+		func() (JobArgs, *InsertOpts) {
+			return args(), &InsertOpts{UniqueOpts: UniqueOpts{ByPeriod: interval}}
+		},
+		&river.PeriodicJobOpts{ID: id, RunOnStart: true})
+}
+
+// Enqueue ставит задание в транзакции tx. opts == nil — очередь default.
+func (c *Client) Enqueue(ctx context.Context, tx pgx.Tx, args JobArgs, opts *InsertOpts) error {
+	if _, err := c.river.InsertTx(ctx, tx, args, opts); err != nil {
+		return fmt.Errorf("jobs: постановка задания %s: %w", args.Kind(), err)
+	}
+	return nil
+}
+
+// EnqueueAt ставит задание, которое выполнится не раньше at.
+func (c *Client) EnqueueAt(ctx context.Context, tx pgx.Tx, args JobArgs, at time.Time) error {
+	return c.Enqueue(ctx, tx, args, &InsertOpts{ScheduledAt: at})
+}
+
+// Run выполняет задания до отмены ctx, затем останавливается мягко:
+// новые задания не берутся, выполняемые завершаются (не дольше
+// stopTimeout, затем их контекст отменяется). river получает контекст без
+// отмены: отмена контекста Start — жёсткая остановка.
+func (c *Client) Run(ctx context.Context) error {
+	c.mu.Lock()
+	c.running = true
+	c.mu.Unlock()
+	if err := c.river.Start(context.WithoutCancel(ctx)); err != nil {
+		return fmt.Errorf("jobs: запуск river: %w", err)
+	}
+	<-ctx.Done()
+
+	soft, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	defer cancel()
+	if err := c.river.Stop(soft); err == nil {
+		return nil
+	}
+	hard, cancelHard := context.WithTimeout(context.WithoutCancel(ctx), stopTimeout)
+	defer cancelHard()
+	if err := c.river.StopAndCancel(hard); err != nil {
+		return fmt.Errorf("jobs: остановка river: %w", err)
+	}
+	return nil
+}
+
+// stopTimeout — сколько ждать выполняемых заданий при остановке. Меньше
+// http.shutdown_timeout и terminationGracePeriodSeconds пода. Долгие
+// задания (выгрузка, удаление данных) обязаны быть возобновляемыми: их
+// прерывание при выкате — штатная ситуация (10k/README.md).
+const stopTimeout = 10 * time.Second
+
+// Проверка на этапе компиляции.
+var _ Enqueuer = (*Client)(nil)
