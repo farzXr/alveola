@@ -75,8 +75,9 @@ GOLANGCI_LINT ?= golangci-lint
 # Инструменты на Node.js запускаются через npx с закреплённой версией:
 # отдельный package.json в корне появится с монорепозиторием клиента
 # (R0.9.1), и смешивать с ним линтеры CI незачем.
-SPECTRAL ?= npx --yes @stoplight/spectral-cli@6.17.0
-SQUAWK   ?= npx --yes squawk-cli@2.66.0
+SPECTRAL  ?= npx --yes @stoplight/spectral-cli@6.17.0
+SQUAWK    ?= npx --yes squawk-cli@2.66.0
+GIT_CLIFF ?= npx --yes git-cliff@2.14.2
 
 # Trivy — готовый бинарь официального установщика (make tool-trivy):
 # сборка из исходников занимает минуты и тянет сотни модулей. Локально
@@ -274,6 +275,16 @@ sec-image: ## Trivy по образу: уязвимости HIGH и CRITICAL с 
 .PHONY: sec-config
 sec-config: ## Trivy по описаниям инфраструктуры (Dockerfile, далее Helm)
 	$(TRIVY) config --exit-code 1 --severity HIGH,CRITICAL --skip-dirs docs .
+
+# --- Журнал изменений и сообщения коммитов (R0.1.7) ----------------------
+
+.PHONY: changelog
+changelog: ## Перепорождить CHANGELOG.md из conventional commits (git-cliff)
+	$(GIT_CLIFF) --config cliff.toml --output CHANGELOG.md
+
+.PHONY: commits-check
+commits-check: ## Сообщения коммитов $(BASE_REF)..HEAD (и PR_TITLE) в формате conventional commits
+	bash scripts/check-commits.sh $(BASE_REF)
 
 # --- Всё сразу ---------------------------------------------------------
 

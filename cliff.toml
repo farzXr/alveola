@@ -1,0 +1,76 @@
+# Конфигурация git-cliff: CHANGELOG.md из conventional commits
+# (11-cicd-and-environments.md, раздел 1; 00-conventions.md, раздел 16).
+# Запуск — make changelog.
+#
+# Формат сообщения коммита: <тип>(<область>): <суть> [<ID задачи>],
+# например feat(tenant): invitations with role [R0.4.7]. Коммиты в
+# другом формате в журнал не попадают; их появление в main предотвращает
+# проверка сообщений в CI (make commits-check).
+
+[changelog]
+header = """
+# Журнал изменений
+
+Формируется автоматически из истории git командой `make changelog`
+(git-cliff, конфигурация `cliff.toml`). Вручную не редактируется:
+правка пропадёт при следующей генерации. Изменение попадает сюда через
+сообщение коммита в формате conventional commits с идентификатором
+задачи.
+"""
+body = """
+{% if version -%}
+## {{ version | trim_start_matches(pat="v") }} — {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+## Не выпущено
+{% endif -%}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message }}\
+{% if commit.breaking and commit.breaking_description != commit.message %} — {{ commit.breaking_description }}{% endif %}
+{%- endfor %}
+{% endfor %}
+"""
+footer = ""
+# Шаблон Tera оставляет лишние пустые строки между версиями и в конце
+# файла; они сводятся к одной.
+postprocessors = [
+  { pattern = '\n{3,}', replace = "\n\n" },
+  { pattern = '\n+\z', replace = "\n" },
+]
+# trim не включён: иначе срезается пустая строка между шапкой и первым
+# разделом.
+trim = false
+
+[git]
+conventional_commits = true
+# Коммиты вне формата (в том числе исходный коммит комплекта
+# документации) в журнал не входят.
+filter_unconventional = true
+split_commits = false
+# Несовместимое изменение (тип breaking, «!» после типа или сноска
+# BREAKING CHANGE) попадает в журнал всегда, даже если тип иначе
+# пропускается.
+protect_breaking_commits = true
+filter_commits = false
+tag_pattern = "v[0-9].*"
+sort_commits = "oldest"
+
+# Порядок групп в журнале задаётся числовым префиксом в HTML-комментарии:
+# striptags в шаблоне убирает его из заголовка.
+commit_parsers = [
+  { message = "^breaking", group = "<!-- 0 -->Несовместимые изменения" },
+  { field = "breaking", pattern = "true", group = "<!-- 0 -->Несовместимые изменения" },
+  { message = "^feat", group = "<!-- 1 -->Новое" },
+  { message = "^fix", group = "<!-- 2 -->Исправления" },
+  { message = "^perf", group = "<!-- 3 -->Производительность" },
+  { message = "^refactor", group = "<!-- 4 -->Рефакторинг" },
+  { message = "^docs", group = "<!-- 5 -->Документация" },
+  { message = "^test", group = "<!-- 6 -->Тесты" },
+  { message = "^build", group = "<!-- 7 -->Сборка" },
+  { message = "^ci", group = "<!-- 8 -->Конвейер CI" },
+  { message = "^(chore|style|revert)", group = "<!-- 9 -->Обслуживание" },
+  # Остальные типы (в том числе произвольное слово перед двоеточием, как
+  # в исходном коммите комплекта «baseline: docs only») не публикуются.
+  { message = ".*", skip = true },
+]
