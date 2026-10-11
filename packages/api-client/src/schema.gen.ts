@@ -356,6 +356,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/devices/firmware/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Проверка обновления прошивки устройством (FR-19b)
+         * @description Устройство передаёт версию, на которой работает. Ответ 200 — предложение образа активного выката, если устройство входит в его группу и версия выпуска выше текущей; 204 — обновления нет. Сервер никогда не предлагает более раннюю или ту же версию; образ, откатившийся на этом устройстве, повторно не предлагается. Идентичность — только из сертификата соединения.
+         */
+        get: operations["checkFirmwareUpdate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices/firmware/{releaseId}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Образ выпуска, предложенного устройству
+         * @description Подписанный образ (app-signed.bin) целиком. Доступен только выпуск, предложенный этому устройству в действующем выкате: остановленный выкат прекращает и загрузки. Контрольную сумму устройство сверяет с полем sha256 предложения до записи.
+         */
+        get: operations["downloadFirmwareImage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/devices/firmware/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Результат обновления прошивки
+         * @description succeeded — новый образ загрузился и подтвердил себя после подключения к брокеру; failed — загрузка или проверка образа не удалась, устройство на прежней версии; rolledBack — новый образ не подтвердил себя, загрузчик вернул прежний. Отказы учитываются в пороге остановки выката. Повтор того же отчёта безвреден, поэтому ключа идемпотентности у операции нет.
+         */
+        post: operations["reportFirmwareUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{orgId}/rules": {
         parameters: {
             query?: never;
@@ -1629,6 +1689,27 @@ export interface components {
             commandAckTopic?: string;
             /** @default 30 */
             heartbeatIntervalSec: number;
+        };
+        /** @description Предложение обновления (R1.2.1). Версия и secure_version взяты из описания приложения в самом образе при публикации. */
+        FirmwareUpdate: {
+            /** Format: uuid */
+            releaseId: string;
+            /** @description PROJECT_VER, MAJOR.MINOR.PATCH */
+            version: string;
+            /** @description secure_version образа (anti-rollback): устройство отклоняет образ ниже значения eFuse до загрузки. */
+            secureVersion: number;
+            sizeBytes: number;
+            sha256: string;
+            /** @description Путь образа на точке входа устройств (/api/v1/devices/firmware/{releaseId}/image). */
+            imagePath: string;
+        };
+        FirmwareUpdateReport: {
+            /** Format: uuid */
+            releaseId: string;
+            /** @enum {string} */
+            outcome: "succeeded" | "failed" | "rolledBack";
+            /** @description Причина отказа для журнала (код esp_err либо текст) */
+            reason?: string | null;
         };
         CertificateRevocation: {
             deviceId: string;
@@ -3320,6 +3401,119 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            422: components["responses"]["ValidationProblem"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    checkFirmwareUpdate: {
+        parameters: {
+            query: {
+                /** @description PROJECT_VER прошивки устройства (MAJOR.MINOR.PATCH) */
+                currentVersion: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Предложение образа */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FirmwareUpdate"];
+                };
+            };
+            /** @description Обновления нет */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Сертификат соединения не операционный, отозван либо истёк. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    downloadFirmwareImage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                releaseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Образ */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Сертификат соединения не операционный, отозван либо истёк. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    reportFirmwareUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FirmwareUpdateReport"];
+            };
+        };
+        responses: {
+            /** @description Отчёт принят */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Сертификат соединения не операционный, отозван либо истёк. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             422: components["responses"]["ValidationProblem"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];

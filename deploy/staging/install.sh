@@ -16,6 +16,7 @@
 #   STAGING_DEVICE_CIDRS=203.0.113.0/24 \
 #   BACKUP_S3_BUCKET=alveola-<суффикс>-backups-staging \
 #   BACKUP_S3_ACCESS_KEY=<access key alveola-backup> BACKUP_S3_SECRET_KEY=<secret key> \
+#   FIRMWARE_S3_ACCESS_KEY=<…> FIRMWARE_S3_SECRET_KEY=<…> FIRMWARE_SIGNING_KEYS=<файл ключей> \
 #     deploy/staging/install.sh
 #
 # Переменные:
@@ -62,6 +63,16 @@
 #                         ключа step-ca не перезаписывается — 13-runbook.md,
 #                         плейбук 4.43). Ключи корней в каталоге быть не
 #                         должно: они хранятся только офлайн
+#   FIRMWARE_S3_ACCESS_KEY, FIRMWARE_S3_SECRET_KEY
+#                         ключ сервисного пользователя хранилища с доступом
+#                         к бакету образов прошивки окружения (R1.2.1;
+#                         values-<env>.yaml, firmware.bucket; бакет с
+#                         версионированием создаётся в панели Selectel);
+#                         обязательны при первом запуске после R1.2.1
+#   FIRMWARE_SIGNING_KEYS файл с открытыми ключами подписи выпусков
+#                         (sb-pub-0.pem и sb-pub-1.pem подряд; R1.0.3,
+#                         раздел 4.5.1) — ConfigMap firmware-signing-keys;
+#                         обязателен при первом запуске после R1.2.1
 
 set -euo pipefail
 
@@ -249,6 +260,28 @@ ensure_key alveola-app ALVEOLA_CRYPTO__HMAC_KEY "$(openssl rand -base64 32)"
 api_key_line="$(secret_value emqx api-keys)"
 ensure_key alveola-app ALVEOLA_PROVISIONING__BROKER_API_KEY "$(cut -d: -f1 <<<"$api_key_line")"
 ensure_key alveola-app ALVEOLA_PROVISIONING__BROKER_API_SECRET "$(cut -d: -f2 <<<"$api_key_line")"
+# Обновление прошивки по воздуху (R1.2.1): ключ доступа к бакету образов
+# (Secret приложения) и открытые ключи подписи выпусков (ConfigMap). Без
+# них под с firmware.enabled не стартует (конфигурация отвергается),
+# поэтому install.sh запускается ДО выката образа R1.2.1.
+if [[ -n "${FIRMWARE_S3_ACCESS_KEY:-}" ]]; then
+    ensure_key alveola-app ALVEOLA_OBJECTSTORE__ACCESS_KEY "$FIRMWARE_S3_ACCESS_KEY"
+    ensure_key alveola-app ALVEOLA_OBJECTSTORE__SECRET_KEY "${FIRMWARE_S3_SECRET_KEY:?FIRMWARE_S3_SECRET_KEY обязателен вместе с FIRMWARE_S3_ACCESS_KEY}"
+fi
+[[ -n "$(kubectl -n "$NS" get secret alveola-app -o 'jsonpath={.data.ALVEOLA_OBJECTSTORE__ACCESS_KEY}')" ]] || \
+    { echo "FIRMWARE_S3_ACCESS_KEY и FIRMWARE_S3_SECRET_KEY обязательны: ключ бакета образов прошивки (R1.2.1)" >&2; exit 2; }
+if [[ -n "${FIRMWARE_SIGNING_KEYS:-}" ]]; then
+    [[ "$(grep -c 'BEGIN PUBLIC KEY' "$FIRMWARE_SIGNING_KEYS")" -ge 1 ]] || \
+        { echo "FIRMWARE_SIGNING_KEYS: ожидаются открытые ключи PEM (sb-pub-*.pem)" >&2; exit 2; }
+    ! grep -q 'PRIVATE KEY' "$FIRMWARE_SIGNING_KEYS" || \
+        { echo "FIRMWARE_SIGNING_KEYS: закрытый ключ подписи хранится только офлайн (R1.0.3, раздел 4.5.1)" >&2; exit 2; }
+    log "ConfigMap firmware-signing-keys"
+    kubectl -n "$NS" create configmap firmware-signing-keys \
+        --from-file=signing-keys.pem="$FIRMWARE_SIGNING_KEYS" \
+        --dry-run=client -o yaml | kubectl apply -f -
+fi
+kubectl -n "$NS" get configmap firmware-signing-keys >/dev/null 2>&1 || \
+    { echo "FIRMWARE_SIGNING_KEYS обязателен при первом запуске: открытые ключи подписи выпусков (R1.2.1)" >&2; exit 2; }
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"

@@ -168,6 +168,15 @@ func (c Config) crossRules() []string {
 			}
 		}
 	}
+	// Образы прошивки лежат в объектном хранилище: бакет без хранилища —
+	// сервер OTA, отказывающий на первой проверке. Ключи доступа и образы
+	// вне dev по открытому каналу не передаются.
+	if c.Firmware.Bucket != "" && c.ObjectStore.Endpoint == "" {
+		problems = append(problems, "firmware.bucket: нужен objectstore.endpoint")
+	}
+	if c.ObjectStore.Endpoint != "" && !c.ObjectStore.TLS && c.App.Env != "dev" {
+		problems = append(problems, "objectstore.tls: false допустимо только в dev")
+	}
 	return problems
 }
 

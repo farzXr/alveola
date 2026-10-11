@@ -87,6 +87,8 @@ type endpoint struct {
 	// port — порт выпуска; по умолчанию отвечает успехом на любой запрос
 	// (Maybe): тесты точки входа проверяют её, а не выпуск.
 	port *mocks.DeviceProvisioning
+	// firmware — сервер OTA теста (R1.2.1).
+	firmware *fakeFirmware
 }
 
 // start поднимает точку входа на 127.0.0.1:0 тем же путём, что serve:
@@ -107,9 +109,10 @@ func start(t *testing.T, certFile, keyFile string, wrap func(net.Listener) net.L
 	require.NoError(t, err)
 	l := &limiter{}
 	prov := mocks.NewDeviceProvisioning(t)
+	fw := &fakeFirmware{}
 	mux := http.NewServeMux()
 	mux.Handle(httpin.BaseURL+"/", httpin.Handler(httpin.Options{Provisioning: prov, Trust: trust, Limiter: l,
-		Problems: problems, Logger: slog.New(slog.DiscardHandler)}))
+		Firmware: fw, Problems: problems, Logger: slog.New(slog.DiscardHandler)}))
 	opts := []httpx.ServerOption{httpx.WithTLS(cfg)}
 	if wrap != nil {
 		opts = append(opts, httpx.WithListener(wrap))
@@ -126,7 +129,7 @@ func start(t *testing.T, certFile, keyFile string, wrap func(net.Listener) net.L
 	case err := <-done:
 		t.Fatalf("точка входа: %v", err)
 	}
-	return &endpoint{addr: srv.Addr(), limiter: l, pki: p, port: prov}
+	return &endpoint{addr: srv.Addr(), limiter: l, pki: p, port: prov, firmware: fw}
 }
 
 // issued — успешный ответ порта выпуска.

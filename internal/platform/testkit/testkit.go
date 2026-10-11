@@ -20,6 +20,9 @@ const (
 	EMQXImage       = "emqx/emqx:5.8.6"
 	KeycloakImage   = "quay.io/keycloak/keycloak:26.3"
 	MailpitImage    = "axllent/mailpit:latest"
+	// RustFSImage — S3-совместимое хранилище dev и тестов (R1.2.1; тот же
+	// образ — в deploy/compose и учебном восстановлении R0.10.4).
+	RustFSImage = "rustfs/rustfs:1.0.1"
 )
 
 // startTimeout ограничивает запуск одного контейнера вместе с загрузкой

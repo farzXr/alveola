@@ -69,6 +69,9 @@ networkPolicy:
               kubernetes.io/metadata.name: traefik
       ports:
         - port: 8443
+    # Объектное хранилище Selectel (образы прошивки, R1.2.1) — вне кластера.
+    - ports:
+        - port: 443
 
 # Точка входа устройств device.staging.alveola.ru (R1.1.2): DNS имени — на внешний адрес
 # Traefik, как у api.
@@ -77,3 +80,13 @@ provisioning:
   # Слушатель устройств брокера (R1.1.4: mTLS на 8883) — в ответе bootstrap.
   mqttURL: mqtts://mqtt.staging.alveola.ru:8883
   host: device.staging.alveola.ru
+
+# Обновление прошивки по воздуху (R1.2.1): бакет образов окружения в
+# объектном хранилище Selectel (регион ru-1); ключ доступа и ConfigMap
+# ключей подписи создаёт install.sh (FIRMWARE_S3_*, FIRMWARE_SIGNING_KEYS).
+firmware:
+  enabled: true
+  objectStore:
+    endpoint: s3.ru-1.storage.selcloud.ru:443
+    region: ru-1
+  bucket: alveola-firmware-staging

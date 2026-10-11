@@ -192,3 +192,18 @@ provisioning:
   # Отзыв сертификатов (R1.1.5): HTTP API брокера (сервис emqx, порт
   # панели) — запрет идентификатора клиента и разрыв сессии.
   brokerAPIURL: http://emqx:18083
+
+# Обновление прошивки по воздуху (R1.2.1; FR-19b): сервер OTA на точке
+# входа устройств (требует provisioning.enabled). Образы — бакет bucket
+# S3-совместимого хранилища objectStore (Selectel; бакет с
+# версионированием создаёт администратор), ключ доступа — в Secret
+# приложения (ALVEOLA_OBJECTSTORE__ACCESS_KEY, _SECRET_KEY; install.sh),
+# открытые ключи подписи выпусков (sb-pub-0.pem, sb-pub-1.pem) — ConfigMap
+# signingKeysConfigMap, ключ signing-keys.pem.
+firmware:
+  enabled: false
+  objectStore:
+    endpoint: ""
+    region: ""
+  bucket: ""
+  signingKeysConfigMap: firmware-signing-keys

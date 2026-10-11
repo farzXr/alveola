@@ -368,6 +368,25 @@ firmware-build: ## Сборка прошивки в Docker (ESP-IDF 5.5.5): buil
 		idf.py -B build-release -D IDF_TARGET=esp32s3 -D SDKCONFIG=build-release/sdkconfig \
 			-D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.release" build'
 
+# Подпись образа dev (R1.2.1): ключ подписи стенда — в каталоге вне git,
+# открытый ключ — файл firmware.signing_keys_file (.env.example). Образы
+# партии пилота подписывает ответственный за выпуск офлайн (R1.0.3,
+# раздел 4.5.2), а не эта цель. Подпись — espsecure.py из образа ESP-IDF.
+DEV_FIRMWARE      := deploy/compose/firmware
+FIRMWARE_SIGN_KEY ?= $(DEV_FIRMWARE)/sb-key-0.pem
+FIRMWARE_IMAGE    ?= $(FIRMWARE_DIR)/build-dev/alveola-device.bin
+.PHONY: dev-firmware-keys
+dev-firmware-keys: ## Ключ подписи прошивки стенда dev (RSA-3072) и файл открытых ключей, если их ещё нет
+	@test -f $(DEV_FIRMWARE)/signing-keys.pem || { mkdir -p $(DEV_FIRMWARE) && \
+		openssl genrsa -out $(DEV_FIRMWARE)/sb-key-0.pem 3072 && chmod 600 $(DEV_FIRMWARE)/sb-key-0.pem && \
+		openssl rsa -in $(DEV_FIRMWARE)/sb-key-0.pem -pubout -out $(DEV_FIRMWARE)/signing-keys.pem; }
+
+.PHONY: firmware-sign
+firmware-sign: dev-firmware-keys ## Подписать образ прошивки ключом стенда (Secure Boot v2, espsecure.py) → dist/firmware/app-signed.bin
+	mkdir -p dist/firmware
+	docker run --rm -v $(CURDIR):/repo -w /repo $(IDF_IMAGE) \
+		espsecure.py sign_data --version 2 --keyfile $(FIRMWARE_SIGN_KEY) --output dist/firmware/app-signed.bin $(FIRMWARE_IMAGE)
+
 # --- Шаг 11. Integration ----------------------------------------------
 
 .PHONY: test-integration

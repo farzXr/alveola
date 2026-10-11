@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"golang.org/x/sync/errgroup"
 
@@ -19,6 +20,7 @@ import (
 	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
 	"alveola/internal/device/provisioning/adapter/stepca"
 	provisioningapp "alveola/internal/device/provisioning/app"
+	"alveola/internal/device/provisioning/app/ota"
 	"alveola/internal/device/provisioning/app/pki"
 	provisioningport "alveola/internal/device/provisioning/port"
 	"alveola/internal/platform/clock"
@@ -26,6 +28,7 @@ import (
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/objectstore"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/ratelimit"
@@ -97,9 +100,16 @@ func newDeviceServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 		opts = append(opts, httpx.WithListener(wrap))
 	}
 	mux := http.NewServeMux()
-	mux.Handle(provisioninghttp.BaseURL+"/", provisioninghttp.Handler(provisioninghttp.Options{
+	dopts := provisioninghttp.Options{
 		Provisioning: provisioning.Port, Trust: trust, Limiter: limiter, Problems: pw, Logger: tel.Logger,
-	}))
+	}
+	// Сервер OTA (R1.2.1) — только с бакетом образов: интерфейс с
+	// nil-указателем внутри был бы «включённым» сервером, падающим на
+	// первой проверке.
+	if provisioning.Firmware != nil {
+		dopts.Firmware = provisioning.Firmware
+	}
+	mux.Handle(provisioninghttp.BaseURL+"/", provisioninghttp.Handler(dopts))
 	// Адрес клиента — адрес соединения (после протокола PROXY):
 	// X-Forwarded-For здесь не ставит никто, и доверять ему нельзя.
 	h := httpx.Chain(mux,
@@ -121,6 +131,9 @@ type Provisioning struct {
 	Port provisioningport.DeviceProvisioning
 	CRL  *crl.Publisher
 	Jobs *jobs.Client
+	// Firmware — сервер обновления прошивки (R1.2.1); nil без
+	// firmware.bucket.
+	Firmware *ota.Service
 }
 
 // Run обновляет список отзыва и выполняет задания до отмены ctx;
@@ -190,7 +203,40 @@ func newProvisioning(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk cloc
 	if err := provisioningjobs.Register(queue, rotator); err != nil {
 		return Provisioning{}, err
 	}
-	return Provisioning{Port: svc, CRL: publisher, Jobs: queue}, nil
+	firmware, err := newFirmware(cfg, pool, clk, tel)
+	if err != nil {
+		return Provisioning{}, err
+	}
+	return Provisioning{Port: svc, CRL: publisher, Jobs: queue, Firmware: firmware}, nil
+}
+
+// newFirmware — сервер обновления прошивки по воздуху (R1.2.1): бакет
+// образов firmware.bucket в объектном хранилище objectstore; без бакета —
+// nil (проверка обновления отвечает «обновлений нет»).
+func newFirmware(cfg config.Config, pool *pg.Pool, clk clock.Clock, tel *otel.Telemetry) (*ota.Service, error) {
+	if cfg.Firmware.Bucket == "" {
+		tel.Logger.Info("обновление прошивки выключено: firmware.bucket не задан")
+		return nil, nil
+	}
+	bucket, err := objectstore.Open(cfg.ObjectStore, cfg.Firmware.Bucket)
+	if err != nil {
+		return nil, err
+	}
+	// В dev бакет создаёт само приложение (RustFS из deploy/compose); в
+	// staging и prod его создаёт администратор с версионированием, и
+	// недоступность хранилища при запуске — предупреждение, а не отказ:
+	// остальной платформе хранилище не нужно.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if cfg.App.Env == "dev" {
+		err = bucket.Create(ctx)
+	} else {
+		err = bucket.Check(ctx)
+	}
+	if err != nil {
+		tel.Logger.Warn("обновление прошивки: бакет образов недоступен", "bucket", cfg.Firmware.Bucket, "err", err)
+	}
+	return ota.New(pool, provisioningrepo.Firmware{}, bucket, cfg.Firmware.MaxAttempts, clk, tel.Logger), nil
 }
 
 // newStepCA — клиент step-ca из provisioning.ca_*: корень устройств и ключ

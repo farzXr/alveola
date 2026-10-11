@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -564,6 +565,27 @@ func (e DeviceStatusStatus) Valid() bool {
 	case DeviceStatusStatusOnline:
 		return true
 	case DeviceStatusStatusUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FirmwareUpdateReportOutcome.
+const (
+	FirmwareUpdateReportOutcomeFailed     FirmwareUpdateReportOutcome = "failed"
+	FirmwareUpdateReportOutcomeRolledBack FirmwareUpdateReportOutcome = "rolledBack"
+	FirmwareUpdateReportOutcomeSucceeded  FirmwareUpdateReportOutcome = "succeeded"
+)
+
+// Valid indicates whether the value is a known member of the FirmwareUpdateReportOutcome enum.
+func (e FirmwareUpdateReportOutcome) Valid() bool {
+	switch e {
+	case FirmwareUpdateReportOutcomeFailed:
+		return true
+	case FirmwareUpdateReportOutcomeRolledBack:
+		return true
+	case FirmwareUpdateReportOutcomeSucceeded:
 		return true
 	default:
 		return false
@@ -2493,6 +2515,33 @@ type DeviceUnbindResult struct {
 	Device    Device `json:"device"`
 }
 
+// FirmwareUpdate Предложение обновления (R1.2.1). Версия и secure_version взяты из описания приложения в самом образе при публикации.
+type FirmwareUpdate struct {
+	// ImagePath Путь образа на точке входа устройств (/api/v1/devices/firmware/{releaseId}/image).
+	ImagePath string             `json:"imagePath"`
+	ReleaseId openapi_types.UUID `json:"releaseId"`
+
+	// SecureVersion secure_version образа (anti-rollback): устройство отклоняет образ ниже значения eFuse до загрузки.
+	SecureVersion int    `json:"secureVersion"`
+	Sha256        string `json:"sha256"`
+	SizeBytes     int    `json:"sizeBytes"`
+
+	// Version PROJECT_VER, MAJOR.MINOR.PATCH
+	Version string `json:"version"`
+}
+
+// FirmwareUpdateReport defines model for FirmwareUpdateReport.
+type FirmwareUpdateReport struct {
+	Outcome FirmwareUpdateReportOutcome `json:"outcome"`
+
+	// Reason Причина отказа для журнала (код esp_err либо текст)
+	Reason    *string            `json:"reason,omitempty"`
+	ReleaseId openapi_types.UUID `json:"releaseId"`
+}
+
+// FirmwareUpdateReportOutcome defines model for FirmwareUpdateReport.Outcome.
+type FirmwareUpdateReportOutcome string
+
 // HistoryRangeProblem Ответ 400 запроса истории (getTelemetryHistory): окно шире допустимого для разрешения либо точек больше maxPoints. Разрешение не понижается сервером молча (FR-25); поля называют допустимое разрешение для запрошенного окна и наибольшую ширину окна запрошенного разрешения, чтобы клиент перезапросил, не разбирая detail. У прочих ответов 400 этих полей нет.
 type HistoryRangeProblem struct {
 	// AllowedResolution Наиболее подробное разрешение, в которое укладывается запрошенное окно
@@ -3345,6 +3394,12 @@ type RotateDeviceCertificateParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// CheckFirmwareUpdateParams defines parameters for CheckFirmwareUpdate.
+type CheckFirmwareUpdateParams struct {
+	// CurrentVersion PROJECT_VER прошивки устройства (MAJOR.MINOR.PATCH)
+	CurrentVersion string `form:"currentVersion" json:"currentVersion"`
+}
+
 // AcceptInvitationParams defines parameters for AcceptInvitation.
 type AcceptInvitationParams struct {
 	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
@@ -3895,6 +3950,9 @@ type BootstrapDeviceJSONRequestBody = DeviceBootstrapRequest
 // RotateDeviceCertificateJSONRequestBody defines body for RotateDeviceCertificate for application/json ContentType.
 type RotateDeviceCertificateJSONRequestBody RotateDeviceCertificateJSONBody
 
+// ReportFirmwareUpdateJSONRequestBody defines body for ReportFirmwareUpdate for application/json ContentType.
+type ReportFirmwareUpdateJSONRequestBody = FirmwareUpdateReport
+
 // CreateOrganizationJSONRequestBody defines body for CreateOrganization for application/json ContentType.
 type CreateOrganizationJSONRequestBody = OrganizationCreateRequest
 
@@ -4356,6 +4414,15 @@ type ServerInterface interface {
 	// RotateDeviceCertificate Плановая ротация операционного сертификата (FR-17c)
 	// (POST /devices/certificate/rotate)
 	RotateDeviceCertificate(w http.ResponseWriter, r *http.Request, params RotateDeviceCertificateParams)
+	// ReportFirmwareUpdate Результат обновления прошивки
+	// (POST /devices/firmware/report)
+	ReportFirmwareUpdate(w http.ResponseWriter, r *http.Request)
+	// CheckFirmwareUpdate Проверка обновления прошивки устройством (FR-19b)
+	// (GET /devices/firmware/update)
+	CheckFirmwareUpdate(w http.ResponseWriter, r *http.Request, params CheckFirmwareUpdateParams)
+	// DownloadFirmwareImage Образ выпуска, предложенного устройству
+	// (GET /devices/firmware/{releaseId}/image)
+	DownloadFirmwareImage(w http.ResponseWriter, r *http.Request, releaseId openapi_types.UUID)
 	// AcceptInvitation Принять приглашение в организацию (FR-7)
 	// (POST /invitations/{token}/accept)
 	AcceptInvitation(w http.ResponseWriter, r *http.Request, token string, params AcceptInvitationParams)
@@ -4844,6 +4911,79 @@ func (siw *ServerInterfaceWrapper) RotateDeviceCertificate(w http.ResponseWriter
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RotateDeviceCertificate(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReportFirmwareUpdate operation middleware
+func (siw *ServerInterfaceWrapper) ReportFirmwareUpdate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReportFirmwareUpdate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckFirmwareUpdate operation middleware
+func (siw *ServerInterfaceWrapper) CheckFirmwareUpdate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CheckFirmwareUpdateParams
+
+	// ------------- Required query parameter "currentVersion" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "currentVersion", r.URL.Query(), &params.CurrentVersion, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "currentVersion"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "currentVersion", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckFirmwareUpdate(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadFirmwareImage operation middleware
+func (siw *ServerInterfaceWrapper) DownloadFirmwareImage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "releaseId" -------------
+	var releaseId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "releaseId", r.PathValue("releaseId"), &releaseId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "releaseId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadFirmwareImage(w, r, releaseId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -9202,6 +9342,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/billing/webhooks/{provider}", wrapper.HandleBillingWebhook)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/devices/bootstrap", wrapper.BootstrapDevice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/devices/certificate/rotate", wrapper.RotateDeviceCertificate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/devices/firmware/{releaseId}/image", wrapper.DownloadFirmwareImage)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/devices/firmware/report", wrapper.ReportFirmwareUpdate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/devices/firmware/update", wrapper.CheckFirmwareUpdate)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/invitations/{token}/accept", wrapper.AcceptInvitation)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/me", wrapper.DeleteOwnProfile)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/me", wrapper.GetCurrentUser)
@@ -10037,6 +10180,359 @@ type RotateDeviceCertificate503ApplicationProblemPlusJSONResponse struct {
 }
 
 func (response RotateDeviceCertificate503ApplicationProblemPlusJSONResponse) VisitRotateDeviceCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportFirmwareUpdateRequestObject struct {
+	Body *ReportFirmwareUpdateJSONRequestBody
+}
+
+type ReportFirmwareUpdateResponseObject interface {
+	VisitReportFirmwareUpdateResponse(w http.ResponseWriter) error
+}
+
+type ReportFirmwareUpdate204Response struct {
+}
+
+func (response ReportFirmwareUpdate204Response) VisitReportFirmwareUpdateResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ReportFirmwareUpdate400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ReportFirmwareUpdate400ApplicationProblemPlusJSONResponse) VisitReportFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportFirmwareUpdate401ApplicationProblemPlusJSONResponse Problem
+
+func (response ReportFirmwareUpdate401ApplicationProblemPlusJSONResponse) VisitReportFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportFirmwareUpdate404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response ReportFirmwareUpdate404ApplicationProblemPlusJSONResponse) VisitReportFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportFirmwareUpdate422ApplicationProblemPlusJSONResponse struct {
+	ValidationProblemApplicationProblemPlusJSONResponse
+}
+
+func (response ReportFirmwareUpdate422ApplicationProblemPlusJSONResponse) VisitReportFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportFirmwareUpdate429ApplicationProblemPlusJSONResponse struct {
+	TooManyRequestsApplicationProblemPlusJSONResponse
+}
+
+func (response ReportFirmwareUpdate429ApplicationProblemPlusJSONResponse) VisitReportFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRateLimitLimit != nil {
+		w.Header().Set("X-RateLimit-Limit", fmt.Sprint(*response.Headers.XRateLimitLimit))
+	}
+	if response.Headers.XRateLimitRemaining != nil {
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(*response.Headers.XRateLimitRemaining))
+	}
+	if response.Headers.XRateLimitReset != nil {
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprint(*response.Headers.XRateLimitReset))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReportFirmwareUpdate503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response ReportFirmwareUpdate503ApplicationProblemPlusJSONResponse) VisitReportFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckFirmwareUpdateRequestObject struct {
+	Params CheckFirmwareUpdateParams
+}
+
+type CheckFirmwareUpdateResponseObject interface {
+	VisitCheckFirmwareUpdateResponse(w http.ResponseWriter) error
+}
+
+type CheckFirmwareUpdate200JSONResponse FirmwareUpdate
+
+func (response CheckFirmwareUpdate200JSONResponse) VisitCheckFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckFirmwareUpdate204Response struct {
+}
+
+func (response CheckFirmwareUpdate204Response) VisitCheckFirmwareUpdateResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type CheckFirmwareUpdate400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response CheckFirmwareUpdate400ApplicationProblemPlusJSONResponse) VisitCheckFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckFirmwareUpdate401ApplicationProblemPlusJSONResponse Problem
+
+func (response CheckFirmwareUpdate401ApplicationProblemPlusJSONResponse) VisitCheckFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckFirmwareUpdate429ApplicationProblemPlusJSONResponse struct {
+	TooManyRequestsApplicationProblemPlusJSONResponse
+}
+
+func (response CheckFirmwareUpdate429ApplicationProblemPlusJSONResponse) VisitCheckFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRateLimitLimit != nil {
+		w.Header().Set("X-RateLimit-Limit", fmt.Sprint(*response.Headers.XRateLimitLimit))
+	}
+	if response.Headers.XRateLimitRemaining != nil {
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(*response.Headers.XRateLimitRemaining))
+	}
+	if response.Headers.XRateLimitReset != nil {
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprint(*response.Headers.XRateLimitReset))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckFirmwareUpdate503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response CheckFirmwareUpdate503ApplicationProblemPlusJSONResponse) VisitCheckFirmwareUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadFirmwareImageRequestObject struct {
+	ReleaseId openapi_types.UUID `json:"releaseId"`
+}
+
+type DownloadFirmwareImageResponseObject interface {
+	VisitDownloadFirmwareImageResponse(w http.ResponseWriter) error
+}
+
+type DownloadFirmwareImage200ApplicationoctetStreamResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response DownloadFirmwareImage200ApplicationoctetStreamResponse) VisitDownloadFirmwareImageResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type DownloadFirmwareImage400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadFirmwareImage400ApplicationProblemPlusJSONResponse) VisitDownloadFirmwareImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadFirmwareImage401ApplicationProblemPlusJSONResponse Problem
+
+func (response DownloadFirmwareImage401ApplicationProblemPlusJSONResponse) VisitDownloadFirmwareImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadFirmwareImage404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadFirmwareImage404ApplicationProblemPlusJSONResponse) VisitDownloadFirmwareImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadFirmwareImage429ApplicationProblemPlusJSONResponse struct {
+	TooManyRequestsApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadFirmwareImage429ApplicationProblemPlusJSONResponse) VisitDownloadFirmwareImageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRateLimitLimit != nil {
+		w.Header().Set("X-RateLimit-Limit", fmt.Sprint(*response.Headers.XRateLimitLimit))
+	}
+	if response.Headers.XRateLimitRemaining != nil {
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(*response.Headers.XRateLimitRemaining))
+	}
+	if response.Headers.XRateLimitReset != nil {
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprint(*response.Headers.XRateLimitReset))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadFirmwareImage503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response DownloadFirmwareImage503ApplicationProblemPlusJSONResponse) VisitDownloadFirmwareImageResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -20776,6 +21272,15 @@ type StrictServerInterface interface {
 	// RotateDeviceCertificate Плановая ротация операционного сертификата (FR-17c)
 	// (POST /devices/certificate/rotate)
 	RotateDeviceCertificate(ctx context.Context, request RotateDeviceCertificateRequestObject) (RotateDeviceCertificateResponseObject, error)
+	// ReportFirmwareUpdate Результат обновления прошивки
+	// (POST /devices/firmware/report)
+	ReportFirmwareUpdate(ctx context.Context, request ReportFirmwareUpdateRequestObject) (ReportFirmwareUpdateResponseObject, error)
+	// CheckFirmwareUpdate Проверка обновления прошивки устройством (FR-19b)
+	// (GET /devices/firmware/update)
+	CheckFirmwareUpdate(ctx context.Context, request CheckFirmwareUpdateRequestObject) (CheckFirmwareUpdateResponseObject, error)
+	// DownloadFirmwareImage Образ выпуска, предложенного устройству
+	// (GET /devices/firmware/{releaseId}/image)
+	DownloadFirmwareImage(ctx context.Context, request DownloadFirmwareImageRequestObject) (DownloadFirmwareImageResponseObject, error)
 	// AcceptInvitation Принять приглашение в организацию (FR-7)
 	// (POST /invitations/{token}/accept)
 	AcceptInvitation(ctx context.Context, request AcceptInvitationRequestObject) (AcceptInvitationResponseObject, error)
@@ -21239,6 +21744,89 @@ func (sh *strictHandler) RotateDeviceCertificate(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RotateDeviceCertificateResponseObject); ok {
 		if err := validResponse.VisitRotateDeviceCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReportFirmwareUpdate operation middleware
+func (sh *strictHandler) ReportFirmwareUpdate(w http.ResponseWriter, r *http.Request) {
+	var request ReportFirmwareUpdateRequestObject
+
+	var body ReportFirmwareUpdateJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReportFirmwareUpdate(ctx, request.(ReportFirmwareUpdateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReportFirmwareUpdate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReportFirmwareUpdateResponseObject); ok {
+		if err := validResponse.VisitReportFirmwareUpdateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckFirmwareUpdate operation middleware
+func (sh *strictHandler) CheckFirmwareUpdate(w http.ResponseWriter, r *http.Request, params CheckFirmwareUpdateParams) {
+	var request CheckFirmwareUpdateRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CheckFirmwareUpdate(ctx, request.(CheckFirmwareUpdateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckFirmwareUpdate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckFirmwareUpdateResponseObject); ok {
+		if err := validResponse.VisitCheckFirmwareUpdateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadFirmwareImage operation middleware
+func (sh *strictHandler) DownloadFirmwareImage(w http.ResponseWriter, r *http.Request, releaseId openapi_types.UUID) {
+	var request DownloadFirmwareImageRequestObject
+
+	request.ReleaseId = releaseId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DownloadFirmwareImage(ctx, request.(DownloadFirmwareImageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadFirmwareImage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadFirmwareImageResponseObject); ok {
+		if err := validResponse.VisitDownloadFirmwareImageResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -161,6 +161,18 @@ spec:
             # ALVEOLA_PROVISIONING__BROKER_API_KEY и _SECRET в Secret
             # приложения (install.sh из секрета emqx).
             - {name: ALVEOLA_PROVISIONING__BROKER_API_URL, value: {{ $root.Values.provisioning.brokerAPIURL | quote }}}
+            {{- if $root.Values.firmware.enabled }}
+            # Обновление прошивки по воздуху (R1.2.1): образы — в бакете
+            # объектного хранилища (ключ доступа ALVEOLA_OBJECTSTORE__ACCESS_KEY
+            # и _SECRET_KEY — в Secret приложения, install.sh), открытые ключи
+            # подписи выпусков — ConfigMap для alveola firmware publish
+            # (kubectl exec). Только процессу serve: задаче миграций
+            # хранилище не нужно.
+            - {name: ALVEOLA_OBJECTSTORE__ENDPOINT, value: {{ required "firmware.objectStore.endpoint обязателен" $root.Values.firmware.objectStore.endpoint | quote }}}
+            - {name: ALVEOLA_OBJECTSTORE__REGION, value: {{ $root.Values.firmware.objectStore.region | quote }}}
+            - {name: ALVEOLA_FIRMWARE__BUCKET, value: {{ required "firmware.bucket обязателен" $root.Values.firmware.bucket | quote }}}
+            - {name: ALVEOLA_FIRMWARE__SIGNING_KEYS_FILE, value: /etc/alveola/firmware/signing-keys.pem}
+            {{- end }}
             {{- end }}
           envFrom:
             # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD, ALVEOLA_MQTT__PASSWORD,
@@ -204,6 +216,9 @@ spec:
             - {name: device-tls, mountPath: /etc/alveola/device-tls, readOnly: true}
             - {name: device-pki, mountPath: /etc/alveola/pki, readOnly: true}
             - {name: provisioner, mountPath: /etc/alveola/provisioner, readOnly: true}
+            {{- if $root.Values.firmware.enabled }}
+            - {name: firmware-keys, mountPath: /etc/alveola/firmware, readOnly: true}
+            {{- end }}
       volumes:
         - name: device-tls
           secret: {secretName: {{ $root.Values.provisioning.tlsSecret }}}
@@ -219,5 +234,12 @@ spec:
             secretName: {{ $root.Values.provisioning.provisionerSecret }}
             items:
               - {key: provisioner.key.json, path: provisioner.key.json}
+        {{- if $root.Values.firmware.enabled }}
+        - name: firmware-keys
+          configMap:
+            name: {{ $root.Values.firmware.signingKeysConfigMap }}
+            items:
+              - {key: signing-keys.pem, path: signing-keys.pem}
+        {{- end }}
           {{- end }}
 {{- end }}

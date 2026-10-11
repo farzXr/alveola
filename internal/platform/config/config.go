@@ -54,6 +54,10 @@ type Config struct {
 	Bus Bus `koanf:"bus"`
 	// Provisioning — точка входа устройств device.<домен> (R1.1.2).
 	Provisioning Provisioning `koanf:"provisioning"`
+	// ObjectStore — S3-совместимое объектное хранилище (R1.2.1).
+	ObjectStore ObjectStore `koanf:"objectstore"`
+	// Firmware — обновление прошивки устройств по воздуху (R1.2.1).
+	Firmware Firmware `koanf:"firmware"`
 }
 
 // App — сведения о процессе.
@@ -341,6 +345,42 @@ type Provisioning struct {
 	RotationOverlap time.Duration `koanf:"rotation_overlap" validate:"gte=1h,lte=336h"`
 }
 
+// ObjectStore — S3-совместимое объектное хранилище (C4 L2 09b,
+// object_storage: подписанные образы прошивок, далее — архивы выгрузок):
+// Selectel в staging и prod, RustFS в dev и тестах (R1.2.1). Пустой
+// Endpoint — хранилище не настроено, и функции, которым оно нужно
+// (обновление по воздуху), выключены.
+type ObjectStore struct {
+	// Endpoint — host:port API S3 (s3.ru-1.storage.selcloud.ru:443; dev —
+	// localhost:9100).
+	Endpoint string `koanf:"endpoint" validate:"omitempty,hostname_port"`
+	// Region — регион бакетов (ru-1); пусто — определяется запросом
+	// расположения бакета.
+	Region string `koanf:"region"`
+	// AccessKey, SecretKey — ключ сервисного пользователя хранилища.
+	AccessKey string `koanf:"access_key" validate:"required_with=Endpoint"`
+	SecretKey Secret `koanf:"secret_key" validate:"required_with=Endpoint"`
+	// TLS — HTTPS к хранилищу; false допустимо только в dev (crossRules).
+	TLS bool `koanf:"tls"`
+}
+
+// Firmware — обновление прошивки по воздуху (FR-19b, US-307; R1.2.1).
+// Пустой Bucket — сервер OTA выключен: проверка обновления устройством
+// отвечает «обновлений нет».
+type Firmware struct {
+	// Bucket — бакет подписанных образов (alveola-firmware); требует
+	// objectstore.endpoint.
+	Bucket string `koanf:"bucket"`
+	// SigningKeysFile — открытые ключи подписи выпусков Secure Boot v2 в
+	// PEM (sb-pub-0.pem и sb-pub-1.pem подряд; R1.0.3, раздел 4.5.1): ими
+	// alveola firmware publish проверяет образ. Процессу serve не нужен.
+	SigningKeysFile string `koanf:"signing_keys_file"`
+	// MaxAttempts — сколько раз устройству предлагается образ после
+	// неудачной загрузки; исчерпанные попытки — отказ, учитываемый в
+	// пороге остановки выката.
+	MaxAttempts int `koanf:"max_attempts" validate:"gte=1,lte=10"`
+}
+
 // CH — ClickHouse, хранилище телеметрии (13a-technology-stack.md, раздел
 // 2.2; 06-data-contracts.md, раздел 4.4). На R0–R1 — один узел (13a,
 // раздел 13).
@@ -440,6 +480,9 @@ func defaults() map[string]any {
 		"provisioning.revocation_ban_ttl": "5m",
 		// Окно перекрытия ротации (R1.1.6): трое суток.
 		"provisioning.rotation_overlap": "72h",
+		// Объектное хранилище и обновление по воздуху (R1.2.1).
+		"objectstore.tls":       true,
+		"firmware.max_attempts": 3,
 	}
 }
 

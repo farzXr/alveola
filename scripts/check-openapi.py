@@ -46,6 +46,9 @@ ANONYMOUS = {
 # повторный вызов безвреден по построению.
 NO_IDEMPOTENCY = {
     "/auth/logout",
+    # Отчёт устройства о результате обновления прошивки (R1.2.1): повтор
+    # того же отчёта не меняет состояния обновления.
+    "/devices/firmware/report",
     "/auth/password-reset",
     "/billing/webhooks/{provider}",
 }

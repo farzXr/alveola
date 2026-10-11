@@ -51,6 +51,10 @@ type Options struct {
 	Provisioning port.DeviceProvisioning
 	// Trust — наборы доверия: какой иерархией выпущен сертификат клиента.
 	Trust *Trust
+	// Firmware — сервер обновления прошивки (R1.2.1); nil — выключен
+	// (firmware.bucket пуст): проверка отвечает 204, загрузка и отчёт —
+	// 404.
+	Firmware Firmware
 	// Limiter — ограничение частоты; nil — без ограничения.
 	Limiter RateLimiter
 	// Problems — ответ об ошибке (RFC 9457; problem.Mapper Gateway).
@@ -59,8 +63,10 @@ type Options struct {
 }
 
 // Handler — маршруты точки входа: первичный выпуск по заводскому
-// сертификату (bootstrapDevice, R1.1.3) и ротация по операционному
-// (rotateDeviceCertificate, R1.1.6).
+// сертификату (bootstrapDevice, R1.1.3), ротация по операционному
+// (rotateDeviceCertificate, R1.1.6) и обновление прошивки по
+// операционному (checkFirmwareUpdate, downloadFirmwareImage,
+// reportFirmwareUpdate; R1.2.1).
 func Handler(opts Options) http.Handler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
@@ -69,6 +75,12 @@ func Handler(opts Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle(BootstrapPattern, s.requireChain(ChainFactory, s.limitBootstrap(http.HandlerFunc(s.bootstrap))))
 	mux.Handle(RotatePattern, s.requireChain(ChainOperational, s.limitRotate(http.HandlerFunc(s.rotate))))
+	firmware := func(h http.HandlerFunc) http.Handler {
+		return s.requireChain(ChainOperational, s.operational(s.limitFirmware(h)))
+	}
+	mux.Handle(FirmwareCheckPattern, firmware(s.checkFirmware))
+	mux.Handle(FirmwareImagePattern, firmware(s.firmwareImage))
+	mux.Handle(FirmwareReportPattern, firmware(s.reportFirmware))
 	return mux
 }
 

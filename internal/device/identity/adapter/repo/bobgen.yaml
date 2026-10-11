@@ -21,6 +21,11 @@ psql:
     devices.outbox:
     devices.device_certificates:
     devices.device_crl:
+    # Обновление прошивки модуля device/provisioning (R1.2.1, SQL-строкой).
+    devices.firmware_releases:
+    devices.firmware_rollouts:
+    devices.firmware_rollout_devices:
+    devices.device_firmware:
     # Очередь заданий river модуля device/provisioning (R1.1.6).
     devices.river_client:
     devices.river_client_queue:

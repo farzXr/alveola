@@ -50,6 +50,21 @@ func (Unimplemented) RotateDeviceCertificate(context.Context, api.RotateDeviceCe
 	return nil, notImplemented("RotateDeviceCertificate")
 }
 
+// ReportFirmwareUpdate — операция ещё не реализована (POST /devices/firmware/report).
+func (Unimplemented) ReportFirmwareUpdate(context.Context, api.ReportFirmwareUpdateRequestObject) (api.ReportFirmwareUpdateResponseObject, error) {
+	return nil, notImplemented("ReportFirmwareUpdate")
+}
+
+// CheckFirmwareUpdate — операция ещё не реализована (GET /devices/firmware/update).
+func (Unimplemented) CheckFirmwareUpdate(context.Context, api.CheckFirmwareUpdateRequestObject) (api.CheckFirmwareUpdateResponseObject, error) {
+	return nil, notImplemented("CheckFirmwareUpdate")
+}
+
+// DownloadFirmwareImage — операция ещё не реализована (GET /devices/firmware/{releaseId}/image).
+func (Unimplemented) DownloadFirmwareImage(context.Context, api.DownloadFirmwareImageRequestObject) (api.DownloadFirmwareImageResponseObject, error) {
+	return nil, notImplemented("DownloadFirmwareImage")
+}
+
 // AcceptInvitation — операция ещё не реализована (POST /invitations/{token}/accept).
 func (Unimplemented) AcceptInvitation(context.Context, api.AcceptInvitationRequestObject) (api.AcceptInvitationResponseObject, error) {
 	return nil, notImplemented("AcceptInvitation")

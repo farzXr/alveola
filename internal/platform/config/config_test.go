@@ -62,6 +62,10 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "http://localhost:8180", cfg.KeycloakAdmin.BaseURL)
 	assert.Equal(t, "alveola", cfg.KeycloakAdmin.Realm)
 	assert.Equal(t, "alveola-admin", cfg.KeycloakAdmin.ClientID)
+	assert.Empty(t, cfg.ObjectStore.Endpoint, "объектное хранилище по умолчанию не настроено")
+	assert.True(t, cfg.ObjectStore.TLS, "к хранилищу — по HTTPS")
+	assert.Empty(t, cfg.Firmware.Bucket, "сервер OTA по умолчанию выключен")
+	assert.Equal(t, 3, cfg.Firmware.MaxAttempts)
 }
 
 // Секрет из конфигурации не попадает в сообщение об ошибке валидации.
@@ -187,6 +191,17 @@ func TestLoad_FailFast(t *testing.T) {
 		{"точка входа на адресе клиентского API", []string{"ALVEOLA_PROVISIONING__ADDR=:8000", "ALVEOLA_PROVISIONING__CERT_FILE=c",
 			"ALVEOLA_PROVISIONING__KEY_FILE=k", "ALVEOLA_PROVISIONING__FACTORY_CA_FILE=f", "ALVEOLA_PROVISIONING__DEVICE_CA_FILE=d"},
 			true, "provisioning.addr: совпадает с адресом другого слушателя"},
+		{"адрес хранилища без порта", []string{"ALVEOLA_OBJECTSTORE__ENDPOINT=s3.ru-1.storage.selcloud.ru"}, true,
+			"objectstore.endpoint: ожидается адрес вида host:port"},
+		{"хранилище без ключа", []string{"ALVEOLA_OBJECTSTORE__ENDPOINT=localhost:9100"}, true,
+			"objectstore.access_key: обязательное значение, если задано Endpoint"},
+		{"хранилище без TLS вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_OBJECTSTORE__ENDPOINT=s3:443",
+			"ALVEOLA_OBJECTSTORE__ACCESS_KEY=a", "ALVEOLA_OBJECTSTORE__SECRET_KEY=s", "ALVEOLA_OBJECTSTORE__TLS=false"}, true,
+			"objectstore.tls: false допустимо только в dev"},
+		{"бакет прошивок без хранилища", []string{"ALVEOLA_FIRMWARE__BUCKET=alveola-firmware"}, true,
+			"firmware.bucket: нужен objectstore.endpoint"},
+		{"попыток загрузки образа больше 10", []string{"ALVEOLA_FIRMWARE__MAX_ATTEMPTS=11"}, true,
+			"firmware.max_attempts: должно быть не больше 10"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -261,4 +276,6 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.NotEmpty(t, cfg.KeycloakAdmin.ClientSecret.Reveal())
 	assert.NotEmpty(t, cfg.WebPush.VAPIDPublicKey, "канал push включён в dev (R0.8.6)")
 	assert.NotEmpty(t, cfg.WebPush.VAPIDPrivateKey.Reveal())
+	assert.Equal(t, "localhost:9100", cfg.ObjectStore.Endpoint, "RustFS локального окружения (R1.2.1)")
+	assert.Equal(t, "alveola-firmware", cfg.Firmware.Bucket)
 }

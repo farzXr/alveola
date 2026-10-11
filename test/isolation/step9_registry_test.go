@@ -62,8 +62,10 @@ var registry = []registryRow{
 	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}, Check: checkLivenessSeeder},
 	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
 	// devices.device_certificates — реестр операционных сертификатов
-	// (R1.1.3): выпуск без контекста организации.
-	{ID: "И-10", Role: pg.RoleProvisioner, Tables: []string{"devices.devices", "devices.device_certificates", "devices.device_crl"},
+	// (R1.1.3): выпуск без контекста организации. Обновление прошивки
+	// (R1.2.1): выпуски, выкаты и состояние обновления устройств.
+	{ID: "И-10", Role: pg.RoleProvisioner, Tables: []string{"devices.devices", "devices.device_certificates", "devices.device_crl",
+		"devices.firmware_releases", "devices.firmware_rollouts", "devices.firmware_rollout_devices", "devices.device_firmware"},
 		Check: checkProvisioner},
 }
 
@@ -411,6 +413,13 @@ func checkValidator(t *testing.T, e *env) {
 		`DELETE FROM devices.devices`,
 		`SELECT count(*) FROM devices.outbox`,
 		`DELETE FROM devices.device_crl`,
+		// Выпуски не изменяются и не удаляются (запрет понижения сверяет с
+		// каждым опубликованным), группа выката только пополняется.
+		`UPDATE devices.firmware_releases SET secure_version = 0`,
+		`DELETE FROM devices.firmware_releases`,
+		`UPDATE devices.firmware_rollouts SET release_id = gen_random_uuid()`,
+		`DELETE FROM devices.firmware_rollout_devices`,
+		`DELETE FROM devices.device_firmware`,
 	} {
 		// И-4 tenant-isolation.md: операция за пределами прав роли разрешения.
 		err := e.pool.InSystemTx(ctx, pg.RoleValidator, func(tx pgx.Tx) error {
@@ -669,6 +678,13 @@ func checkBinder(t *testing.T, e *env) {
 		`DELETE FROM devices.device_claims`,
 		`SELECT count(*) FROM devices.outbox`,
 		`DELETE FROM devices.device_crl`,
+		// Выпуски не изменяются и не удаляются (запрет понижения сверяет с
+		// каждым опубликованным), группа выката только пополняется.
+		`UPDATE devices.firmware_releases SET secure_version = 0`,
+		`DELETE FROM devices.firmware_releases`,
+		`UPDATE devices.firmware_rollouts SET release_id = gen_random_uuid()`,
+		`DELETE FROM devices.firmware_rollout_devices`,
+		`DELETE FROM devices.device_firmware`,
 	} {
 		// И-1 tenant-isolation.md: операция за пределами прав роли привязки.
 		err := e.pool.InSystemTx(ctx, pg.RoleBinder, func(tx pgx.Tx) error {
@@ -769,6 +785,13 @@ func checkPlatformAdmin(t *testing.T, e *env) {
 		`SELECT claim_code_hmac FROM devices.device_claims`,
 		`SELECT count(*) FROM devices.outbox`,
 		`DELETE FROM devices.device_crl`,
+		// Выпуски не изменяются и не удаляются (запрет понижения сверяет с
+		// каждым опубликованным), группа выката только пополняется.
+		`UPDATE devices.firmware_releases SET secure_version = 0`,
+		`DELETE FROM devices.firmware_releases`,
+		`UPDATE devices.firmware_rollouts SET release_id = gen_random_uuid()`,
+		`DELETE FROM devices.firmware_rollout_devices`,
+		`DELETE FROM devices.device_firmware`,
 	} {
 		// И-2 tenant-isolation.md: операция за пределами прав роли поддержки.
 		err := e.pool.InSystemTx(ctx, pg.RolePlatformAdmin, func(tx pgx.Tx) error {
@@ -852,11 +875,13 @@ func checkLivenessSeeder(t *testing.T, e *env) {
 	assert.ElementsMatch(t, []string{"device_id", "tenant_id", "site_id", "status"}, columns, "И-8: колоночные права роли засева")
 }
 
-// checkProvisioner — И-10 (R1.1.3, R1.1.5): роль выпуска сертификатов
+// checkProvisioner — И-10 (R1.1.3, R1.1.5, R1.2.1): роль выпуска сертификатов
 // читает четыре колонки реестра устройств любой организации (выпуск идёт
 // без контекста: устройство может быть ещё не привязано) и пишет только
-// реестр сертификатов — вставка выпущенного и отметка отзыва — и список
-// отзыва devices.device_crl. Метаданные
+// реестр сертификатов — вставка выпущенного и отметка отзыва, — список
+// отзыва devices.device_crl и таблицы обновления прошивки (выпуски только
+// добавляются, выкаты меняют состояние и долю, группа только
+// пополняется, состояние устройства — вставка и изменение). Метаданные
 // устройства, его изменение, коды привязки, исходящая таблица и прочие
 // колонки сертификата ей недоступны; рабочей роли реестр сертификатов
 // недоступен вовсе.
@@ -897,6 +922,33 @@ func checkProvisioner(t *testing.T, e *env) {
 		require.NoError(t, err)
 		var n int
 		require.NoError(t, tx.QueryRow(ctx, `SELECT count(*) FROM devices.device_crl`).Scan(&n))
+		// Обновление прошивки (R1.2.1): выпуск, выкат с явной группой из
+		// устройства организации A и состояние обновления устройства
+		// организации B — без контекста организации.
+		release, rollout := uuid.New(), uuid.New()
+		_, err = tx.Exec(ctx, `
+			INSERT INTO devices.firmware_releases (release_id, version, version_major, version_minor, version_patch,
+			    secure_version, sha256, size_bytes, object_key, signer_key_digest, idf_version, published_at)
+			VALUES ($1, '0.3.0', 0, 3, 0, 1, repeat('a', 64), 1024, 'firmware/0.3.0/a.bin', repeat('b', 64), 'v5.5.5', now())`,
+			release)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `
+			INSERT INTO devices.firmware_rollouts (rollout_id, release_id, state, percent, max_failures, created_at, updated_at)
+			VALUES ($1, $2, 'RUNNING', 0, 1, now(), now())`, rollout, release)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `UPDATE devices.firmware_rollouts SET percent = 10, updated_at = now() WHERE rollout_id = $1`, rollout)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `INSERT INTO devices.firmware_rollout_devices (rollout_id, device_id) VALUES ($1, $2)`,
+			rollout, device)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `
+			INSERT INTO devices.device_firmware (device_id, reported_version, reported_at, updated_at)
+			VALUES ($1, '0.2.0', now(), now())`, e.tenants.B.DeviceIDs[0])
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `
+			UPDATE devices.device_firmware SET rollout_id = $2, state = 'OFFERED', attempts = 1, updated_at = now()
+			WHERE device_id = $1`, e.tenants.B.DeviceIDs[0], rollout)
+		require.NoError(t, err)
 		return nil
 	}))
 
@@ -911,6 +963,13 @@ func checkProvisioner(t *testing.T, e *env) {
 		`SELECT count(*) FROM devices.device_claims`,
 		`SELECT count(*) FROM devices.outbox`,
 		`DELETE FROM devices.device_crl`,
+		// Выпуски не изменяются и не удаляются (запрет понижения сверяет с
+		// каждым опубликованным), группа выката только пополняется.
+		`UPDATE devices.firmware_releases SET secure_version = 0`,
+		`DELETE FROM devices.firmware_releases`,
+		`UPDATE devices.firmware_rollouts SET release_id = gen_random_uuid()`,
+		`DELETE FROM devices.firmware_rollout_devices`,
+		`DELETE FROM devices.device_firmware`,
 	} {
 		// И-10 tenant-isolation.md: операция за пределами прав роли выпуска.
 		err := e.pool.InSystemTx(ctx, pg.RoleProvisioner, func(tx pgx.Tx) error {
@@ -931,6 +990,14 @@ func checkProvisioner(t *testing.T, e *env) {
 		return err
 	})
 	assert.Equal(t, "42501", pgCode(err), "рабочей роли доступен список отзыва")
+	for _, table := range []string{"devices.firmware_releases", "devices.firmware_rollouts",
+		"devices.firmware_rollout_devices", "devices.device_firmware"} {
+		err = e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `SELECT count(*) FROM `+table)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "рабочей роли доступна %s", table)
+	}
 
 	rows, err := e.admin.Query(ctx, `
 		SELECT column_name FROM information_schema.column_privileges

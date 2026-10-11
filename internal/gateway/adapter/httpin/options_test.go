@@ -47,6 +47,10 @@ func TestRegister_IncludeSeparatesSupport(t *testing.T) {
 	assert.Empty(t, route(client, http.MethodPost, "/api/v1/devices/bootstrap"), "bootstrap — не на клиентском слушателе")
 	assert.Empty(t, route(client, http.MethodPost, "/api/v1/devices/certificate/rotate"))
 	assert.True(t, httpin.IsDevice("POST /api/v1/devices/bootstrap"))
+	assert.True(t, httpin.IsDevice("POST /api/v1/devices/certificate/rotate"))
+	assert.True(t, httpin.IsDevice("GET /api/v1/devices/firmware/update"))
+	assert.True(t, httpin.IsDevice("GET /api/v1/devices/firmware/{releaseId}/image"))
+	assert.True(t, httpin.IsDevice("POST /api/v1/devices/firmware/report"))
 	assert.False(t, httpin.IsDevice("GET /api/v1/organizations/{orgId}/devices"))
 }
 

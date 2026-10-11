@@ -21,6 +21,8 @@ docs/diagrams/**/*.png
 
 # PKI устройств dev (make dev-pki, R1.1.1): учебный материал без паролей
 /deploy/compose/pki/
+# Ключ подписи прошивки стенда dev (make dev-firmware-keys, R1.2.1)
+/deploy/compose/firmware/
 
 # Покрытие и профили
 /coverage.*
