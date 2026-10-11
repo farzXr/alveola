@@ -45,8 +45,10 @@ import (
 	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
+	"alveola/internal/monitoring/app/alertquery"
 	monitoringalerts "alveola/internal/monitoring/app/alerts"
 	monitoringrules "alveola/internal/monitoring/app/rules"
+	monitoringport "alveola/internal/monitoring/port"
 	notificationbus "alveola/internal/notification/adapter/bus"
 	notificationemail "alveola/internal/notification/adapter/email"
 	notificationrepo "alveola/internal/notification/adapter/repo"
@@ -166,12 +168,21 @@ func apiStack(mux *http.ServeMux, cfg config.Config, tel *otel.Telemetry, pw htt
 func newAuthenticator(cfg config.Config) (*authn.Authenticator, error) { return authn.New(cfg.OIDC) }
 
 // newTelemetryAggregation — порт модуля telemetry/aggregation: текущие
-// показания из ClickHouse (R0.3.7), смена срока хранения (R0.6.5) и
-// история (R0.6.6; срок хранения тарифа — из порта Tenant Management).
-func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, clk clock.Clock) aggregationport.TelemetryAggregation {
+// показания из ClickHouse (R0.3.7; перечень и интервалы устройств — из
+// реестра, открытые тревоги — из Monitoring & Rules, R0.6.7), смена срока
+// хранения (R0.6.5) и история (R0.6.6; срок хранения тарифа — из порта
+// Tenant Management).
+func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, devices deviceport.DeviceRegistry,
+	alerts monitoringport.MonitoringRules, clk clock.Clock) aggregationport.TelemetryAggregation {
 	reader := chquery.New(conn)
-	return aggregationapp.New(aggregationlatest.New(reader), aggregationhistory.New(reader, tenants, clk),
+	return aggregationapp.New(aggregationlatest.New(reader, devices, alerts, clk), aggregationhistory.New(reader, tenants, clk),
 		aggregationlifecycle.New(reader))
+}
+
+// newMonitoringRules — порт модуля monitoring: чтение тревог (ListAlerts,
+// R0.6.7).
+func newMonitoringRules(pool *pg.Pool) monitoringport.MonitoringRules {
+	return alertquery.New(pool, monitoringrepo.New())
 }
 
 // newRedis — клиент Redis: серверные сессии BFF (R0.4.2), далее ключи

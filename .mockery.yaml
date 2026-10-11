@@ -44,6 +44,11 @@ packages:
   alveola/internal/telemetry/aggregation/port:
     interfaces:
       TelemetryAggregation:
+  # Порт Monitoring & Rules (R0.6.7): текущие показания проверяются без
+  # схемы rules.
+  alveola/internal/monitoring/port:
+    interfaces:
+      MonitoringRules:
   # Порты потребителя alerts.events и транспорта email (R0.3.6):
   # разбор события и формирование письма проверяются без базы и релея.
   # SystemDispatcher — потребитель notifications.requested (R0.4.7).

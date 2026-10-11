@@ -173,7 +173,18 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	tenant := newTenants(appService)
-	telemetryAggregation := newTelemetryAggregation(conn, tenant, clock)
+	limiter := newRateLimiter(universalClient, clock)
+	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, limiter, clock, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	deviceRegistry := newDevices(pool, bindingManager)
+	monitoringRules := newMonitoringRules(pool)
+	telemetryAggregation := newTelemetryAggregation(conn, tenant, deviceRegistry, monitoringRules, clock)
 	busTenantStatus, err := newSchedulerRetention(tenant, telemetryAggregation, bus, logger)
 	if err != nil {
 		cleanup4()
@@ -202,16 +213,6 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	problemWriter := newProblemWriter(logger)
 	binder := newBinder(tenant, clock, logger)
 	authorizer := newAuthorizer(appService, service)
-	limiter := newRateLimiter(universalClient, clock)
-	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, limiter, clock, logger)
-	if err != nil {
-		cleanup4()
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	deviceRegistry := newDevices(pool, bindingManager)
 	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, manager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime)
 	if err != nil {

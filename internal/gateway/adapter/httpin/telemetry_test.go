@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	devicemocks "alveola/internal/device/identity/port/mocks"
+	runtimeport "alveola/internal/device/runtime/port"
 	runtimemocks "alveola/internal/device/runtime/port/mocks"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
@@ -110,9 +111,12 @@ func (e *env) get(t *testing.T, path, token string) (int, http.Header, []byte) {
 	return resp.StatusCode, resp.Header, body
 }
 
-// Результат задачи R0.3.7: последние показания организации из токена в
-// форме LatestReadingList; организация — из субъекта, перечень устройств
-// — из запроса.
+// US-905 (Gateway): последние показания организации из токена в форме
+// LatestReadingList — значения, индекс, категория индекса, признак
+// устаревания и число открытых тревог (от порта Telemetry Aggregation),
+// состояние подключения (одним вызовом Device Runtime; устройство без
+// сведений — unknown); организация — из субъекта, перечень устройств — из
+// запроса.
 func TestGetLatestReadings_OK(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -124,13 +128,19 @@ func TestGetLatestReadings_OK(t *testing.T) {
 		func(_ context.Context, req port.GetLatestReadingsRequest) (port.GetLatestReadingsResponse, error) {
 			assert.Equal(t, tenant, req.TenantID, "организация — из токена")
 			assert.Equal(t, []uuid.UUID{d1, d2}, req.DeviceIDs)
+			assert.Equal(t, port.SiteFilter{}, req.SiteFilter, "без фильтра — все площадки")
 			return port.GetLatestReadingsResponse{Items: []port.LatestReading{
-				{DeviceID: d1, Point: port.RawPoint{ObservedAt: at, CO2PPM: 1200, TemperatureC: 22.5, HumidityPct: 41,
-					AQI: 125, AQIDominantMetric: port.MetricCO2PPM, AQIFormulaVersion: 1}},
+				{DeviceID: d1, Stale: true, ActiveAlertCount: 2, Point: port.RawPoint{ObservedAt: at, CO2PPM: 1200,
+					TemperatureC: 22.5, HumidityPct: 41, AQI: 125, AQIDominantMetric: port.MetricCO2PPM, AQIFormulaVersion: 2}},
 				{DeviceID: d2, SiteID: site, Room: "Класс 101", Point: port.RawPoint{ObservedAt: at, CO2PPM: 500,
-					AQI: 0, AQIDominantMetric: port.MetricUnknown, AQIFormulaVersion: 1}},
+					AQI: 0, AQIDominantMetric: port.MetricUnknown, AQIFormulaVersion: 2}},
 			}}, nil
 		}).Once()
+	e.runtime.EXPECT().BatchGetDeviceStatus(mock.Anything, runtimeport.BatchGetDeviceStatusRequest{TenantID: tenant,
+		DeviceIDs: []uuid.UUID{d1, d2}}).Return(runtimeport.BatchGetDeviceStatusResponse{Items: []runtimeport.DeviceConnectivity{
+		{DeviceID: d1, TenantID: tenant, State: runtimeport.StateOffline, Reason: runtimeport.ReasonHeartbeatTimeout,
+			LastSeenAt: at},
+	}}, nil).Once()
 
 	status, h, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/telemetry/latest?deviceIds="+
 		d1.String()+","+d2.String(), e.idp.Token(t, user, tenant))
@@ -147,14 +157,49 @@ func TestGetLatestReadings_OK(t *testing.T) {
 	assert.InDelta(t, 1200, first["co2Ppm"], 0)
 	assert.InDelta(t, 22.5, first["temperatureC"], 0)
 	assert.InDelta(t, 125, first["aqi"], 0)
+	assert.Equal(t, "unhealthyForSensitive", first["aqiCategory"], "125 — [100, 150)")
 	assert.Equal(t, "co2Ppm", first["aqiDominantMetric"])
-	assert.InDelta(t, 1, first["aqiFormulaVersion"], 0)
-	assert.Equal(t, map[string]any{"deviceId": d1.String(), "status": "unknown"}, first["connectivity"])
+	assert.InDelta(t, 2, first["aqiFormulaVersion"], 0)
+	assert.Equal(t, true, first["stale"])
+	assert.InDelta(t, 2, first["activeAlertCount"], 0)
+	assert.Equal(t, map[string]any{"deviceId": d1.String(), "status": "offline", "reason": "heartbeatTimeout",
+		"lastSeenAt": "2026-10-03T09:00:00Z"}, first["connectivity"])
 	assert.NotContains(t, first, "siteId", "нераспределённое устройство")
-	assert.NotContains(t, first, "stale", "признак устаревания — R0.6.7")
 	assert.Equal(t, site.String(), second["siteId"])
 	assert.Equal(t, "Класс 101", second["room"])
+	assert.Equal(t, "good", second["aqiCategory"])
+	assert.Equal(t, false, second["stale"])
+	assert.InDelta(t, 0, second["activeAlertCount"], 0)
 	assert.NotContains(t, second, "aqiDominantMetric", "UNKNOWN не передаётся")
+	assert.Equal(t, map[string]any{"deviceId": d2.String(), "status": "unknown", "siteId": site.String()},
+		second["connectivity"], "Device Runtime не знает устройство — unknown")
+}
+
+// Фильтр площадок передаётся порту (siteIds, includeUnassigned);
+// пустой ответ — без вызова Device Runtime.
+func TestGetLatestReadings_SiteFilter(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.owner()
+	tenant, user, site := uuid.New(), uuid.New(), uuid.New()
+	e.port.EXPECT().GetLatestReadings(mock.Anything, port.GetLatestReadingsRequest{TenantID: tenant,
+		SiteFilter: port.SiteFilter{SiteIDs: []uuid.UUID{site}, IncludeUnassigned: true}}).
+		Return(port.GetLatestReadingsResponse{}, nil).Once()
+	status, _, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/telemetry/latest?siteIds="+site.String()+
+		"&includeUnassigned=true", e.idp.Token(t, user, tenant))
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.JSONEq(t, `{"items":[]}`, string(body))
+}
+
+// Категории индекса — шкала 06, раздел 5.3: нижняя граница входит в
+// диапазон.
+func TestAQICategory(t *testing.T) {
+	t.Parallel()
+	for aqi, want := range map[int32]string{0: "good", 49: "good", 50: "acceptable", 99: "acceptable",
+		100: "unhealthyForSensitive", 150: "unhealthy", 199: "unhealthy", 200: "veryUnhealthy", 299: "veryUnhealthy",
+		300: "hazardous", 500: "hazardous"} {
+		assert.Equal(t, want, string(httpin.AQICategory(aqi)), "%d", aqi)
+	}
 }
 
 // Чужая организация, несуществующая организация и неразбираемый

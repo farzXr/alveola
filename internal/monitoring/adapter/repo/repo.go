@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"alveola/internal/monitoring/adapter/repo/models"
+	"alveola/internal/monitoring/app/alertquery"
 	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/app/rules"
 	"alveola/internal/monitoring/domain"
@@ -41,6 +42,7 @@ var (
 	_ alerts.StateStore      = Repo{}
 	_ alerts.AlertRepository = Repo{}
 	_ rules.Repository       = Repo{}
+	_ alertquery.Repository  = Repo{}
 )
 
 // New возвращает репозиторий.
@@ -178,6 +180,54 @@ func (Repo) InsertOpen(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) (bo
 		return false, fmt.Errorf("rules.alerts: вставка: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// ListAlerts — тревоги организации контекста после after в порядке
+// идентификаторов (alertquery.Repository). SQL-строкой: условия
+// необязательны, и построитель Bob дал бы тот же текст длиннее.
+func (Repo) ListAlerts(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, states []domainalerts.State, after uuid.UUID,
+	limit int) ([]domainalerts.Alert, error) {
+	names := make([]string, 0, len(states))
+	for _, st := range states {
+		names = append(names, string(st))
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT alert_id, tenant_id, device_id, site_id, rule_id, kind, state, dedup_key, severity, metric,
+		       value, threshold, seq, repeat_index, triggered_at
+		FROM rules.alerts
+		WHERE tenant_id = `+tenantFromContext+`
+		  AND alert_id > $1
+		  AND ($2::uuid IS NULL OR device_id = $2)
+		  AND (cardinality($3::text[]) = 0 OR state = ANY($3))
+		ORDER BY alert_id
+		LIMIT $4`, after, nullUUID(deviceID), names, limit)
+	if err != nil {
+		return nil, fmt.Errorf("rules.alerts: выборка: %w", err)
+	}
+	defer rows.Close()
+	var out []domainalerts.Alert
+	for rows.Next() {
+		var (
+			a                     domainalerts.Alert
+			site, rule            sql.Null[uuid.UUID]
+			kind, state, severity string
+			metric                sql.Null[string]
+			value, threshold      sql.Null[float64]
+		)
+		if err := rows.Scan(&a.ID, &a.TenantID, &a.DeviceID, &site, &rule, &kind, &state, &a.DedupKey, &severity,
+			&metric, &value, &threshold, &a.Seq, &a.RepeatIndex, &a.TriggeredAt); err != nil {
+			return nil, fmt.Errorf("rules.alerts: разбор: %w", err)
+		}
+		a.SiteID, a.RuleID = site.V, rule.V
+		a.Kind, a.State, a.Severity = domainalerts.Kind(kind), domainalerts.State(state), domain.Severity(severity)
+		a.Metric, a.Value, a.Threshold = domain.Metric(metric.V), value.V, threshold.V
+		a.TriggeredAt = a.TriggeredAt.UTC()
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("rules.alerts: чтение: %w", err)
+	}
+	return out, nil
 }
 
 // seconds — длительность в целых секундах колонки integer.

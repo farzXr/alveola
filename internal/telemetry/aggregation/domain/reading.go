@@ -34,10 +34,7 @@ type RawPoint struct {
 }
 
 // LatestReading — последнее показание устройства (сообщение
-// LatestReading). Признак устаревания (stale) и число открытых тревог
-// (active_alert_count) добавит задача, которая их вычисляет (R0.6.7):
-// первому нужен интервал передачи из реестра устройств, второму —
-// Monitoring & Rules.
+// LatestReading).
 type LatestReading struct {
 	DeviceID uuid.UUID
 	// SiteID — площадка на момент показания; uuid.Nil — нераспределено.
@@ -45,6 +42,31 @@ type LatestReading struct {
 	// Room — подпись помещения; пусто — не задана.
 	Room  string
 	Point RawPoint
+	// Stale — показание старше трёх интервалов передачи (StaleIntervals):
+	// значение есть, но текущее состояние помещения не отражает.
+	Stale bool
+	// ActiveAlertCount — открытые тревоги устройства (FIRING и
+	// ACKNOWLEDGED).
+	ActiveAlertCount int32
+}
+
+// StaleIntervals — сколько интервалов передачи показание считается
+// текущим (aggregation.proto, LatestReading.stale; OpenAPI
+// LatestReading.stale; TC-FR25a-01: «старше трёх интервалов передачи»).
+const StaleIntervals = 3
+
+// DefaultTelemetryInterval — интервал передачи по умолчанию (FR-18: 30 с),
+// если реестр интервала не знает.
+const DefaultTelemetryInterval = 30 * time.Second
+
+// IsStale сообщает, устарело ли показание с моментом observedAt в момент
+// now при интервале передачи interval (ноль — DefaultTelemetryInterval).
+// Граница не устаревшая: ровно три интервала — ещё текущее.
+func IsStale(observedAt, now time.Time, interval time.Duration) bool {
+	if interval <= 0 {
+		interval = DefaultTelemetryInterval
+	}
+	return now.Sub(observedAt) > StaleIntervals*interval
 }
 
 // MaxLatestDevices — предел числа устройств в ответе текущих показаний.

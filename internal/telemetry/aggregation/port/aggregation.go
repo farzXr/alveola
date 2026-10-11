@@ -76,9 +76,7 @@ const (
 // MaxLatestDevices — предел числа устройств в ответе GetLatestReadings.
 const MaxLatestDevices = domain.MaxLatestDevices
 
-// GetLatestReadingsRequest — сообщение GetLatestReadingsRequest. Фильтр
-// по площадкам (site_filter) добавит задача, которая его обрабатывает:
-// площадок до R1 нет, а область действия роли — R0.4.x.
+// GetLatestReadingsRequest — сообщение GetLatestReadingsRequest.
 type GetLatestReadingsRequest struct {
 	// TenantID — организация; обязательна. Источник — субъект запроса
 	// (00-conventions.md, раздел 9), а не параметр пути.
@@ -86,11 +84,24 @@ type GetLatestReadingsRequest struct {
 	// DeviceIDs — перечень устройств; пусто — все устройства организации.
 	// Не больше MaxLatestDevices.
 	DeviceIDs []uuid.UUID
+	// SiteFilter — фильтр площадок (alveola.common.v1.SiteFilter): пустой
+	// перечень — все устройства; иначе — устройства этих площадок и, если
+	// IncludeUnassigned, нераспределённые.
+	SiteFilter SiteFilter
 }
 
+// SiteFilter — alveola.common.v1.SiteFilter.
+type SiteFilter struct {
+	SiteIDs           []uuid.UUID
+	IncludeUnassigned bool
+}
+
+// StaleIntervals — порог устаревания показания в интервалах передачи.
+const StaleIntervals = domain.StaleIntervals
+
 // GetLatestReadingsResponse — сообщение GetLatestReadingsResponse:
-// устройства, по которым есть хотя бы одно показание, по возрастанию
-// device_id.
+// устройства организации (по реестру, в пределах фильтра), по которым
+// есть хотя бы одно показание, по возрастанию device_id.
 type GetLatestReadingsResponse struct {
 	Items []LatestReading
 }

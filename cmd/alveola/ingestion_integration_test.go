@@ -30,8 +30,10 @@ import (
 // событию привязки, и тревога с событием AlertTriggered по показанию выше
 // порога (R0.3.5); письмо о тревоге в SMTP-заглушке и запись журнала
 // доставки (R0.3.6); текущее показание через клиентский API с токеном
-// (R0.3.7); наблюдение сквозной задержки «приём → тревога» на /metrics
-// служебного слушателя (R0.3.8).
+// (R0.3.7) — с категорией индекса, признаком устаревания, числом
+// открытых тревог и состоянием подключения (R0.6.7); наблюдение
+// сквозной задержки «приём → тревога» на /metrics служебного слушателя
+// (R0.3.8).
 func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	a := setEnv(t)
 	ctx := context.Background()
@@ -178,6 +180,13 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	status, body := latest(tenantID)
 	assert.Contains(t, body, `"deviceId":"`+deviceID+`"`)
 	assert.Equal(t, http.StatusOK, status)
+	// US-905 (R0.6.7): категория индекса, признак устаревания, число
+	// открытых тревог (тревога по 1200 ppm открыта) и состояние
+	// подключения (признаков живости тест не шлёт — unknown).
+	assert.Contains(t, body, `"aqiCategory":"unhealthyForSensitive"`)
+	assert.Contains(t, body, `"stale":false`)
+	assert.Contains(t, body, `"activeAlertCount":1`)
+	assert.Contains(t, body, `"connectivity":{"deviceId":"`+deviceID+`","reason":"unknown","status":"unknown"}`)
 	status, _ = latest(uuid.NewString())
 	assert.Equal(t, http.StatusNotFound, status, "чужая организация")
 }

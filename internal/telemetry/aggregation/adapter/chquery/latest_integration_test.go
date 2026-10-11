@@ -3,6 +3,7 @@
 package chquery_test
 
 import (
+	"context"
 	"os"
 	"testing"
 	"time"
@@ -11,9 +12,15 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	deviceport "alveola/internal/device/identity/port"
+	devicemocks "alveola/internal/device/identity/port/mocks"
+	monitoringport "alveola/internal/monitoring/port"
+	monitoringmocks "alveola/internal/monitoring/port/mocks"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/clock"
 	"alveola/internal/platform/testkit"
 	"alveola/internal/telemetry/aggregation/adapter/chquery"
 	"alveola/internal/telemetry/aggregation/app/latest"
@@ -67,13 +74,46 @@ func insert(t *testing.T, conn driver.Conn, rows ...row) {
 // Последнее показание каждого устройства — из одной строки (кортеж
 // argMax); показания других организаций не видны ни при каком перечне
 // устройств; показание из буфера текущим не считается; дубликат строки
-// результата не меняет.
+// результата не меняет. Перечень устройств — из реестра (R0.6.7):
+// отвязанное устройство с показаниями организации в ответ не попадает;
+// признак устаревания — по интервалу передачи устройства, число
+// открытых тревог — из Monitoring & Rules.
 func TestLatest(t *testing.T) {
 	t.Parallel()
 	conn := newConn(t)
-	svc := latest.New(chquery.New(conn))
 	tenant, foreign := uuid.New(), uuid.New()
-	d1, d2, alien := uuid.New(), uuid.New(), uuid.New()
+	d1, d2, d3, alien, unbound := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	now := time.Now().UTC().Truncate(time.Second)
+	registry := devicemocks.NewDeviceRegistry(t)
+	registry.EXPECT().ListDevices(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.ListDevicesRequest) (deviceport.ListDevicesResponse, error) {
+			if req.TenantID != tenant {
+				return deviceport.ListDevicesResponse{}, nil
+			}
+			// Две страницы: перечень обходится целиком.
+			if req.Page.Cursor == "" {
+				return deviceport.ListDevicesResponse{Devices: []deviceport.Device{
+					{DeviceID: d1, RequestedTelemetryIntervalSec: 30},
+					{DeviceID: d2, RequestedTelemetryIntervalSec: 3600, ReportedTelemetryIntervalSec: 3600},
+				}, Page: deviceport.PageResponse{NextCursor: "p2"}}, nil
+			}
+			return deviceport.ListDevicesResponse{Devices: []deviceport.Device{
+				{DeviceID: d3, RequestedTelemetryIntervalSec: 600, ReportedTelemetryIntervalSec: 10},
+			}}, nil
+		}).Maybe()
+	alerts := monitoringmocks.NewMonitoringRules(t)
+	alerts.EXPECT().ListAlerts(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.ListAlertsRequest) (monitoringport.ListAlertsResponse, error) {
+			assert.ElementsMatch(t, []monitoringport.AlertState{monitoringport.AlertStateFiring,
+				monitoringport.AlertStateAcknowledged}, req.States, "открытые тревоги")
+			if req.TenantID != tenant {
+				return monitoringport.ListAlertsResponse{}, nil
+			}
+			return monitoringport.ListAlertsResponse{Alerts: []monitoringport.Alert{
+				{DeviceID: d1}, {DeviceID: d1}, {DeviceID: unbound},
+			}}, nil
+		}).Maybe()
+	svc := latest.New(chquery.New(conn), registry, alerts, clock.NewFake(now))
 	site, room := uuid.New(), "Класс 101"
 	// Время — от текущего, а не фиксированное: с R0.6.5 у таблицы TTL по
 	// retention_days (14 суток), и показание с давней датой удалилось бы
@@ -91,11 +131,16 @@ func TestLatest(t *testing.T) {
 		// Устройство другой организации — и с тем же device_id, что у d2.
 		row{tenant: foreign, device: alien, at: t0.Add(5 * time.Minute), co2: 2000, aqi: 200, metric: "CO2_PPM"},
 		row{tenant: foreign, device: d2, at: t0.Add(5 * time.Minute), co2: 2100, aqi: 210, metric: "CO2_PPM"},
+		// d3: показание 25 с назад при подтверждённом интервале 10 с —
+		// ещё текущее (три интервала — 30 с).
+		row{tenant: tenant, device: d3, at: now.Add(-25 * time.Second), co2: 700, aqi: 44, metric: "CO2_PPM"},
+		// Отвязанное устройство: показания организации есть, в реестре нет.
+		row{tenant: tenant, device: unbound, at: now.Add(-time.Minute), co2: 900, aqi: 75, metric: "CO2_PPM"},
 	)
 
 	resp, err := svc.GetLatestReadings(t.Context(), port.GetLatestReadingsRequest{TenantID: tenant})
 	require.NoError(t, err)
-	require.Len(t, resp.Items, 2, "только устройства своей организации")
+	require.Len(t, resp.Items, 3, "только устройства организации по реестру")
 	byID := map[uuid.UUID]port.LatestReading{}
 	for _, it := range resp.Items {
 		byID[it.DeviceID] = it
@@ -114,6 +159,14 @@ func TestLatest(t *testing.T) {
 	assert.Equal(t, room, second.Room)
 	assert.InDelta(t, 600, second.Point.CO2PPM, 0, "строка чужой организации с тем же device_id не видна")
 	assert.Equal(t, port.MetricUnknown, second.Point.AQIDominantMetric)
+	assert.True(t, first.Stale, "сутки при интервале 30 с — устарело (TC-FR25a-01)")
+	assert.Equal(t, int32(2), first.ActiveAlertCount)
+	assert.True(t, second.Stale, "сутки при интервале 1 ч — устарело")
+	assert.Zero(t, second.ActiveAlertCount)
+	third := byID[d3]
+	assert.False(t, third.Stale, "25 с при подтверждённом интервале 10 с — текущее")
+	_, listed := byID[unbound]
+	assert.False(t, listed, "отвязанное устройство — не устройство организации")
 
 	// Перечень устройств с чужим устройством: чужого в ответе нет.
 	resp, err = svc.GetLatestReadings(t.Context(), port.GetLatestReadingsRequest{
@@ -125,7 +178,7 @@ func TestLatest(t *testing.T) {
 
 	resp, err = svc.GetLatestReadings(t.Context(), port.GetLatestReadingsRequest{TenantID: uuid.New()})
 	require.NoError(t, err)
-	assert.Empty(t, resp.Items, "организация без показаний")
+	assert.Empty(t, resp.Items, "организация без устройств")
 
 	_, err = svc.GetLatestReadings(t.Context(), port.GetLatestReadingsRequest{})
 	assert.True(t, apperr.Is(err, apperr.Invalid), "без организации запрос не выполняется")

@@ -4,60 +4,89 @@ import (
 	"context"
 
 	"github.com/google/uuid"
-	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"alveola/api"
-	"alveola/internal/gateway/app/tenantctx"
+	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/platform/authz"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
 )
 
 // GetLatestReadings — GET /organizations/{orgId}/telemetry/latest
-// (FR-25a): последнее показание каждого устройства организации.
+// (FR-25a, US-905; x-required-permission organization.view): последнее
+// показание каждого устройства организации одним запросом — значения,
+// индекс и его категория, признак устаревания, число открытых тревог и
+// состояние подключения.
 //
-// Объём R0.3.7 (сквозной скелет): фильтр deviceIds. Параметры siteIds и
-// includeUnassigned принимаются, но не применяются — площадок до R1 нет,
-// все устройства нераспределены; область действия роли (Scope Resolver,
-// 10a/06) — с площадками. Право organization.view
-// (x-required-permission) проверяется по роли участника из
-// tenants.users на каждый запрос (authz.Require, R0.4.3); организацию
-// пути сверяет с субъектом и её состояние проверяет tenantctx.Binder до
-// обработчика (R0.4.2).
-// Признак устаревания, категория индекса, число открытых тревог и
-// состояние подключения — R0.6.7: до неё connectivity — unknown
-// («состояние не определено», схема DeviceStatus), необязательные поля не
-// передаются.
+// Признак устаревания и число тревог считает Telemetry Aggregation
+// (поля LatestReading aggregation.proto); категория индекса и состояние
+// подключения — поля REST-представления, их собирает Gateway: категорию —
+// по шкале 06-data-contracts.md, раздел 5.3, состояние — одним пакетным
+// вызовом Device Runtime (BatchGetDeviceStatus; unknown — «нет
+// сведений»).
+//
+// Фильтр площадок (siteIds, includeUnassigned) передаётся порту как
+// SiteFilter и применяется реестром устройств. Площадок до R1.3 нет:
+// все устройства нераспределены, поэтому непустой siteIds без
+// includeUnassigned=true даёт пустой перечень, а с ним — все устройства.
+// Ограничение includeUnassigned ролью уровня организации (FR-10a)
+// появится с ролями площадок (R1.3); до них все роли — уровня
+// организации.
 func (s *Server) GetLatestReadings(ctx context.Context, req api.GetLatestReadingsRequestObject) (api.GetLatestReadingsResponseObject, error) {
-	tc, err := tenantctx.Require(ctx)
+	tc, err := s.authorize(ctx, authz.PermView)
 	if err != nil {
 		return nil, err
 	}
-	if err := authz.Require(ctx, s.authz, authz.Subject{TenantID: tc.TenantID, UserID: tc.UserID},
-		authz.PermView, authz.Organization(tc.TenantID)); err != nil {
-		return nil, err
-	}
-	var devices []openapi_types.UUID
+	in := aggregationport.GetLatestReadingsRequest{TenantID: tc.TenantID}
 	if req.Params.DeviceIds != nil {
-		devices = *req.Params.DeviceIds
+		in.DeviceIDs = *req.Params.DeviceIds
 	}
-	resp, err := s.telemetry.GetLatestReadings(ctx, aggregationport.GetLatestReadingsRequest{
-		TenantID: tc.TenantID, DeviceIDs: devices,
-	})
+	if req.Params.SiteIds != nil {
+		in.SiteFilter.SiteIDs = *req.Params.SiteIds
+	}
+	if req.Params.IncludeUnassigned != nil {
+		in.SiteFilter.IncludeUnassigned = *req.Params.IncludeUnassigned
+	}
+	resp, err := s.telemetry.GetLatestReadings(ctx, in)
 	if err != nil {
 		return nil, err
+	}
+	connectivity := map[uuid.UUID]runtimeport.DeviceConnectivity{}
+	if len(resp.Items) > 0 {
+		ids := make([]uuid.UUID, 0, len(resp.Items))
+		for _, it := range resp.Items {
+			ids = append(ids, it.DeviceID)
+		}
+		// Не больше MaxLatestDevices (1000) устройств — один вызов
+		// (statusBatch, 10h/09 batchRule).
+		status, err := s.runtime.BatchGetDeviceStatus(ctx, runtimeport.BatchGetDeviceStatusRequest{
+			TenantID: tc.TenantID, DeviceIDs: ids,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range status.Items {
+			connectivity[c.DeviceID] = c
+		}
 	}
 	out := api.LatestReadingList{Items: make([]api.LatestReading, 0, len(resp.Items))}
 	for _, it := range resp.Items {
-		out.Items = append(out.Items, latestReading(it))
+		out.Items = append(out.Items, latestReading(it, connectivity[it.DeviceID]))
 	}
 	return api.GetLatestReadings200JSONResponse(out), nil
 }
 
-// latestReading — показание в типах контракта.
-func latestReading(it aggregationport.LatestReading) api.LatestReading {
+// latestReading — показание в типах контракта. Состояние подключения
+// устройства, о котором Device Runtime ничего не вернул, — unknown.
+func latestReading(it aggregationport.LatestReading, c runtimeport.DeviceConnectivity) api.LatestReading {
 	p := it.Point
 	co2, temp, hum := float32(p.CO2PPM), float32(p.TemperatureC), float32(p.HumidityPct)
 	version := int(p.AQIFormulaVersion)
+	stale := it.Stale
+	alerts := int(it.ActiveAlertCount)
+	category := aqiCategory(p.AQI)
+	if c.DeviceID == uuid.Nil {
+		c = runtimeport.DeviceConnectivity{DeviceID: it.DeviceID, State: runtimeport.StateUnknown}
+	}
 	lr := api.LatestReading{
 		DeviceId:          it.DeviceID,
 		ObservedAt:        p.ObservedAt,
@@ -65,15 +94,17 @@ func latestReading(it aggregationport.LatestReading) api.LatestReading {
 		TemperatureC:      &temp,
 		HumidityPct:       &hum,
 		Aqi:               int(p.AQI),
+		AqiCategory:       &category,
 		AqiFormulaVersion: &version,
-		Connectivity: api.DeviceStatus{
-			DeviceId: it.DeviceID,
-			Status:   api.DeviceStatusStatusUnknown,
-		},
+		Stale:             &stale,
+		ActiveAlertCount:  &alerts,
+		Connectivity:      deviceStatusOf(c),
 	}
 	if site := it.SiteID; site != uuid.Nil {
 		lr.SiteId = &site
-		lr.Connectivity.SiteId = &site
+		if lr.Connectivity.SiteId == nil {
+			lr.Connectivity.SiteId = &site
+		}
 	}
 	if it.Room != "" {
 		room := it.Room
@@ -85,6 +116,27 @@ func latestReading(it aggregationport.LatestReading) api.LatestReading {
 		lr.AqiDominantMetric = &m
 	}
 	return lr
+}
+
+// aqiCategory — категория индекса по шкале 06-data-contracts.md, раздел
+// 5.3 (столбец «Категория» таблицы CO₂): нижняя граница диапазона входит
+// в него, верхняя — в следующий, как у классификации веб-клиента
+// (@alveola/domain, classifyAqi, R0.9.1).
+func aqiCategory(aqi int32) api.LatestReadingAqiCategory {
+	switch {
+	case aqi < 50:
+		return api.LatestReadingAqiCategoryGood
+	case aqi < 100:
+		return api.LatestReadingAqiCategoryAcceptable
+	case aqi < 150:
+		return api.LatestReadingAqiCategoryUnhealthyForSensitive
+	case aqi < 200:
+		return api.LatestReadingAqiCategoryUnhealthy
+	case aqi < 300:
+		return api.LatestReadingAqiCategoryVeryUnhealthy
+	default:
+		return api.LatestReadingAqiCategoryHazardous
+	}
 }
 
 var dominantMetric = map[aggregationport.Metric]api.LatestReadingAqiDominantMetric{

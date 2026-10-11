@@ -59,6 +59,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newDeviceRuntimePort,
 		newDeviceBinding,
 		newDevices,
+		newMonitoringRules,
 		newTelemetryAggregation,
 		newPublicServer,
 		newSupportServer,
