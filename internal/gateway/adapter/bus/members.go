@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -32,11 +33,18 @@ type Decisions interface {
 	InvalidateResource(ctx context.Context, tenantID uuid.UUID, r authz.Resource) error
 }
 
+// Revocations — метки отзыва прав для измерения окна отзыва
+// (cache.RedisCache.MarkRevoked, R1.3.11).
+type Revocations interface {
+	MarkRevoked(ctx context.Context, tenantID, userID uuid.UUID, at time.Time) error
+}
+
 // Members — подписчик tenant.member.changed.
 type Members struct {
-	sessions  Sessions
-	decisions Decisions
-	logger    *slog.Logger
+	sessions    Sessions
+	decisions   Decisions
+	revocations Revocations
+	logger      *slog.Logger
 }
 
 // NewMembers возвращает подписчика; sessions nil — вход через BFF
@@ -44,6 +52,10 @@ type Members struct {
 func NewMembers(sessions Sessions, decisions Decisions, logger *slog.Logger) *Members {
 	return &Members{sessions: sessions, decisions: decisions, logger: logger}
 }
+
+// TrackRevocations — событие с признаком revoked ставит метку отзыва
+// (R1.3.11): первый отказ субъекту после неё — наблюдение окна отзыва.
+func (c *Members) TrackRevocations(r Revocations) { c.revocations = r }
 
 // Subscription — подписка для регистрации в шине до её запуска.
 func (c *Members) Subscription() msgbus.Subscription {
@@ -79,6 +91,12 @@ func (c *Members) Handle(ctx context.Context, e msgbus.Event) error {
 	}
 	if ev.TenantID != e.TenantID {
 		return msgbus.Defect(msgbus.FailureSchemaInvalid, errTenantMismatch)
+	}
+	if ev.Revoked && c.revocations != nil {
+		// Метка — до сброса кэша: отказ, вызванный сбросом, уже её найдёт.
+		if err := c.revocations.MarkRevoked(ctx, ev.TenantID, ev.UserID, ev.ChangedAt.Time); err != nil {
+			return err
+		}
 	}
 	switch ev.ChangeKind {
 	case tenantport.MemberRoleChanged, tenantport.MemberRemoved:

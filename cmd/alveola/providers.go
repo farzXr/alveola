@@ -41,6 +41,7 @@ import (
 	"alveola/internal/gateway/adapter/sessionstore"
 	"alveola/internal/gateway/adapter/webui"
 	gatewayonboarding "alveola/internal/gateway/app/onboarding"
+	gatewayratelimit "alveola/internal/gateway/app/ratelimit"
 	"alveola/internal/gateway/app/scope"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/staff"
@@ -324,7 +325,13 @@ func newAuthorizer(cfg config.Config, svc *tenantapp.Service, devices *deviceapp
 	if err != nil {
 		return nil, err
 	}
-	return scope.NewCached(engine, cache, tel.Logger, tel.MeterProvider)
+	cached, err := scope.NewCached(engine, cache, tel.Logger, tel.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
+	// Окно отзыва прав (R1.3.11): метки ставит подписчик tenant.member.changed.
+	cached.TrackRevocations(cache)
+	return cached, nil
 }
 
 // errNoSubjectLookup — реализация порта авторизации без обратного запроса:
@@ -392,8 +399,9 @@ func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin,
 // newGatewayMembers — подписчик tenant.member.changed Gateway (R0.4.8):
 // при смене роли и исключении участника все его сессии BFF завершаются
 // (10a/03, invalidationRule), а положительные решения о доступе
-// сбрасываются (R1.3.3). Без входа через BFF (sessions == nil) подписка
-// остаётся, а завершать нечего.
+// сбрасываются (R1.3.3); отзыв прав ставит метку для измерения окна отзыва
+// (R1.3.11). Без входа через BFF (sessions == nil) подписка остаётся, а
+// завершать нечего.
 func newGatewayMembers(sessions *session.Manager, cache *gatewaycache.RedisCache, bus *inproc.Bus,
 	logger *slog.Logger) (*gatewaybus.Members, error) {
 	var s gatewaybus.Sessions
@@ -401,6 +409,7 @@ func newGatewayMembers(sessions *session.Manager, cache *gatewaycache.RedisCache
 		s = sessions
 	}
 	members := gatewaybus.NewMembers(s, cache, logger)
+	members.TrackRevocations(cache)
 	if err := bus.Subscribe(members.Subscription()); err != nil {
 		return nil, err
 	}
@@ -449,7 +458,10 @@ func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) 
 // сессия BFF в куке (bffSession, R0.4.2); контекст организации и её
 // состояние — tenantctx; ключ Idempotency-Key изменяющих операций — в
 // Redis (R0.4.3); восстановление доступа — без аутентификации (R0.4.5), с
-// ограничением частоты по адресу (R0.5.3).
+// ограничением частоты по адресу (R0.5.3). Ограничение частоты
+// клиентского API (R1.3.11) — пределы организации по тарифу, анонимных
+// путей и дорогих операций на счётчиках Redis приложения; ratelimit.enabled
+// = false его выключает.
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
@@ -467,9 +479,19 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
 		public[pattern] = h
 	}
+	var rateLimit httpx.Middleware
+	if cfg.RateLimit.Enabled {
+		rl, err := gatewayratelimit.New(gatewayratelimit.Deps{Counter: limiter, Classify: httpin.RateClass,
+			Replicas: cfg.RateLimit.Replicas, Clock: clock.System{}, MeterProvider: tel.MeterProvider, Logger: tel.Logger})
+		if err != nil {
+			return PublicServer{}, err
+		}
+		rateLimit = rl.Middleware(pw)
+	}
 	httpin.Register(mux, srv, pw, tel.Logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, session.Origins(cfg), authn.Middleware(a, pw, authn.RealmClient), pw),
 		Tenant:      binder.Middleware(pw),
+		RateLimit:   rateLimit,
 		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
 		Public:      public,
 		Custom:      bff.Custom(),

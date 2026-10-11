@@ -89,15 +89,17 @@ type owner struct {
 // out.
 func (o owner) api(t *testing.T, method, path, body string, want int, out any) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), method, o.base+path, strings.NewReader(body))
-	require.NoError(t, err)
-	if method != http.MethodGet {
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", o.base)
-		req.Header.Set("Idempotency-Key", uuid.NewString())
-		req.Header.Set("X-CSRF-Token", o.csrf(t))
-	}
-	p := o.b.Do(t, req)
+	p := throttled(t, o.b, func() *http.Request {
+		req, err := http.NewRequestWithContext(t.Context(), method, o.base+path, strings.NewReader(body))
+		require.NoError(t, err)
+		if method != http.MethodGet {
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", o.base)
+			req.Header.Set("Idempotency-Key", uuid.NewString())
+			req.Header.Set("X-CSRF-Token", o.csrf(t))
+		}
+		return req
+	})
 	require.Equal(t, want, p.StatusCode, "%s %s: %s", method, path, p.Body)
 	if out != nil {
 		require.NoError(t, json.Unmarshal([]byte(p.Body), out), p.Body)
@@ -113,13 +115,15 @@ func (o owner) apiAuthz(t *testing.T, method, path, body string, want int, out a
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		req, err := http.NewRequestWithContext(t.Context(), method, o.base+path, strings.NewReader(body))
-		require.NoError(t, err)
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Origin", o.base)
-		req.Header.Set("Idempotency-Key", uuid.NewString())
-		req.Header.Set("X-CSRF-Token", o.csrf(t))
-		p := o.b.Do(t, req)
+		p := throttled(t, o.b, func() *http.Request {
+			req, err := http.NewRequestWithContext(t.Context(), method, o.base+path, strings.NewReader(body))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Origin", o.base)
+			req.Header.Set("Idempotency-Key", uuid.NewString())
+			req.Header.Set("X-CSRF-Token", o.csrf(t))
+			return req
+		})
 		if (p.StatusCode == http.StatusNotFound || p.StatusCode == http.StatusForbidden) && p.StatusCode != want &&
 			time.Now().Before(deadline) {
 			time.Sleep(200 * time.Millisecond)
@@ -131,6 +135,40 @@ func (o owner) apiAuthz(t *testing.T, method, path, body string, want int, out a
 		}
 		return
 	}
+}
+
+// anonLimitWait — наибольшее ожидание отказов 429: подготовка идёт с
+// одного адреса, а вход BFF, регистрация организации и приём приглашения —
+// анонимные пути с пределом 10 запросов в минуту на адрес (R1.3.11).
+const anonLimitWait = 5 * time.Minute
+
+// throttled — запрос build через браузер b; ответ 429 повторяется новым
+// запросом после Retry-After: подготовка соблюдает предел частоты стенда,
+// а не отключает его.
+func throttled(t *testing.T, b *testkit.Browser, build func() *http.Request) testkit.Page {
+	t.Helper()
+	deadline := time.Now().Add(anonLimitWait)
+	for {
+		p := b.Do(t, build())
+		if p.StatusCode != http.StatusTooManyRequests || time.Now().After(deadline) {
+			return p
+		}
+		wait, err := strconv.Atoi(p.Header.Get("Retry-After"))
+		if err != nil || wait <= 0 {
+			wait = 1
+		}
+		time.Sleep(time.Duration(wait) * time.Second)
+	}
+}
+
+// throttledGet — GET через throttled.
+func throttledGet(t *testing.T, b *testkit.Browser, rawURL string) testkit.Page {
+	t.Helper()
+	return throttled(t, b, func() *http.Request {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, nil)
+		require.NoError(t, err)
+		return req
+	})
 }
 
 // csrf — значение куки CSRF (__Host-csrf; без TLS в dev — csrf).
@@ -162,11 +200,11 @@ var actionLink = regexp.MustCompile(`(https?://\S+/login-actions/action-token\?\
 func register(t *testing.T, base string, kc testkit.KeycloakServer, mail testkit.MailpitServer, email, name string) (owner, string) {
 	t.Helper()
 	o := owner{base: base, b: testkit.NewBrowser(t)}
-	start := o.b.Get(t, base+"/api/v1/auth/login")
+	start := throttledGet(t, o.b, base+"/api/v1/auth/login")
 	require.Equal(t, http.StatusFound, start.StatusCode, start.Body)
 	back := o.b.Register(t, kc, start, testkit.Credentials{Email: email,
 		Password: "Load-Пароль-" + uuid.NewString()[:8] + "-Aa1", FirstName: "Нагрузка", LastName: "Испытание"})
-	require.Equal(t, http.StatusFound, o.b.Get(t, back.Location()).StatusCode)
+	require.Equal(t, http.StatusFound, throttledGet(t, o.b, back.Location()).StatusCode)
 	var org struct {
 		ID string `json:"id"`
 	}

@@ -143,13 +143,15 @@ func (s *Service) GrantSiteRole(ctx context.Context, req port.GrantSiteRoleReque
 		} else if err != nil && !errors.Is(err, domain.ErrSiteRoleNotFound) {
 			return err
 		}
-		if saved, _, err = s.repo.Upsert(ctx, tx, grant); err != nil {
+		var previous domain.SiteRole
+		if saved, previous, err = s.repo.Upsert(ctx, tx, grant); err != nil {
 			return err
 		}
 		if err := s.relations.SetSiteRole(ctx, tx, req.TenantID, req.SiteID, req.UserID, authz.SiteRole(req.Role)); err != nil {
 			return err
 		}
-		return s.changed(ctx, tx, member, now)
+		// Замена роли младшей — отзыв прав (R1.3.11).
+		return s.changed(ctx, tx, member, req.Role.Rank() < previous.Rank(), now)
 	})
 	if err != nil {
 		return port.GrantSiteRoleResponse{}, roleError(err, "выдача роли на площадке")
@@ -176,7 +178,7 @@ func (s *Service) RevokeSiteRole(ctx context.Context, req port.RevokeSiteRoleReq
 		if err != nil {
 			return err
 		}
-		return s.changed(ctx, tx, member, now)
+		return s.changed(ctx, tx, member, true, now)
 	})
 	if err != nil {
 		return port.RevokeSiteRoleResponse{}, roleError(err, "отзыв роли на площадке")
@@ -312,7 +314,7 @@ func (s *Service) RemoveSite(ctx context.Context, tx pgx.Tx, tenantID, siteID uu
 		if err != nil {
 			return err
 		}
-		if err := s.changed(ctx, tx, member, now); err != nil {
+		if err := s.changed(ctx, tx, member, true, now); err != nil {
 			return err
 		}
 	}
@@ -334,12 +336,13 @@ func (s *Service) active(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (doma
 
 // changed публикует tenant.member.changed (SITE_ROLES_CHANGED) об
 // участнике m: роль уровня организации не меняется, и прежняя равна
-// текущей.
-func (s *Service) changed(ctx context.Context, tx pgx.Tx, m domain.Member, now time.Time) error {
+// текущей; revoked — изменение сужает права (отзыв, понижение, удаление
+// площадки; R1.3.11).
+func (s *Service) changed(ctx context.Context, tx pgx.Tx, m domain.Member, revoked bool, now time.Time) error {
 	role := m.Role
 	payload, err := json.Marshal(port.TenantMemberChanged{
 		TenantID: m.TenantID, UserID: m.UserID, ChangeKind: port.MemberSiteRolesChanged,
-		OrgRole: role, PreviousOrgRole: &role, ChangedAt: msgbus.At(now),
+		OrgRole: role, PreviousOrgRole: &role, Revoked: revoked, ChangedAt: msgbus.At(now),
 	})
 	if err != nil {
 		return fmt.Errorf("tenant: тело события: %w", err)

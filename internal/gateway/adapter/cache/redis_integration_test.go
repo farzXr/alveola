@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"alveola/internal/gateway/adapter/cache"
 	"alveola/internal/gateway/app/scope"
@@ -153,4 +154,62 @@ func TestCached_CacheDownFallsBackToEngine(t *testing.T) {
 	ok, err = a.Check(t.Context(), s, authz.PermManageBilling, authz.Organization(s.TenantID))
 	require.NoError(t, err)
 	assert.False(t, ok, "без кэша каждое решение — у реализации")
+}
+
+// Окно отзыва прав (R1.3.11; authorization-model.md, раздел 6.1): метка
+// отзыва ставится однажды (повторная сохраняет первый момент), первый
+// отказ субъекту забирает её и даёт наблюдение
+// alveola_authz_revocation_effective_seconds от момента отзыва; второй
+// отказ наблюдения не даёт; разрешение метку не трогает.
+func TestCached_RevocationWindow(t *testing.T) {
+	t.Parallel()
+	rdb := newRedis(t)
+	c := cache.New(rdb)
+	ctx := t.Context()
+	s := authz.Subject{TenantID: uuid.New(), UserID: uuid.New()}
+
+	roles := authzmocks.NewRoleSource(t)
+	var role atomic.Value
+	role.Store(authz.OrgAdmin)
+	roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).RunAndReturn(
+		func(context.Context, uuid.UUID, uuid.UUID) (authz.Roles, error) {
+			r, _ := role.Load().(authz.OrgRole) //nolint:errcheck // значение задаёт тест
+			return authz.Roles{Org: r}, nil
+		}).Maybe()
+	reader := sdkmetric.NewManualReader()
+	a, err := scope.NewCached(authz.NewEmbedded(roles, authz.Locators{}), c, slog.New(slog.DiscardHandler),
+		sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	require.NoError(t, err)
+	a.TrackRevocations(c)
+
+	revokedAt := time.Now().Add(-3 * time.Second)
+	require.NoError(t, c.MarkRevoked(ctx, s.TenantID, s.UserID, revokedAt))
+	require.NoError(t, c.MarkRevoked(ctx, s.TenantID, s.UserID, time.Now()), "повторная метка не сдвигает момент")
+	ok, err := a.Check(ctx, s, authz.PermView, authz.Organization(s.TenantID))
+	require.NoError(t, err)
+	require.True(t, ok, "разрешение метку не забирает")
+
+	role.Store(authz.OrgRole(""))
+	require.NoError(t, c.InvalidateSubject(ctx, s.TenantID, s.UserID))
+	for range 2 {
+		ok, err = a.Check(ctx, s, authz.PermAdminister, authz.Organization(s.TenantID))
+		require.NoError(t, err)
+		assert.False(t, ok)
+	}
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(ctx, &rm))
+	var hist *metricdata.HistogramDataPoint[float64]
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if h, ok := m.Data.(metricdata.Histogram[float64]); ok && m.Name == scope.RevocationMetric {
+				hist = &h.DataPoints[0]
+			}
+		}
+	}
+	require.NotNil(t, hist, "наблюдение окна отзыва")
+	assert.Equal(t, uint64(1), hist.Count, "одно наблюдение на отзыв")
+	assert.InDelta(t, 3, hist.Sum, 1, "окно — от момента отзыва до первого отказа")
+	_, found, err := c.TakeRevoked(ctx, s.TenantID, s.UserID)
+	require.NoError(t, err)
+	assert.False(t, found, "метка снята первым отказом")
 }

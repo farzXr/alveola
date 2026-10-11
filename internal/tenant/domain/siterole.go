@@ -47,6 +47,21 @@ func (r SiteRole) Valid() bool {
 	return false
 }
 
+// Rank — старшинство роли площадки (admin ⊃ operator ⊃ viewer); пустая —
+// 0 (R1.3.11: понижение — отзыв прав).
+func (r SiteRole) Rank() int {
+	switch r {
+	case SiteRoleAdmin:
+		return 3
+	case SiteRoleOperator:
+		return 2
+	case SiteRoleViewer:
+		return 1
+	default:
+		return 0
+	}
+}
+
 // ParseSiteRole разбирает роль площадки без учёта регистра. OWNER —
 // ErrOwnerOnSite (отдельная ошибка: контракт отвечает на неё 400 с
 // пояснением FR-60), прочее неизвестное — ErrInvalidSiteRole.

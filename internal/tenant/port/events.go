@@ -52,8 +52,14 @@ type TenantMemberChanged struct {
 	// исключения).
 	OrgRole OrgRole `json:"org_role"`
 	// PreviousOrgRole — роль до изменения; nil — участник добавлен.
-	PreviousOrgRole *OrgRole      `json:"previous_org_role"`
-	ChangedAt       msgbus.Millis `json:"changed_at"`
+	PreviousOrgRole *OrgRole `json:"previous_org_role"`
+	// Revoked — изменение сужает права участника: исключение, понижение
+	// или снятие роли организации, отзыв или понижение роли на площадке,
+	// удаление площадки с его ролью (R1.3.11). По нему Gateway ставит
+	// метку отзыва и измеряет окно отзыва прав (07-slo-catalog.md,
+	// раздел 5).
+	Revoked   bool          `json:"revoked"`
+	ChangedAt msgbus.Millis `json:"changed_at"`
 }
 
 // Топик и тип события смены статуса организации (06-data-contracts.md,

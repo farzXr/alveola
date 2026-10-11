@@ -55,6 +55,24 @@ func (r OrgRole) Valid() bool {
 	return false
 }
 
+// Rank — старшинство роли организации: каждая следующая роль включает
+// права предыдущей (authorization-model.md, раздел 1); пустая — 0.
+// Нужно, чтобы отличить понижение (отзыв прав) от повышения (R1.3.11).
+func (r OrgRole) Rank() int {
+	switch r {
+	case RoleOwner:
+		return 4
+	case RoleAdmin:
+		return 3
+	case RoleOperator:
+		return 2
+	case RoleViewer:
+		return 1
+	default:
+		return 0
+	}
+}
+
 // ParseOrgRole разбирает роль без учёта регистра: «admin» (OpenAPI) и
 // «ADMIN» (хранилище, gRPC) — одно значение.
 func ParseOrgRole(s string) (OrgRole, error) {

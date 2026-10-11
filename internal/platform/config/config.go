@@ -62,6 +62,8 @@ type Config struct {
 	Permify Permify `koanf:"permify"`
 	// Authz — реализация порта авторизации (R1.3.3).
 	Authz Authz `koanf:"authz"`
+	// RateLimit — ограничение частоты клиентского API (R1.3.11).
+	RateLimit RateLimit `koanf:"ratelimit"`
 }
 
 // App — сведения о процессе.
@@ -240,6 +242,22 @@ type Bus struct {
 	// при 50 — меньше секунды. Обработчик ждёт соединения из пула
 	// pg.max_conns, а не держит своё: пул соединений не увеличивается.
 	MaxWorkers int `koanf:"max_workers" validate:"gte=1,lte=500"`
+}
+
+// RateLimit — ограничение частоты клиентского API Gateway (R1.3.11;
+// 05-api-contracts-overview.md, раздел 2.11; 10a/08): пределы
+// организации по тарифу, анонимных путей по адресу и подсети и суточные
+// пределы дорогих операций. Сами пределы — таблица тарифов
+// (internal/gateway/app/ratelimit), а не настройка: они часть тарифа.
+type RateLimit struct {
+	// Enabled — false выключает прослойку целиком (аварийный выключатель;
+	// пределы восстановления доступа и привязки устройства действуют
+	// независимо от неё).
+	Enabled bool `koanf:"enabled"`
+	// Replicas — ожидаемое число реплик Gateway: при отказе Redis каждая
+	// реплика переходит на процессный счётчик с пределом, делённым на
+	// это число и округлённым вверх (10a/08, storeFailureRule).
+	Replicas int `koanf:"replicas" validate:"gte=1,lte=100"`
 }
 
 // Redis — хранилище серверных сессий BFF и ключей идемпотентности
@@ -492,6 +510,8 @@ func defaults() map[string]any {
 		"otel.sample_ratio":        1.0,
 		"pg.max_conns":             10,
 		"bus.max_workers":          50,
+		"ratelimit.enabled":        true,
+		"ratelimit.replicas":       2,
 		"mqtt.broker_url":          "mqtt://localhost:1884",
 		"mqtt.username":            "alveola-ingestion",
 		"ch.addr":                  "localhost:9000",

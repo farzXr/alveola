@@ -1,7 +1,9 @@
 # Модульные тесты правил (promtool test rules, make lint-alerts):
 # AL-AUTHZ-AVAIL срабатывает, когда больше 5 % обращений к движку
 # авторизации отказывают не меньше 2 минут, и только тогда; AL-AUTHZ-DRIFT
-# — при любом приращении счётчика расхождений сверки за час (R1.3.4).
+# — при любом приращении счётчика расхождений сверки за час (R1.3.4);
+# AL-AUTHZ-REVOKE — когда 95-й перцентиль окна отзыва прав выше 30 с
+# 10 минут подряд (R1.3.11).
 rule_files:
   - authz.rules.yaml
 
@@ -82,3 +84,44 @@ tests:
       - eval_time: 100m
         alertname: AL-AUTHZ-DRIFT
         exp_alerts: []
+
+  # Окно отзыва в норме: отзывы применяются за 5–10 с — тихо.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_authz_revocation_effective_seconds_bucket{le="10"}'
+        values: '0+2x60'
+      - series: 'alveola_authz_revocation_effective_seconds_bucket{le="30"}'
+        values: '0+2x60'
+      - series: 'alveola_authz_revocation_effective_seconds_bucket{le="+Inf"}'
+        values: '0+2x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: AL-AUTHZ-REVOKE
+        exp_alerts: []
+
+  # Отзывы применяются за 45–60 с (публикатор отношений отстаёт):
+  # перцентиль выше 30 с — оповещение через 10 минут.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_authz_revocation_effective_seconds_bucket{le="30"}'
+        values: '0x60'
+      - series: 'alveola_authz_revocation_effective_seconds_bucket{le="60"}'
+        values: '0+2x60'
+      - series: 'alveola_authz_revocation_effective_seconds_bucket{le="+Inf"}'
+        values: '0+2x60'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AL-AUTHZ-REVOKE
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: AL-AUTHZ-REVOKE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Окно отзыва прав превышает 30 секунд
+              description: >-
+                95-й перцентиль от фиксации отзыва прав до первого отказа —
+                58.5s. Отозванный доступ действует
+                дольше обещанного (07-slo-catalog.md, раздел 5).
+              runbook: 13-runbook.md, 4.15 «Окно отзыва прав превышено»

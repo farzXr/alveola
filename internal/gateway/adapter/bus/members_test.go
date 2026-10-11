@@ -1,10 +1,12 @@
 package bus_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -99,4 +101,33 @@ func TestMembers_NoSessions(t *testing.T) {
 	require.NoError(t, c.Handle(t.Context(), event(t, tenant, tenantport.TenantMemberChanged{
 		TenantID: tenant, UserID: uuid.New(), ChangeKind: tenantport.MemberRemoved,
 	})))
+}
+
+// revocations — метки отзыва, поставленные подписчиком.
+type revocations struct{ marked []time.Time }
+
+func (r *revocations) MarkRevoked(_ context.Context, _, _ uuid.UUID, at time.Time) error {
+	r.marked = append(r.marked, at)
+	return nil
+}
+
+// Окно отзыва прав (R1.3.11): событие с revoked ставит метку с моментом
+// changed_at; выдача роли (revoked = false) — нет. Роли на площадках —
+// сброс решений без завершения сессий.
+func TestMembers_RevocationMark(t *testing.T) {
+	t.Parallel()
+	decisions := mocks.NewDecisions(t)
+	c := bus.NewMembers(nil, decisions, slog.New(slog.DiscardHandler))
+	marks := &revocations{}
+	c.TrackRevocations(marks)
+	tenant, user := uuid.New(), uuid.New()
+	at := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	decisions.EXPECT().InvalidateSubject(t.Context(), tenant, user).Return(nil).Times(2)
+	require.NoError(t, c.Handle(t.Context(), event(t, tenant, tenantport.TenantMemberChanged{
+		TenantID: tenant, UserID: user, ChangeKind: tenantport.MemberSiteRolesChanged, Revoked: true, ChangedAt: msgbus.At(at),
+	})))
+	require.NoError(t, c.Handle(t.Context(), event(t, tenant, tenantport.TenantMemberChanged{
+		TenantID: tenant, UserID: user, ChangeKind: tenantport.MemberSiteRolesChanged, ChangedAt: msgbus.At(at.Add(time.Minute)),
+	})))
+	assert.Equal(t, []time.Time{at}, marks.marked)
 }

@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	otelapi "go.opentelemetry.io/otel"
@@ -57,6 +58,21 @@ type DecisionCache interface {
 	InvalidateTenant(ctx context.Context, tenantID uuid.UUID) error
 }
 
+// Revocations — метки отзыва прав (R1.3.11; authorization-model.md,
+// раздел 6.1): момент фиксации отзыва, поставленный по событию
+// tenant.member.changed, забирается первым отказом субъекту.
+type Revocations interface {
+	// TakeRevoked — момент отзыва прав субъекта и снятие метки; false —
+	// метки нет.
+	TakeRevoked(ctx context.Context, tenantID, userID uuid.UUID) (time.Time, bool, error)
+}
+
+// RevocationMetric — сквозное окно отзыва прав: от фиксации транзакции
+// отзыва до первого отказа субъекту (07-slo-catalog.md, раздел 5; SLO
+// P95 ≤ 30 с; оповещение AL-AUTHZ-REVOKE). В /metrics —
+// alveola_authz_revocation_effective_seconds.
+const RevocationMetric = "alveola_authz_revocation_effective"
+
 // Cached — authz.Authorizer с кэшем положительных решений точечной
 // проверки. AccessibleSites не кэшируется: перечень площадок — основа
 // предиката выборки, и устаревший перечень расширил бы выборку целиком.
@@ -65,6 +81,11 @@ type Cached struct {
 	cache   DecisionCache
 	logger  *slog.Logger
 	lookups metric.Int64Counter
+	// revocations, revocation — метки отзыва и гистограмма окна отзыва
+	// (TrackRevocations); nil — окно не измеряется.
+	revocations Revocations
+	revocation  metric.Float64Histogram
+	now         func() time.Time
 }
 
 // NewCached оборачивает реализацию порта inner кэшем cache. mp nil —
@@ -78,8 +99,21 @@ func NewCached(inner authz.Authorizer, cache DecisionCache, logger *slog.Logger,
 	if err != nil {
 		return nil, err
 	}
-	return &Cached{inner: inner, cache: cache, logger: logger, lookups: lookups}, nil
+	revocation, err := mp.Meter("alveola/internal/gateway/app/scope").Float64Histogram(RevocationMetric,
+		metric.WithUnit("s"),
+		metric.WithDescription("Окно отзыва прав: от фиксации отзыва до первого отказа субъекту"),
+		metric.WithExplicitBucketBoundaries(0.5, 1, 2, 5, 10, 15, 20, 25, 30, 45, 60, 120))
+	if err != nil {
+		return nil, err
+	}
+	return &Cached{inner: inner, cache: cache, logger: logger, lookups: lookups, revocation: revocation,
+		now: time.Now}, nil
 }
+
+// TrackRevocations включает измерение окна отзыва прав по меткам r
+// (R1.3.11): первый отказ субъекту после метки — наблюдение гистограммы
+// RevocationMetric.
+func (c *Cached) TrackRevocations(r Revocations) { c.revocations = r }
 
 // Check — authz.Authorizer. Отказ кэша — промах (решение запрашивается у
 // движка), а не отказ в доступе и не разрешение: кэш — оптимизация, на
@@ -98,8 +132,12 @@ func (c *Cached) Check(ctx context.Context, s authz.Subject, p authz.Permission,
 		c.count(ctx, "miss")
 	}
 	ok, err := c.inner.Check(ctx, s, p, r)
-	if err != nil || !ok {
-		return ok, err
+	if err != nil {
+		return false, err
+	}
+	if !ok {
+		c.observeRevocation(ctx, s)
+		return false, nil
 	}
 	if err := c.cache.PutAllow(ctx, k); err != nil {
 		c.logger.WarnContext(ctx, "кэш решений: положительное решение не сохранено", "err", err)
@@ -124,6 +162,25 @@ func (c *Cached) Subjects(ctx context.Context, tenantID uuid.UUID, p authz.Permi
 		return nil, errNoLookup
 	}
 	return l.Subjects(ctx, tenantID, p, r)
+}
+
+// observeRevocation — отказ субъекту s: если его права отзывались и метка
+// ещё не снята, окно отзыва — от её момента до этого отказа
+// (authorization-model.md, раздел 6.1: «Gateway при отказе публикует
+// authz_revocation_effective_seconds с этой метки»). Отказ хранилища меток
+// на решение не влияет.
+func (c *Cached) observeRevocation(ctx context.Context, s authz.Subject) {
+	if c.revocations == nil {
+		return
+	}
+	at, ok, err := c.revocations.TakeRevoked(ctx, s.TenantID, s.UserID)
+	if err != nil {
+		c.logger.WarnContext(ctx, "метка отзыва прав не прочитана", "err", err)
+		return
+	}
+	if ok {
+		c.revocation.Record(ctx, max(c.now().Sub(at), 0).Seconds())
+	}
 }
 
 func (c *Cached) count(ctx context.Context, result string) {

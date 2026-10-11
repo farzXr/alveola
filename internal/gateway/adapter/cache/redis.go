@@ -6,6 +6,7 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -110,5 +111,40 @@ func (r *RedisCache) InvalidateTenant(ctx context.Context, tenantID uuid.UUID) e
 	return r.drop(ctx, tenantKey(tenantID))
 }
 
+// RevocationTTL — срок метки отзыва прав (R1.3.11): заведомо больше
+// окна отзыва (30 с) — метка, не снятая отказом за этот срок (субъект
+// больше не обращался), наблюдением не становится.
+const RevocationTTL = 5 * time.Minute
+
+func revokedKey(tenantID, userID uuid.UUID) string {
+	return prefix + "revoked:" + tenantID.String() + ":" + userID.String()
+}
+
+// MarkRevoked — bus.Revocations: права субъекта отозваны в момент at
+// (фиксация транзакции отзыва, changed_at события). Повторная метка
+// сохраняет более ранний момент: окно считается от первого отзыва.
+func (r *RedisCache) MarkRevoked(ctx context.Context, tenantID, userID uuid.UUID, at time.Time) error {
+	if err := r.c.SetNX(ctx, revokedKey(tenantID, userID), at.UnixMilli(), RevocationTTL).Err(); err != nil {
+		return fmt.Errorf("кэш решений: метка отзыва: %w", err)
+	}
+	return nil
+}
+
+// TakeRevoked — scope.Revocations: момент отзыва и снятие метки одной
+// командой GETDEL — две реплики не учтут один отзыв дважды.
+func (r *RedisCache) TakeRevoked(ctx context.Context, tenantID, userID uuid.UUID) (time.Time, bool, error) {
+	ms, err := r.c.GetDel(ctx, revokedKey(tenantID, userID)).Int64()
+	if errors.Is(err, redis.Nil) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("кэш решений: метка отзыва: %w", err)
+	}
+	return time.UnixMilli(ms), true, nil
+}
+
 // Проверка на этапе компиляции.
-var _ scope.DecisionCache = (*RedisCache)(nil)
+var (
+	_ scope.DecisionCache = (*RedisCache)(nil)
+	_ scope.Revocations   = (*RedisCache)(nil)
+)

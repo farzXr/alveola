@@ -391,9 +391,12 @@ func (s *Service) memberChanged(ctx context.Context, tx pgx.Tx, m domain.Member,
 // транзакции tx изменения.
 func publishMemberChanged(ctx context.Context, tx pgx.Tx, events msgbus.Publisher, m domain.Member,
 	kind port.MemberChangeKind, previous *domain.OrgRole, now time.Time) error {
+	// Отзыв прав (R1.3.11): исключение либо понижение роли организации,
+	// включая её снятие.
+	revoked := kind == port.MemberRemoved || (previous != nil && m.Role.Rank() < previous.Rank())
 	payload, err := json.Marshal(port.TenantMemberChanged{
 		TenantID: m.TenantID, UserID: m.UserID, ChangeKind: kind,
-		OrgRole: m.Role, PreviousOrgRole: previous, ChangedAt: msgbus.At(now),
+		OrgRole: m.Role, PreviousOrgRole: previous, Revoked: revoked, ChangedAt: msgbus.At(now),
 	})
 	if err != nil {
 		return fmt.Errorf("tenant: тело события: %w", err)

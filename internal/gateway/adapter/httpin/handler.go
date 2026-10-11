@@ -24,6 +24,12 @@ type Options struct {
 	// Tenant — контекст организации (tenantctx.Binder.Middleware) после
 	// аутентификации; действует на маршруты с {orgId}. nil — без него.
 	Tenant httpx.Middleware
+	// RateLimit — ограничение частоты (ratelimit.Limiter.Middleware,
+	// R1.3.11): после контекста организации и до решения о доступе и
+	// идемпотентности (13a, раздел 11.3); класс операции —
+	// по шаблону маршрута (RateClass). Действует и на операции из Public.
+	// nil — без него.
+	RateLimit httpx.Middleware
 	// Idempotency — ключ Idempotency-Key изменяющих операций
 	// (idem.Guard.Middleware, R0.4.3) — последняя из проверок перед
 	// обработчиком (10a, порядок обработки). nil — без неё.
@@ -145,7 +151,11 @@ func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 		return
 	}
 	if public, ok := m.opts.Public[pattern]; ok {
-		m.mux.Handle(pattern, dropEmptyQuery(public))
+		h := dropEmptyQuery(public)
+		if m.opts.RateLimit != nil {
+			h = m.opts.RateLimit(h)
+		}
+		m.mux.Handle(pattern, h)
 		return
 	}
 	var next http.Handler = http.HandlerFunc(h)
@@ -155,6 +165,9 @@ func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 	next = dropEmptyQuery(next)
 	if m.opts.Idempotency != nil {
 		next = m.opts.Idempotency(next)
+	}
+	if m.opts.RateLimit != nil {
+		next = m.opts.RateLimit(next)
 	}
 	if m.opts.Tenant != nil {
 		next = m.opts.Tenant(next)
