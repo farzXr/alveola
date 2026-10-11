@@ -41,6 +41,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.InDelta(t, 1.0, cfg.OTel.SampleRatio, 0)
 	assert.Empty(t, cfg.HTTP.TrustedProxies, "X-Forwarded-For не доверяют никому")
 	assert.Equal(t, int32(10), cfg.PG.MaxConns)
+	assert.Equal(t, 50, cfg.Bus.MaxWorkers, "обработчики шины выдерживают профиль NFR-PERF-4 (R0.10.3)")
 	assert.Empty(t, cfg.PG.MigrateDSN.Reveal(), "процессу serve DSN владельца не нужен")
 	assert.Equal(t, 90*24*time.Hour, cfg.MQTT.DeviceTokenTTL, "токен устройства — 90 суток (FR-17c)")
 	assert.Equal(t, "mqtt://localhost:1884", cfg.MQTT.BrokerURL, "слушатель сервисов брокера")
@@ -136,6 +137,7 @@ func TestLoad_FailFast(t *testing.T) {
 		{"доверенная сеть не CIDR", []string{"ALVEOLA_HTTP__TRUSTED_PROXIES=10.0.0.0/8,10.1.2.3"}, true, "http.trusted_proxies[1]: ожидается сеть"},
 		{"пустой DSN", []string{"ALVEOLA_PG__DSN="}, true, "pg.dsn: обязательное значение"},
 		{"размер пула", []string{"ALVEOLA_PG__MAX_CONNS=0"}, true, "pg.max_conns: должно быть не меньше 1"},
+		{"обработчики шины", []string{"ALVEOLA_BUS__MAX_WORKERS=0"}, true, "bus.max_workers: должно быть не меньше 1"},
 		{"издатель OIDC не URL", []string{"ALVEOLA_OIDC__ISSUER_URL=keycloak/realms/alveola", "ALVEOLA_OIDC__CLIENT_ID=alveola-bff"}, true, "oidc.issuer_url: ожидается абсолютный URL"},
 		{"издатель OIDC без клиента", []string{"ALVEOLA_OIDC__ISSUER_URL=http://localhost:8180/realms/alveola"}, true, "oidc.client_id: обязательное значение, если задано IssuerURL"},
 		{"одна область дважды", []string{"ALVEOLA_OIDC__ISSUER_URL=http://kc/realms/a", "ALVEOLA_OIDC__CLIENT_ID=c",

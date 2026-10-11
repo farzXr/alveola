@@ -49,6 +49,9 @@ type Config struct {
 	KeycloakAdmin KeycloakAdmin `koanf:"keycloak_admin"`
 	// WebPush — канал Web Push (R0.8.6).
 	WebPush WebPush `koanf:"webpush"`
+	// Bus — внутрипроцессная шина событий (R0.2.9; размер пула
+	// обработчиков — R0.10.3).
+	Bus Bus `koanf:"bus"`
 }
 
 // App — сведения о процессе.
@@ -210,6 +213,20 @@ type WebPush struct {
 	Subject string `koanf:"subject"`
 }
 
+// Bus — внутрипроцессная шина событий R0–R1 (outbox и очередь river,
+// R0.2.9).
+type Bus struct {
+	// MaxWorkers — одновременно выполняемых доставок событий подписчикам
+	// в процессе. Каждое показание доставляется по меньшей мере двум
+	// подписчикам (запись в ClickHouse и оценка правил), и доставка держит
+	// обработчик на время своей транзакции: при прежних 10 обработчиках
+	// профиль NFR-PERF-4 (150 показаний/с в пике) копил очередь, и P95
+	// «приём → тревога» вырастал до 29 с (нагрузочное испытание R0.10.3);
+	// при 50 — меньше секунды. Обработчик ждёт соединения из пула
+	// pg.max_conns, а не держит своё: пул соединений не увеличивается.
+	MaxWorkers int `koanf:"max_workers" validate:"gte=1,lte=500"`
+}
+
 // Redis — хранилище серверных сессий BFF и ключей идемпотентности
 // (13a-technology-stack.md, раздел 11.5). Режим Sentinel кластера — R2.
 type Redis struct {
@@ -340,6 +357,7 @@ func defaults() map[string]any {
 		"otel.service_name":        "alveola",
 		"otel.sample_ratio":        1.0,
 		"pg.max_conns":             10,
+		"bus.max_workers":          50,
 		"mqtt.broker_url":          "mqtt://localhost:1884",
 		"mqtt.username":            "alveola-ingestion",
 		"mqtt.device_token_ttl":    "2160h",

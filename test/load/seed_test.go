@@ -1,0 +1,254 @@
+//go:build load
+
+package load
+
+import (
+	"encoding/json"
+	"fmt"
+	"html"
+	"math"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+
+	devicerepo "alveola/internal/device/identity/adapter/repo"
+	"alveola/internal/device/identity/app/batch"
+	"alveola/internal/device/provisioning/app/token"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/pg"
+	"alveola/internal/platform/testkit"
+)
+
+// TestMain не поднимает контейнеров: испытание идёт против развёрнутого
+// стенда.
+
+// loadEnv — параметр испытания из переменной LOAD_* либо значение по
+// умолчанию (профиль NFR-PERF-4 и локальное окружение make up).
+func loadEnv(name, def string) string {
+	if v := strings.TrimSpace(os.Getenv(name)); v != "" {
+		return v
+	}
+	return def
+}
+
+func loadInt(t *testing.T, name string, def int) int {
+	t.Helper()
+	v, err := strconv.Atoi(loadEnv(name, strconv.Itoa(def)))
+	require.NoError(t, err, name)
+	return v
+}
+
+func loadFloat(t *testing.T, name string, def float64) float64 {
+	t.Helper()
+	v, err := strconv.ParseFloat(loadEnv(name, strconv.FormatFloat(def, 'f', -1, 64)), 64)
+	require.NoError(t, err, name)
+	return v
+}
+
+func loadDuration(t *testing.T, name string, def time.Duration) time.Duration {
+	t.Helper()
+	v, err := time.ParseDuration(loadEnv(name, def.String()))
+	require.NoError(t, err, name)
+	return v
+}
+
+// seedPath — файл подготовки (относительно каталога пакета: go test
+// запускает тест в test/load).
+func seedPath() string { return loadEnv("LOAD_SEED_FILE", "../../dist/load/seed.json") }
+
+// owner — владелец организации в браузере с сессией BFF.
+type owner struct {
+	base string
+	b    *testkit.Browser
+}
+
+// api — запрос веб-клиента: изменяющим — Origin, X-CSRF-Token и
+// Idempotency-Key (R0.4.2, R0.4.3); ответ с ожидаемым кодом разбирается в
+// out.
+func (o owner) api(t *testing.T, method, path, body string, want int, out any) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, o.base+path, strings.NewReader(body))
+	require.NoError(t, err)
+	if method != http.MethodGet {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", o.base)
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+		req.Header.Set("X-CSRF-Token", o.csrf(t))
+	}
+	p := o.b.Do(t, req)
+	require.Equal(t, want, p.StatusCode, "%s %s: %s", method, path, p.Body)
+	if out != nil {
+		require.NoError(t, json.Unmarshal([]byte(p.Body), out), p.Body)
+	}
+}
+
+// csrf — значение куки CSRF (__Host-csrf; без TLS в dev — csrf).
+func (o owner) csrf(t *testing.T) string {
+	t.Helper()
+	for _, c := range o.b.Cookies(t, o.base) {
+		if c.Name == "__Host-csrf" || c.Name == "csrf" {
+			return c.Value
+		}
+	}
+	return ""
+}
+
+// cookie — заголовок Cookie сессии для k6 и запросов отчёта.
+func (o owner) cookie(t *testing.T) string {
+	t.Helper()
+	var parts []string
+	for _, c := range o.b.Cookies(t, o.base) {
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return strings.Join(parts, "; ")
+}
+
+var actionLink = regexp.MustCompile(`(https?://\S+/login-actions/action-token\?\S+)`)
+
+// register — учётная запись на странице Keycloak, вход через BFF,
+// организация и подтверждение адреса по ссылке из письма (как у
+// пользователя, R0.10.2): организация в пробном периоде.
+func register(t *testing.T, base string, kc testkit.KeycloakServer, mail testkit.MailpitServer, email, name string) (owner, string) {
+	t.Helper()
+	o := owner{base: base, b: testkit.NewBrowser(t)}
+	start := o.b.Get(t, base+"/api/v1/auth/login")
+	require.Equal(t, http.StatusFound, start.StatusCode, start.Body)
+	back := o.b.Register(t, kc, start, testkit.Credentials{Email: email,
+		Password: "Load-Пароль-" + uuid.NewString()[:8] + "-Aa1", FirstName: "Нагрузка", LastName: "Испытание"})
+	require.Equal(t, http.StatusFound, o.b.Get(t, back.Location()).StatusCode)
+	var org struct {
+		ID string `json:"id"`
+	}
+	o.api(t, http.MethodPost, "/api/v1/organizations", `{"name":"`+name+`","ownerEmail":"`+email+`"}`, http.StatusCreated, &org)
+	msgs := mail.WaitFor(t, email, 1, 2*time.Minute)
+	text, err := mail.Text(t.Context(), msgs[0].ID)
+	require.NoError(t, err)
+	link := actionLink.FindString(text)
+	require.NotEmpty(t, link, "ссылка подтверждения: %s", text)
+	mb := testkit.NewBrowser(t)
+	page := mb.Get(t, link)
+	if confirm := regexp.MustCompile(`href="([^"]*action-token[^"]*)"`).FindStringSubmatch(page.Body); confirm != nil {
+		page = mb.Get(t, html.UnescapeString(confirm[1]))
+	}
+	require.Less(t, page.StatusCode, 400, page.Body)
+	require.Eventually(t, func() bool {
+		var me map[string]any
+		p := o.b.Get(t, base+"/api/v1/me")
+		return p.StatusCode == http.StatusOK && json.Unmarshal([]byte(p.Body), &me) == nil &&
+			me["organizationId"] == org.ID && me["emailVerified"] == true
+	}, 2*time.Minute, time.Second, "организация %s в сессии", name)
+	return o, org.ID
+}
+
+// TestSeed — подготовка стенда к испытанию (make load-seed):
+//
+//   - LOAD_ORGS организаций (по умолчанию 15 — профиль интерфейса,
+//     10-test-strategy.md, раздел 6) с владельцами, зарегистрированными
+//     как пользователи (Keycloak, BFF, подтверждение адреса);
+//   - LOAD_DEVICES устройств (500 — NFR-PERF-4), загруженных партией и
+//     привязанных владельцами по коду поровну между организациями;
+//     предел устройств пробного тарифа (5) поднимается индивидуальным
+//     расширением (custom_limit_override, FR-45) — операции поддержки
+//     для этого до R1.4 нет, и расширение записывается в транзакции
+//     организации, как его запишет она;
+//   - правило «CO₂ > 1000 ppm» на каждом устройстве без напоминаний; доля
+//     LOAD_ALERTING (0,2) устройств помечается «тревожными»;
+//   - токены устройств — тем же кодом, что alveola device token.
+//
+// Конфигурация приложения (база, crypto.hmac_key, секрет токенов
+// устройств) — переменные ALVEOLA_* (.env).
+func TestSeed(t *testing.T) {
+	base := strings.TrimRight(loadEnv("LOAD_BASE_URL", "http://localhost:8000"), "/")
+	kc := testkit.KeycloakServer{BaseURL: strings.TrimRight(loadEnv("LOAD_KEYCLOAK_URL", "http://localhost:8180"), "/")}
+	mail := testkit.MailpitServer{APIURL: strings.TrimRight(loadEnv("LOAD_MAILPIT_URL", "http://localhost:8025"), "/")}
+	orgs := loadInt(t, "LOAD_ORGS", 15)
+	devices := loadInt(t, "LOAD_DEVICES", 500)
+	alerting := loadFloat(t, "LOAD_ALERTING", 0.2)
+	require.Positive(t, orgs)
+	require.GreaterOrEqual(t, devices, orgs)
+
+	cfg, err := config.Load()
+	require.NoError(t, err, "конфигурация приложения (переменные ALVEOLA_* из .env)")
+	pool, closePool, err := pg.New(t.Context(), cfg.PG)
+	require.NoError(t, err)
+	t.Cleanup(closePool)
+	mac, err := crypto.MACFromConfig(cfg.Crypto)
+	require.NoError(t, err)
+	tokens, err := token.New([]byte(cfg.MQTT.DeviceTokenSecret.Reveal()), cfg.MQTT.DeviceTokenTTL, clock.System{})
+	require.NoError(t, err, "mqtt.device_token_secret")
+
+	run := strings.ToLower(uuid.NewString()[:6])
+	perOrg := int(math.Ceil(float64(devices) / float64(orgs)))
+	out := SeedFile{Origin: base, CreatedAt: time.Now().UTC()}
+	owners := make([]owner, orgs)
+	for i := range orgs {
+		email := fmt.Sprintf("load-%s-%02d@example.test", run, i+1)
+		o, orgID := register(t, base, kc, mail, email, fmt.Sprintf("Нагрузка %s-%02d", run, i+1))
+		owners[i] = o
+		tenant := uuid.MustParse(orgID)
+		require.NoError(t, pool.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
+			_, err := tx.Exec(t.Context(), `
+				UPDATE tenants.tenants
+				SET custom_limit_override = jsonb_build_object(
+				    'device_limit', $2::int, 'reason_code', 'LOAD_TEST',
+				    'granted_by', jsonb_build_object('type', 'PLATFORM_OPERATOR', 'id', 'loadtest'),
+				    'expires_at', $3::timestamptz)
+				WHERE tenant_id = $1`, tenant, perOrg, time.Now().Add(7*24*time.Hour))
+			return err
+		}))
+		out.Organizations = append(out.Organizations, SeedOrganization{ID: orgID, OwnerEmail: email})
+		t.Logf("организация %d/%d: %s", i+1, orgs, orgID)
+	}
+
+	items := make([]batch.Item, devices)
+	for i := range items {
+		items[i] = batch.Item{Line: i + 2, Serial: fmt.Sprintf("LOAD-%s-%04d", strings.ToUpper(run), i+1)}
+	}
+	results, err := batch.New(pool, devicerepo.NewDeviceRepo(), mac, clock.System{}).Import(t.Context(), items)
+	require.NoError(t, err)
+
+	alertEvery := 0
+	if alerting > 0 {
+		alertEvery = int(math.Round(1 / alerting))
+	}
+	for i, r := range results {
+		oi := i % orgs
+		o := owners[oi]
+		var device struct {
+			DeviceID string `json:"deviceId"`
+		}
+		o.api(t, http.MethodPost, "/api/v1/organizations/"+out.Organizations[oi].ID+"/devices",
+			`{"serialNumber":"`+r.Serial+`","claimCode":"`+r.Code.Display()+`"}`, http.StatusCreated, &device)
+		var rule struct {
+			ID string `json:"id"`
+		}
+		o.api(t, http.MethodPost, "/api/v1/organizations/"+out.Organizations[oi].ID+"/rules",
+			`{"scope":"device","deviceId":"`+device.DeviceID+`","metric":"co2Ppm","operator":"gt","value":1000,`+
+				`"forDurationSec":0,"repeatIntervalSec":0}`, http.StatusCreated, &rule)
+		tok, err := tokens.Issue(r.DeviceID)
+		require.NoError(t, err)
+		out.Organizations[oi].Devices = append(out.Organizations[oi].Devices, SeedDevice{
+			ID: device.DeviceID, Serial: r.Serial, RuleID: rule.ID, Token: tok.Value,
+			Alerting: alertEvery > 0 && i%alertEvery == 0,
+		})
+		if (i+1)%100 == 0 {
+			t.Logf("привязано устройств: %d/%d", i+1, devices)
+		}
+	}
+	for i := range out.Organizations {
+		out.Organizations[i].Cookie = owners[i].cookie(t)
+		out.Organizations[i].CSRF = owners[i].csrf(t)
+	}
+	require.NoError(t, out.Write(seedPath()))
+	t.Logf("файл подготовки: %s (%d организаций, %d устройств)", seedPath(), orgs, devices)
+}

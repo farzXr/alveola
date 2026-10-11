@@ -1,0 +1,69 @@
+package load
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// SeedFile — результат подготовки стенда (TestSeed): его читают
+// TestMQTTLoad и сценарий k6 (test/load/k6/api.js). Содержит сессии BFF и
+// токены устройств — файл создаётся с правами 0600 в dist/ (вне git).
+type SeedFile struct {
+	// Origin — внешний адрес API стенда (http.public_base_url): Origin
+	// изменяющих запросов k6.
+	Origin        string             `json:"origin"`
+	CreatedAt     time.Time          `json:"createdAt"`
+	Organizations []SeedOrganization `json:"organizations"`
+}
+
+// SeedOrganization — организация с владельцем и устройствами.
+type SeedOrganization struct {
+	ID         string `json:"id"`
+	OwnerEmail string `json:"ownerEmail"`
+	// Cookie — заголовок Cookie сессии BFF владельца (кука сессии и
+	// кука CSRF), CSRF — значение для X-CSRF-Token.
+	Cookie  string       `json:"cookie"`
+	CSRF    string       `json:"csrf"`
+	Devices []SeedDevice `json:"devices"`
+}
+
+// SeedDevice — устройство, привязанное к организации, с правилом
+// «CO₂ > 1000 ppm» и токеном для слушателя устройств.
+type SeedDevice struct {
+	ID     string `json:"id"`
+	Serial string `json:"serial"`
+	RuleID string `json:"ruleId"`
+	Token  string `json:"token"`
+	// Alerting — устройство чередует показание выше порога и два ниже:
+	// каждые три показания тревога создаётся и закрывается (источник
+	// наблюдений NFR-PERF-1).
+	Alerting bool `json:"alerting"`
+}
+
+// Write сохраняет файл подготовки с правами 0600.
+func (s SeedFile) Write(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, 0o600)
+}
+
+// ReadSeedFile читает файл подготовки.
+func ReadSeedFile(path string) (SeedFile, error) {
+	b, err := os.ReadFile(filepath.Clean(path))
+	if err != nil {
+		return SeedFile{}, fmt.Errorf("файл подготовки (make load-seed): %w", err)
+	}
+	var s SeedFile
+	if err := json.Unmarshal(b, &s); err != nil {
+		return SeedFile{}, fmt.Errorf("файл подготовки %s: %w", path, err)
+	}
+	return s, nil
+}

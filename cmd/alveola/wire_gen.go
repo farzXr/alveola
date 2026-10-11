@@ -45,7 +45,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	bus, err := newBus(pool, clock, failedMessages, logger)
+	bus, err := newBus(cfg, pool, clock, failedMessages, logger)
 	if err != nil {
 		cleanup2()
 		cleanup()

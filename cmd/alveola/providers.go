@@ -150,9 +150,9 @@ func newDeadLetters(pool *pg.Pool, cipher *crypto.Cipher, clk clock.Clock) (*msg
 // newBus — внутрипроцессная шина событий (R0.2.9). Модули получают из неё
 // публикатор своей исходящей таблицы (bus.Publisher(outbox.Table(...)))
 // и регистрируют подписки (bus.Subscribe) в своих провайдерах — до
-// запуска App.Run.
-func newBus(pool *pg.Pool, clk clock.Clock, dlq *msgbus.FailedMessages, logger *slog.Logger) (*inproc.Bus, error) {
-	return inproc.New(pool, clk, inproc.Options{DeadLetters: dlq, Logger: logger})
+// запуска App.Run. Число обработчиков — bus.max_workers (R0.10.3).
+func newBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.FailedMessages, logger *slog.Logger) (*inproc.Bus, error) {
+	return inproc.New(pool, clk, inproc.Options{DeadLetters: dlq, Logger: logger, MaxWorkers: cfg.Bus.MaxWorkers})
 }
 
 func newProblemWriter(logger *slog.Logger) httpx.ProblemWriter { return problem.New(logger) }

@@ -370,6 +370,45 @@ test-e2e: bin ## E2E: устройство → показание → трево
 	export E2E_CLI="$${E2E_CLI:-$(CURDIR)/$(BIN_DIR)/alveola}"; \
 	$(GO) test -count=1 -tags=e2e -v ./test/e2e/...
 
+# --- Нагрузочное испытание (R0.10.3) -------------------------------------
+#
+# Профиль соответствия NFR-PERF-4 (10-test-strategy.md, раздел 6) против
+# развёрнутого стенда: make load-seed готовит организации, устройства и
+# сессии (dist/load/seed.json), make load-test запускает MQTT-нагрузку
+# устройств (тест TestMQTTLoad, отчёт dist/load/report.md) и через минуту
+# прогрева — нагрузку интерфейса k6 (dist/load/k6-summary.json). Адреса —
+# переменные LOAD_*; по умолчанию — локальное окружение (make up и
+# приложение на :8000, служебный слушатель :9090). k6 — в контейнере
+# закреплённой версии.
+LOAD_DIR  := dist/load
+K6_IMAGE  := grafana/k6:1.8.0
+K6        ?= docker run --rm -i --add-host=host.docker.internal:host-gateway \
+	-v $(CURDIR)/test/load/k6:/scripts:ro -v $(CURDIR)/$(LOAD_DIR):/work $(K6_IMAGE)
+LOAD_ENV   = set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+	export LOAD_BASE_URL="$${LOAD_BASE_URL:-http://localhost:8000}"; \
+	export LOAD_KEYCLOAK_URL="$${LOAD_KEYCLOAK_URL:-http://localhost:$${DEV_KC_PORT:-8180}}"; \
+	export LOAD_MAILPIT_URL="$${LOAD_MAILPIT_URL:-http://localhost:$${DEV_MAILPIT_UI_PORT:-8025}}"; \
+	export LOAD_MQTT_URL="$${LOAD_MQTT_URL:-mqtt://localhost:$${DEV_MQTT_PORT:-1883}}"; \
+	export LOAD_METRICS_URL="$${LOAD_METRICS_URL:-http://localhost:9090/metrics}"
+
+.PHONY: load-seed
+load-seed: ## Нагрузка: подготовка стенда — организации, 500 устройств с правилами, сессии (dist/load/seed.json)
+	$(LOAD_ENV); $(GO) test -count=1 -tags=load -run '^TestSeed$$' -timeout 30m -v ./test/load/
+
+.PHONY: load-mqtt
+load-mqtt: ## Нагрузка: MQTT-профиль NFR-PERF-4 и отчёт по NFR-PERF-1/NFR-PERF-3 (dist/load/report.md)
+	$(LOAD_ENV); $(GO) test -count=1 -tags=load -run '^TestMQTTLoad$$' -timeout 30m -v ./test/load/
+
+.PHONY: load-api
+load-api: ## Нагрузка: интерфейс по профилю раздела 6 (k6 в контейнере, dist/load/k6-summary.json)
+	$(K6) run -q -e SEED=/work/seed.json -e BASE="$${LOAD_K6_BASE_URL:-http://host.docker.internal:8000}" \
+		-e DURATION="$${LOAD_K6_DURATION:-4m}" --summary-export=/work/k6-summary.json /scripts/api.js
+
+.PHONY: load-test
+load-test: ## Нагрузка: MQTT-профиль и интерфейс одновременно (k6 — после минуты прогрева)
+	@$(MAKE) load-mqtt & mqtt=$$!; sleep 60; $(MAKE) load-api; api=$$?; wait $$mqtt; m=$$?; \
+		echo "load-mqtt: $$m, load-api: $$api"; exit $$(( m != 0 || api != 0 ))
+
 # --- Шаг 4. Contract tests ---------------------------------------------
 
 .PHONY: contracts-check

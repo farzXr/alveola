@@ -188,7 +188,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	dlq, err := newDeadLetters(pool, cipher, newClock())
 	require.NoError(t, err)
-	bus, err := newBus(pool, newClock(), dlq, tel.Logger)
+	bus, err := newBus(cfg, pool, newClock(), dlq, tel.Logger)
 	require.NoError(t, err)
 	chConn, closeCH, err := newClickHouse(t.Context(), cfg)
 	require.NoError(t, err)
