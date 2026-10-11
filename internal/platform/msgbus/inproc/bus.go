@@ -60,6 +60,11 @@ const Schema = "platform"
 
 // Options — параметры шины. Нулевые значения заменяются умолчаниями.
 type Options struct {
+	// DeadLetters — очередь неразобранных сообщений (R0.2.10):
+	// обязательна. Сюда уходит событие, обработка которого отказала из-за
+	// дефекта данных, и событие, попытки обработки которого исчерпаны;
+	// её же периодическое задание шины очищает по сроку хранения.
+	DeadLetters *msgbus.FailedMessages
 	// MaxWorkers — одновременно выполняемых обработчиков (10).
 	MaxWorkers int
 	// MaxAttempts — попыток обработки события до признания отказа (25,
@@ -134,6 +139,9 @@ type Bus struct {
 // регистрируются до Run.
 func New(pool *pg.Pool, clk clock.Clock, opts Options) (*Bus, error) {
 	opts = opts.withDefaults()
+	if opts.DeadLetters == nil {
+		return nil, errors.New("msgbus: шина без очереди неразобранных сообщений не создаётся (NFR-REL-2)")
+	}
 	b := &Bus{
 		pool:       pool,
 		clock:      clk,
@@ -163,7 +171,8 @@ func New(pool *pg.Pool, clk clock.Clock, opts Options) (*Bus, error) {
 		PeriodicJobs: []*river.PeriodicJob{
 			// Задание вставляет только лидер (river выбирает его сам по
 			// таблице river_leader), поэтому при нескольких репликах
-			// очистка выполняется один раз за период.
+			// очистка журнала доставок и очереди неразобранных
+			// выполняется один раз за период.
 			river.NewPeriodicJob(river.PeriodicInterval(time.Hour),
 				func() (river.JobArgs, *river.InsertOpts) { return cleanupArgs{}, nil },
 				&river.PeriodicJobOpts{ID: "msgbus.cleanup"}),

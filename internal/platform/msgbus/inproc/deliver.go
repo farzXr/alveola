@@ -173,11 +173,11 @@ type deliveryWorker struct {
 // Work вызывает обработчик подписчика.
 //
 // Повторное выполнение задания, доставка которого уже завершена,
-// обработчик не вызывает (идемпотентность по event_id). Ошибка
+// обработчик не вызывает (идемпотентность по event_id). Временный отказ
 // обработчика возвращается river: задание будет повторено с отсрочкой, а
-// следующие события ключа остаются в pending до успеха. На последней
-// попытке доставка завершается со статусом FAILED, чтобы не держать ключ
-// вечно; задание river сохраняется в состоянии discarded.
+// следующие события ключа остаются в pending до успеха. Дефект данных и
+// исчерпанные попытки записывают событие в очередь неразобранных и
+// завершают доставку со статусом FAILED — ключ не стоит вечно.
 func (w *deliveryWorker) Work(ctx context.Context, job *river.Job[deliveryArgs]) error {
 	a := job.Args
 	b := w.bus
@@ -192,7 +192,7 @@ func (w *deliveryWorker) Work(ctx context.Context, job *river.Job[deliveryArgs])
 		return river.JobCancel(fmt.Errorf("msgbus: потребитель %q не зарегистрирован", a.Consumer))
 	}
 
-	pending, err := b.isPending(ctx, a)
+	seq, pending, err := b.delivery(ctx, a)
 	if err != nil {
 		return err
 	}
@@ -215,39 +215,95 @@ func (w *deliveryWorker) Work(ctx context.Context, job *river.Job[deliveryArgs])
 	span.RecordError(herr)
 	span.SetStatus(codes.Error, "обработчик вернул ошибку")
 
-	if job.Attempt >= job.MaxAttempts {
-		b.m.handled.Add(ctx, 1, b.m.attrs(a.Consumer, "failed"))
-		b.logger.ErrorContext(ctx, "событие не обработано: попытки исчерпаны",
+	// Дефект данных — в очередь неразобранных сразу; временный отказ —
+	// повтор с отсрочкой, а в очередь — когда попытки исчерпаны
+	// (06-data-contracts.md, раздел 3.8; 00-conventions.md, раздел 11.2).
+	cls := msgbus.Classify(herr)
+	exhausted := job.Attempt >= job.MaxAttempts
+	if !cls.Defect && !exhausted {
+		b.m.handled.Add(ctx, 1, b.m.attrs(a.Consumer, "retry"))
+		b.logger.WarnContext(ctx, "обработчик события вернул ошибку, будет повтор",
 			"consumer", a.Consumer, "event_id", a.EventID, "topic", a.Topic,
-			"attempts", job.Attempt, "err", herr)
-		if err := b.finish(ctx, a, statusFailed); err != nil {
-			return errors.Join(herr, err)
-		}
+			"attempt", job.Attempt, "err", herr)
 		return herr
 	}
-	b.m.handled.Add(ctx, 1, b.m.attrs(a.Consumer, "retry"))
-	b.logger.WarnContext(ctx, "обработчик события вернул ошибку, будет повтор",
+
+	// Сначала очередь неразобранных, затем отметка доставки. Отказ записи
+	// в очередь возвращается river: задание будет повторено, ключ стоит —
+	// сообщение не теряется (10b/11-dlq-producer.puml, ErrDLQUnavailable).
+	// Повторная запись того же отказа попадает в ту же строку
+	// (msgbus.DeadLetterID).
+	replayable := cls.Class.Replayable()
+	if !cls.Defect {
+		replayable = true // временный отказ: переигрывание после устранения причины
+	}
+	if err := b.opts.DeadLetters.Put(ctx, deadLetter(a, seq, cls.Class, replayable, job.Attempt-1, herr)); err != nil {
+		return errors.Join(herr, err)
+	}
+	if err := b.finish(ctx, a, statusFailed); err != nil {
+		return errors.Join(herr, err)
+	}
+	b.m.handled.Add(ctx, 1, b.m.attrs(a.Consumer, "failed"))
+	b.logger.ErrorContext(ctx, "событие не обработано и записано в очередь неразобранных",
 		"consumer", a.Consumer, "event_id", a.EventID, "topic", a.Topic,
-		"attempt", job.Attempt, "err", herr)
-	return herr
+		"failure_class", string(cls.Class), "attempts", job.Attempt, "err", herr)
+	if cls.Defect {
+		// Повтор не поможет: задание отменяется, а не ждёт исчерпания попыток.
+		return river.JobCancel(herr)
+	}
+	return herr // попытки исчерпаны: river переводит задание в discarded
 }
 
-// isPending сообщает, что доставка ещё не завершена.
-func (b *Bus) isPending(ctx context.Context, a deliveryArgs) (bool, error) {
-	var status string
+// deadLetter — неразобранное сообщение по заданию доставки. Внутри
+// процесса партиций нет: партиция 0, смещение — номер доставки
+// потребителю (delivery_seq).
+func deadLetter(a deliveryArgs, seq int64, class msgbus.FailureClass, replayable bool, retries int, cause error) msgbus.DeadLetter {
+	headers := map[string]string{
+		"event_id":   a.EventID.String(),
+		"event_type": a.EventType,
+	}
+	if a.TenantID != uuid.Nil {
+		headers["tenant_id"] = a.TenantID.String()
+	}
+	if a.Traceparent != "" {
+		headers["traceparent"] = a.Traceparent
+	}
+	return msgbus.DeadLetter{
+		ID:                msgbus.DeadLetterID(a.Consumer, a.EventID),
+		TenantID:          a.TenantID,
+		OriginalTopic:     a.Topic,
+		OriginalPartition: 0,
+		OriginalOffset:    seq,
+		OriginalKey:       []byte(a.Key),
+		OriginalPayload:   a.Payload,
+		OriginalHeaders:   headers,
+		FailureClass:      class,
+		FailureMessage:    cause.Error(),
+		Replayable:        replayable,
+		ConsumerGroup:     a.Consumer,
+		RetryCount:        max(retries, 0),
+	}
+}
+
+// delivery возвращает номер доставки и признак «ещё не завершена».
+func (b *Bus) delivery(ctx context.Context, a deliveryArgs) (int64, bool, error) {
+	var (
+		status string
+		seq    int64
+	)
 	err := b.pool.InPlatformTx(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			SELECT status FROM platform.bus_deliveries WHERE consumer = $1 AND event_id = $2`,
-			a.Consumer, a.EventID).Scan(&status)
+			SELECT status, delivery_seq FROM platform.bus_deliveries WHERE consumer = $1 AND event_id = $2`,
+			a.Consumer, a.EventID).Scan(&status, &seq)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Запись удалена очисткой: доставка давно завершена.
-		return false, nil
+		return 0, false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("msgbus: журнал доставок: %w", err)
+		return 0, false, fmt.Errorf("msgbus: журнал доставок: %w", err)
 	}
-	return status == statusPending, nil
+	return seq, status == statusPending, nil
 }
 
 // finish отмечает исход доставки и открывает задание следующего события
@@ -317,10 +373,15 @@ type cleanupWorker struct {
 	bus *Bus
 }
 
-// Work удаляет завершённые доставки старше срока хранения. Незавершённые
-// не удаляются никогда: по ним открываются следующие события ключа.
+// Work удаляет завершённые доставки старше срока хранения (незавершённые
+// не удаляются никогда: по ним открываются следующие события ключа) и
+// неразобранные сообщения старше 14 суток (И-7).
 func (w *cleanupWorker) Work(ctx context.Context, _ *river.Job[cleanupArgs]) error {
-	return w.bus.cleanup(ctx)
+	if err := w.bus.cleanup(ctx); err != nil {
+		return err
+	}
+	_, err := w.bus.opts.DeadLetters.Purge(ctx)
+	return err
 }
 
 func (b *Bus) cleanup(ctx context.Context) error {

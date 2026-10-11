@@ -33,11 +33,12 @@ const (
 // они нужны (00-conventions.md, раздел 5, таблица разделов), — в эту
 // структуру, в defaults(), в .env.example и в таблицу соглашений.
 type Config struct {
-	App  App  `koanf:"app"`
-	HTTP HTTP `koanf:"http"`
-	Log  Log  `koanf:"log"`
-	OTel OTel `koanf:"otel"`
-	PG   PG   `koanf:"pg"`
+	App    App    `koanf:"app"`
+	HTTP   HTTP   `koanf:"http"`
+	Log    Log    `koanf:"log"`
+	OTel   OTel   `koanf:"otel"`
+	PG     PG     `koanf:"pg"`
+	Crypto Crypto `koanf:"crypto"`
 }
 
 // App — сведения о процессе.
@@ -114,6 +115,16 @@ type PG struct {
 	// alveola migrate. Нужен только подкоманде migrate (в кластере —
 	// задаче миграций до выката); процессу serve не выдаётся.
 	MigrateDSN Secret `koanf:"migrate_dsn"`
+}
+
+// Crypto — ключи шифрования хранимых значений (platform/crypto).
+type Crypto struct {
+	// MasterKey — ключ платформы AES-256, 32 байта в base64 (R0.2.10):
+	// шифрует полезную нагрузку platform.failed_messages (И-7). Нужен
+	// процессу serve и проверяется при его сборке (crypto.FromConfig);
+	// подкоманде migrate не выдаётся, поэтому здесь не обязателен.
+	// Ключ dev — в .env.example; в кластере — из Secret Kubernetes.
+	MasterKey Secret `koanf:"master_key" validate:"omitempty,aes256key"`
 }
 
 // SlogLevel возвращает уровень журнала для log/slog. Значение уже

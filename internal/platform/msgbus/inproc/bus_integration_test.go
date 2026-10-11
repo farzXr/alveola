@@ -3,6 +3,7 @@
 package inproc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,8 +20,10 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/trace"
 
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
@@ -37,11 +40,12 @@ type fastRetry struct{}
 func (fastRetry) NextRetry(*rivertype.JobRow) time.Time { return time.Now() }
 
 type env struct {
-	db    testkit.PostgresDB
-	pool  *pg.Pool
-	bus   *Bus
-	pub   msgbus.Publisher
-	admin *pgx.Conn
+	db     testkit.PostgresDB
+	pool   *pg.Pool
+	bus    *Bus
+	pub    msgbus.Publisher
+	admin  *pgx.Conn
+	cipher *crypto.Cipher
 }
 
 func newEnv(t *testing.T, opts Options) *env {
@@ -61,6 +65,10 @@ func newEnv(t *testing.T, opts Options) *env {
 		opts.Outbox.Interval = 50 * time.Millisecond
 	}
 	opts.MeterProvider = sdkmetric.NewMeterProvider()
+	cipher, err := crypto.New(bytes.Repeat([]byte{5}, crypto.KeySize))
+	require.NoError(t, err)
+	opts.DeadLetters, err = msgbus.NewFailedMessages(pool, cipher, clock.System{}, opts.MeterProvider)
+	require.NoError(t, err)
 	b, err := New(pool, clock.System{}, opts)
 	require.NoError(t, err)
 	pub, err := b.Publisher(table)
@@ -69,7 +77,7 @@ func newEnv(t *testing.T, opts Options) *env {
 	admin, err := pgx.Connect(t.Context(), db.AdminDSN)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
-	return &env{db: db, pool: pool, bus: b, pub: pub, admin: admin}
+	return &env{db: db, pool: pool, bus: b, pub: pub, admin: admin, cipher: cipher}
 }
 
 // run запускает шину до конца теста.
@@ -338,8 +346,10 @@ func TestBus_FanOutAndEnvelope(t *testing.T) {
 	assert.Zero(t, other, "подписчик другого топика события не получил")
 }
 
-// Исчерпанные попытки не держат ключ вечно: доставка завершается
-// отказом (FAILED), следующее событие ключа обрабатывается.
+// Исчерпанные попытки временного отказа не держат ключ вечно: событие
+// уходит в очередь неразобранных с признаком «подлежит переигрыванию»,
+// доставка завершается отказом (FAILED), следующее событие ключа
+// обрабатывается.
 func TestBus_ExhaustedAttemptsReleaseKey(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, Options{MaxAttempts: 2})
@@ -350,7 +360,7 @@ func TestBus_ExhaustedAttemptsReleaseKey(t *testing.T) {
 		Handler: func(_ context.Context, ev msgbus.Event) error {
 			p := decode(t, ev)
 			if p.N == 0 {
-				return errors.New("постоянный отказ")
+				return apperr.New(apperr.Unavailable, "зависимость недоступна")
 			}
 			processed <- p.N
 			return nil
@@ -372,6 +382,101 @@ func TestBus_ExhaustedAttemptsReleaseKey(t *testing.T) {
 		JOIN platform.river_job j ON j.id = d.job_id
 		WHERE d.consumer = 'test.flaky' AND j.args->>'payload' LIKE '%"n": 0%'`).Scan(&status))
 	assert.Equal(t, statusFailed, status)
+
+	var class string
+	var replayable bool
+	var retries int
+	require.NoError(t, e.admin.QueryRow(t.Context(), `
+		SELECT failure_class, replayable, retry_count FROM platform.failed_messages
+		WHERE consumer_group = 'test.flaky'`).Scan(&class, &replayable, &retries))
+	assert.Equal(t, "DOWNSTREAM_UNAVAILABLE", class)
+	assert.True(t, replayable, "временный отказ подлежит переигрыванию")
+	assert.Equal(t, 1, retries, "две попытки — один повтор")
+}
+
+// TC-NFR-REL2-01 через шину: дефект данных (тело не разбирается) уходит
+// в очередь неразобранных сразу, без повторов, с конвертом и
+// зашифрованным телом; следующее событие ключа обрабатывается. Временный
+// отказ повторяется и в очередь не попадает.
+func TestBus_TC_NFR_REL2_01_DefectToDeadLetters(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, Options{})
+	tenant, device := uuid.New(), uuid.New()
+	type reading struct {
+		N int `json:"n"`
+	}
+	var mu sync.Mutex
+	calls := map[int]int{}
+	processed := make(chan int, 10)
+	require.NoError(t, e.bus.Subscribe(msgbus.Subscription{
+		Topic: "telemetry.validated.v1", Consumer: "test.monitoring",
+		Handler: func(_ context.Context, ev msgbus.Event) error {
+			r, err := msgbus.Decode[reading](ev)
+			if err != nil {
+				mu.Lock()
+				calls[-1]++
+				mu.Unlock()
+				return err
+			}
+			mu.Lock()
+			calls[r.N]++
+			n := calls[r.N]
+			mu.Unlock()
+			if r.N == 2 && n < 3 {
+				return errors.New("временный отказ") // два повтора, затем успех
+			}
+			processed <- r.N
+			return nil
+		},
+	}))
+	e.run(t)
+
+	broken := devEvent(tenant, device, 0)
+	broken.ID = uuid.Must(uuid.NewV7())
+	broken.Payload = json.RawMessage(`"не объект"`)
+	e.publish(t, tenant, broken)
+	e.publish(t, tenant, devEvent(tenant, device, 1))
+	e.publish(t, tenant, devEvent(tenant, device, 2))
+
+	for _, want := range []int{1, 2} {
+		select {
+		case n := <-processed:
+			assert.Equal(t, want, n)
+		case <-time.After(60 * time.Second):
+			t.Fatalf("событие %d не обработано", want)
+		}
+	}
+	mu.Lock()
+	assert.Equal(t, 1, calls[-1], "дефект данных не повторяется")
+	assert.Equal(t, 3, calls[2], "временный отказ повторяется до успеха")
+	mu.Unlock()
+
+	var (
+		id         uuid.UUID
+		tenantID   *uuid.UUID
+		class      string
+		replayable bool
+		headers    map[string]string
+		payload    []byte
+	)
+	require.NoError(t, e.admin.QueryRow(t.Context(), `
+		SELECT id, tenant_id, failure_class, replayable, original_headers, original_payload
+		FROM platform.failed_messages WHERE consumer_group = 'test.monitoring'`).
+		Scan(&id, &tenantID, &class, &replayable, &headers, &payload))
+	assert.Equal(t, msgbus.DeadLetterID("test.monitoring", broken.ID), id)
+	require.NotNil(t, tenantID)
+	assert.Equal(t, tenant, *tenantID)
+	assert.Equal(t, "SCHEMA_INVALID", class)
+	assert.False(t, replayable)
+	assert.Equal(t, broken.ID.String(), headers["event_id"])
+	assert.Equal(t, tenant.String(), headers["tenant_id"])
+	plain, err := e.cipher.Open(payload, id[:])
+	require.NoError(t, err)
+	assert.JSONEq(t, `"не объект"`, string(plain))
+
+	var n int
+	require.NoError(t, e.admin.QueryRow(t.Context(), `SELECT count(*) FROM platform.failed_messages`).Scan(&n))
+	assert.Equal(t, 1, n, "временный отказ в очередь неразобранных не попал")
 }
 
 // Очистка удаляет только завершённые доставки старше срока хранения.

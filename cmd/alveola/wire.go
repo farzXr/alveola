@@ -25,6 +25,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		httpx.NewHealth,
 		newPool,
 		newClock,
+		newCipher,
+		newDeadLetters,
 		newBus,
 		newPublicServer,
 		newSupportServer,

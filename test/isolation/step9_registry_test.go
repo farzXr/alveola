@@ -46,7 +46,7 @@ var registry = []registryRow{
 	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}},
 	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}},
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}},
-	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}},
+	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
 	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}},
 	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
 }
@@ -301,4 +301,62 @@ func policiesOf(t *testing.T, e *env, table string) []string {
 	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	return out
+}
+
+// checkDLQWriter — И-7 (TC-FR13-05): сообщение неизвестного устройства
+// записывается с tenant_id IS NULL; роль записи только вставляет и
+// удаляет по сроку хранения функцией, а не читает, не меняет и не
+// удаляет строки; рабочая роль таблицу не читает и не пишет. Таблица —
+// единственная с tenant_id без RLS (rlsExempt).
+func checkDLQWriter(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	insert := `
+		INSERT INTO platform.failed_messages (id, tenant_id, original_topic, original_partition,
+		    original_offset, original_payload, original_headers, failure_class, failure_message,
+		    replayable, consumer_group, failed_at)
+		VALUES (gen_random_uuid(), NULL, 'telemetry.raw.v1', 0, 1, '\x01', '{}', 'DEVICE_UNKNOWN',
+		        'неизвестное устройство', false, 'telemetry.ingestion', now())`
+
+	// И-7 tenant-isolation.md: запись сообщения без организации.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleDLQWriter, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, insert)
+		return err
+	}))
+	var nullTenant int
+	require.NoError(t, e.admin.QueryRow(ctx,
+		`SELECT count(*) FROM platform.failed_messages WHERE tenant_id IS NULL`).Scan(&nullTenant))
+	assert.Equal(t, 1, nullTenant, "сообщение неизвестного устройства записано с tenant_id IS NULL")
+
+	// И-7 tenant-isolation.md: удаление только по сроку хранения.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleDLQWriter, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT platform.purge_failed_messages()`)
+		return err
+	}))
+
+	for _, stmt := range []string{
+		`SELECT count(*) FROM platform.failed_messages`,
+		`UPDATE platform.failed_messages SET replayable = true`,
+		`DELETE FROM platform.failed_messages`,
+	} {
+		// И-7 tenant-isolation.md: операция за пределами прав роли записи.
+		err := e.pool.InSystemTx(ctx, pg.RoleDLQWriter, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "роль записи: %s", stmt)
+	}
+
+	// Рабочая роль: ни чтения, ни записи, ни очистки.
+	for _, stmt := range []string{
+		`SELECT count(*) FROM platform.failed_messages`,
+		insert,
+		`SELECT platform.purge_failed_messages()`,
+	} {
+		err := e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "рабочая роль: %s", stmt)
+	}
 }

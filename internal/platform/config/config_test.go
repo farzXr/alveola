@@ -117,6 +117,8 @@ func TestLoad_FailFast(t *testing.T) {
 		{"доверенная сеть не CIDR", []string{"ALVEOLA_HTTP__TRUSTED_PROXIES=10.0.0.0/8,10.1.2.3"}, true, "http.trusted_proxies[1]: ожидается сеть"},
 		{"пустой DSN", []string{"ALVEOLA_PG__DSN="}, true, "pg.dsn: обязательное значение"},
 		{"размер пула", []string{"ALVEOLA_PG__MAX_CONNS=0"}, true, "pg.max_conns: должно быть не меньше 1"},
+		{"ключ шифрования не base64", []string{"ALVEOLA_CRYPTO__MASTER_KEY=не-ключ"}, true, "crypto.master_key: ожидается ключ AES-256"},
+		{"ключ шифрования короче 32 байт", []string{"ALVEOLA_CRYPTO__MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAA=="}, true, "crypto.master_key: ожидается ключ AES-256"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},

@@ -52,6 +52,8 @@ func setEnv(t *testing.T) addrs {
 	db := testkit.PostgresDatabase(t)
 	t.Setenv("ALVEOLA_PG__DSN", db.AppDSN)
 	t.Setenv("ALVEOLA_PG__MIGRATE_DSN", db.OwnerDSN)
+	// Ключ dev из .env.example (R0.2.10).
+	t.Setenv("ALVEOLA_CRYPTO__MASTER_KEY", "YWx2ZW9sYS1kZXYta2V5LW5vdC1mb3ItcHJvZC11c2U=") // gitleaks:allow
 	return a
 }
 
@@ -118,7 +120,11 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	pool, closePool, err := newPool(t.Context(), cfg, health)
 	require.NoError(t, err)
 	defer closePool()
-	bus, err := newBus(pool, newClock(), tel.Logger)
+	cipher, err := newCipher(cfg)
+	require.NoError(t, err)
+	dlq, err := newDeadLetters(pool, cipher, newClock())
+	require.NoError(t, err)
+	bus, err := newBus(pool, newClock(), dlq, tel.Logger)
 	require.NoError(t, err)
 	app := &App{
 		Logger:  tel.Logger,

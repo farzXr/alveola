@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -31,6 +32,9 @@ func newValidator() *validator.Validate {
 	if err := v.RegisterValidation("listen_addr", isListenAddr); err != nil {
 		panic(err) // имя правила и функция заданы в коде: ошибка — дефект сборки
 	}
+	if err := v.RegisterValidation("aes256key", isAES256Key); err != nil {
+		panic(err) // то же
+	}
 	return v
 }
 
@@ -42,6 +46,15 @@ func isListenAddr(fl validator.FieldLevel) bool {
 	}
 	n, err := strconv.ParseUint(port, 10, 16)
 	return err == nil && n <= 65535
+}
+
+// isAES256Key принимает ключ AES-256 в base64: ровно 32 байта после
+// декодирования. Проверка здесь, а не только в platform/crypto, — чтобы
+// неверный ключ остановил процесс при загрузке конфигурации вместе с
+// остальными ошибками.
+func isAES256Key(fl validator.FieldLevel) bool {
+	key, err := base64.StdEncoding.DecodeString(fl.Field().String())
+	return err == nil && len(key) == 32
 }
 
 // ErrInvalid — признак ошибки валидации: errors.Is(err, config.ErrInvalid).
@@ -109,6 +122,8 @@ func describe(fe validator.FieldError) string {
 		return "должно быть не больше " + fe.Param()
 	case "cidr":
 		return "ожидается сеть в записи CIDR (10.0.0.0/8)"
+	case "aes256key":
+		return "ожидается ключ AES-256: 32 байта в base64 (openssl rand -base64 32)"
 	default:
 		if fe.Param() != "" {
 			return "нарушено правило " + fe.Tag() + "=" + fe.Param()

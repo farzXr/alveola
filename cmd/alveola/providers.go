@@ -9,7 +9,9 @@ import (
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
@@ -49,12 +51,23 @@ func newLogger(tel *otel.Telemetry) *slog.Logger { return tel.Logger }
 // newClock — системные часы (00-conventions.md, раздел 7).
 func newClock() clock.Clock { return clock.System{} }
 
+// newCipher — шифрование ключом платформы crypto.master_key (R0.2.10).
+// Ключ обязателен для serve: без него процесс не собирается.
+func newCipher(cfg config.Config) (*crypto.Cipher, error) { return crypto.FromConfig(cfg.Crypto) }
+
+// newDeadLetters — очередь неразобранных сообщений platform.failed_messages
+// (R0.2.10). Модули, обрабатывающие поток вне шины (приём телеметрии,
+// R0.6.1), получают её как msgbus.DeadLetterSink.
+func newDeadLetters(pool *pg.Pool, cipher *crypto.Cipher, clk clock.Clock) (*msgbus.FailedMessages, error) {
+	return msgbus.NewFailedMessages(pool, cipher, clk, nil)
+}
+
 // newBus — внутрипроцессная шина событий (R0.2.9). Модули получают из неё
 // публикатор своей исходящей таблицы (bus.Publisher(outbox.Table(...)))
 // и регистрируют подписки (bus.Subscribe) в своих провайдерах — до
 // запуска App.Run.
-func newBus(pool *pg.Pool, clk clock.Clock, logger *slog.Logger) (*inproc.Bus, error) {
-	return inproc.New(pool, clk, inproc.Options{Logger: logger})
+func newBus(pool *pg.Pool, clk clock.Clock, dlq *msgbus.FailedMessages, logger *slog.Logger) (*inproc.Bus, error) {
+	return inproc.New(pool, clk, inproc.Options{DeadLetters: dlq, Logger: logger})
 }
 
 func newProblemWriter(logger *slog.Logger) httpx.ProblemWriter { return problem.New(logger) }

@@ -33,7 +33,19 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	clock := newClock()
-	bus, err := newBus(pool, clock, logger)
+	cipher, err := newCipher(cfg)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	failedMessages, err := newDeadLetters(pool, cipher, clock)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	bus, err := newBus(pool, clock, failedMessages, logger)
 	if err != nil {
 		cleanup2()
 		cleanup()
