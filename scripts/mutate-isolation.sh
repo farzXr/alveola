@@ -5,14 +5,19 @@
 # снятой защите, создаёт ложную уверенность, — поэтому в CI проверяется не
 # только то, что набор зелёный, но и то, что он краснеет на дефекте.
 #
-# Каждая мутация применяется к временной копии репозитория — к миграциям
-# migrations/postgres/*.sql и к таблице-образцу
-# internal/platform/testkit/sql/*.sql, — после чего в копии запускаются
-# тесты набора, которые обязаны её поймать. Мутация «убита», если тесты
-# упали И в их выводе есть ожидаемый признак причины: падение по другой
-# причине (ошибка компиляции, недоступный Docker) мутацию не убивает.
+# Каждая мутация применяется к временной копии репозитория — к файлам,
+# перечисленным в её строке (миграции migrations/postgres/*.sql и
+# таблица-образец internal/platform/testkit/sql/*.sql либо исходный код
+# Go), — после чего в копии запускаются тесты набора, которые обязаны её
+# поймать. Мутация «убита», если тесты упали И в их выводе есть ожидаемый
+# признак причины: падение по другой причине (ошибка компиляции,
+# недоступный Docker) мутацию не убивает.
 #
-# Мутации:
+# Мутации охватывают все четыре точки шага 7 10-test-strategy.md
+# (R0.10.1): политика RLS, SQL-предикат, проверка Gateway и запрос к
+# движку авторизации — каждая точка роняет набор по отдельности.
+#
+# Политика RLS:
 #   enable  — снято ENABLE ROW LEVEL SECURITY → шаг 5 видит чужие строки;
 #   force   — снято FORCE ROW LEVEL SECURITY  → шаг 5 по каталогу;
 #   nullif  — NULLIF(current_setting(...), '') заменён на current_setting(...)
@@ -34,14 +39,34 @@
 #             USING (true) → шаг 9 (TC-NFR-PERF3-02) видит непривязанное
 #             устройство.
 #
-# Использование: scripts/mutate-isolation.sh (make mutate-isolation).
+# SQL-предикат (ClickHouse защиты на уровне строк не имеет):
+#   ch-latest-predicate  — из запроса текущих показаний снят предикат
+#             tenant_id → шаг 7 видит показание прежнего владельца
+#             перепривязанного устройства;
+#   ch-history-predicate — то же для всех трёх запросов истории.
+#
+# Проверка Gateway:
+#   gateway-orgid — tenantctx не сверяет {orgId} маршрута с организацией
+#             субъекта → шаг 7 (слой Gateway) получает данные tenant-B.
+#
+# Запрос к движку авторизации:
+#   authz-org — движок не сравнивает организацию ресурса с организацией
+#             субъекта → право на чужую организацию по своей роли;
+#   authz-device — движок не учитывает, что устройство вне организации
+#             субъекта (found) → право на чужое устройство;
+#   authz-grant — право организации выдаётся любой роли → наблюдатель
+#             отвязывает устройство (TC-FR51-01: 403 держит только движок).
+#
+# Использование: scripts/mutate-isolation.sh [имя мутации...]
+# (make mutate-isolation — все мутации; с именами — только названные).
 # Нужен Docker.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO="${GO:-go}"
-FILES_GLOB=(migrations/postgres/*.sql internal/platform/testkit/sql/*.sql)
+# Файлы мутаций политик RLS и предикатов служебных ролей.
+SQL_FILES="migrations/postgres/*.sql internal/platform/testkit/sql/*.sql"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -68,28 +93,45 @@ if ! run_suite "$WORK/baseline" '.' "$WORK/baseline.log"; then
 fi
 echo "   ok"
 
-# Таблица мутаций: имя | программа perl | тесты | признак в выводе.
+# Таблица мутаций: имя | файлы (шаблоны через пробел) | режим perl |
+# программа perl | тесты | признак в выводе. Символ «|» — разделитель
+# полей, в программе вместо него \x7c. Режим line — построчно
+# (perl -n, программа печатает строку сама), slurp — файл целиком (perl
+# -0777 -p), для замен через несколько строк кода Go.
 MUTATIONS=(
-    "enable|print unless /ENABLE ROW LEVEL SECURITY/|TestStep5|ИЗОЛЯЦИЯ НАРУШЕНА"
-    "force|print unless /FORCE ROW LEVEL SECURITY/|TestStep5_EveryTenantTableIsProtected|без FORCE ROW LEVEL SECURITY"
-    "nullif|s/NULLIF\(current_setting\('app\.tenant_id', true\), ''\)/current_setting('app.tenant_id', true)/g; print|TestStep8_PoolDoesNotLeakTenantContext|SQLSTATE 22P02"
-    "validator-columns|s/GRANT SELECT \(device_id, tenant_id, site_id, status, binding_generation, tenant_status, retention_days\)/GRANT SELECT/; print|TestStep9_ServiceAccessRegistry|И-4: роли разрешения доступно"
-    "invitation-reader-predicate|s/USING \(expires_at > now\(\) AND status = 'PENDING'\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR7-02"
-    "liveness-seeder-predicate|s/USING \(tenant_id IS NOT NULL\);/USING (true);/; print|TestStep9_ServiceAccessRegistry|TC-NFR-PERF3-02"
-    "binder-predicate|s/USING \(tenant_id IS NULL OR tenant_id = NULLIF\(current_setting\('app\.tenant_id', true\), ''\)::uuid\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR14-03"
+    "enable|$SQL_FILES|line|print unless /ENABLE ROW LEVEL SECURITY/|TestStep5|ИЗОЛЯЦИЯ НАРУШЕНА"
+    "force|$SQL_FILES|line|print unless /FORCE ROW LEVEL SECURITY/|TestStep5_EveryTenantTableIsProtected|без FORCE ROW LEVEL SECURITY"
+    "nullif|$SQL_FILES|line|s/NULLIF\(current_setting\('app\.tenant_id', true\), ''\)/current_setting('app.tenant_id', true)/g; print|TestStep8_PoolDoesNotLeakTenantContext|SQLSTATE 22P02"
+    "validator-columns|$SQL_FILES|line|s/GRANT SELECT \(device_id, tenant_id, site_id, status, binding_generation, tenant_status, retention_days\)/GRANT SELECT/; print|TestStep9_ServiceAccessRegistry|И-4: роли разрешения доступно"
+    "invitation-reader-predicate|$SQL_FILES|line|s/USING \(expires_at > now\(\) AND status = 'PENDING'\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR7-02"
+    "liveness-seeder-predicate|$SQL_FILES|line|s/USING \(tenant_id IS NOT NULL\);/USING (true);/; print|TestStep9_ServiceAccessRegistry|TC-NFR-PERF3-02"
+    "binder-predicate|$SQL_FILES|line|s/USING \(tenant_id IS NULL OR tenant_id = NULLIF\(current_setting\('app\.tenant_id', true\), ''\)::uuid\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR14-03"
+    "ch-latest-predicate|internal/telemetry/aggregation/adapter/chquery/latest.go|slurp|s/WHERE tenant_id = \@tenant_id AND buffered = 0/WHERE buffered = 0/g|TestStep7_SQLPredicateLayer|СЛОЙ SQL-ПРЕДИКАТ"
+    "ch-history-predicate|internal/telemetry/aggregation/adapter/chquery/history.go|slurp|s/WHERE tenant_id = \@tenant_id AND device_id/WHERE device_id/g|TestStep7_SQLPredicateLayer|СЛОЙ SQL-ПРЕДИКАТ"
+    "gateway-orgid|internal/gateway/app/tenantctx/tenantctx.go|slurp|s/ \x7c\x7c id != p\.TenantID \{/ {/|TestStep7_GatewayLayer|СЛОЙ GATEWAY"
+    "authz-org|internal/platform/authz/embedded.go|slurp|s/\n\t\tif r\.ID != s\.TenantID\.String\(\) \{\n\t\t\treturn false, nil\n\t\t\}//|TestStep7_AuthzLayer|СЛОЙ AUTHZ"
+    "authz-device|internal/platform/authz/embedded.go|slurp|s/(e\.locators\.Device, s, r\)\n\t\tif) err != nil \x7c\x7c !found \{/\$1 _ = found; err != nil {/|TestStep7_AuthzLayer|СЛОЙ AUTHZ"
+    "authz-grant|internal/platform/authz/embedded.go|slurp|s/return role != \"\" && slices\.Contains\(orgPermissions\[p\], role\)/return role != \"\"/|TestStep7_TC_FR51_01|TC-FR51-01"
 )
 
 survived=0
 for m in "${MUTATIONS[@]}"; do
-    IFS='|' read -r name program tests marker <<<"$m"
+    IFS='|' read -r name files mode program tests marker <<<"$m"
+    if [[ $# -gt 0 && " $* " != *" $name "* ]]; then
+        continue
+    fi
     dir="$WORK/$name"
     log="$WORK/$name.log"
     echo "== мутация $name"
     copy "$dir"
 
     changed=0
-    for f in "${FILES_GLOB[@]}"; do
-        perl -ni -e "$program" "$dir/$f"
+    for f in $(cd "$ROOT" && eval "ls $files"); do
+        if [[ $mode == slurp ]]; then
+            perl -0777 -pi -e "$program" "$dir/$f"
+        else
+            perl -ni -e "$program" "$dir/$f"
+        fi
         if ! cmp -s "$ROOT/$f" "$dir/$f"; then
             changed=$((changed + 1))
             echo "   изменён $f"
