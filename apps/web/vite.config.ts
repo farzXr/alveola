@@ -17,8 +17,26 @@ export default defineConfig({
       '/api': 'http://localhost:8000',
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        // Библиотеки (React, Mantine, react-router, TanStack Query) — в
+        // отдельном файле: они меняются редко, и после выпуска новой
+        // версии приложения браузер берёт их из кэша, загружая заново
+        // только код экранов. Заодно ни один файл не превышает порога
+        // предупреждения Vite в 500 кБ.
+        codeSplitting: {
+          groups: [{ name: 'vendor', test: /node_modules/ }],
+        },
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // Время в интерфейсе — в часовом поясе браузера (src/format.ts); тесты
+    // проверяют отформатированные значения и не должны зависеть от пояса
+    // машины, на которой запущены.
+    env: { TZ: 'UTC' },
   },
 });

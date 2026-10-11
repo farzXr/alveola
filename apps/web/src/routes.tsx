@@ -5,6 +5,7 @@ import type { RouteObject } from 'react-router';
 import { AppLayout } from './components/AppLayout.tsx';
 import { RequireAuth } from './components/RequireAuth.tsx';
 import { RequireOrganization } from './components/RequireOrganization.tsx';
+import { DashboardPage } from './pages/DashboardPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
 import { PasswordResetPage } from './pages/PasswordResetPage.tsx';
@@ -27,10 +28,12 @@ export const routes: RouteObject[] = [
           {
             element: <AppLayout />,
             children: [
-              // R0.9.3, R0.9.4
-              { index: true, element: <PlaceholderPage title="Дашборд" /> },
+              { index: true, element: <DashboardPage /> },
+              // R0.9.4
+              { path: PATHS.device, element: <PlaceholderPage title="Устройство" /> },
               // R0.9.5
               { path: PATHS.devices, element: <PlaceholderPage title="Устройства" /> },
+              { path: PATHS.bindDevice, element: <PlaceholderPage title="Привязка устройства" /> },
               { path: PATHS.rules, element: <PlaceholderPage title="Правила" /> },
               { path: PATHS.alerts, element: <PlaceholderPage title="Тревоги" /> },
               // R0.9.6
