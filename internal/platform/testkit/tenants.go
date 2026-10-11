@@ -88,8 +88,9 @@ type Tenants struct {
 // с профилем profiles.profiles (R0.4.3), действующее приглашение
 // tenants.invitations (R0.4.7), площадка tenants.sites (R1.3.5), заявка на
 // выгрузку tenants.data_requests (R1.5.2), ключ организации platform.tenant_keys и
-// контактный канал владельца notifications.contact_channels (R0.8.1),
-// номер события тревоги notifications.alert_progress (R0.8.4), строки
+// контактный канал владельца notifications.contact_channels (R0.8.1) и
+// его предпочтения оповещений notifications.notification_preferences
+// (R1.6.4), номер события тревоги notifications.alert_progress (R0.8.4), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -336,6 +337,15 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 	}
 	tenant.ChannelIDs = append(tenant.ChannelIDs, channelID)
 	tenant.KeyVersions = append(tenant.KeyVersions, 1)
+
+	// Предпочтения оповещений владельца (R1.6.4): только почта, окно «Не
+	// беспокоить» по Москве, критические в окне — почтой.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO notifications.notification_preferences (tenant_id, user_id, enabled_channels, dnd_from, dnd_to,
+		                                                    dnd_timezone, critical_channel_during_dnd, updated_at)
+		VALUES ($1, $2, '["EMAIL"]', '22:00', '07:00', 'Europe/Moscow', 'EMAIL', now())`, tenant.ID, ownerID); err != nil {
+		return err
+	}
 
 	exec := bobpgx.NewTx(tx, nil)
 	tid := sql.Null[uuid.UUID]{V: tenant.ID, Valid: true}

@@ -238,6 +238,11 @@ message SetChannelPreferencesRequest {
   reserved 6 to 10;
   reserved "channels", "do_not_disturb_from", "do_not_disturb_to",
            "do_not_disturb_timezone", "critical_overrides_dnd";
+
+  // Ожидаемая версия (ChannelPreferences.etag, заголовок If-Match REST):
+  // изменение по устаревшей версии отклоняется (R1.6.4). Пусто — без
+  // проверки.
+  string if_match = 11;
 }
 
 message ChannelPreferences {
@@ -264,6 +269,10 @@ message ChannelPreferences {
   reserved 6 to 10;
   reserved "do_not_disturb_from", "do_not_disturb_to",
            "do_not_disturb_timezone", "critical_overrides_dnd";
+
+  // Версия предпочтений — хеш значимых полей (заголовок ETag REST,
+  // R1.6.4).
+  string etag = 11;
 }
 
 message DoNotDisturbWindow {

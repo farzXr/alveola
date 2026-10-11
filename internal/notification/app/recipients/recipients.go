@@ -25,13 +25,15 @@
 // (channels.Manager.SyncAccountEmail); адрес берётся из перечня
 // участников модуля tenant, а не хранится здесь (10d/02, Recipient:
 // «Email берётся из профиля IdP»). Плюс подтверждённые push-подписки
-// (R0.8.6).
+// (R0.8.6). С R1.6.4 из них выбираются каналы по предпочтениям адресата
+// и окну «Не беспокоить» (10d/03; route).
 package recipients
 
 import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 	otelapi "go.opentelemetry.io/otel"
@@ -39,8 +41,10 @@ import (
 	"go.opentelemetry.io/otel/metric"
 
 	"alveola/internal/notification/domain"
+	"alveola/internal/notification/domain/prefs"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
+	"alveola/internal/platform/clock"
 	tenantport "alveola/internal/tenant/port"
 )
 
@@ -57,11 +61,22 @@ type Channels interface {
 	VerifiedChannels(ctx context.Context, tenantID, userID uuid.UUID, channel domain.Channel) ([]domain.ContactChannel, error)
 }
 
+// Preferences — предпочтения оповещений адресатов
+// (*preferences.Service, R1.6.4): у кого их нет — значения по умолчанию.
+type Preferences interface {
+	OfUsers(ctx context.Context, tenantID uuid.UUID, users []uuid.UUID) (map[uuid.UUID]prefs.Preferences, error)
+}
+
 // Recipient — адресат: пользователь и его каналы доставки (10d/02,
-// Recipient).
+// Recipient). Suppressed — каналы, по которым оповещение подавлено по
+// правилу (окно «Не беспокоить», R1.6.4) с причиной Reason: доставка
+// записывает их в журнал со статусом SUPPRESSED, а не опускает (10d/03:
+// недоставка по правилу отличима от недоставки по сбою).
 type Recipient struct {
-	UserID   uuid.UUID
-	Channels []domain.ContactChannel
+	UserID     uuid.UUID
+	Channels   []domain.ContactChannel
+	Suppressed []domain.ContactChannel
+	Reason     domain.SuppressionReason
 }
 
 // membersPage — размер страницы перечня участников.
@@ -78,6 +93,11 @@ type Deps struct {
 	Channels Channels
 	// Scope — обратный запрос движка авторизации (authz.SubjectLookup).
 	Scope authz.SubjectLookup
+	// Preferences — предпочтения адресатов (R1.6.4); nil — значения по
+	// умолчанию у всех (все каналы, окна тишины нет).
+	Preferences Preferences
+	// Clock — момент решения об окне «Не беспокоить»; nil — системные.
+	Clock clock.Clock
 	// MeterProvider — nil: глобальный провайдер метрик.
 	MeterProvider metric.MeterProvider
 	// Logger — nil: slog.Default().
@@ -89,6 +109,8 @@ type Selector struct {
 	members  Members
 	channels Channels
 	scope    authz.SubjectLookup
+	prefs    Preferences
+	clock    clock.Clock
 	degraded metric.Int64Counter
 	logger   *slog.Logger
 }
@@ -108,13 +130,19 @@ func New(d Deps) (*Selector, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Selector{members: d.Members, channels: d.Channels, scope: d.Scope, degraded: degraded, logger: logger}, nil
+	clk := d.Clock
+	if clk == nil {
+		clk = clock.System{}
+	}
+	return &Selector{members: d.Members, channels: d.Channels, scope: d.Scope, prefs: d.Preferences, clock: clk,
+		degraded: degraded, logger: logger}, nil
 }
 
 // Select — адресаты тревоги a в пределах области действия (FR-58): у
-// каждого — канал EMAIL и подтверждённые push. Приглашённые и исключённые
-// оповещений не получают. Отказ перечня участников или каналов —
-// ошибка: шина повторит событие; отказ движка — деградация (см. пакет).
+// каждого — каналы по его предпочтениям (R1.6.4; route). Приглашённые и
+// исключённые оповещений не получают. Отказ перечня участников, каналов
+// или предпочтений — ошибка: шина повторит событие; отказ движка —
+// деградация (см. пакет).
 func (s *Selector) Select(ctx context.Context, a domain.AlertRef) ([]Recipient, error) {
 	members, err := s.active(ctx, a.TenantID)
 	if err != nil {
@@ -124,6 +152,19 @@ func (s *Selector) Select(ctx context.Context, a domain.AlertRef) ([]Recipient, 
 	if err != nil {
 		return nil, err
 	}
+	var users []uuid.UUID
+	for _, m := range members {
+		if allowed[m.UserID] {
+			users = append(users, m.UserID)
+		}
+	}
+	preferences := map[uuid.UUID]prefs.Preferences{}
+	if s.prefs != nil && len(users) > 0 {
+		if preferences, err = s.prefs.OfUsers(ctx, a.TenantID, users); err != nil {
+			return nil, err
+		}
+	}
+	now := s.clock.Now()
 	var out []Recipient
 	for _, m := range members {
 		if !allowed[m.UserID] {
@@ -137,9 +178,49 @@ func (s *Selector) Select(ctx context.Context, a domain.AlertRef) ([]Recipient, 
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Recipient{UserID: m.UserID, Channels: append([]domain.ContactChannel{email}, push...)})
+		p, ok := preferences[m.UserID]
+		if !ok {
+			p = prefs.Default()
+		}
+		r := route(p, a.Severity, now, email, push)
+		r.UserID = m.UserID
+		if len(r.Channels) > 0 || len(r.Suppressed) > 0 {
+			out = append(out, r)
+		}
 	}
 	return out, nil
+}
+
+// route — каналы адресата по решению prefs.Decide (10d/03, 10d/04):
+// контакты включённых видов (почта — адрес учётной записи, push — каждая
+// подтверждённая подписка; SMS на R1 нет); в окне тишины некритическое —
+// подавлено по тем же каналам (запись журнала с причиной), критическое —
+// одним выбранным видом. Критическое оповещение, которому по
+// предпочтениям не нашлось ни одного контакта (выбранный вид без
+// подписки, все каналы выключены), уходит гарантированным каналом —
+// адресом учётной записи (channelOverrideRule): молча не доставить
+// критическое нельзя (FR-30a). Некритическое без каналов не доставляется
+// и записи не получает: пользователь сам выключил эти каналы (FR-28).
+func route(p prefs.Preferences, sev domain.Severity, at time.Time, email domain.ContactChannel,
+	push []domain.ContactChannel) Recipient {
+	d := prefs.Decide(p, sev, at)
+	var chosen []domain.ContactChannel
+	for _, c := range d.Channels {
+		switch c {
+		case domain.ChannelEmail:
+			chosen = append(chosen, email)
+		case domain.ChannelPush:
+			chosen = append(chosen, push...)
+		case domain.ChannelSMS:
+		}
+	}
+	if d.Suppressed {
+		return Recipient{Suppressed: chosen, Reason: d.Reason}
+	}
+	if len(chosen) == 0 && sev == domain.SeverityCritical {
+		chosen = []domain.ContactChannel{email}
+	}
+	return Recipient{Channels: chosen}
 }
 
 // allowed — участники members в области действия тревоги a.

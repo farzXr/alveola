@@ -1184,13 +1184,14 @@ erDiagram
         timestamp revoked_at
     }
     NOTIFICATION_PREFERENCES {
+        uuid tenant_id PK
         uuid user_id PK
-        uuid tenant_id
         jsonb enabled_channels
         time dnd_from
         time dnd_to
         string dnd_timezone
         string critical_channel_during_dnd
+        timestamp updated_at
     }
     NOTIFICATION_DELIVERIES {
         uuid delivery_id PK
@@ -1602,6 +1603,14 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 участникам своей организации (схемы `Member`, `Invitation`,
 `CurrentUser`); маска применяется там, где показываются контакты
 (журнал доставки, перечень каналов).
+
+**`NOTIFICATION_PREFERENCES` — ключ `(tenant_id, user_id)` (R1.6.4).**
+Строка живёт в организации участника под RLS; ключ только по
+`user_id` давал бы при вставке в другой организации нарушение
+уникальности по строке, которую политика скрывает, — сигнал о чужих
+данных. Строки нет — значения по умолчанию (`EMAIL`, `PUSH`, окна нет,
+критические — `EMAIL`); удаляется при исключении участника и
+уничтожении данных субъекта вместе с отзывом его каналов.
 
 **`NOTIFICATION_PREFERENCES.critical_channel_during_dnd` вместо
 `dnd_overridden_by_critical`.** Булев флаг позволял пользователю

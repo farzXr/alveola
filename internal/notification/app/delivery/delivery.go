@@ -268,7 +268,9 @@ func New(d Deps) *Service { return &Service{d: d} }
 // DispatchAlert ставит в очередь оповещение о тревоге a: адресаты — по
 // участникам организации (Recipients), по записи журнала QUEUED и заданию
 // доставки на каждый канал каждого адресата — в одной транзакции (outbox:
-// запись есть — задание есть).
+// запись есть — задание есть). Каналы, по которым оповещение подавлено
+// окном «Не беспокоить» (R1.6.4), получают запись SUPPRESSED с причиной
+// DND_WINDOW и без задания.
 //
 // Идемпотентна по паре (alert_id, repeat_index): запись журнала для того
 // же пользователя и канала означает, что оповещение ему уже поставлено (и,
@@ -320,6 +322,22 @@ func (s *Service) DispatchAlert(ctx context.Context, a domain.AlertRef) error {
 				}
 				if err := s.d.Queue.Enqueue(ctx, tx, Args{DeliveryID: id, TenantID: a.TenantID, AlertID: a.AlertID,
 					Alert: SnapshotOf(a)}, &opts); err != nil {
+					return err
+				}
+			}
+			// Подавленные по правилу (окно «Не беспокоить», R1.6.4) —
+			// запись журнала SUPPRESSED с причиной, без задания отправки.
+			for _, c := range r.Suppressed {
+				if queued[[2]uuid.UUID{r.UserID, c.ID}] {
+					continue
+				}
+				id, err := uuid.NewV7()
+				if err != nil {
+					return fmt.Errorf("notification: идентификатор доставки: %w", err)
+				}
+				d := domain.NewAlertDelivery(id, a, r.UserID, c)
+				d.Suppress(r.Reason)
+				if err := s.d.Deliveries.Record(ctx, tx, d); err != nil {
 					return err
 				}
 			}

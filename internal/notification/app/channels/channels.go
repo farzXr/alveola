@@ -174,6 +174,15 @@ type Deps struct {
 	// добавить нельзя.
 	Providers map[ProviderKey]Provider
 	Clock     clock.Clock
+	// Preferences — удаление предпочтений оповещений вместе с каналами
+	// пользователя (R1.6.4); nil — предпочтений нет.
+	Preferences PreferenceEraser
+}
+
+// PreferenceEraser — удаление предпочтений оповещений пользователя в
+// транзакции вызывающего (internal/notification/adapter/repo.Preferences).
+type PreferenceEraser interface {
+	DeleteOfUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error
 }
 
 // Manager — менеджер контактных каналов (10d/13, Manager). Реализует
@@ -504,8 +513,9 @@ func (m *Manager) SyncAccountEmail(ctx context.Context, tenantID, userID uuid.UU
 // RevokeUser отзывает все действующие каналы пользователя: участник
 // исключён из организации (tenant.member.changed, REMOVED), и его
 // адреса больше не нужны ни для доставки, ни для чего-либо ещё
-// (минимизация персональных данных; 08, раздел 5.5). Возвращает число
-// отозванных.
+// (минимизация персональных данных; 08, раздел 5.5); в той же
+// транзакции удаляются его предпочтения оповещений (R1.6.4). Возвращает
+// число отозванных.
 func (m *Manager) RevokeUser(ctx context.Context, tenantID, userID uuid.UUID) (int, error) {
 	n := 0
 	err := m.d.Pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -523,10 +533,16 @@ func (m *Manager) RevokeUser(ctx context.Context, tenantID, userID uuid.UUID) (i
 				n++
 			}
 			if len(rows) < maxLimit {
-				return nil
+				break
 			}
 			after = rows[len(rows)-1].ID
 		}
+		// Настройки исключённого больше не нужны («удаление его настроек»,
+		// 06-data-contracts.md, раздел 3; R1.6.4).
+		if m.d.Preferences != nil {
+			return m.d.Preferences.DeleteOfUser(ctx, tx, userID)
+		}
+		return nil
 	})
 	return n, err
 }

@@ -157,6 +157,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	preferencesService := newNotificationPreferences(pool, clock)
 	redisCache := newDecisionCache(universalClient)
 	authorizer, err := newAuthorizer(cfg, service2, service, redisCache, telemetry)
 	if err != nil {
@@ -166,7 +167,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, webPush, manager, tenant, authorizer, clock, telemetry)
+	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, webPush, manager, preferencesService, tenant, authorizer, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -291,7 +292,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	notifications := newNotificationPort(pool, manager)
+	notifications := newNotificationPort(pool, manager, preferencesService)
 	redisStatusStore := newRuntimeStore(universalClient)
 	commandsService, err := newRuntimeCommands(cfg, pool, bus, redisStatusStore, universalClient, deviceRegistry, clock, logger)
 	if err != nil {

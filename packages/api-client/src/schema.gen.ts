@@ -543,9 +543,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Текущие настройки уведомлений пользователя (FR-28) */
+        /**
+         * Текущие настройки уведомлений пользователя (FR-28)
+         * @description Пользователь, ни разу не менявший настройки, получает значения по умолчанию: каналы email и push, окна «Не беспокоить» нет, критические в окне — email. Версия — заголовок ETag (R1.6.4).
+         */
         get: operations["getNotificationPreferences"];
-        /** Настроить каналы уведомлений и режим «Не беспокоить» (FR-28, FR-30) */
+        /**
+         * Настроить каналы уведомлений и режим «Не беспокоить» (FR-28, FR-30)
+         * @description Полная замена настроек пользователя. Версия — заголовок ETag ответа чтения или предыдущего изменения; без If-Match — 428, устаревшая — 412. Каждый включённый канал и канал критических оповещений в окне тишины (если окно задано) обязаны иметь подтверждённый контакт пользователя — иначе 400; эл. почта — адрес учётной записи — есть всегда. Неизвестный часовой пояс и окно нулевой длины — 422. Критические оповещения окно тишины не подавляет никогда (FR-30a): в окне они идут выбранным каналом, некритические подавляются с причиной dndWindow в журнале доставки (R1.6.4).
+         */
         put: operations["updateNotificationPreferences"];
         post?: never;
         delete?: never;
@@ -4035,6 +4041,7 @@ export interface operations {
             /** @description Настройки сохранены */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {
@@ -4054,7 +4061,9 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             409: components["responses"]["IdempotencyConflict"];
+            412: components["responses"]["PreconditionFailed"];
             422: components["responses"]["ValidationProblem"];
+            428: components["responses"]["PreconditionRequired"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

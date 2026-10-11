@@ -81,6 +81,7 @@ import (
 	notificationchannels "alveola/internal/notification/app/channels"
 	notificationdelivery "alveola/internal/notification/app/delivery"
 	notificationdeliverylog "alveola/internal/notification/app/deliverylog"
+	notificationpreferences "alveola/internal/notification/app/preferences"
 	notificationrecipients "alveola/internal/notification/app/recipients"
 	notificationsystem "alveola/internal/notification/app/system"
 	notificationdomain "alveola/internal/notification/domain"
@@ -966,10 +967,11 @@ func newNotificationJobs(pool *pg.Pool, logger *slog.Logger) (*NotificationJobs,
 // шины и очереди. Адресаты — в пределах области действия (R1.3.9):
 // обратный запрос и проверка перед отправкой — тот же порт авторизации,
 // что у Gateway (встроенная реализация либо Permify под кэшем; кэш
-// обратный запрос не кэширует).
+// обратный запрос не кэширует). Каналы адресата — по его предпочтениям и
+// окну «Не беспокоить» (R1.6.4).
 func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sender *notificationemail.Adapter,
-	wp *notificationpush.WebPush, ch *notificationchannels.Manager, tenants tenantport.Tenant, az authz.Authorizer,
-	clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
+	wp *notificationpush.WebPush, ch *notificationchannels.Manager, prefs *notificationpreferences.Service,
+	tenants tenantport.Tenant, az authz.Authorizer, clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
 	senders := map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender}
 	if wp != nil {
 		senders[notificationdomain.ChannelPush] = wp // R0.8.6: подтверждённые push-подписки
@@ -979,7 +981,7 @@ func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sende
 		return nil, errNoSubjectLookup
 	}
 	selector, err := notificationrecipients.New(notificationrecipients.Deps{Members: tenants, Channels: ch, Scope: lookup,
-		MeterProvider: tel.MeterProvider, Logger: tel.Logger})
+		Preferences: prefs, Clock: clk, MeterProvider: tel.MeterProvider, Logger: tel.Logger})
 	if err != nil {
 		return nil, err
 	}
@@ -1037,7 +1039,15 @@ func newContactChannels(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKey
 	return notificationchannels.New(notificationchannels.Deps{
 		Pool: pool, Repo: notificationrepo.NewChannels(), Keys: keys, MAC: mac,
 		Codes: notificationcache.NewCodes(rdb), Attempts: limiter, Members: tenants, Providers: providers, Clock: clk,
+		Preferences: notificationrepo.NewPreferences(),
 	}), nil
+}
+
+// newNotificationPreferences — предпочтения оповещений модуля
+// Notifications (R1.6.4): операции предпочтений порта и отбор каналов
+// адресатов тревоги по предпочтениям и окну «Не беспокоить».
+func newNotificationPreferences(pool *pg.Pool, clk clock.Clock) *notificationpreferences.Service {
+	return notificationpreferences.New(pool, notificationrepo.NewPreferences(), notificationrepo.NewChannels(), clk)
 }
 
 // newWebPush — провайдер Web Push модуля Notifications (R0.8.6): канал
@@ -1053,9 +1063,11 @@ func newWebPush(cfg config.Config) (*notificationpush.WebPush, error) {
 }
 
 // newNotificationPort — входящий порт модуля Notifications для Gateway:
-// контактные каналы (R0.8.1) и журнал доставки (R0.8.5).
-func newNotificationPort(pool *pg.Pool, ch *notificationchannels.Manager) notificationport.Notifications {
-	return notificationapp.New(ch, notificationdeliverylog.New(pool, notificationrepo.New()))
+// контактные каналы (R0.8.1), журнал доставки (R0.8.5) и предпочтения
+// (R1.6.4).
+func newNotificationPort(pool *pg.Pool, ch *notificationchannels.Manager,
+	prefs *notificationpreferences.Service) notificationport.Notifications {
+	return notificationapp.New(ch, notificationdeliverylog.New(pool, notificationrepo.New()), prefs)
 }
 
 // newNotificationMembers — подписка модуля Notifications на

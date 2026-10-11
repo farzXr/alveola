@@ -49,6 +49,7 @@ import (
 	notificationapp "alveola/internal/notification/app"
 	"alveola/internal/notification/app/channels"
 	"alveola/internal/notification/app/deliverylog"
+	"alveola/internal/notification/app/preferences"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	authzmocks "alveola/internal/platform/authz/mocks"
@@ -187,7 +188,8 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		aggregationhistory.New(reader, tenants, clk), aggregationlifecycle.New(reader, reader))
 	notifications := notificationapp.New(channels.New(channels.Deps{Pool: e.pool, Repo: notificationrepo.NewChannels(),
 		Keys: keys, MAC: mac, Codes: notificationcache.NewCodes(rdb), Attempts: limiter,
-		Members: tenants, Clock: clk}), deliverylog.New(e.pool, notificationrepo.New()))
+		Members: tenants, Clock: clk, Preferences: notificationrepo.NewPreferences()}), deliverylog.New(e.pool, notificationrepo.New()),
+		preferences.New(e.pool, notificationrepo.NewPreferences(), notificationrepo.NewChannels(), clk))
 
 	var decider authz.Authorizer
 	locators := authz.Locators{Device: registry.Locator(), Site: tenants.SiteLocator()}

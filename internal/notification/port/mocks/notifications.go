@@ -79,6 +79,63 @@ func (_c *Notifications_AddContactChannel_Call) RunAndReturn(run func(context.Co
 	return _c
 }
 
+// GetChannelPreferences provides a mock function with given fields: ctx, req
+func (_m *Notifications) GetChannelPreferences(ctx context.Context, req port.GetChannelPreferencesRequest) (port.GetChannelPreferencesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetChannelPreferences")
+	}
+
+	var r0 port.GetChannelPreferencesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetChannelPreferencesRequest) (port.GetChannelPreferencesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetChannelPreferencesRequest) port.GetChannelPreferencesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetChannelPreferencesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetChannelPreferencesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Notifications_GetChannelPreferences_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetChannelPreferences'
+type Notifications_GetChannelPreferences_Call struct {
+	*mock.Call
+}
+
+// GetChannelPreferences is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetChannelPreferencesRequest
+func (_e *Notifications_Expecter) GetChannelPreferences(ctx interface{}, req interface{}) *Notifications_GetChannelPreferences_Call {
+	return &Notifications_GetChannelPreferences_Call{Call: _e.mock.On("GetChannelPreferences", ctx, req)}
+}
+
+func (_c *Notifications_GetChannelPreferences_Call) Run(run func(ctx context.Context, req port.GetChannelPreferencesRequest)) *Notifications_GetChannelPreferences_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetChannelPreferencesRequest))
+	})
+	return _c
+}
+
+func (_c *Notifications_GetChannelPreferences_Call) Return(_a0 port.GetChannelPreferencesResponse, _a1 error) *Notifications_GetChannelPreferences_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Notifications_GetChannelPreferences_Call) RunAndReturn(run func(context.Context, port.GetChannelPreferencesRequest) (port.GetChannelPreferencesResponse, error)) *Notifications_GetChannelPreferences_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetNotificationLog provides a mock function with given fields: ctx, req
 func (_m *Notifications) GetNotificationLog(ctx context.Context, req port.GetNotificationLogRequest) (port.GetNotificationLogResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -360,6 +417,63 @@ func (_c *Notifications_RemoveContactChannel_Call) Return(_a0 port.RemoveContact
 }
 
 func (_c *Notifications_RemoveContactChannel_Call) RunAndReturn(run func(context.Context, port.RemoveContactChannelRequest) (port.RemoveContactChannelResponse, error)) *Notifications_RemoveContactChannel_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetChannelPreferences provides a mock function with given fields: ctx, req
+func (_m *Notifications) SetChannelPreferences(ctx context.Context, req port.SetChannelPreferencesRequest) (port.SetChannelPreferencesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetChannelPreferences")
+	}
+
+	var r0 port.SetChannelPreferencesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.SetChannelPreferencesRequest) (port.SetChannelPreferencesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.SetChannelPreferencesRequest) port.SetChannelPreferencesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.SetChannelPreferencesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.SetChannelPreferencesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Notifications_SetChannelPreferences_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetChannelPreferences'
+type Notifications_SetChannelPreferences_Call struct {
+	*mock.Call
+}
+
+// SetChannelPreferences is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.SetChannelPreferencesRequest
+func (_e *Notifications_Expecter) SetChannelPreferences(ctx interface{}, req interface{}) *Notifications_SetChannelPreferences_Call {
+	return &Notifications_SetChannelPreferences_Call{Call: _e.mock.On("SetChannelPreferences", ctx, req)}
+}
+
+func (_c *Notifications_SetChannelPreferences_Call) Run(run func(ctx context.Context, req port.SetChannelPreferencesRequest)) *Notifications_SetChannelPreferences_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.SetChannelPreferencesRequest))
+	})
+	return _c
+}
+
+func (_c *Notifications_SetChannelPreferences_Call) Return(_a0 port.SetChannelPreferencesResponse, _a1 error) *Notifications_SetChannelPreferences_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Notifications_SetChannelPreferences_Call) RunAndReturn(run func(context.Context, port.SetChannelPreferencesRequest) (port.SetChannelPreferencesResponse, error)) *Notifications_SetChannelPreferences_Call {
 	_c.Call.Return(run)
 	return _c
 }

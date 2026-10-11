@@ -43,6 +43,9 @@ function channelsApi() {
   return mockApi({
     'GET /me': () => json(200, member('viewer')),
     [`GET ${CHANNELS}`]: () => json(200, { items: [email, push], nextCursor: null }),
+    // Настройки оповещений (R1.6.4) — по умолчанию.
+    [`GET /organizations/${ORG_ID}/notifications/preferences`]: () =>
+      json(200, { channels: ['email', 'push'], criticalChannelDuringDnd: 'email' }, { ETag: '"v1"' }),
   });
 }
 

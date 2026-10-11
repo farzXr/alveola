@@ -344,6 +344,22 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 include-operation-id = "revokeDeviceCertificateByReason"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# Предпочтения оповещений (R1.6.4): getNotificationPreferences,
+# updateNotificationPreferences — организация и пользователь из токена
+# теста; порт Notifications — мок (по умолчанию — почта и push; изменение
+# возвращает настройки запроса с новой версией). If-Match обязателен (без
+# него — 428). Устаревшую версию (412), канал без контакта (400), пояс и
+# окно (422) проверяют модульные тесты Gateway и интеграционные тесты
+# модуля.
+[[operations]]
+include-operation-id = "getNotificationPreferences"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "updateNotificationPreferences"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.missing_required_header.expected-statuses = [400, 428]
+
 # Контактные каналы (R0.8.1): listContactChannels, createContactChannel,
 # verifyContactChannel, removeContactChannel — организация из токена
 # теста; порт Notifications — мок (перечень — адрес учётной записи и

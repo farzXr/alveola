@@ -58,6 +58,17 @@ type Notifications interface {
 	// контактные каналы пользователя отзываются, шифротексты адресов
 	// стираются. Идемпотентно. Вызывает планировщик.
 	PurgeUserData(ctx context.Context, req PurgeUserDataRequest) (PurgeUserDataResponse, error)
+	// GetChannelPreferences — предпочтения оповещений пользователя (FR-28,
+	// FR-30; R1.6.4): включённые каналы, окно «Не беспокоить», канал
+	// критических в окне тишины и версия ETag. Не настраивал — значения
+	// по умолчанию (все каналы, окна нет, критические — почтой).
+	GetChannelPreferences(ctx context.Context, req GetChannelPreferencesRequest) (GetChannelPreferencesResponse, error)
+	// SetChannelPreferences изменяет поля предпочтений из UpdateMask.
+	// Версия не совпала с IfMatch — apperr.PreconditionFailed; канал вне
+	// перечня, время окна не «ЧЧ:ММ», неизвестный часовой пояс, окно
+	// нулевой длины — apperr.Invalid с полем; канал без подтверждённого
+	// контакта пользователя — apperr.BadRequest (контракт: 400).
+	SetChannelPreferences(ctx context.Context, req SetChannelPreferencesRequest) (SetChannelPreferencesResponse, error)
 }
 
 // Перечисления, участвующие в запросах и ответах порта.
@@ -180,6 +191,66 @@ type RemoveContactChannelRequest struct {
 // RemoveContactChannelResponse — alveola.notifications.v1.RemoveContactChannelResponse.
 type RemoveContactChannelResponse struct {
 	Removed bool
+}
+
+// DoNotDisturbWindow — alveola.notifications.v1.DoNotDisturbWindow:
+// местное время «ЧЧ:ММ» начала и конца в часовом поясе Timezone (IANA).
+type DoNotDisturbWindow struct {
+	From     string
+	To       string
+	Timezone string
+}
+
+// ChannelPreferences — alveola.notifications.v1.ChannelPreferences.
+type ChannelPreferences struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+	Channels []Channel
+	// DoNotDisturb — окно «Не беспокоить»; nil — не задано.
+	DoNotDisturb *DoNotDisturbWindow
+	// CriticalChannelDuringDND — канал критического оповещения в окне
+	// тишины; пусто — почта (CHANNEL_UNSPECIFIED .proto).
+	CriticalChannelDuringDND Channel
+	// ETag — версия предпочтений (поле etag .proto, заголовок ETag).
+	ETag string
+}
+
+// Пути SetChannelPreferencesRequest.UpdateMask — имена полей
+// ChannelPreferences в .proto.
+const (
+	PreferenceFieldChannels        = "channels"
+	PreferenceFieldDoNotDisturb    = "do_not_disturb"
+	PreferenceFieldCriticalChannel = "critical_channel_during_dnd"
+)
+
+// GetChannelPreferencesRequest — alveola.notifications.v1.GetChannelPreferencesRequest.
+type GetChannelPreferencesRequest struct {
+	TenantID uuid.UUID
+	UserID   uuid.UUID
+}
+
+// GetChannelPreferencesResponse — alveola.notifications.v1.GetChannelPreferencesResponse.
+type GetChannelPreferencesResponse struct {
+	Preferences ChannelPreferences
+}
+
+// SetChannelPreferencesRequest — alveola.notifications.v1.SetChannelPreferencesRequest.
+// Поле idempotency_key не перенесено: повтор отсекает Gateway (R0.4.3).
+type SetChannelPreferencesRequest struct {
+	TenantID    uuid.UUID
+	UserID      uuid.UUID
+	Preferences ChannelPreferences
+	// UpdateMask — изменяемые поля (обязательна: без неё отсутствие
+	// перечня каналов неотличимо от «отключить все каналы»).
+	UpdateMask []string
+	// IfMatch — ожидаемая версия (ChannelPreferences.ETag); пусто — без
+	// проверки (поле if_match .proto).
+	IfMatch string
+}
+
+// SetChannelPreferencesResponse — alveola.notifications.v1.SetChannelPreferencesResponse.
+type SetChannelPreferencesResponse struct {
+	Preferences ChannelPreferences
 }
 
 // SiteFilter — alveola.common.v1.SiteFilter: пустой перечень — все

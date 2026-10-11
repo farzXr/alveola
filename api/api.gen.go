@@ -2891,22 +2891,7 @@ type NotificationPreferences struct {
 	// CriticalChannelDuringDnd Каким каналом доставлять КРИТИЧЕСКОЕ оповещение в окне «Не беспокоить». Режим не подавляет критические оповещения ни при какой настройке (FR-30a), поэтому выбирается канал, а не признак «доставлять или нет».
 	// Прежнее логическое поле criticalOverridesDnd позволяло отключить доставку критических оповещений, что прямо противоречило FR-30a; кроме того, обещанное значение по умолчанию true в proto3 невыразимо — логическое поле там по умолчанию false.
 	CriticalChannelDuringDnd NotificationPreferencesCriticalChannelDuringDnd `json:"criticalChannelDuringDnd"`
-	DoNotDisturb             *struct {
-		// From Местное время «часы:минуты» в часовом поясе timezone. Формат format: time по RFC 3339 здесь неприменим: он требует смещения от UTC, а окно задаётся в местном времени и должно сохраняться при переходе на летнее время.
-		//
-		//
-		// Examples: 22:00
-		From string `json:"from"`
-
-		// Timezone Идентификатор IANA, например Europe/Moscow. Обязателен: без него интервал «22:00–07:00» не имеет однозначного смысла для пользователей в разных часовых поясах (FR-30).
-		//
-		//
-		// Examples: Europe/Moscow
-		Timezone string `json:"timezone"`
-
-		// To Examples: 07:00
-		To string `json:"to"`
-	} `json:"doNotDisturb,omitempty"`
+	DoNotDisturb             *NotificationPreferencesDoNotDisturb            `json:"doNotDisturb,omitempty"`
 }
 
 // NotificationPreferencesChannels defines model for NotificationPreferences.Channels.
@@ -2915,6 +2900,24 @@ type NotificationPreferencesChannels string
 // NotificationPreferencesCriticalChannelDuringDnd Каким каналом доставлять КРИТИЧЕСКОЕ оповещение в окне «Не беспокоить». Режим не подавляет критические оповещения ни при какой настройке (FR-30a), поэтому выбирается канал, а не признак «доставлять или нет».
 // Прежнее логическое поле criticalOverridesDnd позволяло отключить доставку критических оповещений, что прямо противоречило FR-30a; кроме того, обещанное значение по умолчанию true в proto3 невыразимо — логическое поле там по умолчанию false.
 type NotificationPreferencesCriticalChannelDuringDnd string
+
+// NotificationPreferencesDoNotDisturb defines model for NotificationPreferences.doNotDisturb.
+type NotificationPreferencesDoNotDisturb struct {
+	// From Местное время «часы:минуты» в часовом поясе timezone. Формат format: time по RFC 3339 здесь неприменим: он требует смещения от UTC, а окно задаётся в местном времени и должно сохраняться при переходе на летнее время.
+	//
+	//
+	// Examples: 22:00
+	From string `json:"from"`
+
+	// Timezone Идентификатор IANA, например Europe/Moscow. Обязателен: без него интервал «22:00–07:00» не имеет однозначного смысла для пользователей в разных часовых поясах (FR-30).
+	//
+	//
+	// Examples: Europe/Moscow
+	Timezone string `json:"timezone"`
+
+	// To Examples: 07:00
+	To string `json:"to"`
+}
 
 // Organization defines model for Organization.
 type Organization struct {
@@ -16782,15 +16785,25 @@ type UpdateNotificationPreferencesResponseObject interface {
 	VisitUpdateNotificationPreferencesResponse(w http.ResponseWriter) error
 }
 
-type UpdateNotificationPreferences200JSONResponse NotificationPreferences
+type UpdateNotificationPreferences200ResponseHeaders struct {
+	ETag *string
+}
+
+type UpdateNotificationPreferences200JSONResponse struct {
+	Body    NotificationPreferences
+	Headers UpdateNotificationPreferences200ResponseHeaders
+}
 
 func (response UpdateNotificationPreferences200JSONResponse) VisitUpdateNotificationPreferencesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
@@ -16874,6 +16887,22 @@ func (response UpdateNotificationPreferences409ApplicationProblemPlusJSONRespons
 	return err
 }
 
+type UpdateNotificationPreferences412ApplicationProblemPlusJSONResponse struct {
+	PreconditionFailedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateNotificationPreferences412ApplicationProblemPlusJSONResponse) VisitUpdateNotificationPreferencesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(412)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UpdateNotificationPreferences422ApplicationProblemPlusJSONResponse struct {
 	ValidationProblemApplicationProblemPlusJSONResponse
 }
@@ -16886,6 +16915,22 @@ func (response UpdateNotificationPreferences422ApplicationProblemPlusJSONRespons
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateNotificationPreferences428ApplicationProblemPlusJSONResponse struct {
+	PreconditionRequiredApplicationProblemPlusJSONResponse
+}
+
+func (response UpdateNotificationPreferences428ApplicationProblemPlusJSONResponse) VisitUpdateNotificationPreferencesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(428)
 	_, err := buf.WriteTo(w)
 	return err
 }

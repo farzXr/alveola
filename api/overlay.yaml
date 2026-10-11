@@ -97,3 +97,11 @@ actions:
   - target: $.components.schemas.Alert.properties.threshold
     update:
       x-go-type: float64
+
+  # Окно «Не беспокоить» предпочтений оповещений (R1.6.4) — встроенный
+  # объект: без имени генератор порождает анонимную структуру, и
+  # обработчик Gateway мог бы построить значение только литералом,
+  # повторяющим все поля и теги. Имя — по схеме и свойству.
+  - target: $.components.schemas.NotificationPreferences.properties.doNotDisturb
+    update:
+      x-go-type-name: NotificationPreferencesDoNotDisturb

@@ -1114,8 +1114,12 @@ type SetChannelPreferencesRequest struct {
 	// каналов неотличимо от «отключить все каналы».
 	UpdateMask     *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
 	IdempotencyKey string                 `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Ожидаемая версия (ChannelPreferences.etag, заголовок If-Match REST):
+	// изменение по устаревшей версии отклоняется (R1.6.4). Пусто — без
+	// проверки.
+	IfMatch       string `protobuf:"bytes,11,opt,name=if_match,json=ifMatch,proto3" json:"if_match,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetChannelPreferencesRequest) Reset() {
@@ -1183,6 +1187,13 @@ func (x *SetChannelPreferencesRequest) GetIdempotencyKey() string {
 	return ""
 }
 
+func (x *SetChannelPreferencesRequest) GetIfMatch() string {
+	if x != nil {
+		return x.IfMatch
+	}
+	return ""
+}
+
 type ChannelPreferences struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	TenantId     string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -1203,8 +1214,11 @@ type ChannelPreferences struct {
 	// Пользователь выбирает не «доставлять или нет», а КАКИМ каналом.
 	// Значение CHANNEL_UNSPECIFIED трактуется как CHANNEL_EMAIL.
 	CriticalChannelDuringDnd v1.Channel `protobuf:"varint,5,opt,name=critical_channel_during_dnd,json=criticalChannelDuringDnd,proto3,enum=alveola.common.v1.Channel" json:"critical_channel_during_dnd,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Версия предпочтений — хеш значимых полей (заголовок ETag REST,
+	// R1.6.4).
+	Etag          string `protobuf:"bytes,11,opt,name=etag,proto3" json:"etag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ChannelPreferences) Reset() {
@@ -1270,6 +1284,13 @@ func (x *ChannelPreferences) GetCriticalChannelDuringDnd() v1.Channel {
 		return x.CriticalChannelDuringDnd
 	}
 	return v1.Channel(0)
+}
+
+func (x *ChannelPreferences) GetEtag() string {
+	if x != nil {
+		return x.Etag
+	}
+	return ""
 }
 
 type DoNotDisturbWindow struct {
@@ -2626,20 +2647,22 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\x04page\x18\x02 \x01(\v2\x1f.alveola.common.v1.PageResponseR\x04page\"T\n" +
 	"\x1cGetChannelPreferencesRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
-	"\auser_id\x18\x02 \x01(\tR\x06userId\"\xf3\x02\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\"\x8e\x03\n" +
 	"\x1cSetChannelPreferencesRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12N\n" +
 	"\vpreferences\x18\x03 \x01(\v2,.alveola.notifications.v1.ChannelPreferencesR\vpreferences\x12;\n" +
 	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\x12'\n" +
-	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKeyJ\x04\b\x06\x10\vR\bchannelsR\x13do_not_disturb_fromR\x11do_not_disturb_toR\x17do_not_disturb_timezoneR\x16critical_overrides_dnd\"\x90\x03\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\x12\x19\n" +
+	"\bif_match\x18\v \x01(\tR\aifMatchJ\x04\b\x06\x10\vR\bchannelsR\x13do_not_disturb_fromR\x11do_not_disturb_toR\x17do_not_disturb_timezoneR\x16critical_overrides_dnd\"\xa4\x03\n" +
 	"\x12ChannelPreferences\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x126\n" +
 	"\bchannels\x18\x03 \x03(\x0e2\x1a.alveola.common.v1.ChannelR\bchannels\x12R\n" +
 	"\x0edo_not_disturb\x18\x04 \x01(\v2,.alveola.notifications.v1.DoNotDisturbWindowR\fdoNotDisturb\x12Y\n" +
-	"\x1bcritical_channel_during_dnd\x18\x05 \x01(\x0e2\x1a.alveola.common.v1.ChannelR\x18criticalChannelDuringDndJ\x04\b\x06\x10\vR\x13do_not_disturb_fromR\x11do_not_disturb_toR\x17do_not_disturb_timezoneR\x16critical_overrides_dnd\"T\n" +
+	"\x1bcritical_channel_during_dnd\x18\x05 \x01(\x0e2\x1a.alveola.common.v1.ChannelR\x18criticalChannelDuringDnd\x12\x12\n" +
+	"\x04etag\x18\v \x01(\tR\x04etagJ\x04\b\x06\x10\vR\x13do_not_disturb_fromR\x11do_not_disturb_toR\x17do_not_disturb_timezoneR\x16critical_overrides_dnd\"T\n" +
 	"\x12DoNotDisturbWindow\x12\x12\n" +
 	"\x04from\x18\x01 \x01(\tR\x04from\x12\x0e\n" +
 	"\x02to\x18\x02 \x01(\tR\x02to\x12\x1a\n" +

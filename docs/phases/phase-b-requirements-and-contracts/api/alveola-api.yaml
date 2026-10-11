@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.35"
+  version: "1.3.36"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -1483,6 +1483,10 @@ paths:
       x-required-permission: self
       tags: [notifications]
       summary: Текущие настройки уведомлений пользователя (FR-28)
+      description: >
+        Пользователь, ни разу не менявший настройки, получает значения по
+        умолчанию: каналы email и push, окна «Не беспокоить» нет,
+        критические в окне — email. Версия — заголовок ETag (R1.6.4).
       parameters:
         - $ref: '#/components/parameters/OrgId'
       responses:
@@ -1503,6 +1507,16 @@ paths:
       x-required-permission: self
       tags: [notifications]
       summary: Настроить каналы уведомлений и режим «Не беспокоить» (FR-28, FR-30)
+      description: >
+        Полная замена настроек пользователя. Версия — заголовок ETag ответа
+        чтения или предыдущего изменения; без If-Match — 428, устаревшая —
+        412. Каждый включённый канал и канал критических оповещений в окне
+        тишины (если окно задано) обязаны иметь подтверждённый контакт
+        пользователя — иначе 400; эл. почта — адрес учётной записи — есть
+        всегда. Неизвестный часовой пояс и окно нулевой длины — 422.
+        Критические оповещения окно тишины не подавляет никогда (FR-30a):
+        в окне они идут выбранным каналом, некритические подавляются с
+        причиной dndWindow в журнале доставки (R1.6.4).
       parameters:
         - $ref: '#/components/parameters/IfMatch'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1516,6 +1530,8 @@ paths:
       responses:
         '200':
           description: Настройки сохранены
+          headers:
+            ETag: { $ref: '#/components/headers/ETag' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/NotificationPreferences' }
@@ -1530,6 +1546,8 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+        '428': { $ref: '#/components/responses/PreconditionRequired' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /organizations/{orgId}/notifications/channels:
@@ -5244,3 +5262,11 @@ components:
 #       сертификатов, повтор с пустым перечнем, закрытие открытых тревог
 #       устройства (FR-22e), выход заблокированного устройства из
 #       организации, 503 без точки входа устройств. Схемы не изменены.
+#
+# v1.3.36 Предпочтения оповещений (R1.6.4), 2026-10-11:
+#       updateNotificationPreferences — заголовок ETag ответа 200 и
+#       ответы 412 (версия устарела) и 428 (без If-Match): If-Match был
+#       объявлен обязательным, а ответов на его нарушение и новой версии
+#       в ответе изменения не было; описания обеих операций (значения по
+#       умолчанию, когда 400 и 422, неподавление критических). Схема
+#       NotificationPreferences не изменена.

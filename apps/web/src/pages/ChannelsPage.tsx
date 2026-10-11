@@ -4,7 +4,8 @@
 // Свои каналы настраивает любой участник (x-required-permission self).
 // Адрес учётной записи — гарантированный канал (решение Р-6, BR-12):
 // кнопки удаления у него нет. Адреса — только по маске. Над перечнем —
-// push-уведомления этого браузера (R0.9.7, PushSection).
+// push-уведомления этого браузера (R0.9.7, PushSection) и настройки:
+// каналы и «Не беспокоить» (R1.6.4, PreferencesSection).
 import { Alert, Badge, Button, Center, Group, Loader, Paper, Stack, Table, Text, Title } from '@mantine/core';
 import {
   VERIFICATION_STATUSES,
@@ -15,6 +16,7 @@ import {
   useRemoveChannel,
 } from '../channels.ts';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
+import { PreferencesSection } from '../components/PreferencesSection.tsx';
 import { PushSection } from '../components/PushSection.tsx';
 import { errorMessage } from '../errors.ts';
 import { formatDateTime } from '../format.ts';
@@ -29,10 +31,11 @@ export function ChannelsPage() {
     <Stack>
       <Title order={2}>Мои оповещения</Title>
       <Text size="sm" c="dimmed">
-        Оповещения о тревогах всегда приходят на адрес электронной почты учётной записи; дополнительные каналы
-        дублируют их.
+        Адрес электронной почты учётной записи — гарантированный канал: критические тревоги приходят на него, если
+        выбранный канал недоступен.
       </Text>
       <PushSection orgId={orgId} channels={channels.data} />
+      <PreferencesSection orgId={orgId} />
 
       {remove.isError && (
         <Alert color="red" title="Канал не удалён" role="alert">

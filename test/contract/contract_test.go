@@ -93,7 +93,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
 	"resolveAlert", "revokeDeviceCertificateByReason",
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
-	"listNotificationDeliveries", "getPushConfig",
+	"listNotificationDeliveries", "getPushConfig", "getNotificationPreferences", "updateNotificationPreferences",
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
 	"listSiteRoles", "grantSiteRole", "revokeSiteRole",
 	"listDataRequests", "createDataRequest", "getDataRequest", "exportOwnData", "deleteOwnProfile", "getOwnDataRequest"}
@@ -609,6 +609,26 @@ func TestSchemathesis(t *testing.T) {
 				return notificationport.RemoveContactChannelResponse{}, apperr.Wrap(apperr.NotFound, errors.New("канал удалён"))
 			}
 			return notificationport.RemoveContactChannelResponse{Removed: true}, nil
+		}).Maybe()
+	// Предпочтения оповещений (R1.6.4): по умолчанию — почта и push, без
+	// окна; изменение возвращает настройки запроса (канал критических —
+	// почта, если не задан) с новой версией.
+	notifications.EXPECT().GetChannelPreferences(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.GetChannelPreferencesRequest) (notificationport.GetChannelPreferencesResponse, error) {
+			return notificationport.GetChannelPreferencesResponse{Preferences: notificationport.ChannelPreferences{
+				TenantID: req.TenantID, UserID: req.UserID,
+				Channels:                 []notificationport.Channel{notificationport.ChannelEmail, notificationport.ChannelPush},
+				CriticalChannelDuringDND: notificationport.ChannelEmail, ETag: `"0123456789abcdef0123456789abcdef"`,
+			}}, nil
+		}).Maybe()
+	notifications.EXPECT().SetChannelPreferences(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.SetChannelPreferencesRequest) (notificationport.SetChannelPreferencesResponse, error) {
+			p := req.Preferences
+			p.TenantID, p.UserID, p.ETag = req.TenantID, req.UserID, `"fedcba9876543210fedcba9876543210"`
+			if p.CriticalChannelDuringDND == "" {
+				p.CriticalChannelDuringDND = notificationport.ChannelEmail
+			}
+			return notificationport.SetChannelPreferencesResponse{Preferences: p}, nil
 		}).Maybe()
 	// Журнал доставки (R0.8.5): отправленное письмо о тревоге, подавленное
 	// напоминание и приглашение (адресат — не пользователь) на одной

@@ -234,7 +234,7 @@ func nullTime(t time.Time) sql.Null[time.Time] {
 func (Deliveries) PurgeTenant(ctx context.Context, tx pgx.Tx) (deliveries, channels int64, err error) {
 	const where = ` WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`
 	for _, table := range []string{"notifications.notification_deliveries", "notifications.alert_progress",
-		"notifications.contact_channels"} {
+		"notifications.contact_channels", "notifications.notification_preferences"} {
 		tag, err := tx.Exec(ctx, `DELETE FROM `+table+where)
 		if err != nil {
 			return 0, 0, fmt.Errorf("%s: удаление строк организации: %w", table, err)
