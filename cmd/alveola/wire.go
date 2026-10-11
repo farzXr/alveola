@@ -23,6 +23,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newLogger,
 		newProblemWriter,
 		httpx.NewHealth,
+		newPool,
 		newPublicServer,
 		newSupportServer,
 		newOpsServer,

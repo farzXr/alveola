@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"context"
+	_ "embed" // таблица-образец изоляции
 	"errors"
 	"fmt"
 	"io"
@@ -15,7 +16,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	pgmigrations "alveola/migrations/postgres"
 )
+
+// tenantProbeSQL создаёт таблицу-образец testkit.tenant_probe — шаблон
+// защиты таблицы организации, на котором проверяются pg и набор
+// изоляции, пока в схеме нет таблиц модулей.
+//
+//go:embed sql/tenant_probe.sql
+var tenantProbeSQL string
 
 // Учётные данные тестового сервера. Пароли пользователей входа
 // передаются в deploy/postgres/bootstrap.sql так же, как в dev и в
@@ -130,7 +140,32 @@ func startPostgres() (*pgServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &pgServer{container: c, host: host, port: port.Port()}, nil
+	srv := &pgServer{container: c, host: host, port: port.Port()}
+	if err := srv.prepareTemplate(ctx); err != nil {
+		return nil, err
+	}
+	return srv, nil
+}
+
+// prepareTemplate применяет миграции к шаблону один раз на контейнер —
+// от владельца схем, как в dev и в кластере, — и создаёт таблицу-образец.
+// Каждая база теста клонируется уже со схемой, групповые роли общие для
+// кластера. Соединения с шаблоном закрываются до первого клонирования:
+// CREATE DATABASE ... TEMPLATE отказывает, если у шаблона есть сеансы.
+func (s *pgServer) prepareTemplate(ctx context.Context) (err error) {
+	dsn := s.dsn(pgOwnerUser, pgOwnerPassword, pgTemplateDB)
+	if err := pgmigrations.Run(ctx, dsn, pgmigrations.CommandUp, io.Discard); err != nil {
+		return fmt.Errorf("миграции шаблона: %w", err)
+	}
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, conn.Close(context.WithoutCancel(ctx))) }()
+	if _, err := conn.Exec(ctx, tenantProbeSQL); err != nil {
+		return fmt.Errorf("таблица-образец: %w", err)
+	}
+	return nil
 }
 
 // runBootstrap выполняет bootstrap.sql внутри контейнера через psql:

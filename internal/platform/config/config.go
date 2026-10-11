@@ -37,6 +37,7 @@ type Config struct {
 	HTTP HTTP `koanf:"http"`
 	Log  Log  `koanf:"log"`
 	OTel OTel `koanf:"otel"`
+	PG   PG   `koanf:"pg"`
 }
 
 // App — сведения о процессе.
@@ -102,6 +103,19 @@ type OTel struct {
 	SampleRatio float64 `koanf:"sample_ratio" validate:"gte=0,lte=1"`
 }
 
+// PG — PostgreSQL (13a-technology-stack.md, раздел 3.5).
+type PG struct {
+	// DSN — пользователь приложения alveola:
+	// postgres://alveola:...@host:5432/alveola?sslmode=...
+	DSN Secret `koanf:"dsn" validate:"required"`
+	// MaxConns — размер пула соединений процесса.
+	MaxConns int32 `koanf:"max_conns" validate:"gte=1,lte=1000"`
+	// MigrateDSN — владелец схем alveola_owner, от которого выполняется
+	// alveola migrate. Нужен только подкоманде migrate (в кластере —
+	// задаче миграций до выката); процессу serve не выдаётся.
+	MigrateDSN Secret `koanf:"migrate_dsn"`
+}
+
 // SlogLevel возвращает уровень журнала для log/slog. Значение уже
 // проверено валидатором.
 func (l Log) SlogLevel() slog.Level {
@@ -139,6 +153,7 @@ func defaults() map[string]any {
 		"otel.endpoint":            "",
 		"otel.service_name":        "alveola",
 		"otel.sample_ratio":        1.0,
+		"pg.max_conns":             10,
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/pg"
 )
 
 // PublicServer — слушатель клиентского API и BFF (http.addr).
@@ -24,6 +25,7 @@ type OpsServer struct{ *httpx.Server }
 type App struct {
 	Logger  *slog.Logger
 	Health  *httpx.Health
+	DB      *pg.Pool
 	Public  PublicServer
 	Support SupportServer
 	Ops     OpsServer

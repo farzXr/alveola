@@ -14,7 +14,10 @@ import (
 // environ подменяет окружение процесса: тесты выполняются параллельно и
 // не зависят от переменных машины, на которой запущены.
 func environ(kv ...string) func() []string {
-	return func() []string { return kv }
+	// pg.dsn обязателен и умолчания не имеет: без базы процесс не
+	// поднимается. Тесты, которым он не важен, получают его здесь.
+	all := append([]string{"ALVEOLA_PG__DSN=postgres://alveola@localhost/alveola"}, kv...)
+	return func() []string { return all }
 }
 
 func TestLoad_Defaults(t *testing.T) {
@@ -36,6 +39,19 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "alveola", cfg.OTel.ServiceName)
 	assert.InDelta(t, 1.0, cfg.OTel.SampleRatio, 0)
 	assert.Empty(t, cfg.HTTP.TrustedProxies, "X-Forwarded-For не доверяют никому")
+	assert.Equal(t, int32(10), cfg.PG.MaxConns)
+	assert.Empty(t, cfg.PG.MigrateDSN.Reveal(), "процессу serve DSN владельца не нужен")
+}
+
+// Секрет из конфигурации не попадает в сообщение об ошибке валидации.
+func TestLoad_ValidationErrorHasNoSecrets(t *testing.T) {
+	t.Parallel()
+	_, err := load(environ(
+		"ALVEOLA_PG__DSN=postgres://alveola:s3cr3t@db/alveola",
+		"ALVEOLA_PG__MAX_CONNS=0",
+	))
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "s3cr3t")
 }
 
 // Перечень в переменной окружения — через запятую; число — из строки.
@@ -99,6 +115,8 @@ func TestLoad_FailFast(t *testing.T) {
 		{"доля выборки больше 1", []string{"ALVEOLA_OTEL__SAMPLE_RATIO=1.5"}, true, "otel.sample_ratio: должно быть не больше 1"},
 		{"адрес Collector не URL", []string{"ALVEOLA_OTEL__ENDPOINT=collector"}, true, "otel.endpoint: ожидается абсолютный URL"},
 		{"доверенная сеть не CIDR", []string{"ALVEOLA_HTTP__TRUSTED_PROXIES=10.0.0.0/8,10.1.2.3"}, true, "http.trusted_proxies[1]: ожидается сеть"},
+		{"пустой DSN", []string{"ALVEOLA_PG__DSN="}, true, "pg.dsn: обязательное значение"},
+		{"размер пула", []string{"ALVEOLA_PG__MAX_CONNS=0"}, true, "pg.max_conns: должно быть не меньше 1"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},

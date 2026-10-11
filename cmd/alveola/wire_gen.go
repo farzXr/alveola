@@ -27,14 +27,21 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	logger := newLogger(telemetry)
 	health := httpx.NewHealth()
+	pool, cleanup2, err := newPool(ctx, cfg, health)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
 	problemWriter := newProblemWriter(logger)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter)
 	if err != nil {
+		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
 	supportServer, err := newSupportServer(cfg, telemetry, problemWriter)
 	if err != nil {
+		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
@@ -42,11 +49,13 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	app := &App{
 		Logger:  logger,
 		Health:  health,
+		DB:      pool,
 		Public:  publicServer,
 		Support: supportServer,
 		Ops:     opsServer,
 	}
 	return app, func() {
+		cleanup2()
 		cleanup()
 	}, nil
 }

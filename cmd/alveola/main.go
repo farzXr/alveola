@@ -4,8 +4,9 @@
 //
 // Подкоманды:
 //
-//	alveola [serve]   запустить слушатели HTTP (по умолчанию)
-//	alveola version   напечатать версию сборки
+//	alveola [serve]                  запустить слушатели HTTP (по умолчанию)
+//	alveola migrate up|down|status   миграции PostgreSQL
+//	alveola version                  напечатать версию сборки
 //
 // main отделён от run, чтобы os.Exit не выполнялся в области видимости
 // отложенных вызовов: os.Exit их не запускает, и cleanup Wire-инжектора
@@ -53,10 +54,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 			return fmt.Errorf("serve: лишние аргументы %q", args)
 		}
 		return serve(ctx)
+	case "migrate":
+		return migrate(ctx, args, stdout)
 	case "version":
 		_, err := fmt.Fprintf(stdout, "alveola %s\n", version)
 		return err
 	default:
-		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, version", cmd)
+		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, migrate, version", cmd)
 	}
 }

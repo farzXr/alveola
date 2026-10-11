@@ -28,3 +28,10 @@ func TestRun_ServeRejectsExtraArgs(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "лишние аргументы")
 }
+
+func TestRun_MigrateUsage(t *testing.T) {
+	t.Parallel()
+	err := run(t.Context(), []string{"migrate"}, &bytes.Buffer{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "alveola migrate up|down|status")
+}

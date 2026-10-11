@@ -10,6 +10,7 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/otel"
+	"alveola/internal/platform/pg"
 )
 
 // Провайдеры Wire. Граф собирается в wire.go (тег wireinject); здесь —
@@ -28,6 +29,17 @@ func newTelemetry(ctx context.Context, cfg config.Config) (*otel.Telemetry, func
 	}
 	tel.SetGlobal()
 	return tel, cleanup, nil
+}
+
+// newPool открывает пул PostgreSQL и добавляет его в проверку
+// готовности: без базы реплика не принимает запросы.
+func newPool(ctx context.Context, cfg config.Config, health *httpx.Health) (*pg.Pool, func(), error) {
+	pool, cleanup, err := pg.New(ctx, cfg.PG)
+	if err != nil {
+		return nil, nil, err
+	}
+	health.AddCheck("postgres", pool.Ping)
+	return pool, cleanup, nil
 }
 
 func newLogger(tel *otel.Telemetry) *slog.Logger { return tel.Logger }

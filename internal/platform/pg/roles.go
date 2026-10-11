@@ -1,0 +1,60 @@
+package pg
+
+// SystemRole — служебная роль реестра служебных доступов
+// (tenant-isolation.md, раздел 5). Роли создаёт миграция
+// 0020401_platform_roles.sql; пользователь alveola входит в них без
+// наследования (WITH INHERIT FALSE, SET TRUE).
+type SystemRole string
+
+// Роли реестра. Номер строки реестра — в комментарии; он же указывается
+// в комментарии у каждого вызова InSystemTx.
+const (
+	// RoleBinder — И-1: привязка устройства к организации (FR-14).
+	RoleBinder SystemRole = "alveola_binder"
+	// RolePlatformAdmin — И-2: отвязка и перепривязка через функции
+	// SECURITY DEFINER (FR-34).
+	RolePlatformAdmin SystemRole = "alveola_platform_admin"
+	// RoleOutboxPublisher — И-3: публикация записей outbox.
+	RoleOutboxPublisher SystemRole = "alveola_outbox_publisher"
+	// RoleValidator — И-4: ValidateDevice, разрешение device_id → tenant_id.
+	RoleValidator SystemRole = "alveola_validator"
+	// RoleInvitationReader — И-5: приём приглашения по токену (FR-7).
+	RoleInvitationReader SystemRole = "alveola_invitation_reader"
+	// RoleTenantScanner — И-6: фоновые задания по всем организациям.
+	RoleTenantScanner SystemRole = "alveola_tenant_scanner"
+	// RoleDLQWriter — И-7: запись в platform.failed_messages.
+	RoleDLQWriter SystemRole = "alveola_dlq_writer"
+	// RoleLivenessSeeder — И-8: засев индекса обхода живости (FR-23).
+	RoleLivenessSeeder SystemRole = "alveola_liveness_seeder"
+	// RoleAuditReader — И-9: чтение журнала аудита поперёк организаций (FR-35).
+	RoleAuditReader SystemRole = "alveola_audit_reader"
+)
+
+// SystemRoles — все роли реестра в порядке строк И-1…И-9.
+var SystemRoles = []SystemRole{
+	RoleBinder,
+	RolePlatformAdmin,
+	RoleOutboxPublisher,
+	RoleValidator,
+	RoleInvitationReader,
+	RoleTenantScanner,
+	RoleDLQWriter,
+	RoleLivenessSeeder,
+	RoleAuditReader,
+}
+
+// AppRole — рабочая роль приложения; ей адресованы политики
+// tenant_isolation (FOR ALL TO alveola_app).
+const AppRole = "alveola_app"
+
+func (r SystemRole) valid() bool {
+	for _, known := range SystemRoles {
+		if r == known {
+			return true
+		}
+	}
+	return false
+}
+
+// String — имя роли в базе.
+func (r SystemRole) String() string { return string(r) }

@@ -124,6 +124,11 @@ run: ## Запустить alveola serve с переменными из .env (Ct
 	set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
 		$(GO) run -ldflags '-X main.version=$(VERSION)' ./cmd/alveola serve
 
+.PHONY: migrate
+migrate: ## Применить миграции PostgreSQL к локальному окружению (alveola migrate up, pg.migrate_dsn из .env)
+	set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+		$(GO) run ./cmd/alveola migrate up
+
 .PHONY: up
 up: ## Поднять локальное окружение и дождаться готовности всех сервисов
 	$(COMPOSE) up -d --wait --wait-timeout 300

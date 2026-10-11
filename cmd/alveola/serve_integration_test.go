@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -19,7 +20,10 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/otel"
+	"alveola/internal/platform/testkit"
 )
+
+func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 
 // freeAddr возвращает свободный адрес на 127.0.0.1. Порт освобождается
 // до запуска приложения; окно, в которое его может занять другой
@@ -45,6 +49,9 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_HTTP__OPS_ADDR", a.ops)
 	t.Setenv("ALVEOLA_HTTP__SHUTDOWN_TIMEOUT", "10s")
 	t.Setenv("ALVEOLA_LOG__LEVEL", "warn")
+	db := testkit.PostgresDatabase(t)
+	t.Setenv("ALVEOLA_PG__DSN", db.AppDSN)
+	t.Setenv("ALVEOLA_PG__MIGRATE_DSN", db.OwnerDSN)
 	return a
 }
 
@@ -241,4 +248,44 @@ func TestRun_InvalidConfigFailsFast(t *testing.T) {
 	assert.True(t, strings.Contains(err.Error(), "app.env"))
 	_, err = get(t.Context(), "http://"+a.ops+"/healthz")
 	assert.Error(t, err, "слушатели не открывались")
+}
+
+// alveola migrate status|up от владельца схем: база теста уже содержит
+// все миграции (шаблон testkit), поэтому up ничего не применяет.
+func TestRun_Migrate(t *testing.T) {
+	setEnv(t)
+	var out strings.Builder
+	require.NoError(t, run(context.Background(), []string{"migrate", "status"}, &out))
+	assert.Contains(t, out.String(), "0020401_platform_roles.sql")
+
+	out.Reset()
+	require.NoError(t, run(context.Background(), []string{"migrate", "up"}, &out))
+	assert.Contains(t, out.String(), "новых миграций нет")
+}
+
+// Без pg.migrate_dsn подкоманда migrate отказывает с понятной ошибкой,
+// а не пытается выполнить DDL от пользователя приложения.
+func TestRun_MigrateRequiresOwnerDSN(t *testing.T) {
+	setEnv(t)
+	t.Setenv("ALVEOLA_PG__MIGRATE_DSN", "")
+	err := run(context.Background(), []string{"migrate", "up"}, io.Discard)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "pg.migrate_dsn не задан")
+}
+
+// Готовность зависит от базы: /readyz перечисляет проверку postgres.
+func TestRun_ReadinessIncludesPostgres(t *testing.T) {
+	a := setEnv(t)
+	done := startRun(t, a)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+a.ops+"/readyz", http.NoBody)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, resp.Body.Close())
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"status":"ready","checks":{"postgres":"ok"}}`, string(body))
+
+	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
+	require.NoError(t, <-done)
 }
