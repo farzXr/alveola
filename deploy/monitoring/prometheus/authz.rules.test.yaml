@@ -1,6 +1,7 @@
 # Модульные тесты правил (promtool test rules, make lint-alerts):
 # AL-AUTHZ-AVAIL срабатывает, когда больше 5 % обращений к движку
-# авторизации отказывают не меньше 2 минут, и только тогда.
+# авторизации отказывают не меньше 2 минут, и только тогда; AL-AUTHZ-DRIFT
+# — при любом приращении счётчика расхождений сверки за час (R1.3.4).
 rule_files:
   - authz.rules.yaml
 
@@ -44,3 +45,40 @@ tests:
                 100%. В режиме fail-closed каждый
                 отказ — ответ 503 с Retry-After.
               runbook: 13-runbook.md, 4.11 «Движок авторизации недоступен или деградирует»
+
+  # Сверка без расхождений: счётчика нет либо он не растёт — тихо.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_outbox_drift_total{check="authz_relation",instance="tenant-publisher"}'
+        values: '0x90'
+    alert_rule_test:
+      - eval_time: 80m
+        alertname: AL-AUTHZ-DRIFT
+        exp_alerts: []
+
+  # На 30-й минуте сверка нашла два расхождения: оповещение сразу и
+  # держится, пока приращение входит в окно часа.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_outbox_drift_total{check="authz_relation",instance="device-publisher"}'
+        values: '0x30 2x90'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AL-AUTHZ-DRIFT
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: AL-AUTHZ-DRIFT
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: Отношения движка авторизации расходились с источником истины
+              description: >-
+                Сверка нашла расхождений за час: 2.
+                Исправления записаны в outbox; перечень ячеек — в журнале
+                публикаторов отношений («расхождение отношений с источником
+                истины»).
+              runbook: 13-runbook.md, 4.16 «Расхождение графа прав с источником истины»
+      - eval_time: 100m
+        alertname: AL-AUTHZ-DRIFT
+        exp_alerts: []

@@ -104,6 +104,35 @@ func (o owner) api(t *testing.T, method, path, body string, want int, out any) {
 	}
 }
 
+// apiAuthz — api для запроса, право на который даёт только что созданное
+// отношение (привязанное устройство): с движком Permify (authz.engine:
+// permify — staging, values-staging.yaml) до прихода отношения
+// публикатором (R1.3.2, доли секунды) ответ — 404, поэтому 403 и 404
+// повторяются до 10 с.
+func (o owner) apiAuthz(t *testing.T, method, path, body string, want int, out any) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		req, err := http.NewRequestWithContext(t.Context(), method, o.base+path, strings.NewReader(body))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", o.base)
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+		req.Header.Set("X-CSRF-Token", o.csrf(t))
+		p := o.b.Do(t, req)
+		if (p.StatusCode == http.StatusNotFound || p.StatusCode == http.StatusForbidden) && p.StatusCode != want &&
+			time.Now().Before(deadline) {
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		require.Equal(t, want, p.StatusCode, "%s %s: %s", method, path, p.Body)
+		if out != nil {
+			require.NoError(t, json.Unmarshal([]byte(p.Body), out), p.Body)
+		}
+		return
+	}
+}
+
 // csrf — значение куки CSRF (__Host-csrf; без TLS в dev — csrf).
 func (o owner) csrf(t *testing.T) string {
 	t.Helper()
@@ -242,12 +271,12 @@ func TestSeed(t *testing.T) {
 		var device struct {
 			DeviceID string `json:"deviceId"`
 		}
-		o.api(t, http.MethodPost, "/api/v1/organizations/"+out.Organizations[oi].ID+"/devices",
+		o.apiAuthz(t, http.MethodPost, "/api/v1/organizations/"+out.Organizations[oi].ID+"/devices",
 			`{"serialNumber":"`+r.Serial+`","claimCode":"`+r.Code.Display()+`"}`, http.StatusCreated, &device)
 		var rule struct {
 			ID string `json:"id"`
 		}
-		o.api(t, http.MethodPost, "/api/v1/organizations/"+out.Organizations[oi].ID+"/rules",
+		o.apiAuthz(t, http.MethodPost, "/api/v1/organizations/"+out.Organizations[oi].ID+"/rules",
 			`{"scope":"device","deviceId":"`+device.DeviceID+`","metric":"co2Ppm","operator":"gt","value":1000,`+
 				`"forDurationSec":0,"repeatIntervalSec":0}`, http.StatusCreated, &rule)
 		certPEM, keyPEM := issue(r.DeviceID, r.Serial)

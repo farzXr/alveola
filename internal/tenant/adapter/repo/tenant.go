@@ -124,6 +124,23 @@ func (TenantRepo) ExpiredTrials(ctx context.Context, tx pgx.Tx, now time.Time, l
 	return ids, nil
 }
 
+// TenantIDs — relations.Tenants: все организации, после after по
+// возрастанию, не больше limit. Под ролью alveola_tenant_scanner (И-6):
+// сверка отношений движка авторизации перебирает организации, а сами
+// участники читаются дальше в транзакции каждой организации (R1.3.4).
+func (TenantRepo) TenantIDs(ctx context.Context, tx pgx.Tx, after uuid.UUID, limit int) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT tenant_id FROM tenants.tenants WHERE tenant_id > $1 ORDER BY tenant_id LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("tenants.tenants: перебор организаций: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+	if err != nil {
+		return nil, fmt.Errorf("tenants.tenants: перебор организаций: %w", err)
+	}
+	return ids, nil
+}
+
 // overrideJSON — колонка custom_limit_override: поля сообщения
 // alveola.tenant.v1.CustomLimitOverride в snake_case. Отсутствующий
 // предел — «не переопределён» (указатель nil), а не ноль.

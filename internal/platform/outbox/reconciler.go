@@ -7,9 +7,12 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	otelapi "go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
+
+	"alveola/internal/platform/pg"
 )
 
 // Check — одна сверка желаемого состояния с фактическим
@@ -35,10 +38,10 @@ type Check struct {
 // доставку записанного, но не защищает от расхождения, внесённого мимо
 // него (ручное вмешательство, потеря хранилища получателя).
 //
-// Сверки регистрирует модуль-владелец данных. На R0 получатель у outbox
-// один — внутрипроцессная шина, состояние которой и есть сама таблица, —
-// и сверять нечего; первая сверка (отношения движка авторизации,
-// authz_relation) появляется на R1 вместе с движком.
+// Сверки регистрирует модуль-владелец данных. У шины сверять нечего — её
+// состояние и есть сама таблица; первая сверка — отношения движка
+// авторизации (authz_relation, R1.3.4): модули tenant и device сверяют
+// свои таблицы с Permify в процессах публикаторов отношений.
 type Reconciler struct {
 	checks   []Check
 	interval time.Duration
@@ -125,4 +128,36 @@ func (r *Reconciler) Run(ctx context.Context) error {
 			}
 		}
 	}
+}
+
+// PendingKeys — ключи (relation_key), у которых в таблице t есть
+// неопубликованные записи вида kind. Сверка пропускает такие ключи:
+// расхождение по ним — ещё не доставленное изменение, а не дефект, и его
+// исправление дублировало бы запись, уже стоящую в очереди. Под ролью
+// публикатора: рабочая роль исходящую таблицу не читает.
+func PendingKeys(ctx context.Context, pool *pg.Pool, t Table, kind Kind) (map[string]bool, error) {
+	if err := t.validate(); err != nil {
+		return nil, err
+	}
+	keys := map[string]bool{}
+	// И-3 tenant-isolation.md: чтение неопубликованных записей сверкой.
+	err := pool.InSystemTx(ctx, pg.RoleOutboxPublisher, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT DISTINCT relation_key FROM `+t.ident()+` WHERE published_at IS NULL AND kind = $1`, string(kind))
+		if err != nil {
+			return err
+		}
+		list, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, k := range list {
+			keys[k] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("outbox: неопубликованные ключи %s: %w", t, err)
+	}
+	return keys, nil
 }

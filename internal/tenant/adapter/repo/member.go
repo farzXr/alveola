@@ -199,5 +199,27 @@ func (MemberRepo) CountUsers(ctx context.Context, tx pgx.Tx, now time.Time) (mem
 	return members, pending, nil
 }
 
+// ActiveRoles — relations.Members: роли активных участников организации
+// контекста (источник истины отношений organization#<роль>@user, R1.3.4).
+func (MemberRepo) ActiveRoles(ctx context.Context, tx pgx.Tx) (map[uuid.UUID]domain.OrgRole, error) {
+	rows, err := tx.Query(ctx, `SELECT user_id, org_role FROM tenants.users WHERE status = 'ACTIVE'`)
+	if err != nil {
+		return nil, fmt.Errorf("tenants.users: роли участников: %w", err)
+	}
+	out := map[uuid.UUID]domain.OrgRole{}
+	var (
+		id   uuid.UUID
+		role string
+	)
+	_, err = pgx.ForEachRow(rows, []any{&id, &role}, func() error {
+		out[id] = domain.OrgRole(role)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("tenants.users: роли участников: %w", err)
+	}
+	return out, nil
+}
+
 // nullBytes — значение bytea для модели Bob: пустой срез — NULL.
 func nullBytes(b []byte) *sql.Null[[]byte] { return &sql.Null[[]byte]{V: b, Valid: len(b) > 0} }

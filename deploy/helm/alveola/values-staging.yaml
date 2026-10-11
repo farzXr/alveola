@@ -45,6 +45,12 @@ config:
     issuer_url: https://auth.staging.alveola.ru/realms/alveola
     platform_issuer_url: https://auth.staging.alveola.ru/realms/alveola-platform
     redirect_url: https://api.staging.alveola.ru/api/v1/auth/callback
+  # Проверки прав — движком (R1.3.4): публикаторы отношений сверяют таблицы
+  # с Permify при запуске и переносят отношения существующих организаций за
+  # секунды; prod переключается так же после проверки на staging
+  # (R1.3.4, раздел 3).
+  authz:
+    engine: permify
 
 # Точка входа api.staging.alveola.ru — тот же Traefik и тот же выпуск
 # сертификата, что в prod (R0.10.5): по ней ходят браузер, задания

@@ -140,6 +140,32 @@ func (c client) json(t *testing.T, method, path, body string, want int, out any)
 	}
 }
 
+// authzWait — срок, за который новое отношение (владелец организации,
+// привязанное устройство) доходит до движка прав: публикатор отношений
+// переносит запись исходящей таблицы в Permify за доли секунды (R1.3.2;
+// SLO публикации — 5 с, 07-slo-catalog.md).
+const authzWait = 10 * time.Second
+
+// jsonAuthz — json для запроса, право на который даёт только что
+// созданное отношение. С движком Permify (authz.engine: permify —
+// staging, values-staging.yaml) до прихода отношения ответ — 404, как у
+// ресурса вне области действия, поэтому 403 и 404 повторяются до
+// authzWait; со встроенным движком (стенд dev) первый ответ окончательный.
+func (c client) jsonAuthz(t *testing.T, method, path, body string, want int, out any) {
+	t.Helper()
+	deadline := time.Now().Add(authzWait)
+	p := c.do(t, method, path, body)
+	for (p.StatusCode == http.StatusNotFound || p.StatusCode == http.StatusForbidden) && p.StatusCode != want &&
+		time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+		p = c.do(t, method, path, body)
+	}
+	require.Equal(t, want, p.StatusCode, "%s %s: %s", method, path, p.Body)
+	if out != nil {
+		require.NoError(t, json.Unmarshal([]byte(p.Body), out), p.Body)
+	}
+}
+
 var actionLink = regexp.MustCompile(`(https?://\S+/login-actions/action-token\?\S+)`)
 
 // Сквозной путь R0 (10-test-strategy.md, раздел 2): гость регистрирует
@@ -205,13 +231,13 @@ func TestE2E_DeviceReadingAlertEmail(t *testing.T) {
 		DeviceID string `json:"deviceId"`
 		Status   string `json:"status"`
 	}
-	owner.json(t, http.MethodPost, orgPath+"/devices",
+	owner.jsonAuthz(t, http.MethodPost, orgPath+"/devices",
 		`{"serialNumber":"`+serial+`","claimCode":"`+claimCode+`"}`, http.StatusCreated, &device)
 	require.Equal(t, deviceID, device.DeviceID)
 	require.Equal(t, "bound", device.Status)
 
 	// 4. Правило «CO₂ > 1000 ppm» со срабатыванием на первом показании.
-	owner.json(t, http.MethodPost, orgPath+"/rules",
+	owner.jsonAuthz(t, http.MethodPost, orgPath+"/rules",
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`,
 		http.StatusCreated, nil)
 

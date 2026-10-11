@@ -182,7 +182,7 @@ func TestRestoreDrill_Seed(t *testing.T) {
 	require.NoError(t, err, codes)
 	require.Len(t, rows, 2, codes)
 	s.DeviceID = rows[1][1]
-	owner.json(t, http.MethodPost, "/api/v1/organizations/"+org.ID+"/devices",
+	owner.jsonAuthz(t, http.MethodPost, "/api/v1/organizations/"+org.ID+"/devices",
 		`{"serialNumber":"`+serial+`","claimCode":"`+rows[1][2]+`"}`, http.StatusCreated, nil)
 
 	// Операционный сертификат — первичным выпуском (US-301); он хранится в
