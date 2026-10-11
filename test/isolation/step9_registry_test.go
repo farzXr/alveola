@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,7 @@ var registry = []registryRow{
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}},
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}},
 	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}},
-	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}},
+	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
 }
 
 // devicesFunctionsPresent — И-2 работает через функции SECURITY DEFINER
@@ -150,4 +151,65 @@ func TestStep9_ServiceAccessRegistry(t *testing.T) {
 			}
 		})
 	}
+}
+
+// checkAuditReader — И-9 (TC-FR35-03): роль чтения журнала видит записи
+// всех организаций и записи уровня платформы; рабочая роль — только
+// записи своей организации; вставка и изменение под ролью чтения
+// отклоняются.
+func checkAuditReader(t *testing.T, e *env) {
+	t.Helper()
+	platformID := uuid.New()
+	require.NoError(t, e.pool.AuditPool().InTx(t.Context(), func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), `
+			INSERT INTO audit.audit_log (audit_id, tenant_id, actor_type, actor_id, action,
+			                             target_type, target_id, reason_code, phase, outcome)
+			VALUES ($1, NULL, 'PLATFORM_OPERATOR', 'op-1', 'LIMIT_OVERRIDE_SET',
+			        'platform', 'limits', 'MAINTENANCE', 'SINGLE', 'SUCCEEDED')`, platformID)
+		return err
+	}))
+
+	// И-9 tenant-isolation.md: чтение поперёк организаций.
+	require.NoError(t, e.pool.InSystemTx(t.Context(), pg.RoleAuditReader, func(tx pgx.Tx) error {
+		var a, b, platform int
+		err := tx.QueryRow(t.Context(), `
+			SELECT count(*) FILTER (WHERE tenant_id = $1),
+			       count(*) FILTER (WHERE tenant_id = $2),
+			       count(*) FILTER (WHERE tenant_id IS NULL)
+			FROM audit.audit_log`, e.tenants.A.ID, e.tenants.B.ID).Scan(&a, &b, &platform)
+		require.NoError(t, err)
+		assert.Equal(t, len(e.tenants.A.AuditIDs), a, "записи tenant-A видны роли чтения")
+		assert.Equal(t, len(e.tenants.B.AuditIDs), b, "записи tenant-B видны роли чтения")
+		assert.Equal(t, 1, platform, "запись уровня платформы видна роли чтения")
+		return nil
+	}))
+
+	// Разрешено только чтение.
+	for _, stmt := range []string{
+		`INSERT INTO audit.audit_log (audit_id, actor_type, actor_id, action, target_type,
+		                              target_id, reason_code, phase, outcome)
+		 VALUES (gen_random_uuid(), 'SYSTEM', 'x', 'x', 'x', 'x', 'x', 'SINGLE', 'FAILED')`,
+		`UPDATE audit.audit_log SET reason_code = 'x'`,
+		`DELETE FROM audit.audit_log`,
+	} {
+		// И-9 tenant-isolation.md: операция за пределами прав роли чтения.
+		err := e.pool.InSystemTx(t.Context(), pg.RoleAuditReader, func(tx pgx.Tx) error {
+			_, err := tx.Exec(t.Context(), stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "роль чтения: %s", stmt)
+	}
+
+	// Рабочая роль видит только записи своей организации, без записей
+	// уровня платформы.
+	require.NoError(t, e.pool.InTenantTx(t.Context(), e.tenants.A.ID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(t.Context(), `SELECT audit_id FROM audit.audit_log`)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		assert.ElementsMatch(t, e.tenants.A.AuditIDs, ids)
+		return nil
+	}))
 }

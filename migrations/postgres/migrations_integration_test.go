@@ -42,21 +42,20 @@ func TestRun_StatusAndIdempotentUp(t *testing.T) {
 	assert.Contains(t, out.String(), "новых миграций нет")
 }
 
-// down откатывает одну последнюю миграцию, up применяет её снова.
-func TestRun_DownThenUp(t *testing.T) {
+// Миграция журнала аудита откат отвергает: down не удаляет журнал
+// (NFR-AUD-1), и все миграции остаются применёнными.
+func TestRun_DownRefusedForAuditLog(t *testing.T) {
 	t.Parallel()
 	db := testkit.PostgresDatabase(t)
 	var out bytes.Buffer
 
-	require.NoError(t, pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandDown, &out))
-	assert.Contains(t, out.String(), "down")
-	require.NoError(t, pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandStatus, &out))
-	assert.Contains(t, out.String(), "не применена", "последняя миграция откачена")
+	err := pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandDown, &out)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "журнал аудита не удаляется откатом миграции")
 
 	out.Reset()
-	require.NoError(t, pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandUp, &out))
-	assert.Contains(t, out.String(), "up")
-	assert.NotContains(t, out.String(), "ошибка")
+	require.NoError(t, pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandStatus, &out))
+	assert.NotContains(t, out.String(), "не применена")
 }
 
 // Схема platform существует, её USAGE есть у рабочей роли и нет у PUBLIC;

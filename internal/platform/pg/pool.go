@@ -158,8 +158,12 @@ func AdvisoryXactLock(ctx context.Context, tx pgx.Tx, key int64) error {
 // тесте — runtime.Goexit), транзакция откатывается, и соединение
 // возвращается в пул: незавершённая транзакция удерживала бы соединение
 // навсегда.
-func (p *Pool) inTx(ctx context.Context, fn func(pgx.Tx) error) (err error) {
-	tx, err := p.pool.Begin(ctx)
+func (p *Pool) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	return inTx(ctx, p.pool, fn)
+}
+
+func inTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) (err error) {
+	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("pg: начало транзакции: %w", err)
 	}
@@ -193,9 +197,13 @@ func setTenant(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID) error {
 }
 
 func setRole(ctx context.Context, tx pgx.Tx, role SystemRole) error {
+	return setLocalRole(ctx, tx, string(role))
+}
+
+func setLocalRole(ctx context.Context, tx pgx.Tx, role string) error {
 	// SET не принимает параметров; имя роли — из закрытого перечня и
 	// экранируется как идентификатор, поэтому склейка безопасна.
-	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{string(role)}.Sanitize()); err != nil {
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
 		return fmt.Errorf("pg: служебная роль %s: %w", role, err)
 	}
 	return nil

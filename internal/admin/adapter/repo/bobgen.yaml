@@ -1,0 +1,33 @@
+# Модели Bob схемы audit (модуль admin) — make gen-db (R0.2.5, R0.2.7).
+# Строка подключения передаётся переменной PSQL_DSN из scripts/gen-db.sh.
+# Пояснения к параметрам — internal/platform/testkit/bobgen.yaml.
+
+psql:
+  driver: github.com/jackc/pgx/v5/stdlib
+  schemas:
+    - audit
+  shared_schema: public
+  uuid_pkg: google
+  # ACTIVITY_LOG появится в той же схеме (R2.7.1) и получит модели здесь же.
+
+aliases:
+  audit.audit_log:
+    up_singular: AuditLog
+    up_plural: AuditLogs
+    down_singular: auditLog
+    down_plural: auditLogs
+
+type_system: database/sql
+
+plugins_preset: none
+plugins:
+  enums:
+    disabled: false
+  models:
+    disabled: false
+  where:
+    disabled: false
+  dberrors:
+    disabled: false
+
+no_tests: true

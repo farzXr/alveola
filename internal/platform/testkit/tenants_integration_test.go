@@ -35,5 +35,10 @@ func TestTwoTenants(t *testing.T) {
 			`SELECT count(*) FROM testkit.tenant_probe WHERE tenant_id = $1 AND probe_id = ANY($2)`,
 			tenant.ID, tenant.Probes).Scan(&n))
 		assert.Equal(t, 3, n, tenant.Name)
+		require.Len(t, tenant.AuditIDs, 1)
+		require.NoError(t, admin.QueryRow(t.Context(),
+			`SELECT count(*) FROM audit.audit_log WHERE tenant_id = $1 AND audit_id = ANY($2)`,
+			tenant.ID, tenant.AuditIDs).Scan(&n))
+		assert.Equal(t, 1, n, tenant.Name)
 	}
 }

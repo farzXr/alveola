@@ -25,6 +25,8 @@ type Tenant struct {
 	Name string
 	// Probes — идентификаторы строк testkit.tenant_probe организации.
 	Probes []uuid.UUID
+	// AuditIDs — записи audit.audit_log о действиях над организацией (R0.2.7).
+	AuditIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -34,9 +36,10 @@ type Tenants struct {
 
 // TwoTenants создаёт в базе db две организации, tenant-A и tenant-B, с
 // ресурсами каждая (10-test-strategy.md, раздел 5, шаг 1; 00-conventions.md,
-// раздел 12). На R0.2 ресурс один — строки таблицы-образца
-// testkit.tenant_probe; задача, добавляющая таблицу организации,
-// дополняет Tenant её идентификаторами и эту функцию — их созданием.
+// раздел 12): строки таблицы-образца testkit.tenant_probe и записи
+// журнала аудита audit.audit_log. Задача, добавляющая таблицу
+// организации, дополняет Tenant её идентификаторами и эту функцию — их
+// созданием.
 //
 // Строки вставляются пользователем приложения в транзакции с контекстом
 // организации — тем же путём, что InTenantTx, — поэтому фикстура сама
@@ -92,5 +95,22 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		}
 		tenant.Probes = append(tenant.Probes, id)
 	}
+
+	// Журнал аудита пишет только роль alveola_audit_writer (pg.AuditPool);
+	// модели Bob модуля admin фикстуре недоступны по правилам depguard,
+	// поэтому — SQL-строкой.
+	if _, err := tx.Exec(ctx, `SET LOCAL ROLE alveola_audit_writer`); err != nil {
+		return err
+	}
+	auditID := uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit.audit_log (audit_id, tenant_id, actor_type, actor_id, action,
+		                             target_type, target_id, reason_code, phase, outcome)
+		VALUES ($1, $2, 'PLATFORM_OPERATOR', 'op-fixture', 'CLIENT_DATA_VIEWED',
+		        'tenant', $3, 'SUPPORT_REQUEST', 'SINGLE', 'SUCCEEDED')`,
+		auditID, tenant.ID, tenant.ID.String()); err != nil {
+		return err
+	}
+	tenant.AuditIDs = append(tenant.AuditIDs, auditID)
 	return tx.Commit(ctx)
 }
