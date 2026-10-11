@@ -31,6 +31,27 @@ const (
 	StateResolved     State = "RESOLVED"
 )
 
+// Resolution — основание закрытия тревоги; значения —
+// alveola.common.v1.AlertResolution без префикса (00-domain-model.puml,
+// Resolution).
+type Resolution string
+
+// Основания закрытия.
+const (
+	ResolutionRecoveryConfirmed Resolution = "RECOVERY_CONFIRMED"
+	ResolutionManual            Resolution = "MANUAL"
+	ResolutionDeviceOnline      Resolution = "DEVICE_ONLINE"
+	ResolutionDeviceUnbound     Resolution = "DEVICE_UNBOUND"
+	ResolutionRuleDeleted       Resolution = "RULE_DELETED"
+)
+
+// NewID — идентификатор новой тревоги (UUIDv7). Единственное место во
+// всей системе, где он порождается (FR-22c; 10c/09, IDGenerator):
+// Notifications, Gateway и клиент получают его готовым и своего не
+// создают — иначе одна тревога существовала бы под двумя
+// идентификаторами (US-508).
+func NewID() (uuid.UUID, error) { return uuid.NewV7() }
+
 // Alert — тревога (строка rules.alerts; сообщение Alert).
 type Alert struct {
 	// ID присваивает Monitoring & Rules и не переприсваивает (FR-22c).
@@ -56,6 +77,14 @@ type Alert struct {
 	// RepeatIndex — 0 — первичное оповещение, >0 — напоминание.
 	RepeatIndex int32
 	TriggeredAt time.Time
+	// AcknowledgedAt, AcknowledgedBy — подтверждение (FR-29); нулевые —
+	// не подтверждена.
+	AcknowledgedAt time.Time
+	AcknowledgedBy uuid.UUID
+	// ResolvedAt, Resolution — закрытие и его основание; нулевые —
+	// открыта.
+	ResolvedAt time.Time
+	Resolution Resolution
 }
 
 // DedupKey — ключ подавления повторной тревоги в формате контракта

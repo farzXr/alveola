@@ -79,3 +79,13 @@ actions:
     update:
       x-go-type: json.RawMessage
       x-go-type-skip-optional-pointer: true
+
+  # Значение и порог тревоги (R0.7.2) — float64 по той же причине, что у
+  # правила: в float32 снимок порога 22.4 вышел бы из API как другое
+  # число, чем порог правила.
+  - target: $.components.schemas.Alert.properties.value
+    update:
+      x-go-type: float64
+  - target: $.components.schemas.Alert.properties.threshold
+    update:
+      x-go-type: float64

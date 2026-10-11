@@ -193,6 +193,63 @@ func (_c *MonitoringRules_DeleteRule_Call) RunAndReturn(run func(context.Context
 	return _c
 }
 
+// GetAlert provides a mock function with given fields: ctx, req
+func (_m *MonitoringRules) GetAlert(ctx context.Context, req port.GetAlertRequest) (port.GetAlertResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetAlert")
+	}
+
+	var r0 port.GetAlertResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetAlertRequest) (port.GetAlertResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetAlertRequest) port.GetAlertResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetAlertResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetAlertRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// MonitoringRules_GetAlert_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetAlert'
+type MonitoringRules_GetAlert_Call struct {
+	*mock.Call
+}
+
+// GetAlert is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetAlertRequest
+func (_e *MonitoringRules_Expecter) GetAlert(ctx interface{}, req interface{}) *MonitoringRules_GetAlert_Call {
+	return &MonitoringRules_GetAlert_Call{Call: _e.mock.On("GetAlert", ctx, req)}
+}
+
+func (_c *MonitoringRules_GetAlert_Call) Run(run func(ctx context.Context, req port.GetAlertRequest)) *MonitoringRules_GetAlert_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetAlertRequest))
+	})
+	return _c
+}
+
+func (_c *MonitoringRules_GetAlert_Call) Return(_a0 port.GetAlertResponse, _a1 error) *MonitoringRules_GetAlert_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *MonitoringRules_GetAlert_Call) RunAndReturn(run func(context.Context, port.GetAlertRequest) (port.GetAlertResponse, error)) *MonitoringRules_GetAlert_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetRule provides a mock function with given fields: ctx, req
 func (_m *MonitoringRules) GetRule(ctx context.Context, req port.GetRuleRequest) (port.GetRuleResponse, error) {
 	ret := _m.Called(ctx, req)

@@ -15,10 +15,9 @@ import (
 // раздел 2.2). На R0–R1 его реализует internal/monitoring/app внутри
 // процесса, на R2 — gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы. ListAlerts — в объёме,
-// нужном текущим показаниям (R0.6.7: число открытых тревог устройства);
-// фильтры по периоду, площадкам и видам тревог и жизненный цикл тревоги
-// добавят задачи R0.7.2–R0.7.7.
+// Объявлены только реализованные методы: правила (R0.7.1), чтение
+// тревог (R0.6.7, фильтры журнала — R0.7.2); жизненный цикл тревоги
+// добавят задачи R0.7.3–R0.7.7.
 type MonitoringRules interface {
 	// CreateRule создаёт пороговое правило устройства (FR-21, FR-21a).
 	// Устройство чужой организации и несуществующее — apperr.NotFound
@@ -42,21 +41,26 @@ type MonitoringRules interface {
 	DeleteRule(ctx context.Context, req DeleteRuleRequest) (DeleteRuleResponse, error)
 	// CountRules — занятое правилами для отчёта об использовании (FR-11).
 	CountRules(ctx context.Context, req CountRulesRequest) (CountRulesResponse, error)
-	// ListAlerts — тревоги организации постранично в порядке
-	// идентификаторов (UUIDv7 — порядок срабатывания). Тревоги других
-	// организаций не возвращаются (RLS схемы rules).
+	// GetAlert — тревога организации; чужая и несуществующая —
+	// apperr.NotFound (FR-51).
+	GetAlert(ctx context.Context, req GetAlertRequest) (GetAlertResponse, error)
+	// ListAlerts — тревоги организации постранично, новые первыми (по
+	// убыванию идентификатора — UUIDv7, порядок срабатывания; журнал
+	// тревог, FR-31). Тревоги других организаций не возвращаются (RLS
+	// схемы rules).
 	ListAlerts(ctx context.Context, req ListAlertsRequest) (ListAlertsResponse, error)
 }
 
 // Перечисления и сообщения контракта — из domain, псевдонимами.
 type (
-	Alert      = domainalerts.Alert
-	AlertState = domainalerts.State
-	AlertKind  = domainalerts.Kind
-	Severity   = domain.Severity
-	Metric     = domain.Metric
-	Operator   = domain.Operator
-	RuleScope  = domain.Scope
+	Alert           = domainalerts.Alert
+	AlertState      = domainalerts.State
+	AlertKind       = domainalerts.Kind
+	AlertResolution = domainalerts.Resolution
+	Severity        = domain.Severity
+	Metric          = domain.Metric
+	Operator        = domain.Operator
+	RuleScope       = domain.Scope
 )
 
 // Значения перечисления AlertState.
@@ -64,6 +68,18 @@ const (
 	AlertStateFiring       = domainalerts.StateFiring
 	AlertStateAcknowledged = domainalerts.StateAcknowledged
 	AlertStateResolved     = domainalerts.StateResolved
+)
+
+// Значения перечислений AlertKind и AlertResolution.
+const (
+	KindThresholdBreach = domainalerts.KindThresholdBreach
+	KindDeviceOffline   = domainalerts.KindDeviceOffline
+
+	ResolutionRecoveryConfirmed = domainalerts.ResolutionRecoveryConfirmed
+	ResolutionManual            = domainalerts.ResolutionManual
+	ResolutionDeviceOnline      = domainalerts.ResolutionDeviceOnline
+	ResolutionDeviceUnbound     = domainalerts.ResolutionDeviceUnbound
+	ResolutionRuleDeleted       = domainalerts.ResolutionRuleDeleted
 )
 
 // Значения перечислений правила (alveola.common.v1.Metric,
@@ -252,16 +268,46 @@ type CountRulesResponse struct {
 	MaxRulesOnSingleDevice int32
 }
 
-// ListAlertsRequest — сообщение ListAlertsRequest. Поля range,
-// site_filter и kinds добавит задача, которая начнёт их обрабатывать
-// (R0.7).
+// GetAlertRequest — сообщение GetAlertRequest.
+type GetAlertRequest struct {
+	AlertID  uuid.UUID
+	TenantID uuid.UUID
+}
+
+// GetAlertResponse — сообщение GetAlertResponse.
+type GetAlertResponse struct {
+	Alert Alert
+}
+
+// TimeRange — alveola.common.v1.TimeRange: полуоткрытый интервал
+// [From, To); нулевая граница — без границы.
+type TimeRange struct {
+	From time.Time
+	To   time.Time
+}
+
+// SiteFilter — alveola.common.v1.SiteFilter: пустой перечень — все
+// площадки в области действия вызывающего; иначе — тревоги этих площадок
+// (снимок site_id) и, если IncludeUnassigned, тревоги нераспределённых
+// устройств.
+type SiteFilter struct {
+	SiteIDs           []uuid.UUID
+	IncludeUnassigned bool
+}
+
+// ListAlertsRequest — сообщение ListAlertsRequest.
 type ListAlertsRequest struct {
 	TenantID uuid.UUID
 	// DeviceID — устройство; uuid.Nil — все устройства организации.
 	DeviceID uuid.UUID
 	// States — состояния; пусто — все.
 	States []AlertState
-	Page   PageRequest
+	// Range — интервал по моменту срабатывания (triggered_at).
+	Range      TimeRange
+	SiteFilter SiteFilter
+	// Kinds — виды; пусто — все.
+	Kinds []AlertKind
+	Page  PageRequest
 }
 
 // ListAlertsResponse — сообщение ListAlertsResponse (AlertPage).

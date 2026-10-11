@@ -158,3 +158,26 @@ func TestStep2_ForeignRulesAreIndistinguishable(t *testing.T) {
 		`SELECT count(*) FROM rules.rules WHERE device_id = $1`, g.tenants.B.DeviceIDs[0]).Scan(&n))
 	assert.Equal(t, 1, n, "на устройстве tenant-B правило не создано")
 }
+
+// Шаг 2 для тревог (R0.7.2): тревога tenant-B не читается пользователем
+// tenant-A (404, как несуществующая) и не попадает в его журнал; своя
+// тревога читается и в журнале есть.
+func TestStep2_ForeignAlertsAreIndistinguishable(t *testing.T) {
+	t.Parallel()
+	g := newGateway(t)
+	orgA := "/api/v1/organizations/" + g.tenants.A.ID.String()
+
+	status, body := g.call(t, http.MethodGet, orgA+"/alerts/"+g.tenants.A.AlertIDs[0].String(), "")
+	require.Equal(t, http.StatusOK, status, "своя тревога: %s", body)
+
+	fs, fbody := g.call(t, http.MethodGet, orgA+"/alerts/"+g.tenants.B.AlertIDs[0].String(), "")
+	ms, mbody := g.call(t, http.MethodGet, orgA+"/alerts/"+uuid.NewString(), "")
+	require.Equal(t, http.StatusNotFound, fs, string(fbody))
+	require.Equal(t, http.StatusNotFound, ms, string(mbody))
+	assert.Equal(t, problemFields(t, mbody), problemFields(t, fbody), "чужая тревога неотличима от несуществующей")
+
+	status, body = g.call(t, http.MethodGet, orgA+"/alerts", "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	assert.Contains(t, string(body), g.tenants.A.AlertIDs[0].String())
+	assert.NotContains(t, string(body), g.tenants.B.AlertIDs[0].String(), "журнал — только своей организации")
+}

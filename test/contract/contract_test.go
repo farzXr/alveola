@@ -81,7 +81,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
 	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
-	"createRule", "listRules", "getRule", "updateRule", "deleteRule"}
+	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -352,6 +352,32 @@ func TestSchemathesis(t *testing.T) {
 	monitoring.EXPECT().ListRules(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req monitoringport.ListRulesRequest) (monitoringport.ListRulesResponse, error) {
 			resp := monitoringport.ListRulesResponse{Rules: []monitoringport.ThresholdRule{thresholdRule(uuid.New(), uuid.New())}}
+			if req.Page.Cursor == "" {
+				resp.Page.NextCursor = uuid.NewString()
+			}
+			return resp, nil
+		}).Maybe()
+	// Тревоги (R0.7.2): карточка — открытая тревога по правилу с
+	// идентификатором пути, журнал — тревога по правилу и закрытая тревога
+	// о потере связи на одной странице.
+	alertAt := time.Now().UTC().Truncate(time.Second)
+	thresholdAlert := func(id uuid.UUID) monitoringport.Alert {
+		return monitoringport.Alert{ID: id, TenantID: tenant, DeviceID: uuid.New(), SiteID: site, RuleID: uuid.New(),
+			Kind: monitoringport.KindThresholdBreach, State: monitoringport.AlertStateFiring,
+			Severity: monitoringport.RuleSeverityCritical, Metric: monitoringport.RuleMetricTemperatureC,
+			Value: 22.4, Threshold: 22.4, Seq: 1, TriggeredAt: alertAt}
+	}
+	monitoring.EXPECT().GetAlert(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.GetAlertRequest) (monitoringport.GetAlertResponse, error) {
+			return monitoringport.GetAlertResponse{Alert: thresholdAlert(req.AlertID)}, nil
+		}).Maybe()
+	monitoring.EXPECT().ListAlerts(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req monitoringport.ListAlertsRequest) (monitoringport.ListAlertsResponse, error) {
+			resp := monitoringport.ListAlertsResponse{Alerts: []monitoringport.Alert{thresholdAlert(uuid.New()), {
+				ID: uuid.New(), TenantID: tenant, DeviceID: uuid.New(), Kind: monitoringport.KindDeviceOffline,
+				State: monitoringport.AlertStateResolved, Severity: monitoringport.RuleSeverityWarning, Seq: 2,
+				TriggeredAt: alertAt, ResolvedAt: alertAt.Add(time.Minute), Resolution: monitoringport.ResolutionDeviceOnline,
+			}}}
 			if req.Page.Cursor == "" {
 				resp.Page.NextCursor = uuid.NewString()
 			}

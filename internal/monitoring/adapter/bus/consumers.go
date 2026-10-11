@@ -87,10 +87,13 @@ func (c *Consumers) HandleReading(ctx context.Context, e msgbus.Event) error {
 		DeviceID:   v.DeviceID,
 		ObservedAt: v.ObservedAt.Time,
 		Buffered:   v.Buffered,
+		// Значения float32 — десятичным числом устройства, а не
+		// расширенным двоичным (domain.FromFloat32, R0.7.2): иначе порог
+		// 22.4 сравнивался бы с 22.399999618530273.
 		Values: map[domain.Metric]float64{
-			domain.MetricCO2PPM:       float64(v.CO2PPM),
-			domain.MetricTemperatureC: float64(v.TemperatureC),
-			domain.MetricHumidityPct:  float64(v.HumidityPct),
+			domain.MetricCO2PPM:       domain.FromFloat32(v.CO2PPM),
+			domain.MetricTemperatureC: domain.FromFloat32(v.TemperatureC),
+			domain.MetricHumidityPct:  domain.FromFloat32(v.HumidityPct),
 			domain.MetricAQI:          float64(v.AQI),
 		},
 	}

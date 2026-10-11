@@ -13,6 +13,7 @@ package repo
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -154,52 +155,98 @@ func (Repo) InsertOpen(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) (bo
 	return tag.RowsAffected() == 1, nil
 }
 
-// ListAlerts — тревоги организации контекста после after в порядке
-// идентификаторов (alertquery.Repository). SQL-строкой: условия
-// необязательны, и построитель Bob дал бы тот же текст длиннее.
-func (Repo) ListAlerts(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, states []domainalerts.State, after uuid.UUID,
-	limit int) ([]domainalerts.Alert, error) {
-	names := make([]string, 0, len(states))
-	for _, st := range states {
-		names = append(names, string(st))
+// alertColumns — колонки тревоги в порядке scanAlert.
+const alertColumns = `alert_id, tenant_id, device_id, site_id, rule_id, kind, state, dedup_key, severity, metric,
+	value, threshold, seq, repeat_index, triggered_at, acknowledged_at, acknowledged_by_user_id, resolved_at, resolution`
+
+// ListAlerts — тревоги организации контекста по фильтру, новые первыми
+// (alertquery.Repository). SQL-строкой: условия необязательны, и
+// построитель Bob дал бы тот же текст длиннее. Пустые перечни pgx
+// передаёт как NULL — отсюда coalesce у cardinality.
+func (Repo) ListAlerts(ctx context.Context, tx pgx.Tx, f alertquery.Filter) ([]domainalerts.Alert, error) {
+	states := make([]string, 0, len(f.States))
+	for _, st := range f.States {
+		states = append(states, string(st))
+	}
+	kinds := make([]string, 0, len(f.Kinds))
+	for _, k := range f.Kinds {
+		kinds = append(kinds, string(k))
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT alert_id, tenant_id, device_id, site_id, rule_id, kind, state, dedup_key, severity, metric,
-		       value, threshold, seq, repeat_index, triggered_at
+		SELECT `+alertColumns+`
 		FROM rules.alerts
 		WHERE tenant_id = `+tenantFromContext+`
-		  AND alert_id > $1
+		  AND ($1::uuid IS NULL OR alert_id < $1)
 		  AND ($2::uuid IS NULL OR device_id = $2)
-		  AND (cardinality($3::text[]) = 0 OR state = ANY($3))
-		ORDER BY alert_id
-		LIMIT $4`, after, nullUUID(deviceID), names, limit)
+		  AND (coalesce(cardinality($3::text[]), 0) = 0 OR state = ANY($3))
+		  AND (coalesce(cardinality($4::text[]), 0) = 0 OR kind = ANY($4))
+		  AND ($5::timestamptz IS NULL OR triggered_at >= $5)
+		  AND ($6::timestamptz IS NULL OR triggered_at < $6)
+		  AND (coalesce(cardinality($7::uuid[]), 0) = 0 OR site_id = ANY($7) OR ($8 AND site_id IS NULL))
+		ORDER BY alert_id DESC
+		LIMIT $9`, nullUUID(f.Before), nullUUID(f.DeviceID), states, kinds, nullTime(f.From), nullTime(f.To),
+		f.SiteIDs, f.IncludeUnassigned, f.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("rules.alerts: выборка: %w", err)
 	}
 	defer rows.Close()
 	var out []domainalerts.Alert
 	for rows.Next() {
-		var (
-			a                     domainalerts.Alert
-			site, rule            sql.Null[uuid.UUID]
-			kind, state, severity string
-			metric                sql.Null[string]
-			value, threshold      sql.Null[float64]
-		)
-		if err := rows.Scan(&a.ID, &a.TenantID, &a.DeviceID, &site, &rule, &kind, &state, &a.DedupKey, &severity,
-			&metric, &value, &threshold, &a.Seq, &a.RepeatIndex, &a.TriggeredAt); err != nil {
+		a, err := scanAlert(rows)
+		if err != nil {
 			return nil, fmt.Errorf("rules.alerts: разбор: %w", err)
 		}
-		a.SiteID, a.RuleID = site.V, rule.V
-		a.Kind, a.State, a.Severity = domainalerts.Kind(kind), domainalerts.State(state), domain.Severity(severity)
-		a.Metric, a.Value, a.Threshold = domain.Metric(metric.V), value.V, threshold.V
-		a.TriggeredAt = a.TriggeredAt.UTC()
 		out = append(out, a)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("rules.alerts: чтение: %w", err)
 	}
 	return out, nil
+}
+
+// GetAlert — тревога организации контекста (alertquery.Repository).
+func (Repo) GetAlert(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domainalerts.Alert, error) {
+	a, err := scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM rules.alerts WHERE alert_id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domainalerts.Alert{}, alertquery.ErrAlertNotFound
+	}
+	if err != nil {
+		return domainalerts.Alert{}, fmt.Errorf("rules.alerts: чтение: %w", err)
+	}
+	return a, nil
+}
+
+// scanAlert разбирает строку колонок alertColumns.
+func scanAlert(row pgx.Row) (domainalerts.Alert, error) {
+	var (
+		a                      domainalerts.Alert
+		site, rule, ackBy      sql.Null[uuid.UUID]
+		kind, state, severity  string
+		metric, resolution     sql.Null[string]
+		value, threshold       sql.Null[float64]
+		acknowledged, resolved sql.Null[time.Time]
+	)
+	if err := row.Scan(&a.ID, &a.TenantID, &a.DeviceID, &site, &rule, &kind, &state, &a.DedupKey, &severity,
+		&metric, &value, &threshold, &a.Seq, &a.RepeatIndex, &a.TriggeredAt, &acknowledged, &ackBy, &resolved,
+		&resolution); err != nil {
+		return domainalerts.Alert{}, err
+	}
+	a.SiteID, a.RuleID, a.AcknowledgedBy = site.V, rule.V, ackBy.V
+	a.Kind, a.State, a.Severity = domainalerts.Kind(kind), domainalerts.State(state), domain.Severity(severity)
+	a.Metric, a.Value, a.Threshold = domain.Metric(metric.V), value.V, threshold.V
+	a.Resolution = domainalerts.Resolution(resolution.V)
+	a.TriggeredAt = a.TriggeredAt.UTC()
+	if acknowledged.Valid {
+		a.AcknowledgedAt = acknowledged.V.UTC()
+	}
+	if resolved.Valid {
+		a.ResolvedAt = resolved.V.UTC()
+	}
+	return a, nil
+}
+
+func nullTime(t time.Time) sql.Null[time.Time] {
+	return sql.Null[time.Time]{V: t.UTC(), Valid: !t.IsZero()}
 }
 
 // seconds — длительность в целых секундах колонки integer.

@@ -2156,11 +2156,11 @@ type Alert struct {
 	State  AlertState          `json:"state"`
 
 	// Threshold Порог правила — снимок на момент срабатывания
-	Threshold   *float32  `json:"threshold,omitempty"`
+	Threshold   *float64  `json:"threshold,omitempty"`
 	TriggeredAt time.Time `json:"triggeredAt"`
 
 	// Value Измеренное значение, вызвавшее срабатывание
-	Value *float32 `json:"value,omitempty"`
+	Value *float64 `json:"value,omitempty"`
 }
 
 // AlertKind defines model for Alert.Kind.

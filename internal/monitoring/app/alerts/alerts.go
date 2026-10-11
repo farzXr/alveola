@@ -158,7 +158,7 @@ func (s *Service) trigger(ctx context.Context, tx pgx.Tx, rule domain.Rule, r Re
 	if err != nil {
 		return domainalerts.Alert{}, false, err
 	}
-	id, err := uuid.NewV7()
+	id, err := domainalerts.NewID()
 	if err != nil {
 		return domainalerts.Alert{}, false, fmt.Errorf("monitoring: идентификатор тревоги: %w", err)
 	}

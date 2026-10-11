@@ -120,11 +120,18 @@ func (e *env) publish(t *testing.T, tenant uuid.UUID, topic, typ, key string, bo
 // «CO₂ > 1000 ppm» с срабатыванием на первом показании.
 func (e *env) rule(t *testing.T, tenant, device uuid.UUID) domain.Rule {
 	t.Helper()
+	return e.ruleOf(t, tenant, device, domain.MetricCO2PPM, domain.OperatorGT, 1000)
+}
+
+// ruleOf заводит правило «metric op value» со срабатыванием на первом
+// показании.
+func (e *env) ruleOf(t *testing.T, tenant, device uuid.UUID, metric domain.Metric, op domain.Operator, value float64) domain.Rule {
+	t.Helper()
 	id, err := uuid.NewV7()
 	require.NoError(t, err)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	r := domain.Rule{ID: id, TenantID: tenant, Scope: domain.ScopeDevice, DeviceID: device,
-		Metric: domain.MetricCO2PPM, Operator: domain.OperatorGT, Value: 1000, ForDuration: 0,
+		Metric: metric, Operator: op, Value: value, ForDuration: 0,
 		RepeatInterval: domain.DefaultRepeatInterval, Severity: domain.SeverityWarning, Enabled: true,
 		CreatedAt: now, UpdatedAt: now}
 	require.NoError(t, e.pool.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
@@ -340,4 +347,32 @@ func TestMonitoring_AlertLatencyHistogram(t *testing.T) {
 		return pending == 0
 	}, 10*time.Second, 100*time.Millisecond)
 	assert.Equal(t, uint64(1), e.latency(t).GetSampleCount(), "продолжение нарушения тревоги не создаёт")
+}
+
+// R0.7.2: значение float32 события сравнивается и сохраняется десятичным
+// числом устройства. Правило «температура ≥ 22.4» срабатывает на
+// показании 22.4 (с хвостом 22.399999618530273 оно бы не сработало), и в
+// тревоге и событии значение — 22.4.
+func TestMonitoring_Float32ReadingMatchesDecimalThreshold(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device := uuid.New(), uuid.New()
+	e.ruleOf(t, tenant, device, domain.MetricTemperatureC, domain.OperatorGTE, 22.4)
+	e.publish(t, tenant, ingestionport.TopicTelemetryValidated, ingestionport.EventTypeTelemetryValidated,
+		msgbus.PartitionKey(tenant, device), ingestionport.TelemetryValidated{
+			TenantID: tenant, DeviceID: device, ObservedAt: msgbus.At(time.Now()),
+			CO2PPM: 600, TemperatureC: 22.4, HumidityPct: 45.55, AQI: 20,
+			AQIDominantMetric: ingestionport.MetricTemperatureC, AQIFormulaVersion: 2, RetentionDays: 14,
+		})
+	require.Eventually(t, func() bool { return len(e.alertEvents()) == 1 }, 10*time.Second, 100*time.Millisecond,
+		"22.4 ≥ 22.4")
+	body, err := msgbus.Decode[port.AlertTriggeredEvent](e.alertEvents()[0])
+	require.NoError(t, err)
+	require.NotNil(t, body.Payload.Value)
+	assert.Equal(t, 22.4, *body.Payload.Value, "значение без хвоста float32")
+	var value float64
+	require.NoError(t, e.pool.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT value FROM rules.alerts WHERE alert_id = $1`, body.AlertID).Scan(&value)
+	}))
+	assert.Equal(t, 22.4, value)
 }

@@ -38,3 +38,15 @@ func TestNewThresholdAlert(t *testing.T) {
 		Seq: 7, TriggeredAt: at.UTC(),
 	}, a)
 }
+
+// Идентификатор тревоги — UUIDv7 (упорядочен по времени: журнал «новые
+// первыми» — по убыванию идентификатора), каждый раз новый.
+func TestNewID(t *testing.T) {
+	t.Parallel()
+	a, err := NewID()
+	assert.NoError(t, err)
+	b, err := NewID()
+	assert.NoError(t, err)
+	assert.Equal(t, uuid.Version(7), a.Version())
+	assert.NotEqual(t, a, b)
+}

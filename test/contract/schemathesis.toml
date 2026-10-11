@@ -204,3 +204,17 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "deleteRule"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Тревоги (R0.7.2): getAlert, listAlerts — организация из токена теста;
+# порт Monitoring & Rules — мок (карточка — тревога по правилу с
+# идентификатором пути, журнал — тревога по правилу и закрытая тревога о
+# потере связи). Чужую тревогу проверяют модульные тесты Gateway и
+# изоляционный тест шага 2; фильтры — тест модуля. alertId — строка
+# схемы: всё, что не UUID, — 404.
+[[operations]]
+include-operation-id = "getAlert"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "listAlerts"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
