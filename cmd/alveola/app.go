@@ -18,6 +18,7 @@ import (
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/pg"
+	schedulerbus "alveola/internal/scheduler/adapter/bus"
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
 )
 
@@ -81,6 +82,9 @@ type App struct {
 	// DeviceTenantStatus — подписка модуля device/identity на
 	// tenant.status.changed (R0.4.4); цикл — у шины.
 	DeviceTenantStatus *devicebus.TenantStatus
+	// SchedulerRetention — подписка планировщика на tenant.status.changed:
+	// срок хранения показаний по тарифу (R0.6.5); цикл — у шины.
+	SchedulerRetention *schedulerbus.TenantStatus
 	// TenantJobs — задания модуля tenant: окончание пробного периода
 	// (R0.4.4).
 	TenantJobs *TenantJobs

@@ -79,6 +79,63 @@ func (_c *TelemetryAggregation_GetLatestReadings_Call) RunAndReturn(run func(con
 	return _c
 }
 
+// UpdateRetention provides a mock function with given fields: ctx, req
+func (_m *TelemetryAggregation) UpdateRetention(ctx context.Context, req port.UpdateRetentionRequest) (port.UpdateRetentionResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateRetention")
+	}
+
+	var r0 port.UpdateRetentionResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.UpdateRetentionRequest) (port.UpdateRetentionResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.UpdateRetentionRequest) port.UpdateRetentionResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.UpdateRetentionResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.UpdateRetentionRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// TelemetryAggregation_UpdateRetention_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateRetention'
+type TelemetryAggregation_UpdateRetention_Call struct {
+	*mock.Call
+}
+
+// UpdateRetention is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.UpdateRetentionRequest
+func (_e *TelemetryAggregation_Expecter) UpdateRetention(ctx interface{}, req interface{}) *TelemetryAggregation_UpdateRetention_Call {
+	return &TelemetryAggregation_UpdateRetention_Call{Call: _e.mock.On("UpdateRetention", ctx, req)}
+}
+
+func (_c *TelemetryAggregation_UpdateRetention_Call) Run(run func(ctx context.Context, req port.UpdateRetentionRequest)) *TelemetryAggregation_UpdateRetention_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.UpdateRetentionRequest))
+	})
+	return _c
+}
+
+func (_c *TelemetryAggregation_UpdateRetention_Call) Return(_a0 port.UpdateRetentionResponse, _a1 error) *TelemetryAggregation_UpdateRetention_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *TelemetryAggregation_UpdateRetention_Call) RunAndReturn(run func(context.Context, port.UpdateRetentionRequest) (port.UpdateRetentionResponse, error)) *TelemetryAggregation_UpdateRetention_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // NewTelemetryAggregation creates a new instance of TelemetryAggregation. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewTelemetryAggregation(t interface {

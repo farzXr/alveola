@@ -13,14 +13,20 @@ import (
 // раздел 2.2). На R0–R1 его реализует internal/telemetry/aggregation/app
 // внутри процесса, на R2 — gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы: история, выгрузка и шаги
-// жизненного цикла данных — задачи R0.6.x, R1.
+// Объявлены только реализованные методы: история (R0.6.6), выгрузка,
+// удаление данных организации и пересчёт агрегатов (R1) добавят задачи,
+// которые их реализуют.
 type TelemetryAggregation interface {
 	// GetLatestReadings — последнее показание каждого устройства
 	// организации (FR-25a). Показания других организаций не возвращаются
 	// ни при каком перечне устройств: предикат по организации в запросе
 	// к ClickHouse обязателен (RLS там нет, 10i README).
 	GetLatestReadings(ctx context.Context, req GetLatestReadingsRequest) (GetLatestReadingsResponse, error)
+	// UpdateRetention — новый срок хранения существующих показаний
+	// организации при смене тарифа (решение Р-7): retention_days
+	// переписывается в показаниях и агрегатах, после чего время жизни
+	// строк пересчитывается асинхронно. Вызывает планировщик (R0.6.5).
+	UpdateRetention(ctx context.Context, req UpdateRetentionRequest) (UpdateRetentionResponse, error)
 }
 
 // Перечисления и сообщения контракта объявлены в domain и доступны
@@ -59,4 +65,24 @@ type GetLatestReadingsRequest struct {
 // device_id.
 type GetLatestReadingsResponse struct {
 	Items []LatestReading
+}
+
+// MaxRetentionDays — наибольший допустимый срок хранения (UInt16).
+const MaxRetentionDays = domain.MaxRetentionDays
+
+// UpdateRetentionRequest — сообщение UpdateRetentionRequest.
+type UpdateRetentionRequest struct {
+	TenantID uuid.UUID
+	// RetentionDays — новый срок, сутки: от 1 до MaxRetentionDays.
+	RetentionDays int32
+}
+
+// UpdateRetentionResponse — сообщение UpdateRetentionResponse.
+type UpdateRetentionResponse struct {
+	// AffectedRows — строки показаний организации со сроком, отличным от
+	// нового (до пересчёта).
+	AffectedRows int64
+	// MaterializationStarted — пересчёт времени жизни запущен и
+	// выполняется асинхронно; false — менять было нечего.
+	MaterializationStarted bool
 }

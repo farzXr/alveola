@@ -43,6 +43,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newTenantModule,
 		newTenantJobs,
 		newDeviceTenantStatus,
+		newSchedulerRetention,
 		newTenants,
 		newAuthorizer,
 		newKeycloakAdmin,

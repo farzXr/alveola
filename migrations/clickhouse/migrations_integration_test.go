@@ -19,14 +19,17 @@ import (
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 
 // up создаёт таблицу readings с колонками 06-data-contracts.md, раздел
-// 4.4; повторный up ничего не делает; status называет миграцию; down
-// удаляет таблицу.
+// 4.4, TTL по retention_days, часовые и суточные агрегаты с
+// представлениями (R0.6.5); повторный up ничего не делает; status
+// называет миграции; down снимает их по одной — последней удаляется
+// таблица показаний.
 func TestRun_UpStatusDown(t *testing.T) {
 	t.Parallel()
 	db := testkit.ClickHouse(t)
 	var out bytes.Buffer
 	require.NoError(t, chmigrations.Run(t.Context(), db.Options(), chmigrations.CommandUp, &out))
 	assert.Contains(t, out.String(), "0030401_telemetry_readings.sql")
+	assert.Contains(t, out.String(), "0060501_telemetry_retention_aggregates.sql")
 
 	conn, err := clickhouse.Open(db.Options())
 	require.NoError(t, err)
@@ -59,12 +62,29 @@ func TestRun_UpStatusDown(t *testing.T) {
 		"buffered UInt8",
 	}, columns)
 
-	var engine, sortingKey string
-	require.NoError(t, conn.QueryRow(t.Context(), `
-		SELECT engine, sorting_key FROM system.tables
-		WHERE database = currentDatabase() AND name = 'readings'`).Scan(&engine, &sortingKey))
+	table := func(name string) (engine, sortingKey, full string) {
+		t.Helper()
+		require.NoError(t, conn.QueryRow(t.Context(), `
+			SELECT engine, sorting_key, engine_full FROM system.tables
+			WHERE database = currentDatabase() AND name = ?`, name).Scan(&engine, &sortingKey, &full))
+		return engine, sortingKey, full
+	}
+	engine, key, full := table("readings")
 	assert.Equal(t, "ReplacingMergeTree", engine)
-	assert.Equal(t, "tenant_id, device_id, observed_at", sortingKey)
+	assert.Equal(t, "tenant_id, device_id, observed_at", key)
+	assert.Contains(t, full, "TTL toDateTime(observed_at) + toIntervalDay(retention_days)")
+	engine, key, full = table("readings_hourly")
+	assert.Equal(t, "AggregatingMergeTree", engine)
+	assert.Equal(t, "tenant_id, device_id, aqi_formula_version, hour", key, "версия методики — в ключе группировки")
+	assert.Contains(t, full, "TTL hour + toIntervalDay(retention_days)")
+	engine, key, full = table("readings_daily")
+	assert.Equal(t, "AggregatingMergeTree", engine)
+	assert.Equal(t, "tenant_id, device_id, aqi_formula_version, day", key)
+	assert.Contains(t, full, "TTL day + toIntervalDay(retention_days)")
+	for _, mv := range []string{"readings_hourly_mv", "readings_daily_mv"} {
+		engine, _, _ = table(mv)
+		assert.Equal(t, "MaterializedView", engine, mv)
+	}
 
 	out.Reset()
 	require.NoError(t, chmigrations.Run(t.Context(), db.Options(), chmigrations.CommandUp, &out))
@@ -73,12 +93,22 @@ func TestRun_UpStatusDown(t *testing.T) {
 	out.Reset()
 	require.NoError(t, chmigrations.Run(t.Context(), db.Options(), chmigrations.CommandStatus, &out))
 	assert.Contains(t, out.String(), "0030401_telemetry_readings.sql")
+	assert.Contains(t, out.String(), "0060501_telemetry_retention_aggregates.sql")
 	assert.NotContains(t, out.String(), "не применена")
 
+	exists := func(name string) bool {
+		t.Helper()
+		var n uint8
+		require.NoError(t, conn.QueryRow(t.Context(), `EXISTS TABLE `+name).Scan(&n))
+		return n == 1
+	}
 	require.NoError(t, chmigrations.Run(t.Context(), db.Options(), chmigrations.CommandDown, &out))
-	var exists uint8
-	require.NoError(t, conn.QueryRow(t.Context(), `EXISTS TABLE readings`).Scan(&exists))
-	assert.Zero(t, exists, "down удаляет таблицу")
+	assert.False(t, exists("readings_hourly"), "down 0060501 удаляет агрегаты")
+	assert.False(t, exists("readings_daily_mv"))
+	_, _, full = table("readings")
+	assert.NotContains(t, full, "TTL", "down 0060501 снимает TTL показаний")
+	require.NoError(t, chmigrations.Run(t.Context(), db.Options(), chmigrations.CommandDown, &out))
+	assert.False(t, exists("readings"), "down 0030401 удаляет таблицу")
 }
 
 // Отсутствующая база создаётся: таблица версий живёт в ней.

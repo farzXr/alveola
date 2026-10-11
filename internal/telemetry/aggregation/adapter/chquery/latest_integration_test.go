@@ -75,7 +75,10 @@ func TestLatest(t *testing.T) {
 	tenant, foreign := uuid.New(), uuid.New()
 	d1, d2, alien := uuid.New(), uuid.New(), uuid.New()
 	site, room := uuid.New(), "Класс 101"
-	t0 := time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC)
+	// Время — от текущего, а не фиксированное: с R0.6.5 у таблицы TTL по
+	// retention_days (14 суток), и показание с давней датой удалилось бы
+	// при слиянии частей.
+	t0 := time.Now().UTC().Truncate(time.Hour).Add(-24 * time.Hour)
 
 	insert(t, conn,
 		// d1: был на площадке, последнее показание — уже без площадки.

@@ -172,6 +172,16 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	tenant := newTenants(appService)
+	telemetryAggregation := newTelemetryAggregation(conn)
+	busTenantStatus, err := newSchedulerRetention(tenant, telemetryAggregation, bus, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	tenantJobs, err := newTenantJobs(pool, appService, logger)
 	if err != nil {
 		cleanup4()
@@ -190,10 +200,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	problemWriter := newProblemWriter(logger)
-	tenant := newTenants(appService)
 	binder := newBinder(tenant, clock, logger)
 	authorizer := newAuthorizer(appService, service)
-	telemetryAggregation := newTelemetryAggregation(conn)
 	limiter := newRateLimiter(universalClient, clock)
 	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, limiter, clock, logger)
 	if err != nil {
@@ -242,6 +250,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		IdentityMembers:    members,
 		GatewayMembers:     busMembers,
 		DeviceTenantStatus: tenantStatus,
+		SchedulerRetention: busTenantStatus,
 		TenantJobs:         tenantJobs,
 		Recovery:           recoveryService,
 		Runtime:            deviceRuntime,

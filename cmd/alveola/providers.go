@@ -66,8 +66,12 @@ import (
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/ratelimit"
+	schedulerbus "alveola/internal/scheduler/adapter/bus"
+	schedulerretention "alveola/internal/scheduler/app/retention"
 	"alveola/internal/telemetry/aggregation/adapter/chquery"
+	aggregationapp "alveola/internal/telemetry/aggregation/app"
 	aggregationlatest "alveola/internal/telemetry/aggregation/app/latest"
+	aggregationlifecycle "alveola/internal/telemetry/aggregation/app/lifecycle"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
 	"alveola/internal/telemetry/ingestion/adapter/brokerauthz"
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
@@ -160,10 +164,11 @@ func apiStack(mux *http.ServeMux, cfg config.Config, tel *otel.Telemetry, pw htt
 // недоступный Keycloak не мешает подняться (authn.New).
 func newAuthenticator(cfg config.Config) (*authn.Authenticator, error) { return authn.New(cfg.OIDC) }
 
-// newTelemetryAggregation — порт модуля telemetry/aggregation (R0.3.7):
-// текущие показания из ClickHouse.
+// newTelemetryAggregation — порт модуля telemetry/aggregation: текущие
+// показания из ClickHouse (R0.3.7) и смена срока хранения (R0.6.5).
 func newTelemetryAggregation(conn driver.Conn) aggregationport.TelemetryAggregation {
-	return aggregationlatest.New(chquery.New(conn))
+	reader := chquery.New(conn)
+	return aggregationapp.New(aggregationlatest.New(reader), aggregationlifecycle.New(reader))
 }
 
 // newRedis — клиент Redis: серверные сессии BFF (R0.4.2), далее ключи
@@ -211,6 +216,18 @@ func newTenantJobs(pool *pg.Pool, svc *tenantapp.Service, logger *slog.Logger) (
 // (devices.tenant_status, И-4). Подписка регистрируется до запуска шины.
 func newDeviceTenantStatus(pool *pg.Pool, bus *inproc.Bus) (*devicebus.TenantStatus, error) {
 	c := devicebus.NewTenantStatus(tenantstatus.New(pool, devicerepo.NewDeviceRepo()))
+	if err := bus.Subscribe(c.Subscription()); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// newSchedulerRetention — подписка планировщика на tenant.status.changed
+// (R0.6.5): срок хранения существующих показаний приводится к сроку
+// тарифа организации (решение Р-7) через порт Telemetry Aggregation.
+func newSchedulerRetention(tenants tenantport.Tenant, telemetry aggregationport.TelemetryAggregation, bus *inproc.Bus,
+	logger *slog.Logger) (*schedulerbus.TenantStatus, error) {
+	c := schedulerbus.NewTenantStatus(schedulerretention.New(tenants, telemetry, logger))
 	if err := bus.Subscribe(c.Subscription()); err != nil {
 		return nil, err
 	}

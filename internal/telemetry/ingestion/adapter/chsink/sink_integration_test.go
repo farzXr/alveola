@@ -61,7 +61,9 @@ func TestSink_WritesReadingOnce(t *testing.T) {
 	t.Parallel()
 	conn := newConn(t)
 	sink := newSink(t, conn)
-	observed := time.Date(2026, 10, 1, 9, 0, 0, 123_000_000, time.UTC)
+	// От текущего времени: с R0.6.5 строка старше срока хранения (14
+	// суток) удаляется TTL при слиянии частей.
+	observed := time.Now().UTC().Truncate(time.Second).Add(-time.Hour + 123*time.Millisecond)
 	site := uuid.New()
 	v := port.TelemetryValidated{
 		TenantID: uuid.New(), DeviceID: uuid.New(), SiteID: &site,
@@ -132,7 +134,7 @@ func TestSink_StoreLatency(t *testing.T) {
 	t.Parallel()
 	reader := sdkmetric.NewManualReader()
 	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	now := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	now := time.Now().UTC().Truncate(time.Second)
 	sink, err := chsink.New(newConn(t), clock.NewFake(now), mp)
 	require.NoError(t, err)
 

@@ -88,3 +88,8 @@ packages:
   alveola/internal/device/identity/adapter/bus:
     interfaces:
       StatusUpdater:
+  # Потребитель tenant.status.changed планировщика (R0.6.5): разбор
+  # события проверяется без портов Tenant и Telemetry Aggregation.
+  alveola/internal/scheduler/adapter/bus:
+    interfaces:
+      RetentionApplier:

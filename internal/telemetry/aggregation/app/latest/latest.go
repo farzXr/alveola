@@ -1,6 +1,7 @@
 // Package latest — текущие показания устройств организации (FR-25a;
-// C4 L4 10i: путь «gRPC API → Query Builder → ClickHouse Reader»).
-// Реализует port.TelemetryAggregation.
+// C4 L4 10i: путь «gRPC API → Query Builder → ClickHouse Reader»):
+// метод GetLatestReadings порта port.TelemetryAggregation (порт целиком
+// собирает app.Service).
 package latest
 
 import (
@@ -26,8 +27,6 @@ type Reader interface {
 type Service struct {
 	reader Reader
 }
-
-var _ port.TelemetryAggregation = (*Service)(nil)
 
 // New собирает сервис.
 func New(reader Reader) *Service { return &Service{reader: reader} }
