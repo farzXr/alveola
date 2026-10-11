@@ -10,7 +10,7 @@ Docker Compose с минимальным набором зависимостей
 
 ```sh
 cp .env.example .env   # один раз; при необходимости поправить значения
-make up                # поднять и дождаться, пока все сервисы станут healthy
+make up                # PKI dev (make dev-pki), поднять и дождаться, пока все сервисы станут healthy
 make ps                # состояние сервисов
 make down              # остановить и удалить данные (тома)
 ```
@@ -33,6 +33,7 @@ make down              # остановить и удалить данные (т
 | ClickHouse 25.3 | `clickhouse/clickhouse-server:25.3` | HTTP `localhost:8123`, native `localhost:9000`, база `telemetry` (таблицы — `make migrate`) | `DEV_CH_USER` / `DEV_CH_PASSWORD` |
 | Redis 8 | `redis:8-alpine` | `localhost:6379` | без пароля |
 | EMQX 5.8.6 | `emqx/emqx:5.8.6` | MQTT устройств `localhost:1883`, MQTT сервисов `localhost:1884`, панель <http://localhost:18083> (TLS 8883 выключен до R1.1.4) | панель: `admin` / `DEV_EMQX_DASHBOARD_PASSWORD`; устройства — токен `alveola device token` (секрет `DEV_MQTT_DEVICE_TOKEN_SECRET`); сервисы — `deploy/emqx/auth-bootstrap.csv` |
+| step-ca 0.30.2 | `smallstep/step-ca:0.30.2` | API <https://localhost:9443> (R1.1.1) | провизионер `alveola-provisioning`, ключ — `deploy/compose/pki/provisioner.key.json` |
 | Keycloak 26.3 | `quay.io/keycloak/keycloak:26.3` | <http://localhost:8180> | `DEV_KC_ADMIN_USER` / `DEV_KC_ADMIN_PASSWORD` |
 | Mailpit | `axllent/mailpit:latest` | SMTP `localhost:1025`, веб-интерфейс <http://localhost:8025> | — |
 
@@ -49,6 +50,7 @@ make down              # остановить и удалить данные (т
 | `deploy/postgres/initdb.sh` | Вызов `bootstrap.sql` с паролями из окружения при первом старте | R0.1.4 |
 | `deploy/keycloak/*.json` | Области Keycloak, импортируемые при старте | R0.4.1 |
 | `deploy/emqx/` | Аутентификация устройств, ACL, ограничение частоты | R0.3.3 |
+| `deploy/step-ca/`, `deploy/compose/pki/` | Конфигурация step-ca; PKI dev (`make dev-pki` → `deploy/pki/pki.sh dev`, вне git, `make down` её не удаляет) | R1.1.1 |
 
 Групповые роли PostgreSQL (`alveola_app` и служебные) и схемы создаются
 миграциями (`make migrate`, R0.2.4), а не при старте контейнера; таблицы

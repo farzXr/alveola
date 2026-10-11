@@ -175,8 +175,17 @@ migrate: ## Применить миграции PostgreSQL и ClickHouse к ло
 		$(GO) run ./cmd/alveola migrate clickhouse up
 
 .PHONY: up
-up: ## Поднять локальное окружение и дождаться готовности всех сервисов
+up: dev-pki ## Поднять локальное окружение и дождаться готовности всех сервисов
 	$(COMPOSE) up -d --wait --wait-timeout 300
+
+# PKI dev (R1.1.1): корни, промежуточные центры, ключ провизионера и
+# сертификат сервера localhost — процедурой deploy/pki/pki.sh без паролей.
+# Каталог вне git; существующий не перезаписывается (make down его не
+# удаляет: том step-ca удаляется, материал остаётся).
+DEV_PKI := deploy/compose/pki
+.PHONY: dev-pki
+dev-pki: ## PKI устройств dev для deploy/compose (deploy/pki/pki.sh dev), если её ещё нет
+	@test -f $(DEV_PKI)/step-ca.json || deploy/pki/pki.sh dev $(DEV_PKI)
 
 .PHONY: down
 down: ## Остановить локальное окружение и удалить его данные

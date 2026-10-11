@@ -104,6 +104,19 @@ spec:
         inherit: true
         passwordSecret:
           name: keycloak-db
+      # Владелец базы stepca удостоверяющего центра устройств (R1.1.1,
+      # step-ca.yaml); пароль — Secret step-ca-db.
+      - name: step_ca
+        ensure: present
+        login: true
+        createrole: false
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: true
+        passwordSecret:
+          name: step-ca-db
 ---
 # База Keycloak (R0.4.1). Оператор создаёт её после роли keycloak.
 apiVersion: postgresql.cnpg.io/v1
@@ -115,6 +128,21 @@ spec:
     name: alveola-pg
   name: keycloak
   owner: keycloak
+  encoding: UTF8
+  ensure: present
+---
+# База удостоверяющего центра устройств (R1.1.1): выпущенные и отозванные
+# сертификаты step-ca. В том же кластере — значит, в той же суточной копии
+# (R0.10.4): после восстановления список отзыва полон.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: stepca
+spec:
+  cluster:
+    name: alveola-pg
+  name: stepca
+  owner: step_ca
   encoding: UTF8
   ensure: present
 ---

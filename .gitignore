@@ -19,6 +19,9 @@ docs/diagrams/**/*.png
 # Локальная конфигурация с секретами: в репозитории только .env.example
 .env
 
+# PKI устройств dev (make dev-pki, R1.1.1): учебный материал без паролей
+/deploy/compose/pki/
+
 # Покрытие и профили
 /coverage.*
 *.prof

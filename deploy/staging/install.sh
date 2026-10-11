@@ -5,7 +5,8 @@
 # областей Keycloak, манифесты deploy/staging; резервное копирование
 # (R0.10.4): cert-manager и Barman Cloud Plugin, ключи и параметры бакета
 # копий, ObjectStore; вход (R0.10.5): Ingress-контроллер Traefik и
-# ClusterIssuer letsencrypt — как в prod. Выполняет администратор
+# ClusterIssuer letsencrypt — как в prod; удостоверяющий центр устройств
+# step-ca (R1.1.1): материал PKI из каталога офлайн-процедуры. Выполняет администратор
 # кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
 # нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
@@ -48,6 +49,16 @@
 #   BACKUP_S3_SSE         шифрование на стороне хранилища: AES256 (по
 #                         умолчанию) или пусто, если хранилище не
 #                         поддерживает SSE-S3 (R0.10.4, раздел 8)
+#   PKI_DIR               каталог процедуры PKI устройств (deploy/pki/pki.sh,
+#                         R1.1.1) с материалом для кластера: device-root.crt,
+#                         device-issuing.crt, device-issuing.key (зашифрован),
+#                         device-issuing.password (пароль ключа),
+#                         device-ca.pem, factory-ca.pem, provisioner.pub.json;
+#                         обязателен при первом запуске, затем — только для
+#                         смены материала (сертификаты обновляются, секрет
+#                         ключа step-ca не перезаписывается — 13-runbook.md,
+#                         плейбук 4.43). Ключи корней в каталоге быть не
+#                         должно: они хранятся только офлайн
 
 set -euo pipefail
 
@@ -178,6 +189,13 @@ if ! secret_exists keycloak-clients; then
     log "секрет keycloak-clients"
     kubectl -n "$NS" create secret generic keycloak-clients \
         --from-literal=bff="$(rand)" --from-literal=support="$(rand)" --from-literal=admin="$(rand)"
+fi
+
+# Владелец базы stepca удостоверяющего центра устройств (R1.1.1).
+if ! secret_exists step-ca-db; then
+    log "секрет step-ca-db"
+    kubectl -n "$NS" create secret generic step-ca-db --type=kubernetes.io/basic-auth \
+        --from-literal=username=step_ca --from-literal=password="$(rand)"
 fi
 
 # Секреты приложения собираются из секретов хранилищ: пароль задаётся в
@@ -333,6 +351,63 @@ kubectl -n "$NS" create configmap keycloak-realms \
     --from-file=alveola-platform-realm.json="$ROOT/deploy/keycloak/alveola-platform-realm.json" \
     --dry-run=client -o yaml | kubectl apply -f -
 
+# --- 3б. PKI устройств и step-ca (R1.1.1) ---------------------------------
+# Материал — из каталога офлайн-процедуры deploy/pki/pki.sh (PKI_DIR):
+# сертификаты корня и промежуточного центра устройств, наборы доверия
+# брокера (device-ca.pem) и точки входа устройств (factory-ca.pem), открытый
+# ключ провизионера — ConfigMap device-pki; ключ промежуточного центра и его
+# пароль — Secret step-ca (не перезаписывается). ca.json заполняется из
+# шаблона deploy/step-ca/ca.json при каждом запуске (в нём пароль базы —
+# поэтому Secret step-ca-config).
+if [[ -n "${PKI_DIR:-}" ]]; then
+    for f in device-root.crt device-issuing.crt device-ca.pem factory-ca.pem provisioner.pub.json; do
+        [[ -f "$PKI_DIR/$f" ]] || { echo "PKI_DIR: нет $f (deploy/pki/pki.sh)" >&2; exit 2; }
+    done
+    for f in device-root.key server-root.key factory-root.key; do
+        [[ ! -e "$PKI_DIR/$f" ]] || { echo "PKI_DIR: $f — ключ корня хранится только офлайн (13-runbook.md, плейбук 4.43)" >&2; exit 2; }
+    done
+    log "ConfigMap device-pki"
+    kubectl -n "$NS" create configmap device-pki \
+        --from-file=device-root.crt="$PKI_DIR/device-root.crt" \
+        --from-file=device-issuing.crt="$PKI_DIR/device-issuing.crt" \
+        --from-file=device-ca.pem="$PKI_DIR/device-ca.pem" \
+        --from-file=factory-ca.pem="$PKI_DIR/factory-ca.pem" \
+        --from-file=provisioner.pub.json="$PKI_DIR/provisioner.pub.json" \
+        --dry-run=client -o yaml | kubectl apply -f -
+fi
+kubectl -n "$NS" get configmap device-pki >/dev/null 2>&1 || \
+    { echo "PKI_DIR обязателен при первом запуске: материал PKI устройств (deploy/pki/pki.sh)" >&2; exit 2; }
+if ! secret_exists step-ca; then
+    : "${PKI_DIR:?PKI_DIR обязателен при первом запуске: ключ промежуточного центра устройств}"
+    for f in device-issuing.key device-issuing.password; do
+        [[ -f "$PKI_DIR/$f" ]] || { echo "PKI_DIR: нет $f" >&2; exit 2; }
+    done
+    log "секрет step-ca"
+    kubectl -n "$NS" create secret generic step-ca \
+        --from-file=device-issuing.key="$PKI_DIR/device-issuing.key" \
+        --from-file=password="$PKI_DIR/device-issuing.password"
+fi
+log "ConfigMap step-ca-templates"
+kubectl -n "$NS" create configmap step-ca-templates \
+    --from-file=device.tpl="$ROOT/deploy/step-ca/device.tpl" \
+    --dry-run=client -o yaml | kubectl apply -f -
+# Имена центра: сервис внутри кластера и localhost — для kubectl
+# port-forward (подготовка нагрузочного стенда, R0.10.3). По имени из
+# адреса центра (provisioning.ca_url) центр проверяет аудиторию токена.
+step_ca_names='["step-ca", "step-ca.'"$NS"'.svc", "step-ca.'"$NS"'.svc.cluster.local", "localhost", "127.0.0.1"]'
+step_ca_db='{"type": "postgresql", "dataSource": "postgresql://step_ca:'"$(secret_value step-ca-db password)"'@'"$pg_host"':5432/?sslmode=require", "database": "stepca"}'
+step_ca_key="$(kubectl -n "$NS" get configmap device-pki -o 'jsonpath={.data.provisioner\.pub\.json}')"
+# Подстановка без sed: значения содержат «/» и «&» (bash 5.2 трактует «&»
+# в замене как найденный текст — patsub_replacement выключается).
+shopt -u patsub_replacement 2>/dev/null || true
+ca_json="$(cat "$ROOT/deploy/step-ca/ca.json")"
+ca_json="${ca_json//\"@DNS_NAMES@\"/$step_ca_names}"
+ca_json="${ca_json//\"@DB@\"/$step_ca_db}"
+ca_json="${ca_json//\"@PROVISIONER_KEY@\"/$step_ca_key}"
+log "секрет step-ca-config"
+kubectl -n "$NS" create secret generic step-ca-config --from-literal=ca.json="$ca_json" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+
 # --- 4. Манифесты -------------------------------------------------------
 log "манифесты ${MANIFESTS#"$ROOT"/}"
 kubectl apply -k "$MANIFESTS"
@@ -342,6 +417,12 @@ kubectl apply -k "$MANIFESTS"
 config_sha="$(cat "$ROOT/deploy/emqx/emqx.conf" "$ROOT/deploy/emqx/acl.conf" | openssl dgst -sha256 | awk '{print $NF}')"
 kubectl -n "$NS" patch statefulset emqx --type merge \
     -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${config_sha}\"}}}}}"
+
+# Перезапуск step-ca при смене конфигурации, шаблона или материала.
+step_ca_sha="$( (printf '%s' "$ca_json"; cat "$ROOT/deploy/step-ca/device.tpl"; \
+    kubectl -n "$NS" get configmap device-pki -o yaml) | openssl dgst -sha256 | awk '{print $NF}')"
+kubectl -n "$NS" patch deployment step-ca --type merge \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${step_ca_sha}\"}}}}}"
 
 if [[ -n "${STAGING_DEVICE_CIDRS:-}" ]]; then
     ranges="$(printf '"%s",' ${STAGING_DEVICE_CIDRS//,/ })"
@@ -361,6 +442,7 @@ if kubectl -n "$NS" get deployment mailpit >/dev/null 2>&1; then
     kubectl -n "$NS" rollout status deployment/mailpit --timeout=300s
 fi
 kubectl -n "$NS" rollout status deployment/keycloak --timeout=600s
+kubectl -n "$NS" rollout status deployment/step-ca --timeout=300s
 for _ in $(seq 1 60); do
     status="$(kubectl -n "$NS" get chi alveola -o jsonpath='{.status.status}' 2>/dev/null || true)"
     [[ "$status" == "Completed" ]] && break

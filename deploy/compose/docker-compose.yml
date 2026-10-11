@@ -113,6 +113,34 @@ services:
       retries: 30
       start_period: 15s
 
+  step-ca:
+    # Удостоверяющий центр устройств (R1.1.1; 13a, раздел 11.1). Материал —
+    # PKI dev из deploy/compose/pki (make dev-pki, deploy/pki/pki.sh dev; не
+    # в git): промежуточный центр устройств без пароля, ca.json из шаблона
+    # deploy/step-ca/ca.json со встроенной базой на томе. Порт на хосте —
+    # 9443: 9000 занят ClickHouse.
+    image: smallstep/step-ca:0.30.2
+    # Ключ dev не зашифрован, файла пароля нет.
+    command: ["/usr/local/bin/step-ca", "/home/step/config/ca.json"]
+    ports:
+      - "127.0.0.1:${DEV_STEPCA_PORT:-9443}:9000"
+    volumes:
+      - ./pki/step-ca.json:/home/step/config/ca.json:ro
+      - ./pki/device-root.crt:/home/step/certs/device-root.crt:ro
+      - ./pki/device-issuing.crt:/home/step/certs/device-issuing.crt:ro
+      - ./pki/device-issuing.key:/home/step/secrets/device-issuing.key:ro
+      - ../step-ca/device.tpl:/home/step/templates/device.tpl:ro
+      # Том — весь домашний каталог: Docker заполняет новый том содержимым
+      # образа с его владельцем (step, uid 1000), и база /home/step/db
+      # создаётся центром без прав root. Том на одном /home/step/db
+      # принадлежал бы root, и центр не запустился бы.
+      - stepca-home:/home/step
+    healthcheck:
+      test: ["CMD", "curl", "-fsk", "https://localhost:9000/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.3
     # Режим разработки: HTTP, встроенная база, без кэша тем. Области
@@ -169,3 +197,4 @@ services:
 volumes:
   pg-data:
   ch-data:
+  stepca-home:
