@@ -315,6 +315,23 @@ Rules (решение Р-11), Tenant отдаёт только числовой 
 ) / sum(increase(emqx_messages_received_total{topic=~"devices/.*/telemetry"}[5m]))
 ```
 
+На R0–R1 Kafka нет (мост — подписчик MQTT внутри приложения,
+`13a-technology-stack.md`, раздел 13), и тот же показатель считается
+так (`deploy/monitoring/prometheus/ingestion.rules.yaml`):
+
+```promql
+(
+  sum(increase(emqx_rule_matched{id="telemetry_received"}[5m]))
+  -
+  max(increase(alveola_ingestion_bus_position_total[5m]))
+) / sum(increase(emqx_rule_matched{id="telemetry_received"}[5m]))
+```
+
+Числитель — счётчик правила брокера на `devices/+/telemetry`
+(публикации, прошедшие авторизацию); позиция в шине — счётчик в Redis,
+продвигаемый конвейером на каждое сообщение, переданное в исходящую
+таблицу или очередь неразобранных (общий для реплик, поэтому `max`).
+
 SLO: расхождение ≤ 0,01 % за 5 минут. Это единственный показатель,
 обнаруживающий потерю на мосту MQTT → Kafka — наиболее опасном звене
 системы, поскольку оно непереигрываемо (`09-reliability-model.md`,

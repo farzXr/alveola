@@ -1,0 +1,132 @@
+# Модульные тесты правил (promtool test rules, make lint-alerts): оповещение
+# AL-INGEST-LOSS срабатывает при расхождении больше 0,01 % за 5 минут и
+# только тогда (US-403).
+rule_files:
+  - ingestion.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Штатный поток: брокер и шина считают одинаково; позицию кластера
+  # отдают обе реплики — оповещения нет, доля потерь 0.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0+1000x20'
+      - series: 'alveola_ingestion_bus_position_total{instance="a"}'
+        values: '0+1000x20'
+      - series: 'alveola_ingestion_bus_position_total{instance="b"}'
+        values: '0+1000x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []
+    promql_expr_test:
+      - expr: alveola:telemetry_loss:ratio5m
+        eval_time: 15m
+        exp_samples:
+          - labels: 'alveola:telemetry_loss:ratio5m'
+            value: 0
+
+  # Потеря одного показания из 10 000 в минуту — ровно 0,01 %: порог не
+  # превышен.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0+10000x20'
+      - series: 'alveola_ingestion_bus_position_total{instance="a"}'
+        values: '0+9999x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []
+
+  # Потеря двух показаний из 10 000 в минуту — 0,02 %: оповещение после
+  # двух минут расхождения.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0+10000x20'
+      - series: 'alveola_ingestion_bus_position_total{instance="a"}'
+        values: '0+9998x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AL-INGEST-LOSS
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Потеря показаний между брокером и шиной
+              description: >-
+                За 5 минут брокер принял на 0.02%
+                больше показаний, чем конвейер приёма передал в шину (порог
+                0,01 %, NFR-REL-1). Потеря на мосту непереигрываема.
+              runbook: 13-runbook.md, 4.21 «Потеря показаний на мосту MQTT → шина»
+
+  # Малый поток (тестовый контур): одно потерянное показание (между 4-й и
+  # 5-й минутой) из 30 за 5 минут — оповещение. Диапазон окна
+  # открыт слева, и increase() экстраполирует к границам, поэтому потеря
+  # видна в окнах с концом на 5…8-й минуте (расхождение 1,25 из 30) и
+  # после for: 2m — оповещение на 7…8-й.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0 6 12 18 24 30 36 42 48 54 60 66 72 78 84 90'
+      - series: 'alveola_ingestion_bus_position_total{instance="a"}'
+        values: '0 6 12 18 24 29 35 41 47 53 59 65 71 77 83 89'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: AL-INGEST-LOSS
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Потеря показаний между брокером и шиной
+              description: >-
+                За 5 минут брокер принял на 4.167%
+                больше показаний, чем конвейер приёма передал в шину (порог
+                0,01 %, NFR-REL-1). Потеря на мосту непереигрываема.
+              runbook: 13-runbook.md, 4.21 «Потеря показаний на мосту MQTT → шина»
+      # Потерянное показание вышло из окна — оповещение снято.
+      - eval_time: 15m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []
+
+  # Повторная доставка (в шине больше, чем принято брокером) — не потеря.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0+100x20'
+      - series: 'alveola_ingestion_bus_position_total{instance="a"}'
+        values: '0+101x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []
+
+  # Перезапуск брокера (сброс его счётчика) — не потеря.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0 100 200 300 400 500 600 700 0 100 200 300 400 500 600 700 800 900 1000 1100 1200'
+      - series: 'alveola_ingestion_bus_position_total{instance="a"}'
+        values: '0 100 200 300 400 500 600 700 800 900 1000 1100 1200 1300 1400 1500 1600 1700 1800 1900 2000'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []
+
+  # Потока нет — нет и оповещения (деление на ноль не срабатывает).
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0x20'
+      - series: 'alveola_ingestion_bus_position_total{instance="a"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []

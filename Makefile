@@ -102,6 +102,14 @@ GIT_CLIFF ?= npx --yes git-cliff@2.14.2
 TRIVY         ?= trivy
 TRIVY_VERSION := v0.75.0
 
+# promtool — проверка и модульные тесты правил Prometheus (R0.6.4):
+# готовый бинарь из выпуска Prometheus. go install невозможен — go.mod
+# Prometheus содержит директивы replace. Ветка 3.5 — выпуск длительной
+# поддержки.
+PROMTOOL         ?= promtool
+PROMTOOL_VERSION := 3.5.0
+PROMETHEUS_RULES := deploy/monitoring/prometheus
+
 # Клиентская часть (R0.9.1): pnpm той версии, что указана в поле
 # packageManager корневого package.json (corepack enable). Turborepo по
 # умолчанию отправляет обезличенную статистику запусков в Vercel; сборке
@@ -120,12 +128,24 @@ help: ## Показать список целей
 # --- Инструменты -------------------------------------------------------
 
 .PHONY: tools
-tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
+tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy tool-promtool ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
 
 .PHONY: tool-trivy
 tool-trivy: ## Установить Trivy $(TRIVY_VERSION) официальным установщиком в GOPATH/bin
 	curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
 		| sh -s -- -b "$$($(GO) env GOPATH)/bin" $(TRIVY_VERSION)
+
+.PHONY: tool-promtool
+tool-promtool: ## Установить promtool $(PROMTOOL_VERSION) из выпуска Prometheus в GOPATH/bin (контрольная сумма — sha256sums.txt выпуска)
+	@set -e; os=$$($(GO) env GOOS); arch=$$($(GO) env GOARCH); \
+	name=prometheus-$(PROMTOOL_VERSION).$$os-$$arch; \
+	base=https://github.com/prometheus/prometheus/releases/download/v$(PROMTOOL_VERSION); \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -sSfL -o "$$tmp/$$name.tar.gz" "$$base/$$name.tar.gz"; \
+	curl -sSfL -o "$$tmp/sha256sums.txt" "$$base/sha256sums.txt"; \
+	(cd "$$tmp" && grep " $$name.tar.gz\$$" sha256sums.txt | shasum -a 256 -c -); \
+	tar -xzf "$$tmp/$$name.tar.gz" -C "$$tmp" "$$name/promtool"; \
+	install -m 0755 "$$tmp/$$name/promtool" "$$($(GO) env GOPATH)/bin/promtool"
 
 tool-%: ## Установить один инструмент: make tool-golangci-lint
 	@test -n "$(TOOL_$*)" || { echo "неизвестный инструмент: $*" >&2; exit 1; }
@@ -223,7 +243,7 @@ gen-check: gen ## Сгенерированный код совпадает с к
 # --- Шаг 1. Lint -------------------------------------------------------
 
 .PHONY: lint
-lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm ## Шаг 1: все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts ## Шаг 1: все статические проверки
 
 .PHONY: lint-go
 lint-go: ## golangci-lint, включая depguard (границы модулей)
@@ -273,6 +293,12 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging) и ман�
 	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-staging.yaml \
 		--set image.tag=lint | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	kubectl kustomize deploy/staging | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+
+.PHONY: lint-alerts
+lint-alerts: ## Правила Prometheus: синтаксис и модульные тесты (promtool), сверка с реестром оповещений и плейбуками
+	$(PROMTOOL) check rules $(PROMETHEUS_RULES)/*.rules.yaml
+	cd $(PROMETHEUS_RULES) && $(PROMTOOL) test rules *.rules.test.yaml
+	python3 scripts/check-alerts.py
 
 # --- Шаг 2. Secrets ----------------------------------------------------
 

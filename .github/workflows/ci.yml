@@ -61,9 +61,9 @@ jobs:
             "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/plantuml-${PLANTUML_VERSION}.jar"
           echo "PLANTUML_JAR=$RUNNER_TEMP/plantuml.jar" >> "$GITHUB_ENV"
       - name: Инструменты
-        run: make tool-golangci-lint tool-actionlint tool-helm tool-kubeconform
+        run: make tool-golangci-lint tool-actionlint tool-helm tool-kubeconform tool-promtool
       # kubectl (kubectl kustomize в lint-helm) на раннерах ubuntu уже есть.
-      - name: golangci-lint, depguard, buf lint, spectral, скрипты комплекта, диаграммы, actionlint, helm
+      - name: golangci-lint, depguard, buf lint, spectral, скрипты комплекта, диаграммы, actionlint, helm, правила Prometheus
         run: make lint
 
   secrets:

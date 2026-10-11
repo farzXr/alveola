@@ -1,0 +1,82 @@
+# Правила Prometheus конвейера приёма телеметрии (R0.6.4).
+#
+# Сохранность показаний (NFR-REL-1, US-403; 07-slo-catalog.md, раздел
+# 10.1): расхождение между числом показаний, принятых брокером, и
+# приростом позиции во внутренней шине — не более 0,01 % за 5 минут; при
+# превышении — оповещение AL-INGEST-LOSS (реестр — 07-slo-catalog.md,
+# раздел 2.3; плейбук — 13-runbook.md, 4.21).
+#
+# Источники на R0–R1 (на R2 — смещение telemetry.raw.v1, R2.2.5):
+#
+#   принято брокером  — emqx_rule_matched{id="telemetry_received"}:
+#                       правило брокера на devices/+/telemetry
+#                       (deploy/emqx/emqx.conf) срабатывает на каждую
+#                       публикацию показаний, прошедшую авторизацию
+#                       (публикации, отклонённые hook R0.6.1, брокер не
+#                       принял — и не считает). Метрика —
+#                       /api/v5/prometheus/data_integration брокера.
+#   позиция в шине    — alveola_ingestion_bus_position_total приложения:
+#                       продвигается на каждое сообщение, которое
+#                       конвейер передал дальше, и только после того, как
+#                       это зафиксировано (событие telemetry.validated в
+#                       ingestion.outbox, строка platform.failed_messages
+#                       или решение отбросить штатный отказ), — до
+#                       подтверждения брокеру. Аналог смещения
+#                       telemetry.raw: одна позиция на сообщение,
+#                       принятое мостом. Значение хранится в Redis
+#                       (ключ ingestion:position), общее для реплик и
+#                       переживает их перезапуск; каждый экземпляр отдаёт
+#                       одно и то же значение, поэтому — max, а не sum.
+#
+# Почему не seq исходящей таблицы ingestion.outbox: seq — identity и
+# расходуется откатанными транзакциями (повтор после отказа фиксации
+# завышает позицию и маскирует потерю), растёт только для
+# telemetry.validated (сообщения, ушедшие в очередь неразобранных,
+# выглядели бы потерей) и общий для всех событий схемы. Почему не
+# счётчик в памяти процесса: приращения между последним опросом и
+# остановкой реплики теряются, и каждый выкат выглядел бы потерей
+# показаний (adapter/cache.Position).
+#
+# increase() учитывает перезапуск брокера и утрату данных Redis (сброс
+# счётчика).
+groups:
+  - name: alveola-ingestion
+    interval: 1m
+    rules:
+      - record: alveola:telemetry_broker_accepted:increase5m
+        expr: sum(increase(emqx_rule_matched{id="telemetry_received"}[5m]))
+      - record: alveola:telemetry_bus_appended:increase5m
+        expr: max(increase(alveola_ingestion_bus_position_total[5m]))
+      - record: alveola:telemetry_loss:ratio5m
+        expr: |
+          (alveola:telemetry_broker_accepted:increase5m - alveola:telemetry_bus_appended:increase5m)
+            / alveola:telemetry_broker_accepted:increase5m
+
+      # Потеря на мосту MQTT → шина: доля > 0,01 % за 5 минут.
+      #
+      # Второе условие — потеряно не меньше одного показания: increase()
+      # экстраполирует счётчики к границам окна, и два источника,
+      # опрашиваемые в разные моменты, дают дробное расхождение при
+      # неравномерном потоке; меньше одного сообщения потерять нельзя.
+      # for: 2m — расхождение держится два вычисления подряд, а не одно
+      # (опрос одного источника пропущен — не потеря).
+      #
+      # Отрицательное расхождение (в шине больше, чем принято брокером) —
+      # повторная доставка сообщения, не подтверждённого до разрыва
+      # соединения подписчика: «не менее одного раза», а не потеря; его
+      # показывает запись alveola:telemetry_loss:ratio5m (13-runbook.md,
+      # 4.21, шаг 2).
+      - alert: AL-INGEST-LOSS
+        expr: |
+          alveola:telemetry_loss:ratio5m > 0.0001
+            and (alveola:telemetry_broker_accepted:increase5m - alveola:telemetry_bus_appended:increase5m) >= 1
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Потеря показаний между брокером и шиной
+          description: >-
+            За 5 минут брокер принял на {{ $value | humanizePercentage }}
+            больше показаний, чем конвейер приёма передал в шину (порог
+            0,01 %, NFR-REL-1). Потеря на мосту непереигрываема.
+          runbook: 13-runbook.md, 4.21 «Потеря показаний на мосту MQTT → шина»

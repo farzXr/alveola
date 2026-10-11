@@ -7,8 +7,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -67,6 +71,7 @@ type env struct {
 	cipher   *crypto.Cipher
 	reader   *sdkmetric.ManualReader
 	bindings msgbus.Publisher
+	position *cache.Position
 	devices  map[uuid.UUID]deviceport.ResolveDeviceResponse
 	// resolves — число вызовов ResolveDevice по устройству.
 	resolves map[uuid.UUID]int
@@ -154,6 +159,9 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	p, err := pipeline.New(ingestionmqtt.Decoder{}, validator, pool, events, dlq, nil, mp)
 	require.NoError(t, err)
+	e.position, err = cache.NewPosition(rdb, mp, nil)
+	require.NoError(t, err)
+	p.WithPosition(e.position)
 	hook, err := brokerauthz.New(validator, nil, nil)
 	require.NoError(t, err)
 	e.broker.Authorize(t, hook)
@@ -209,6 +217,25 @@ func (e *env) bindingChanged(t *testing.T, ev deviceport.DeviceBindingChanged, t
 			TenantID: tenant, Key: ev.DeviceID.String(), Payload: payload,
 		})
 	}))
+}
+
+// brokerAccepted — счётчик правила брокера telemetry_received
+// (deploy/emqx/emqx.conf): публикации показаний, принятые брокером.
+func (e *env) brokerAccepted(t *testing.T) int64 {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+		e.broker.DashboardURL+"/api/v5/prometheus/data_integration", nil)
+	require.NoError(t, err)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	m := regexp.MustCompile(`(?m)^emqx_rule_matched\{id="telemetry_received"\} (\d+)$`).FindSubmatch(body)
+	require.NotNil(t, m, "метрика правила telemetry_received на брокере")
+	n, err := strconv.ParseInt(string(m[1]), 10, 64)
+	require.NoError(t, err)
+	return n
 }
 
 // histogram — точки гистограммы name из метрик конвейера.
@@ -563,4 +590,70 @@ func TestIngestion_BindingChangeInvalidatesCache(t *testing.T) {
 	require.NoError(t, e.ch.QueryRow(t.Context(),
 		`SELECT count() FROM readings WHERE device_id = ? AND tenant_id = ? AND co2_ppm = 700`, device, tenantA).Scan(&leaked))
 	assert.Zero(t, leaked, "прежняя организация показаний новой не получила")
+}
+
+// US-403 (NFR-REL-1, TC-NFR-REL1-01 в объёме тестового контура): число
+// показаний, принятых брокером (счётчик правила telemetry_received), и
+// прирост позиции конвейера во внутренней шине совпадают — расхождение
+// 0 при пороге 0,01 %. В поток входят и дефектные сообщения (позиция
+// продвигается и при передаче в очередь неразобранных), а публикации,
+// отклонённые брокером (организация приостановлена), не считаются ни
+// там, ни там. Срабатывание оповещения при расхождении проверяют
+// модульные тесты правил (make lint-alerts).
+func TestIngestion_US403_BrokerAcceptedEqualsBusPosition(t *testing.T) {
+	e := newEnv(t)
+	tenant := uuid.New()
+	devices := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
+	for _, d := range devices {
+		e.bind(d, tenant)
+	}
+	broken, unknown, suspended := uuid.New(), uuid.New(), uuid.New()
+	e.bind(broken, tenant)
+	e.reject(suspended, deviceport.FailureTenantSuspended)
+
+	accepted0 := e.brokerAccepted(t)
+	position0, err := e.position.Value(t.Context())
+	require.NoError(t, err)
+
+	const perDevice = 3
+	for i := range perDevice {
+		for _, d := range devices {
+			e.publish(t, d, fmt.Sprintf(`{"co2_ppm":%d,"temperature_c":22,"humidity_pct":45}`, 600+i))
+		}
+		time.Sleep(1100 * time.Millisecond)
+	}
+	e.publish(t, broken, `{"co2_ppm":640}`)
+	e.publish(t, unknown, `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`)
+	assert.Equal(t, byte(0x87), e.publishCode(t, suspended, `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`))
+
+	want := int64(len(devices)*perDevice + 2)
+	require.Eventually(t, func() bool {
+		p, err := e.position.Value(t.Context())
+		return err == nil && p-position0 == want
+	}, 20*time.Second, 100*time.Millisecond, "позиция в шине продвинулась на каждое принятое сообщение")
+	for _, d := range devices {
+		assert.Equal(t, uint64(perDevice), e.readings(t, d))
+	}
+	accepted := e.brokerAccepted(t) - accepted0
+	position, err := e.position.Value(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, want, accepted, "брокер принял все публикации, кроме отклонённой")
+	assert.Equal(t, accepted, position-position0, "расхождение «принято брокером ↔ позиция в шине» — 0")
+
+	// Позиция отдаётся метрикой alveola_ingestion_bus_position (значение
+	// кластера из Redis) — её и сверяет правило AL-INGEST-LOSS.
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, e.reader.Collect(t.Context(), &rm))
+	var exported int64 = -1
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name == cache.PositionMetric {
+				sum, ok := m.Data.(metricdata.Sum[int64])
+				require.True(t, ok)
+				require.True(t, sum.IsMonotonic, "счётчик")
+				exported = sum.DataPoints[0].Value
+			}
+		}
+	}
+	assert.Equal(t, position, exported)
 }

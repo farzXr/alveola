@@ -526,7 +526,8 @@ func newBrokerAuthz(v *validate.Validator, tel *otel.Telemetry) (*brokerauthz.Ha
 // публикация telemetry.validated через ingestion.outbox. Приёмник
 // ClickHouse подписывается на telemetry.validated отдельным потребителем.
 // Повторы DEVICE_UNKNOWN подавляются окном в Redis (R0.6.1); кэш
-// разрешения сбрасывается подписчиком device.binding.changed (R0.6.3).
+// разрешения сбрасывается подписчиком device.binding.changed (R0.6.3);
+// позиция в шине — счётчик в Redis (R0.6.4).
 func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driver.Conn, v *validate.Validator,
 	cache *ingestioncache.Resolutions, rdb redis.UniversalClient, dlq *msgbus.FailedMessages, clk clock.Clock,
 	tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
@@ -549,6 +550,12 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driv
 	if err != nil {
 		return nil, err
 	}
+	// Позиция в шине для сверки с брокером (R0.6.4, AL-INGEST-LOSS).
+	position, err := ingestioncache.NewPosition(rdb, tel.MeterProvider, tel.Logger)
+	if err != nil {
+		return nil, err
+	}
+	p.WithPosition(position)
 	src, err := ingestionmqtt.NewSource(cfg.MQTT, ingestionmqtt.Options{
 		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: tel.Logger,
 	})

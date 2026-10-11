@@ -76,6 +76,15 @@ type UnknownDevices interface {
 	First(ctx context.Context, deviceID uuid.UUID) bool
 }
 
+// Position — позиция конвейера во внутренней шине (NFR-REL-1, R0.6.4):
+// продвигается на каждое сообщение, переданное дальше, — аналог
+// смещения telemetry.raw.v1, с которым правило Prometheus сверяет число
+// показаний, принятых брокером (AL-INGEST-LOSS). Реализация —
+// adapter/cache (Redis, общая для реплик).
+type Position interface {
+	Advance(ctx context.Context)
+}
+
 // Pipeline — обработка одного сообщения.
 type Pipeline struct {
 	decoder   Decoder
@@ -84,6 +93,7 @@ type Pipeline struct {
 	events    msgbus.Publisher
 	dlq       msgbus.DeadLetterSink
 	unknown   UnknownDevices
+	position  Position
 	metrics   metrics
 }
 
@@ -108,6 +118,12 @@ func New(decoder Decoder, validator *validate.Validator, pool *pg.Pool, events m
 		unknown: unknown, metrics: m}, nil
 }
 
+// WithPosition подключает позицию в шине (R0.6.4) и возвращает конвейер.
+func (p *Pipeline) WithPosition(pos Position) *Pipeline {
+	p.position = pos
+	return p
+}
+
 // Результаты обработки — значения метки result метрики сообщений.
 const (
 	resultValidated    = "validated"
@@ -126,11 +142,17 @@ const (
 // очередь — успешное завершение обработки). Ошибка — временный отказ
 // (реестр устройств, база, очередь неразобранных недоступны): сообщение
 // не подтверждается и обрабатывается повторно.
+//
+// Позиция в шине продвигается после того, как исход зафиксирован, и до
+// подтверждения брокеру: сообщение, подтверждённое брокеру, всегда учтено.
 func (p *Pipeline) Process(ctx context.Context, m RawMessage) error {
 	start := time.Now()
 	result, class, err := p.process(ctx, m)
 	if err != nil {
 		return err
+	}
+	if p.position != nil {
+		p.position.Advance(ctx)
 	}
 	p.metrics.observe(ctx, result, class, time.Since(start))
 	return nil
