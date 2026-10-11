@@ -14,6 +14,11 @@ export const owner: Schema<'CurrentUser'> = {
   emailVerified: true,
 };
 
+/** Участник организации с данной ролью (права экранов R0.9.5 — по orgRole). */
+export function member(orgRole: Schema<'Role'>): Schema<'CurrentUser'> {
+  return { ...owner, email: `${orgRole}@example.com`, orgRole };
+}
+
 /** Учётная запись без организации: создана на странице Keycloak, организация не зарегистрирована. */
 export const newcomer: Schema<'CurrentUser'> = {
   userId: USER_ID,

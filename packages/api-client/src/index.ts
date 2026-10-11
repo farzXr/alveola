@@ -19,9 +19,12 @@ export {
   fieldErrors,
   isProblem,
   isUnauthorized,
+  quotaOf,
   unwrap,
   type Problem,
   type ProblemType,
+  type Quota,
+  type QuotaProblem,
   type ValidationProblem,
 } from './problem.ts';
 

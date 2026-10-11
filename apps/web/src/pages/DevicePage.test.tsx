@@ -1,9 +1,10 @@
 import type { Schema } from '@alveola/api-client';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ThresholdRule } from '../rules.ts';
 import { json, mockApi, problem } from '../test/api.ts';
-import { ORG_ID, owner } from '../test/fixtures.ts';
+import { CSRF_TOKEN, ORG_ID, clearCsrfCookie, member, owner, setCsrfCookie } from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
 afterEach(() => {
@@ -13,6 +14,7 @@ afterEach(() => {
 const DEVICE_ID = '0192f0c8-0000-7000-8000-0000000000a1';
 const DEVICE = `/organizations/${ORG_ID}/devices/${DEVICE_ID}`;
 const HISTORY = `${DEVICE}/telemetry/history`;
+const RULES = `/organizations/${ORG_ID}/rules`;
 const T0 = Date.UTC(2026, 9, 3, 0, 0, 0);
 
 const device: Schema<'Device'> = {
@@ -55,10 +57,15 @@ function historyOf(
   return { deviceId: DEVICE_ID, resolution, aqiFormulaVersions: points.length ? [2] : [], comparable: true, points, ...extra };
 }
 
-function deviceApi(respond: (resolution: string | null, query: URLSearchParams) => Response) {
+function deviceApi(
+  respond: (resolution: string | null, query: URLSearchParams) => Response,
+  user: Schema<'CurrentUser'> = owner,
+) {
   return mockApi({
-    'GET /me': () => json(200, owner),
+    'GET /me': () => json(200, user),
     [`GET ${DEVICE}`]: () => json(200, device),
+    // Правила устройства (R0.9.5) — над графиком.
+    [`GET ${RULES}`]: () => json(200, { items: [], nextCursor: null }),
     [`GET ${HISTORY}`]: (request) => {
       const query = new URL(request.url).searchParams;
       return respond(query.get('resolution'), query);
@@ -207,5 +214,78 @@ describe('DevicePage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Ресурс не найден или недоступен.');
     expect(api.calls(`GET ${HISTORY}`)).toHaveLength(0);
+  });
+});
+
+describe('DevicePage — правила устройства', () => {
+  beforeEach(() => {
+    setCsrfCookie();
+  });
+
+  afterEach(() => {
+    clearCsrfCookie();
+  });
+
+  const created: ThresholdRule = {
+    id: '0192f0c8-0000-7000-8000-0000000000b1',
+    scope: 'device',
+    deviceId: DEVICE_ID,
+    metric: 'co2Ppm',
+    operator: 'gt',
+    value: 1000,
+    hysteresisValue: null,
+    forDurationSec: 60,
+    repeatIntervalSec: 900,
+    severity: 'warning',
+    enabled: true,
+    effectiveSiteId: null,
+    createdAt: '2026-10-04T10:00:00Z',
+  };
+
+  it('NFR-USAB-1: правило «CO₂ > 1000» (US-501) — два действия от открытия страницы', async () => {
+    const api = deviceApi(() => json(200, historyOf('hour', hourly(3))));
+    let rules: ThresholdRule[] = [];
+    api.on(`GET ${RULES}`, () => json(200, { items: rules, nextCursor: null }));
+    api.on(`POST ${RULES}`, () => {
+      rules = [created];
+      return json(201, created);
+    });
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    expect(await screen.findByText(/Правил нет: тревоги по показаниям не создаются/)).toBeInTheDocument();
+    // Действие 1.
+    await userEvent.click(screen.getByRole('button', { name: 'Добавить правило' }));
+    // Устройство задано страницей — поля выбора нет.
+    expect(within(screen.getByRole('dialog')).queryByLabelText('Устройство')).not.toBeInTheDocument();
+    // Действие 2.
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Сохранить' }));
+
+    expect(await screen.findByText('CO₂ > 1 000 ppm')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const [post] = api.calls(`POST ${RULES}`);
+    expect(post?.body).toEqual({
+      scope: 'device',
+      deviceId: DEVICE_ID,
+      metric: 'co2Ppm',
+      operator: 'gt',
+      value: 1000,
+      hysteresisValue: null,
+      forDurationSec: null,
+      repeatIntervalSec: null,
+      severity: 'warning',
+    });
+    expect(post?.headers.get('X-CSRF-Token')).toBe(CSRF_TOKEN);
+    // Перечень — только правила этого устройства.
+    expect(api.calls(`GET ${RULES}`).every((c) => c.query.get('deviceId') === DEVICE_ID)).toBe(true);
+  });
+
+  it('наблюдатель видит правила без кнопок изменения', async () => {
+    const api = deviceApi(() => json(200, historyOf('hour', hourly(3))), member('viewer'));
+    api.on(`GET ${RULES}`, () => json(200, { items: [created], nextCursor: null }));
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    expect(await screen.findByText('CO₂ > 1 000 ppm')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Добавить правило' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Изменить правило/ })).not.toBeInTheDocument();
   });
 });

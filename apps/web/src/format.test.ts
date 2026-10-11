@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime, formatDuration, formatNumber, formatTime } from './format.ts';
+import { formatDateTime, formatDuration, formatNumber, formatTime, inputNumber, parseNumber } from './format.ts';
 
 describe('formatNumber', () => {
   it.each<[number, number, string]>([
@@ -32,5 +32,29 @@ describe('formatDuration', () => {
     [45, '45 с'],
   ])('%s с → %s', (seconds, text) => {
     expect(formatDuration(seconds)).toBe(text);
+  });
+});
+
+describe('parseNumber', () => {
+  it.each<[string, number | undefined]>([
+    ['1000', 1000],
+    ['22,5', 22.5],
+    ['22.5', 22.5],
+    [' 1\u00a0000 ', 1000],
+    ['-3,25', -3.25],
+    [',5', 0.5],
+    ['', undefined],
+    ['   ', undefined],
+    ['12a', undefined],
+    ['1,2,3', undefined],
+    ['--1', undefined],
+  ])('%j → %s', (text, value) => {
+    expect(parseNumber(text)).toBe(value);
+  });
+
+  it('inputNumber — обратное преобразование с запятой', () => {
+    expect(inputNumber(22.5)).toBe('22,5');
+    expect(inputNumber(1000)).toBe('1000');
+    expect(parseNumber(inputNumber(-0.75))).toBe(-0.75);
   });
 });

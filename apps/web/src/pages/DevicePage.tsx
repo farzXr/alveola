@@ -1,6 +1,11 @@
-// Страница устройства: история показаний за выбранный период (US-902,
-// FR-25). Выбор периода, разрешения (сырые показания, часовые и суточные
-// агрегаты) и показателя; график — uPlot.
+// Страница устройства: правила тревог устройства (US-501) и история
+// показаний за выбранный период (US-902, FR-25). Выбор периода,
+// разрешения (сырые показания, часовые и суточные агрегаты) и
+// показателя; график — uPlot.
+//
+// Правила — над графиком: от открытия страницы до сохранённого правила
+// не больше трёх действий (NFR-USAB-1) — «Добавить правило», порог (для
+// CO₂ форма уже предлагает 1000 ppm), «Сохранить».
 //
 // Экран загружается лениво (routes.tsx): uPlot нужен только здесь и не
 // входит в начальную загрузку приложения.
@@ -25,6 +30,7 @@ import { Link, useParams } from 'react-router';
 import { api } from '../api.ts';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { HistoryChart } from '../components/HistoryChart.tsx';
+import { RulesSection } from '../components/RulesSection.tsx';
 import { formatDateTime, formatDuration } from '../format.ts';
 import {
   METRICS,
@@ -268,6 +274,8 @@ export function DevicePage() {
               Серийный номер {device.data.serialNumber}
             </Text>
           </div>
+          <RulesSection orgId={orgId} deviceId={deviceId} />
+          <Title order={3}>История показаний</Title>
           <History orgId={orgId} deviceId={deviceId} />
         </>
       )}

@@ -51,3 +51,19 @@ export function formatDuration(seconds: number): string {
   if (seconds % 60 === 0) return `${seconds / 60} мин`;
   return `${seconds} с`;
 }
+
+/**
+ * Число из поля ввода: десятичный разделитель — запятая или точка,
+ * пробелы (в том числе неразрывные, которыми formatNumber разделяет
+ * разряды) не учитываются. Пустая строка и не число — undefined.
+ */
+export function parseNumber(text: string): number | undefined {
+  const normalized = text.replace(/\s/g, '').replace(',', '.');
+  if (normalized === '' || !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(normalized)) return undefined;
+  return Number(normalized);
+}
+
+/** Значение для поля ввода: десятичная запятая, без разделителей разрядов. */
+export function inputNumber(value: number): string {
+  return String(value).replace('.', ',');
+}

@@ -42,7 +42,11 @@ export const DASHBOARD_REFRESH_MS = 30_000;
 /** Наибольшая страница listDevices (контракт, параметр limit). */
 const DEVICE_PAGE = 200;
 
-async function listAllDevices(orgId: string): Promise<Device[]> {
+/**
+ * Все устройства организации: listDevices по страницам до конца перечня.
+ * Нужен и дашборду, и экранам устройств, правил и тревог (R0.9.5).
+ */
+export async function listAllDevices(orgId: string): Promise<Device[]> {
   const devices: Device[] = [];
   let cursor: string | undefined;
   for (;;) {

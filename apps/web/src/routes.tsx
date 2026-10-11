@@ -39,11 +39,36 @@ export const routes: RouteObject[] = [
                 // (без него react-router предупреждает в консоли).
                 hydrateFallbackElement: <PageLoader />,
               },
-              // R0.9.5
-              { path: PATHS.devices, element: <PlaceholderPage title="Устройства" /> },
-              { path: PATHS.bindDevice, element: <PlaceholderPage title="Привязка устройства" /> },
-              { path: PATHS.rules, element: <PlaceholderPage title="Правила" /> },
-              { path: PATHS.alerts, element: <PlaceholderPage title="Тревоги" /> },
+              // Устройства, правила и тревоги (R0.9.5) — тоже лениво: их
+              // окна, формы и таблицы не нужны на дашборде, и библиотеки
+              // только этих экранов не попадают в начальную загрузку
+              // (группа vendor в vite.config.ts берёт лишь то, что нужно
+              // при старте).
+              {
+                path: PATHS.devices,
+                lazy: async () => ({ Component: (await import('./pages/DevicesPage.tsx')).DevicesPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
+              {
+                path: PATHS.bindDevice,
+                lazy: async () => ({ Component: (await import('./pages/BindDevicePage.tsx')).BindDevicePage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
+              {
+                path: PATHS.rules,
+                lazy: async () => ({ Component: (await import('./pages/RulesPage.tsx')).RulesPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
+              {
+                path: PATHS.alerts,
+                lazy: async () => ({ Component: (await import('./pages/AlertsPage.tsx')).AlertsPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
+              {
+                path: PATHS.alert,
+                lazy: async () => ({ Component: (await import('./pages/AlertPage.tsx')).AlertPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
               // R0.9.6
               { path: PATHS.members, element: <PlaceholderPage title="Участники" /> },
               { path: PATHS.deliveryLog, element: <PlaceholderPage title="Журнал доставки" /> },

@@ -18,8 +18,9 @@ export interface RecordedRequest {
   body: unknown;
 }
 
-export function json(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+/** Ответ JSON; headers — дополнительные заголовки (ETag правила, R0.9.5). */
+export function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
 }
 
 export function noContent(status = 204): Response {

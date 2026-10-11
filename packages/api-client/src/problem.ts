@@ -10,6 +10,9 @@ import type { components } from './schema.gen.ts';
 export type Problem = components['schemas']['Problem'];
 export type ProblemType = Problem['type'];
 export type ValidationProblem = components['schemas']['ValidationProblem'];
+export type QuotaProblem = components['schemas']['QuotaProblem'];
+/** Исчерпанный предел тарифа из ответа 429 quota-exceeded. */
+export type Quota = NonNullable<QuotaProblem['quota']>;
 
 /** Проверка формы тела ошибки: обязательные поля Problem присутствуют и имеют нужный тип. */
 export function isProblem(value: unknown): value is Problem {
@@ -88,4 +91,17 @@ export function fieldErrors(error: unknown): Record<string, string> {
     out[key] ??= e.detail;
   }
   return out;
+}
+
+/**
+ * Исчерпанный предел тарифа из ответа 429 quota-exceeded (схема
+ * QuotaProblem, FR-11a): ресурс, занято сейчас и предел. Экран показывает
+ * его по этим полям, а не по тексту detail. Для любой другой ошибки — в
+ * том числе 429 rate-limited, у которого поля quota нет, — undefined.
+ */
+export function quotaOf(error: unknown): Quota | undefined {
+  if (!(error instanceof ApiError) || !error.is('https://api.alveola.ru/problems/quota-exceeded')) return undefined;
+  // Problem — базовая схема; поле quota есть у тела QuotaProblem, и
+  // isProblem сохранил его вместе с остальным телом ответа.
+  return (error.problem as QuotaProblem).quota;
 }

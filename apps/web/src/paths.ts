@@ -14,7 +14,10 @@ export const PATHS = {
   /** Страница устройства с историей показаний (R0.9.4). */
   device: '/devices/:deviceId',
   rules: '/rules',
+  /** Журнал тревог (R0.9.5); ссылка из письма об оповещении (R0.8). */
   alerts: '/alerts',
+  /** Карточка тревоги (R0.9.5). */
+  alert: '/alerts/:alertId',
   members: '/members',
   deliveryLog: '/delivery-log',
 } as const;
@@ -22,6 +25,11 @@ export const PATHS = {
 /** Адрес страницы устройства. */
 export function devicePath(deviceId: string): string {
   return PATHS.device.replace(':deviceId', encodeURIComponent(deviceId));
+}
+
+/** Адрес карточки тревоги. */
+export function alertPath(alertId: string): string {
+  return PATHS.alert.replace(':alertId', encodeURIComponent(alertId));
 }
 
 /** Состояние перехода на страницу входа: куда вернуться после входа. */
