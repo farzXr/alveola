@@ -161,6 +161,9 @@ func TestLoad_FailFast(t *testing.T) {
 		{"адрес возврата без секрета", []string{"ALVEOLA_OIDC__REDIRECT_URL=http://localhost:5173/api/v1/auth/callback"}, true, "oidc.client_secret: обязательное значение, если задано RedirectURL"},
 		{"секрет без адреса возврата", []string{"ALVEOLA_OIDC__CLIENT_SECRET=s"}, true, "oidc.redirect_url: обязательное значение, если задано ClientSecret"},
 		{"адрес Keycloak не URL", []string{"ALVEOLA_KEYCLOAK_ADMIN__BASE_URL=keycloak"}, true, "keycloak_admin.base_url: ожидается абсолютный URL"},
+		{"ключ VAPID без закрытого и контакта", []string{"ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY=BIYS"}, true, "webpush: vapid_public_key, vapid_private_key и subject задаются вместе"},
+		{"контакт VAPID не mailto/https", []string{"ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY=a", "ALVEOLA_WEBPUSH__VAPID_PRIVATE_KEY=b",
+			"ALVEOLA_WEBPUSH__SUBJECT=ops@alveola.ru"}, true, "webpush.subject: ожидается mailto: или https:"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -233,4 +236,6 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.Equal(t, "http://localhost:5173/api/v1/auth/callback", cfg.OIDC.RedirectURL, "вход через прокси Vite")
 	assert.Equal(t, "localhost:6379", cfg.Redis.Addr)
 	assert.NotEmpty(t, cfg.KeycloakAdmin.ClientSecret.Reveal())
+	assert.NotEmpty(t, cfg.WebPush.VAPIDPublicKey, "канал push включён в dev (R0.8.6)")
+	assert.NotEmpty(t, cfg.WebPush.VAPIDPrivateKey.Reveal())
 }

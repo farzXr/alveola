@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -56,6 +57,7 @@ import (
 	notificationcache "alveola/internal/notification/adapter/cache"
 	notificationemail "alveola/internal/notification/adapter/email"
 	notificationjobs "alveola/internal/notification/adapter/jobs"
+	notificationpush "alveola/internal/notification/adapter/push"
 	notificationrepo "alveola/internal/notification/adapter/repo"
 	notificationapp "alveola/internal/notification/app"
 	notificationchannels "alveola/internal/notification/app/channels"
@@ -390,7 +392,8 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
-		Notifications: notifications, Authz: authorizer, Sessions: sessions, Confirmer: binder,
+		Notifications: notifications, WebPushPublicKey: cfg.WebPush.VAPIDPublicKey, Authz: authorizer,
+		Sessions: sessions, Confirmer: binder,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
@@ -715,12 +718,15 @@ func newNotificationJobs(pool *pg.Pool, logger *slog.Logger) (*NotificationJobs,
 // отправляет письмо. Подписка и исполнитель регистрируются до запуска
 // шины и очереди.
 func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sender *notificationemail.Adapter,
-	ch *notificationchannels.Manager, tenants tenantport.Tenant, clk clock.Clock,
+	wp *notificationpush.WebPush, ch *notificationchannels.Manager, tenants tenantport.Tenant, clk clock.Clock,
 	tel *otel.Telemetry) (*notificationbus.Consumer, error) {
+	senders := map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender}
+	if wp != nil {
+		senders[notificationdomain.ChannelPush] = wp // R0.8.6: подтверждённые push-подписки
+	}
 	svc := notificationdelivery.New(notificationdelivery.Deps{Pool: pool, Deliveries: notificationrepo.New(),
-		Queue: q.Client, Recipients: notificationrecipients.New(tenants, ch), Addresses: ch,
-		Senders: map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender},
-		Clock:   clk, Logger: tel.Logger})
+		Queue: q.Client, Recipients: notificationrecipients.New(tenants, ch), Addresses: ch, Senders: senders,
+		Clock: clk, Logger: tel.Logger})
 	if err := notificationjobs.Register(q.Client, svc, notificationjobs.Options{Clock: clk, Meter: tel.MeterProvider}); err != nil {
 		return nil, err
 	}
@@ -755,18 +761,36 @@ func newTenantKeys(cfg config.Config, pool *pg.Pool) (*crypto.TenantKeys, error)
 // адреса — шифротекстом ключом организации, поиск дубликатов — по
 // имитовставке с ключом crypto.hmac_key, коды подтверждения — в Redis,
 // попытки — ограничителем частоты. Адрес учётной записи участника — из
-// порта модуля tenant. Провайдеров каналов, добавляемых пользователем,
-// пока нет: Web Push подключает R0.8.6.
+// порта модуля tenant. Провайдер канала, добавляемого пользователем,
+// — Web Push (R0.8.6), если заданы ключи VAPID.
 func newContactChannels(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKeys, rdb redis.UniversalClient,
-	limiter *ratelimit.Limiter, tenants tenantport.Tenant, clk clock.Clock) (*notificationchannels.Manager, error) {
+	limiter *ratelimit.Limiter, tenants tenantport.Tenant, wp *notificationpush.WebPush,
+	clk clock.Clock) (*notificationchannels.Manager, error) {
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
 	if err != nil {
 		return nil, err
 	}
+	providers := map[notificationchannels.ProviderKey]notificationchannels.Provider{}
+	if wp != nil {
+		providers[notificationchannels.ProviderKey{Channel: notificationdomain.ChannelPush,
+			Push: notificationdomain.PushWebPush}] = wp
+	}
 	return notificationchannels.New(notificationchannels.Deps{
 		Pool: pool, Repo: notificationrepo.NewChannels(), Keys: keys, MAC: mac,
-		Codes: notificationcache.NewCodes(rdb), Attempts: limiter, Members: tenants, Clock: clk,
+		Codes: notificationcache.NewCodes(rdb), Attempts: limiter, Members: tenants, Providers: providers, Clock: clk,
 	}), nil
+}
+
+// newWebPush — провайдер Web Push модуля Notifications (R0.8.6): канал
+// push веб-клиента и PWA. Ключи VAPID не заданы — канал выключен (nil):
+// push-подписку добавить нельзя, оповещения идут почтой. Пара ключей
+// проверяется здесь, при запуске.
+func newWebPush(cfg config.Config) (*notificationpush.WebPush, error) {
+	wp, err := notificationpush.New(cfg.WebPush, notificationpush.Config{})
+	if errors.Is(err, notificationpush.ErrNotConfigured) {
+		return nil, nil
+	}
+	return wp, err
 }
 
 // newNotificationPort — входящий порт модуля Notifications для Gateway:

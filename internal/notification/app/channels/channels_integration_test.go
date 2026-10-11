@@ -218,7 +218,7 @@ func TestChannels_AddVerifyRemove(t *testing.T) {
 	e := newEnv(t)
 	add := func(address string) port.ContactChannel {
 		resp, err := e.m.AddContactChannel(t.Context(), port.AddContactChannelRequest{TenantID: e.tenant, UserID: e.user,
-			Channel: port.ChannelPush, PushProvider: port.PushWebPush, Address: address})
+			Channel: port.ChannelPush, PushProvider: port.PushWebPush, ConsentVersion: port.CrossBorderNoticeVersion, Address: address})
 		require.NoError(t, err)
 		return resp.Channel
 	}
@@ -279,7 +279,7 @@ func TestChannels_VerifyAttemptsLimited(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	resp, err := e.m.AddContactChannel(t.Context(), port.AddContactChannelRequest{TenantID: e.tenant, UserID: e.user,
-		Channel: port.ChannelPush, PushProvider: port.PushWebPush, Address: "push:endpoint-2"})
+		Channel: port.ChannelPush, PushProvider: port.PushWebPush, ConsentVersion: port.CrossBorderNoticeVersion, Address: "push:endpoint-2"})
 	require.NoError(t, err)
 	id := resp.Channel.ChannelID
 	req := port.VerifyContactChannelRequest{ChannelID: id, TenantID: e.tenant, UserID: e.user, VerificationCode: "wrong"}
@@ -303,7 +303,7 @@ func TestChannels_OtherUsersChannelNotFound(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	resp, err := e.m.AddContactChannel(t.Context(), port.AddContactChannelRequest{TenantID: e.tenant, UserID: e.user,
-		Channel: port.ChannelPush, PushProvider: port.PushWebPush, Address: "push:endpoint-3"})
+		Channel: port.ChannelPush, PushProvider: port.PushWebPush, ConsentVersion: port.CrossBorderNoticeVersion, Address: "push:endpoint-3"})
 	require.NoError(t, err)
 	stranger := uuid.New()
 	_, err = e.m.VerifyContactChannel(t.Context(), port.VerifyContactChannelRequest{ChannelID: resp.Channel.ChannelID,
@@ -337,7 +337,7 @@ func TestChannels_AddRejected(t *testing.T) {
 			Address: "+79990000000"}, "/pushProvider"},
 		{"apns не подключён", port.AddContactChannelRequest{Channel: port.ChannelPush, PushProvider: port.PushAPNS,
 			Address: "push:x"}, ""},
-		{"неверный адрес", port.AddContactChannelRequest{Channel: port.ChannelPush, PushProvider: port.PushWebPush,
+		{"неверный адрес", port.AddContactChannelRequest{Channel: port.ChannelPush, PushProvider: port.PushWebPush, ConsentVersion: port.CrossBorderNoticeVersion,
 			Address: "mailto:x"}, "/address"},
 	} {
 		c.req.TenantID, c.req.UserID = e.tenant, e.user
@@ -363,7 +363,7 @@ func TestChannels_RevokeUser(t *testing.T) {
 	email, err := e.m.SyncAccountEmail(t.Context(), e.tenant, e.user, "gone@example.test")
 	require.NoError(t, err)
 	push, err := e.m.AddContactChannel(t.Context(), port.AddContactChannelRequest{TenantID: e.tenant, UserID: e.user,
-		Channel: port.ChannelPush, PushProvider: port.PushWebPush, Address: "push:endpoint-4"})
+		Channel: port.ChannelPush, PushProvider: port.PushWebPush, ConsentVersion: port.CrossBorderNoticeVersion, Address: "push:endpoint-4"})
 	require.NoError(t, err)
 
 	n, err := e.m.RevokeUser(t.Context(), e.tenant, e.user)

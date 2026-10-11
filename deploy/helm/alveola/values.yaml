@@ -50,7 +50,11 @@ secrets:
   # ALVEOLA_SMTP__PASSWORD (если релей требует входа),
   # ALVEOLA_OIDC__CLIENT_SECRET, ALVEOLA_REDIS__PASSWORD (R0.4.2),
   # ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET (R0.4.3), ALVEOLA_CRYPTO__HMAC_KEY
-  # (R0.5.1).
+  # (R0.5.1); канал Web Push (R0.8.6, необязательно) —
+  # ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY, ALVEOLA_WEBPUSH__VAPID_PRIVATE_KEY,
+  # ALVEOLA_WEBPUSH__SUBJECT (alveola webpush keys): все три — здесь, а не
+  # в config, — задача миграций получает config без закрытого ключа, а
+  # половина тройки — отказ загрузки конфигурации.
   app: alveola-app
   # Задача миграций: ALVEOLA_PG__MIGRATE_DSN, ALVEOLA_PG__DSN,
   # ALVEOLA_CH__PASSWORD. Отдельный Secret: DSN владельца схем процессу

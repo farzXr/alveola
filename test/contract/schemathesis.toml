@@ -259,3 +259,11 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "listNotificationDeliveries"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Параметры push (R0.8.6): getPushConfig — организация из токена теста;
+# публичный ключ VAPID и предупреждение о трансграничной передаче — из
+# Gateway, порт не нужен. Добавление push-подписки с согласием проверяют
+# тест адаптера Web Push и модульный тест Gateway.
+[[operations]]
+include-operation-id = "getPushConfig"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

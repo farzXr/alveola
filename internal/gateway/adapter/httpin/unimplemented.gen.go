@@ -260,6 +260,11 @@ func (Unimplemented) UpdateNotificationPreferences(context.Context, api.UpdateNo
 	return nil, notImplemented("UpdateNotificationPreferences")
 }
 
+// GetPushConfig — операция ещё не реализована (GET /organizations/{orgId}/notifications/push-config).
+func (Unimplemented) GetPushConfig(context.Context, api.GetPushConfigRequestObject) (api.GetPushConfigResponseObject, error) {
+	return nil, notImplemented("GetPushConfig")
+}
+
 // ListRules — операция ещё не реализована (GET /organizations/{orgId}/rules).
 func (Unimplemented) ListRules(context.Context, api.ListRulesRequestObject) (api.ListRulesResponseObject, error) {
 	return nil, notImplemented("ListRules")

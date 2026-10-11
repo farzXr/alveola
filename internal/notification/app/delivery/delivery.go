@@ -100,7 +100,11 @@ type SendError struct {
 	// Permanent — повтор не поможет (адрес отвергнут, 5xx SMTP): запись
 	// становится окончательной, задание не повторяется.
 	Permanent bool
-	Err       error
+	// ChannelGone — адрес больше не существует (push-подписка отменена
+	// браузером: 404/410 службы push, R0.8.6): канал отзывается, чтобы
+	// следующие оповещения на него не ставились.
+	ChannelGone bool
+	Err         error
 }
 
 func (e *SendError) Error() string { return e.Reason + ": " + e.Err.Error() }
@@ -221,6 +225,8 @@ type Recipients interface {
 // и отозванного канала адрес пуст.
 type Addresses interface {
 	Address(ctx context.Context, tenantID, channelID uuid.UUID) (domain.ContactChannel, string, error)
+	// RevokeGone отзывает канал, адреса которого больше нет (R0.8.6).
+	RevokeGone(ctx context.Context, tenantID, channelID uuid.UUID) error
 }
 
 // Deps — зависимости Service.
@@ -446,6 +452,14 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 		var se *SendError
 		if errors.As(sendErr, &se) {
 			reason, permanent = se.Reason, se.Permanent
+			if se.ChannelGone {
+				// Отзыв — попутное действие: отказ здесь не меняет итога
+				// попытки, а неотозванный канал отзовётся следующим отказом.
+				if err := s.d.Addresses.RevokeGone(ctx, args.TenantID, d.ChannelID); err != nil {
+					s.d.Logger.WarnContext(ctx, "канал с несуществующим адресом не отозван", "channel_id", d.ChannelID,
+						"error", err)
+				}
+			}
 		}
 		d.AttemptFailed(reason, permanent || last)
 	}

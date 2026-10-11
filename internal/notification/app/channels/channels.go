@@ -203,6 +203,14 @@ func (m *Manager) AddContactChannel(ctx context.Context, req port.AddContactChan
 	if err != nil {
 		return port.AddContactChannelResponse{}, err
 	}
+	// Push — канал с трансграничной передачей (NFR-COMPL-2): включить его
+	// можно, только приняв предупреждение действующей версии
+	// (NFR-COMPL-3, US-903); версия и момент принятия хранятся в канале.
+	if req.Channel == domain.ChannelPush && req.ConsentVersion != port.CrossBorderNoticeVersion {
+		return port.AddContactChannelResponse{}, apperr.InvalidInput(apperr.Violation{Pointer: "/consentVersion",
+			Detail: "Чтобы включить push, примите предупреждение о трансграничной передаче (версия " +
+				port.CrossBorderNoticeVersion + ").", Code: "consent-required"})
+	}
 	normalized, err := p.Normalize(req.Address)
 	if err != nil {
 		return port.AddContactChannelResponse{}, apperr.InvalidInput(apperr.Violation{
@@ -226,6 +234,9 @@ func (m *Manager) AddContactChannel(ctx context.Context, req port.AddContactChan
 		c := domain.ContactChannel{
 			ID: id, TenantID: req.TenantID, UserID: req.UserID, Channel: req.Channel, PushProvider: req.PushProvider,
 			AddressCiphertext: sealed, AddressMAC: mac, MaskedAddress: p.Mask(normalized), Status: domain.StatusPending,
+		}
+		if req.ConsentVersion != "" {
+			c.ConsentVersion, c.ConsentAt = req.ConsentVersion, m.d.Clock.Now()
 		}
 		existing, err = m.insert(ctx, c)
 		if err != nil {
@@ -368,6 +379,39 @@ func (m *Manager) Address(ctx context.Context, tenantID, channelID uuid.UUID) (d
 		return c, "", fmt.Errorf("notification: расшифровка адреса канала: %w", err)
 	}
 	return c, string(plain), nil
+}
+
+// RevokeGone отзывает канал channelID, адреса которого больше нет:
+// служба push ответила, что подписка отменена (404, 410; R0.8.6).
+// Отозванный и несуществующий — ничего не делает.
+func (m *Manager) RevokeGone(ctx context.Context, tenantID, channelID uuid.UUID) error {
+	return m.d.Pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		c, err := m.d.Repo.Get(ctx, tx, channelID)
+		if errors.Is(err, domain.ErrChannelNotFound) || (err == nil && !c.Active()) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		c.Revoke(m.d.Clock.Now())
+		return m.d.Repo.Save(ctx, tx, c)
+	})
+}
+
+// VerifiedChannels — подтверждённые каналы пользователя вида channel:
+// куда, кроме адреса учётной записи, доставлять его оповещения (R0.8.6).
+func (m *Manager) VerifiedChannels(ctx context.Context, tenantID, userID uuid.UUID, channel domain.Channel) ([]domain.ContactChannel, error) {
+	var out []domain.ContactChannel
+	err := m.d.Pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		all, err := m.d.Repo.ActiveOfUser(ctx, tx, userID, channel)
+		for _, c := range all {
+			if c.Status == domain.StatusVerified {
+				out = append(out, c)
+			}
+		}
+		return err
+	})
+	return out, err
 }
 
 // SyncMember заводит канал EMAIL участника userID по адресу его учётной

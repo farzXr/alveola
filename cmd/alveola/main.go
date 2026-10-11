@@ -8,6 +8,7 @@
 //	alveola migrate [clickhouse] up|down|status  миграции PostgreSQL либо ClickHouse
 //	alveola tenant create|show       служебные операции над организациями (R0.3.1)
 //	alveola device import|register|resolve|token  служебные операции над устройствами (R0.3.2, R0.3.3, R0.5.1)
+//	alveola webpush keys             пара ключей VAPID канала Web Push (R0.8.6)
 //	alveola version                  напечатать версию сборки
 //
 // main отделён от run, чтобы os.Exit не выполнялся в области видимости
@@ -62,10 +63,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return tenantCmd(ctx, args, stdout)
 	case "device":
 		return deviceCmd(ctx, args, stdout)
+	case "webpush":
+		return webpushCmd(ctx, args, stdout)
 	case "version":
 		_, err := fmt.Fprintf(stdout, "alveola %s\n", version)
 		return err
 	default:
-		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, migrate, tenant, device, version", cmd)
+		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, migrate, tenant, device, webpush, version", cmd)
 	}
 }

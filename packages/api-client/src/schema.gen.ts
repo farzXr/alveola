@@ -520,6 +520,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/organizations/{orgId}/notifications/push-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Параметры подписки на push и предупреждение о трансграничной передаче (US-903)
+         * @description Публичный ключ сервера приложения Web Push (VAPID, RFC 8292) — applicationServerKey для PushManager.subscribe — и текст предупреждения о трансграничной передаче с версией: клиент показывает его до подписки, а версию принятого текста передаёт при добавлении канала (createContactChannel, consentVersion; NFR-COMPL-3). webPush = null — канал push на сервере выключен.
+         */
+        get: operations["getPushConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/organizations/{orgId}/subscription": {
         parameters: {
             query?: never;
@@ -1910,6 +1930,16 @@ export interface components {
             consentAt?: string | null;
             /** Format: date-time */
             verifiedAt?: string | null;
+        };
+        PushConfig: {
+            webPush: {
+                /** @description Публичный ключ P-256 сервера приложения — несжатая точка (65 байт) в base64url без дополнения. */
+                vapidPublicKey: string;
+            } | null;
+            crossBorderNotice: {
+                version: string;
+                text: string;
+            };
         };
         ContactChannelList: {
             items: components["schemas"]["ContactChannel"][];
@@ -3698,13 +3728,15 @@ export interface operations {
                 "application/json": {
                     /** @enum {string} */
                     channel: "push" | "sms";
-                    /** @description Номер в формате E.164 для sms, токен устройства для push */
+                    /** @description Номер в формате E.164 для sms, токен устройства для push; для pushProvider = webpush — подписка браузера (PushSubscription.toJSON()) строкой JSON: endpoint и keys (p256dh, auth). */
                     address: string;
                     /**
                      * @description Обязателен при channel = push (FR-27a). Для sms должен отсутствовать. Выводить провайдера из формата токена нельзя — это неявно и ненадёжно.
                      * @enum {string}
                      */
                     pushProvider?: "apns" | "fcm" | "rustore" | "webpush";
+                    /** @description Версия предупреждения о трансграничной передаче, показанного пользователю и принятого им (crossBorderNotice.version из getPushConfig). Обязательна при channel = push (NFR-COMPL-3, US-903; AddContactChannelRequest.consent_version): без неё — 422 с указателем /consentVersion. */
+                    consentVersion?: string;
                 };
             };
         };
@@ -3766,6 +3798,34 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationProblem"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getPushConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Gateway сверяет это значение с tenant_id из токена; несовпадение даёт 404, чтобы не подтверждать существование чужой организации (FR-51). */
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushConfig"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

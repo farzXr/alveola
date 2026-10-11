@@ -122,6 +122,14 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	webPush, err := newWebPush(cfg)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	tenantKeys, err := newTenantKeys(cfg, pool)
 	if err != nil {
 		cleanup4()
@@ -141,7 +149,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	tenant := newTenants(service2)
-	manager, err := newContactChannels(cfg, pool, tenantKeys, universalClient, limiter, tenant, clock)
+	manager, err := newContactChannels(cfg, pool, tenantKeys, universalClient, limiter, tenant, webPush, clock)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -149,7 +157,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, manager, tenant, clock, telemetry)
+	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, webPush, manager, tenant, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()

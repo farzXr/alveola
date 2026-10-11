@@ -1,6 +1,7 @@
 package httpin_test
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -152,4 +153,42 @@ func TestContactChannels_ForeignOrganization(t *testing.T) {
 	token := e.idp.Token(t, uuid.New(), uuid.New())
 	status, _, body := e.get(t, "/api/v1/organizations/"+uuid.NewString()+"/notifications/channels", token)
 	require.Equal(t, http.StatusNotFound, status, string(body))
+}
+
+// US-903, NFR-COMPL-3 (Gateway): параметры push — предупреждение о
+// трансграничной передаче с версией; ключа VAPID нет (канал push на
+// сервере выключен) — webPush null. Версия принятого предупреждения из
+// тела добавления push-подписки передаётся модулю.
+func TestPushConfigAndConsent(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	e.role(authz.OrgViewer)
+	tenant, user := uuid.New(), uuid.New()
+	token := e.idp.Token(t, user, tenant)
+	org := "/api/v1/organizations/" + tenant.String() + "/notifications"
+
+	status, _, body := e.get(t, org+"/push-config", token)
+	require.Equal(t, http.StatusOK, status, string(body))
+	var cfg struct {
+		WebPush           *map[string]string `json:"webPush"`
+		CrossBorderNotice struct{ Version, Text string }
+	}
+	require.NoError(t, json.Unmarshal(body, &cfg))
+	assert.Nil(t, cfg.WebPush, "ключа VAPID нет — канал push выключен")
+	assert.Equal(t, notificationport.CrossBorderNoticeVersion, cfg.CrossBorderNotice.Version)
+	assert.Contains(t, cfg.CrossBorderNotice.Text, "Роскомнадзор")
+
+	id := uuid.New()
+	e.notifications.EXPECT().AddContactChannel(mock.Anything, notificationport.AddContactChannelRequest{
+		TenantID: tenant, UserID: user, Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush,
+		Address: "{}", ConsentVersion: notificationport.CrossBorderNoticeVersion,
+	}).Return(notificationport.AddContactChannelResponse{Channel: notificationport.ContactChannel{ChannelID: id,
+		Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush, MaskedAddress: "m",
+		VerificationStatus: notificationport.VerificationPending, ConsentVersion: notificationport.CrossBorderNoticeVersion,
+		ConsentAt: time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)}}, nil).Once()
+	status, _, body = e.do(t, http.MethodPost, org+"/channels", token,
+		`{"channel":"push","pushProvider":"webpush","address":"{}","consentVersion":"`+notificationport.CrossBorderNoticeVersion+`"}`)
+	require.Equal(t, http.StatusCreated, status, string(body))
+	assert.Contains(t, string(body), `"consentVersion":"`+notificationport.CrossBorderNoticeVersion+`"`)
+	assert.Contains(t, string(body), `"consentAt":"2026-10-04T09:00:00Z"`)
 }

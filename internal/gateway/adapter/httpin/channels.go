@@ -63,6 +63,9 @@ func (s *Server) CreateContactChannel(ctx context.Context, req api.CreateContact
 		TenantID: tc.TenantID, UserID: tc.UserID,
 		Channel: notificationport.Channel(strings.ToUpper(string(req.Body.Channel))), Address: req.Body.Address,
 	}
+	if req.Body.ConsentVersion != nil {
+		in.ConsentVersion = *req.Body.ConsentVersion
+	}
 	if req.Body.PushProvider != nil {
 		if !req.Body.PushProvider.Valid() {
 			return nil, apperr.InvalidInput(apperr.Violation{Pointer: "/pushProvider", Detail: "неизвестный провайдер",
@@ -124,6 +127,26 @@ func (s *Server) RemoveContactChannel(ctx context.Context, req api.RemoveContact
 		return nil, err
 	}
 	return api.RemoveContactChannel204Response{}, nil
+}
+
+// GetPushConfig — GET /organizations/{orgId}/notifications/push-config:
+// публичный ключ VAPID для подписки браузера и предупреждение о
+// трансграничной передаче с версией (US-903, NFR-COMPL-3;
+// x-required-permission organization.view). Ключа нет — webPush null:
+// канал push на сервере выключен, клиент кнопку подписки не показывает.
+func (s *Server) GetPushConfig(ctx context.Context, _ api.GetPushConfigRequestObject) (api.GetPushConfigResponseObject, error) {
+	if _, err := s.authorize(ctx, authz.PermView); err != nil {
+		return nil, err
+	}
+	var out api.PushConfig
+	out.CrossBorderNotice.Version = notificationport.CrossBorderNoticeVersion
+	out.CrossBorderNotice.Text = notificationport.CrossBorderNoticeText
+	if s.webPushKey != "" {
+		out.WebPush = &struct {
+			VapidPublicKey string `json:"vapidPublicKey"`
+		}{VapidPublicKey: s.webPushKey}
+	}
+	return api.GetPushConfig200JSONResponse(out), nil
 }
 
 // contactChannel — канал в типах контракта. Полного адреса нет: только

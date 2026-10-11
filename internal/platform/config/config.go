@@ -47,6 +47,8 @@ type Config struct {
 	Session Session `koanf:"session"`
 	// KeycloakAdmin — административный API управляемой области (R0.4.3).
 	KeycloakAdmin KeycloakAdmin `koanf:"keycloak_admin"`
+	// WebPush — канал Web Push (R0.8.6).
+	WebPush WebPush `koanf:"webpush"`
 }
 
 // App — сведения о процессе.
@@ -188,6 +190,24 @@ type KeycloakAdmin struct {
 	// ClientSecret — секрет клиента; совпадает с KC_ADMIN_CLIENT_SECRET
 	// области. Обязателен процессу serve (проверяется при сборке).
 	ClientSecret Secret `koanf:"client_secret"`
+}
+
+// WebPush — сервер приложения Web Push (RFC 8030) с аутентификацией VAPID
+// (RFC 8292; C4 L4 10d/10-push-adapters.puml; FR-27a, US-903). Все три
+// ключа пусты — канал push выключен (добавить push-подписку нельзя);
+// заданы — только вместе (crossRules). Пара ключей — P-256: публичный —
+// несжатая точка (65 байт), закрытый — скаляр (32 байта), оба в base64url
+// без дополнения (порождает alveola webpush keys).
+type WebPush struct {
+	// VAPIDPublicKey — публичный ключ сервера приложения: его получает
+	// браузер при подписке (applicationServerKey), отдаёт getPushConfig.
+	VAPIDPublicKey string `koanf:"vapid_public_key"`
+	// VAPIDPrivateKey — закрытый ключ: подпись JWT VAPID каждого запроса
+	// к службе push браузера.
+	VAPIDPrivateKey Secret `koanf:"vapid_private_key"`
+	// Subject — контакт оператора сервера приложения для службы push
+	// (утверждение sub JWT VAPID): mailto: или https:.
+	Subject string `koanf:"subject"`
 }
 
 // Redis — хранилище серверных сессий BFF и ключей идемпотентности

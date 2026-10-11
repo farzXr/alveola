@@ -85,7 +85,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice", "unbindDevice", "getDeviceStatus", "getDevicesStatus",
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
-	"listNotificationDeliveries"}
+	"listNotificationDeliveries", "getPushConfig"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -497,8 +497,10 @@ func TestSchemathesis(t *testing.T) {
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
 		Notifications: notifications,
-		Authz:         authz.NewEmbedded(roles, authz.Locators{Device: located}),
-		Sessions:      sessions, Confirmer: binder,
+		// Публичный ключ VAPID (R0.8.6): getPushConfig отдаёт его клиенту.
+		WebPushPublicKey: "BIYSftUzj-gIs4oh75VMgXczX-HqmBqa01CSDeN8_2bU3HV02hC1QNhxSQWmH42nNTcmqeYB1cGDmoQl_dqsk-8",
+		Authz:            authz.NewEmbedded(roles, authz.Locators{Device: located}),
+		Sessions:         sessions, Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
 		Tenant:      binder.Middleware(pw),

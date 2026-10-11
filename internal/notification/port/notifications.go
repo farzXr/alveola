@@ -22,8 +22,10 @@ type Notifications interface {
 	// AddContactChannel добавляет пользователю контактный канал (FR-28a)
 	// в состоянии PENDING и отправляет по нему код подтверждения. Адрес
 	// учётной записи (EMAIL) так не добавляется — он заводится модулем
-	// сам; канал без подключённого провайдера (SMS до R3, push до
-	// R0.8.6) — apperr.Invalid с пояснением; неверный адрес —
+	// сам; канал без подключённого провайдера (SMS до R3, push без ключей
+	// VAPID) — apperr.Invalid с пояснением; push без принятого
+	// предупреждения о трансграничной передаче — apperr.Invalid с
+	// указателем /consentVersion; неверный адрес —
 	// apperr.Invalid с указателем /address. Тот же адрес уже есть у
 	// пользователя — ответ с этим каналом (повтор безопасен), у
 	// неподтверждённого код отправляется заново.
@@ -105,10 +107,8 @@ type ContactChannel struct {
 }
 
 // AddContactChannelRequest — alveola.notifications.v1.AddContactChannelRequest.
-// Поле consent_version добавляет R0.8.6 вместе с его обработкой
-// (предупреждение о трансграничной передаче у push); idempotency_key не
-// перенесён — повтор отсекает идемпотентность Gateway, повтор после неё
-// — поиск дубликата по имитовставке адреса.
+// idempotency_key не перенесён — повтор отсекает идемпотентность Gateway,
+// повтор после неё — поиск дубликата по имитовставке адреса.
 type AddContactChannelRequest struct {
 	TenantID uuid.UUID
 	UserID   uuid.UUID
@@ -119,6 +119,10 @@ type AddContactChannelRequest struct {
 	// PushProvider — обязателен при Channel = PUSH и запрещён иначе
 	// (FR-27a).
 	PushProvider PushProvider
+	// ConsentVersion — версия предупреждения о трансграничной передаче,
+	// принятого пользователем (CrossBorderNoticeVersion); у push
+	// обязательна (NFR-COMPL-3, R0.8.6).
+	ConsentVersion string
 }
 
 // AddContactChannelResponse — alveola.notifications.v1.AddContactChannelResponse.

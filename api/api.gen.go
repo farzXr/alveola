@@ -2775,6 +2775,18 @@ type Problem struct {
 // ProblemType defines model for Problem.Type.
 type ProblemType string
 
+// PushConfig defines model for PushConfig.
+type PushConfig struct {
+	CrossBorderNotice struct {
+		Text    string `json:"text"`
+		Version string `json:"version"`
+	} `json:"crossBorderNotice"`
+	WebPush *struct {
+		// VapidPublicKey Публичный ключ P-256 сервера приложения — несжатая точка (65 байт) в base64url без дополнения.
+		VapidPublicKey string `json:"vapidPublicKey"`
+	} `json:"webPush"`
+}
+
 // QuotaProblem Ответ 429. Для type quota-exceeded поле quota называет исчерпанный предел тарифа и его значение (FR-11a; US-214: «с указанием исчерпанного предела и его значения»): клиент показывает его, не разбирая текст detail. Для rate-limited поля quota нет.
 type QuotaProblem struct {
 	// Detail Пояснение для человека. Для ответа 404 текст одинаков во всех неразличимых случаях (FR-51).
@@ -3590,9 +3602,12 @@ type ListContactChannelsParams struct {
 
 // CreateContactChannelJSONBody defines parameters for CreateContactChannel.
 type CreateContactChannelJSONBody struct {
-	// Address Номер в формате E.164 для sms, токен устройства для push
+	// Address Номер в формате E.164 для sms, токен устройства для push; для pushProvider = webpush — подписка браузера (PushSubscription.toJSON()) строкой JSON: endpoint и keys (p256dh, auth).
 	Address string                              `json:"address"`
 	Channel CreateContactChannelJSONBodyChannel `json:"channel"`
+
+	// ConsentVersion Версия предупреждения о трансграничной передаче, показанного пользователю и принятого им (crossBorderNotice.version из getPushConfig). Обязательна при channel = push (NFR-COMPL-3, US-903; AddContactChannelRequest.consent_version): без неё — 422 с указателем /consentVersion.
+	ConsentVersion *string `json:"consentVersion,omitempty"`
 
 	// PushProvider Обязателен при channel = push (FR-27a). Для sms должен отсутствовать. Выводить провайдера из формата токена нельзя — это неявно и ненадёжно.
 	PushProvider *CreateContactChannelJSONBodyPushProvider `json:"pushProvider,omitempty"`
@@ -4473,6 +4488,9 @@ type ServerInterface interface {
 	// UpdateNotificationPreferences Настроить каналы уведомлений и режим «Не беспокоить» (FR-28, FR-30)
 	// (PUT /organizations/{orgId}/notifications/preferences)
 	UpdateNotificationPreferences(w http.ResponseWriter, r *http.Request, orgId OrgId, params UpdateNotificationPreferencesParams)
+	// GetPushConfig Параметры подписки на push и предупреждение о трансграничной передаче (US-903)
+	// (GET /organizations/{orgId}/notifications/push-config)
+	GetPushConfig(w http.ResponseWriter, r *http.Request, orgId OrgId)
 	// ListRules Список пороговых правил (FR-52)
 	// (GET /organizations/{orgId}/rules)
 	ListRules(w http.ResponseWriter, r *http.Request, orgId OrgId, params ListRulesParams)
@@ -7291,6 +7309,32 @@ func (siw *ServerInterfaceWrapper) UpdateNotificationPreferences(w http.Response
 	handler.ServeHTTP(w, r)
 }
 
+// GetPushConfig operation middleware
+func (siw *ServerInterfaceWrapper) GetPushConfig(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgId" -------------
+	var orgId OrgId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgId", r.PathValue("orgId"), &orgId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPushConfig(w, r, orgId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRules operation middleware
 func (siw *ServerInterfaceWrapper) ListRules(w http.ResponseWriter, r *http.Request) {
 
@@ -9206,6 +9250,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{orgId}/notifications/log", wrapper.ListNotificationDeliveries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{orgId}/notifications/preferences", wrapper.GetNotificationPreferences)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{orgId}/notifications/preferences", wrapper.UpdateNotificationPreferences)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{orgId}/notifications/push-config", wrapper.GetPushConfig)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{orgId}/rules", wrapper.ListRules)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{orgId}/rules", wrapper.CreateRule)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{orgId}/rules/{ruleId}", wrapper.DeleteRule)
@@ -15478,6 +15523,123 @@ func (response UpdateNotificationPreferences503ApplicationProblemPlusJSONRespons
 	return err
 }
 
+type GetPushConfigRequestObject struct {
+	OrgId OrgId `json:"orgId"`
+}
+
+type GetPushConfigResponseObject interface {
+	VisitGetPushConfigResponse(w http.ResponseWriter) error
+}
+
+type GetPushConfig200JSONResponse PushConfig
+
+func (response GetPushConfig200JSONResponse) VisitGetPushConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushConfig401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushConfig401ApplicationProblemPlusJSONResponse) VisitGetPushConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushConfig403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushConfig403ApplicationProblemPlusJSONResponse) VisitGetPushConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushConfig404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushConfig404ApplicationProblemPlusJSONResponse) VisitGetPushConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushConfig429ApplicationProblemPlusJSONResponse struct {
+	TooManyRequestsApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushConfig429ApplicationProblemPlusJSONResponse) VisitGetPushConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRateLimitLimit != nil {
+		w.Header().Set("X-RateLimit-Limit", fmt.Sprint(*response.Headers.XRateLimitLimit))
+	}
+	if response.Headers.XRateLimitRemaining != nil {
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(*response.Headers.XRateLimitRemaining))
+	}
+	if response.Headers.XRateLimitReset != nil {
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprint(*response.Headers.XRateLimitReset))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushConfig503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushConfig503ApplicationProblemPlusJSONResponse) VisitGetPushConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRulesRequestObject struct {
 	OrgId  OrgId `json:"orgId"`
 	Params ListRulesParams
@@ -19888,6 +20050,9 @@ type StrictServerInterface interface {
 	// UpdateNotificationPreferences Настроить каналы уведомлений и режим «Не беспокоить» (FR-28, FR-30)
 	// (PUT /organizations/{orgId}/notifications/preferences)
 	UpdateNotificationPreferences(ctx context.Context, request UpdateNotificationPreferencesRequestObject) (UpdateNotificationPreferencesResponseObject, error)
+	// GetPushConfig Параметры подписки на push и предупреждение о трансграничной передаче (US-903)
+	// (GET /organizations/{orgId}/notifications/push-config)
+	GetPushConfig(ctx context.Context, request GetPushConfigRequestObject) (GetPushConfigResponseObject, error)
 	// ListRules Список пороговых правил (FR-52)
 	// (GET /organizations/{orgId}/rules)
 	ListRules(ctx context.Context, request ListRulesRequestObject) (ListRulesResponseObject, error)
@@ -21455,6 +21620,32 @@ func (sh *strictHandler) UpdateNotificationPreferences(w http.ResponseWriter, r 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateNotificationPreferencesResponseObject); ok {
 		if err := validResponse.VisitUpdateNotificationPreferencesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPushConfig operation middleware
+func (sh *strictHandler) GetPushConfig(w http.ResponseWriter, r *http.Request, orgId OrgId) {
+	var request GetPushConfigRequestObject
+
+	request.OrgId = orgId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPushConfig(ctx, request.(GetPushConfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPushConfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPushConfigResponseObject); ok {
+		if err := validResponse.VisitGetPushConfigResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

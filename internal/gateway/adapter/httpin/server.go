@@ -33,9 +33,11 @@ type Server struct {
 	rules     monitoringport.MonitoringRules
 	// notifications — контактные каналы Notifications (R0.8.1).
 	notifications notificationport.Notifications
-	authz         authz.Authorizer
-	sessions      *session.Manager
-	confirmer     Confirmer
+	// webPushKey — публичный ключ VAPID; пусто — push выключен (R0.8.6).
+	webPushKey string
+	authz      authz.Authorizer
+	sessions   *session.Manager
+	confirmer  Confirmer
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -58,6 +60,9 @@ type Deps struct {
 	Monitoring monitoringport.MonitoringRules
 	// Notifications — контактные каналы модуля Notifications (R0.8.1).
 	Notifications notificationport.Notifications
+	// WebPushPublicKey — публичный ключ VAPID сервера приложения Web Push
+	// (webpush.vapid_public_key); пусто — канал push выключен (R0.8.6).
+	WebPushPublicKey string
 	// Authz — решения о доступе (platform/authz): право операции из
 	// x-required-permission контракта проверяется на каждый запрос.
 	Authz authz.Authorizer
@@ -69,6 +74,7 @@ type Deps struct {
 // NewServer собирает обработчики над портами модулей.
 func NewServer(d Deps) *Server {
 	return &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
-		rules: d.Monitoring, notifications: d.Notifications, authz: d.Authz, sessions: d.Sessions,
+		rules: d.Monitoring, notifications: d.Notifications, webPushKey: d.WebPushPublicKey, authz: d.Authz,
+		sessions:  d.Sessions,
 		confirmer: d.Confirmer}
 }

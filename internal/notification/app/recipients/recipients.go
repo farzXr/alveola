@@ -8,11 +8,15 @@
 // роли площадки (обратный запрос LookupSubjects к движку прав, scopeFilter
 // 10d/02) — с площадками, R1.3.
 //
-// Канал каждого адресата — адрес его учётной записи (гарантированный
+// Каналы каждого адресата — адрес его учётной записи (гарантированный
 // канал, решение Р-6): Selector заводит его, если его ещё нет
-// (channels.Manager.SyncAccountEmail). Адрес берётся из перечня
+// (channels.Manager.SyncAccountEmail); адрес берётся из перечня
 // участников модуля tenant, а не хранится здесь (10d/02, Recipient:
-// «Email берётся из профиля IdP»).
+// «Email берётся из профиля IdP»). Плюс подтверждённые push-подписки
+// (R0.8.6): дополнительный канал — добавив подписку, пользователь выбрал
+// его (FR-28); предпочтения каналов и выбор провайдера без трансграничной
+// передачи (RuStore, NFR-COMPL-2) — когда провайдеров станет больше одного
+// (R2).
 package recipients
 
 import (
@@ -32,6 +36,9 @@ type Members interface {
 // Channels — контактные каналы (*channels.Manager).
 type Channels interface {
 	SyncAccountEmail(ctx context.Context, tenantID, userID uuid.UUID, email string) (domain.ContactChannel, error)
+	// VerifiedChannels — подтверждённые каналы пользователя вида channel
+	// (R0.8.6: push-подписки).
+	VerifiedChannels(ctx context.Context, tenantID, userID uuid.UUID, channel domain.Channel) ([]domain.ContactChannel, error)
 }
 
 // Recipient — адресат: пользователь и его каналы доставки (10d/02,
@@ -77,7 +84,11 @@ func (s *Selector) Select(ctx context.Context, a domain.AlertRef) ([]Recipient, 
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, Recipient{UserID: m.UserID, Channels: []domain.ContactChannel{email}})
+			push, err := s.channels.VerifiedChannels(ctx, a.TenantID, m.UserID, domain.ChannelPush)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, Recipient{UserID: m.UserID, Channels: append([]domain.ContactChannel{email}, push...)})
 		}
 		if resp.NextCursor == "" {
 			return out, nil

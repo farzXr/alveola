@@ -140,6 +140,21 @@ func (c Config) crossRules() []string {
 			problems = append(problems, "session.cookie_name: имя с префиксом __Host- требует session.secure=true")
 		}
 	}
+	// Ключи VAPID без контакта, контакт без ключей и половина пары — не
+	// рабочий канал push, а отказ первой же доставки.
+	w := c.WebPush
+	set := 0
+	for _, v := range []string{w.VAPIDPublicKey, w.VAPIDPrivateKey.Reveal(), w.Subject} {
+		if v != "" {
+			set++
+		}
+	}
+	if set > 0 && set < 3 {
+		problems = append(problems, "webpush: vapid_public_key, vapid_private_key и subject задаются вместе")
+	}
+	if w.Subject != "" && !strings.HasPrefix(w.Subject, "mailto:") && !strings.HasPrefix(w.Subject, "https://") {
+		problems = append(problems, "webpush.subject: ожидается mailto: или https:")
+	}
 	return problems
 }
 
