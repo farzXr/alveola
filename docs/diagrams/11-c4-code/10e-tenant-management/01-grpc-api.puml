@@ -5,10 +5,11 @@ skinparam classAttributeIconSize 0
 hide empty members
 title Level 4 — gRPC API (Tenant Management)
 
-package "gen/tenantv1 (СГЕНЕРИРОВАНО)" #ECEFF1 {
+package "gen/alveola/tenant/v1 (СГЕНЕРИРОВАНО)" #ECEFF1 {
     interface TenantServiceServer <<generated>> {
-        +CreateTenant / GetTenant / ListTenants
-        +CheckDeviceQuota / CheckRuleQuota
+        +CreateTenant / GetTenant / ConfirmOwnerEmail / ListTenants
+        +GetPlanLimits
+        +CheckDeviceQuota / CheckRuleQuota (устарели, Р-11)
         +CheckUserQuota / CheckSiteQuota / GetUsageReport
         +InviteUser / AcceptInvitation / AssignRole / RemoveMember
         +CreateSite / RenameSite / GetSite / ListSites / DeleteSite
@@ -37,7 +38,7 @@ package "internal/tenant/adapter/grpcin" #E8F5E9 {
 
     class callerPolicy <<table>> {
         --
-        GetSite, Check*Quota
+        GetTenant, GetPlanLimits, GetSite
           вызывают Device Identity и
           Monitoring & Rules — служебные
           методы, доступны сервисам

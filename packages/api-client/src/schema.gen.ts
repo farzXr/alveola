@@ -17,7 +17,7 @@ export interface paths {
          * Регистрация новой организации (FR-1)
          * @description Вызывается **аутентифицированным** пользователем, у которого ещё нет организации: токен обязателен, claim tenant_id в нём отсутствует. Владельцем становится субъект токена (claim sub).
          *     Анонимный вызов отвергнут по четырём причинам: поле ownerEmail никак не связано с учётной записью, поэтому организацию можно создать на чужой адрес; лимит частоты по организации к анониму неприменим, из-за чего объявленные 429 и заголовки X-RateLimit-* были нереализуемы; ключ идемпотентности Gateway включает идентификаторы организации и пользователя, которых здесь нет; предварительная регистрация с подтверждением адреса закрывает заодно FR-5.
-         *     Тарифный план при создании фиксирован (trial) и в запросе не передаётся: иначе платный тариф выбирался бы без оплаты.
+         *     Тарифный план при создании фиксирован (trial): поле plan необязательно, и сервер принимает в нём только trial — иное значение даёт 422 с указателем /plan; иначе платный тариф выбирался бы без оплаты. Перечисление plan в схеме запроса шире только ради совместимости порождённых типов.
          *     Ответ 409 «организация с таким названием существует» заменён на 201: названия не уникальны глобально, а прежний ответ позволял перебором узнавать названия организаций-клиентов.
          */
         post: operations["createOrganization"];
@@ -140,7 +140,7 @@ export interface paths {
         };
         /**
          * Список площадок организации (FR-53)
-         * @description Для носителя роли уровня площадки возвращаются только доступные ему площадки (FR-10a). Область действия разрешается на стороне платформы: роли уровня площадки в токене не передаются — они изменчивы, а токен кэшируется клиентом (05-api-contracts-overview.md, раздел 2.2).
+         * @description Для носителя роли уровня площадки возвращаются только доступные ему площадки (FR-10a). Область действия разрешается на стороне платформы: роли уровня площадки в токене не передаются — они изменчивы, а токен кэшируется клиентом (05-api-contracts-overview.md, раздел 2.5).
          */
         get: operations["listSites"];
         put?: never;
@@ -403,7 +403,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Журнал тревог организации (FR-31) */
+        /**
+         * Журнал тревог организации (FR-31)
+         * @description Новые первыми — по убыванию id (UUIDv7 упорядочен по моменту срабатывания): журнал открывают ради последних тревог. Интервал from/to — полуинтервал [from, to) по triggeredAt; from не раньше to — пустой журнал, а не ошибка.
+         */
         get: operations["listAlerts"];
         put?: never;
         post?: never;
@@ -1366,7 +1369,7 @@ export interface components {
              * Format: uri
              * @enum {string}
              */
-            type: "https://api.alveola.ru/problems/not-found" | "https://api.alveola.ru/problems/forbidden" | "https://api.alveola.ru/problems/unauthorized" | "https://api.alveola.ru/problems/validation-failed" | "https://api.alveola.ru/problems/bad-request" | "https://api.alveola.ru/problems/conflict" | "https://api.alveola.ru/problems/quota-exceeded" | "https://api.alveola.ru/problems/plan-feature-unavailable" | "https://api.alveola.ru/problems/rate-limited" | "https://api.alveola.ru/problems/claim-locked" | "https://api.alveola.ru/problems/authz-unavailable" | "https://api.alveola.ru/problems/tenant-suspended" | "https://api.alveola.ru/problems/tenant-blocked" | "https://api.alveola.ru/problems/precondition-failed" | "https://api.alveola.ru/problems/site-not-empty" | "https://api.alveola.ru/problems/downgrade-blocked" | "https://api.alveola.ru/problems/internal";
+            type: "https://api.alveola.ru/problems/not-found" | "https://api.alveola.ru/problems/forbidden" | "https://api.alveola.ru/problems/unauthorized" | "https://api.alveola.ru/problems/validation-failed" | "https://api.alveola.ru/problems/bad-request" | "https://api.alveola.ru/problems/conflict" | "https://api.alveola.ru/problems/quota-exceeded" | "https://api.alveola.ru/problems/plan-feature-unavailable" | "https://api.alveola.ru/problems/rate-limited" | "https://api.alveola.ru/problems/authz-unavailable" | "https://api.alveola.ru/problems/tenant-suspended" | "https://api.alveola.ru/problems/tenant-blocked" | "https://api.alveola.ru/problems/precondition-failed" | "https://api.alveola.ru/problems/site-not-empty" | "https://api.alveola.ru/problems/downgrade-blocked" | "https://api.alveola.ru/problems/internal";
             title: string;
             status: number;
             /** @description Пояснение для человека. Для ответа 404 текст одинаков во всех неразличимых случаях (FR-51). */
@@ -1576,7 +1579,7 @@ export interface components {
             room?: string;
             /** @enum {string} */
             status: "provisioned" | "bound" | "unbound" | "blocked";
-            /** @description Текущее состояние подключения. Включается в карточку и в список, чтобы дашборд не выполнял отдельный запрос на каждое устройство. */
+            /** @description Текущее состояние подключения. Включается в карточку и в список, чтобы дашборд не выполнял отдельный запрос на каждое устройство. На R0 сервер поле не заполняет: состояние всех устройств организации отдаёт один запрос getDevicesStatus, и клиент объединяет его со списком. */
             connectivity?: components["schemas"]["DeviceStatus"];
             /** @description Запрошенное значение. Изменение выполняется асинхронной командой (FR-19), поэтому желаемое и фактическое значения разведены: одно поле означало бы, что изменение уже применено, тогда как устройство может быть офлайн. */
             requestedTelemetryIntervalSec?: number;
@@ -1726,7 +1729,10 @@ export interface components {
             forDurationSec?: number | null;
             /** @description Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. Ненулевой период — не меньше 300 секунд (10c/11-repeat-scheduler.puml, intervalRule): меньшие значения не добавляют сведений, но умножают расход квоты оповещений; меньшее значение — 422. */
             repeatIntervalSec?: number | null;
-            /** @enum {string|null} */
+            /**
+             * @description null или отсутствие поля при создании — warning: предупреждение не будит дежурного ночью, как critical, и не теряется среди информационных.
+             * @enum {string|null}
+             */
             severity?: "info" | "warning" | "critical" | null;
         };
         DeviceScopedRule: components["schemas"]["ThresholdRuleCommon"] & {
@@ -2062,7 +2068,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description Токен отсутствует, истёк или не прошёл проверку подписи */
+        /** @description Токен отсутствует, истёк или не прошёл проверку подписи — либо действителен, но второй фактор не подтверждён или устарел для операции, которая его требует (FR-2a). Во втором случае ответ несёт заголовок WWW-Authenticate по RFC 9470 (error="insufficient_user_authentication", acr_values, max_age): клиент повторяет вход с этими параметрами, а не считает сессию истёкшей. Тип проблемы в обоих случаях — unauthorized. */
         Unauthorized: {
             headers: {
                 [name: string]: unknown;
@@ -2156,7 +2162,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Зависимость временно недоступна. Существенно для одного случая: при недоступности движка авторизации Gateway отвечает 503 с Retry-After, а НЕ 403 или 404 — иначе отказ инфраструктуры неотличим от отсутствия доступа, не виден показателю ошибок 5xx, и клиент вместо повтора считает, что права отобраны. */
+        /** @description Зависимость временно недоступна. Существенно для одного случая: при недоступности движка авторизации Gateway отвечает 503 с Retry-After, а НЕ 403 или 404 — иначе отказ инфраструктуры неотличим от отсутствия доступа, не виден показателю ошибок 5xx, и клиент вместо повтора считает, что права отобраны. Тип проблемы — authz-unavailable, единственный тип ответа 503 в каталоге: им отвечают и отказ источника ролей (на R0 — PostgreSQL), и недоступность поставщика идентичности при проверке токена (иначе клиент сбросил бы сессию при сбое Keycloak), и прочие отказы зависимостей. Retry-After — 5 секунд у любого ответа 503: порядок восстановления соединения с источником ролей и не дольше, чем пользователь ждёт ответа экрана; без значения клиент либо повторяет немедленно, нагружая восстанавливающуюся зависимость, либо не повторяет вовсе. */
         ServiceUnavailable: {
             headers: {
                 "Retry-After": components["headers"]["RetryAfter"];
@@ -2184,7 +2190,7 @@ export interface components {
         IncludeUnassigned: boolean;
         /** @description Значение ETag, полученное при чтении ресурса */
         IfMatch: string;
-        /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+        /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
         IdempotencyKey: string;
     };
     requestBodies: never;
@@ -2195,7 +2201,7 @@ export interface components {
         ETag: string;
         /** @description Предел запросов в окне для текущего тарифа */
         RateLimitLimit: number;
-        /** @description Остаток запросов в текущем окне (политика 2.6) */
+        /** @description Остаток запросов в текущем окне (05-api-contracts-overview.md, раздел 2.11) */
         RateLimitRemaining: number;
         /** @description Unix-время сброса окна лимита */
         RateLimitReset: number;
@@ -2210,7 +2216,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -2234,6 +2240,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
             409: components["responses"]["Conflict"];
             422: components["responses"]["ValidationProblem"];
             429: components["responses"]["TooManyRequests"];
@@ -2320,6 +2327,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvitationList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2331,7 +2339,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2378,7 +2386,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2397,6 +2405,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2429,6 +2438,7 @@ export interface operations {
                     "application/json": components["schemas"]["MemberList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2440,7 +2450,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2459,6 +2469,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2479,7 +2490,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2548,6 +2559,7 @@ export interface operations {
                     "application/json": components["schemas"]["SiteList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2559,7 +2571,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2637,7 +2649,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2657,6 +2669,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2679,7 +2692,7 @@ export interface operations {
             header: {
                 /** @description Значение ETag, полученное при чтении ресурса */
                 "If-Match": components["parameters"]["IfMatch"];
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2740,6 +2753,7 @@ export interface operations {
                     "application/json": components["schemas"]["SiteRoleGrantList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2751,7 +2765,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2801,7 +2815,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2822,6 +2836,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2833,7 +2848,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2873,7 +2888,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -2894,6 +2909,7 @@ export interface operations {
                     "application/json": components["schemas"]["Device"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2931,6 +2947,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -2942,7 +2959,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3026,7 +3043,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3047,6 +3064,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceUnbindResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -3059,7 +3077,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3174,7 +3192,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -3214,7 +3232,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -3283,6 +3301,7 @@ export interface operations {
                     "application/json": components["schemas"]["ThresholdRuleList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -3294,7 +3313,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3323,7 +3342,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.5). Исчерпанный лимит правил на устройство — не конфликт, а 429 quota-exceeded с ресурсом rules (FR-24, FR-11a). */
+            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.9). Исчерпанный лимит правил на устройство — не конфликт, а 429 quota-exceeded с ресурсом rules (FR-24, FR-11a). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3371,7 +3390,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3390,10 +3409,11 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.5). */
+            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.9). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3412,7 +3432,7 @@ export interface operations {
             header: {
                 /** @description Значение ETag, полученное при чтении ресурса */
                 "If-Match": components["parameters"]["IfMatch"];
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3442,7 +3462,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.5). */
+            /** @description Тот же Idempotency-Key с другим запросом либо повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.9). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3490,6 +3510,7 @@ export interface operations {
                     "application/json": components["schemas"]["AlertList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -3530,7 +3551,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3551,6 +3572,7 @@ export interface operations {
                     "application/json": components["schemas"]["Alert"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -3596,6 +3618,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationLog"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -3638,7 +3661,7 @@ export interface operations {
             header: {
                 /** @description Значение ETag, полученное при чтении ресурса */
                 "If-Match": components["parameters"]["IfMatch"];
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3703,6 +3726,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContactChannelList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -3714,7 +3738,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3765,7 +3789,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3862,7 +3886,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3931,6 +3955,7 @@ export interface operations {
                     "application/json": components["schemas"]["InvoiceList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -3964,6 +3989,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -3975,7 +4001,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4066,6 +4092,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupportOrganizationList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
@@ -4076,7 +4103,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4115,7 +4142,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4152,7 +4179,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4191,7 +4218,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4253,6 +4280,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuditLogPage"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             429: components["responses"]["TooManyRequests"];
@@ -4262,7 +4290,7 @@ export interface operations {
     startLogin: {
         parameters: {
             query?: {
-                /** @description Относительный путь возврата после входа; абсолютные URI отклоняются */
+                /** @description Относительный путь возврата после входа, по умолчанию «/». Абсолютные URI, пути вида //host и пути с обратной косой чертой отклоняются (400): браузер понял бы их как адрес другого сайта — открытое перенаправление после входа. */
                 returnTo?: string;
                 /** @description Псевдоним корпоративного провайдера идентификации для входа через федерацию (FR-3, тариф Enterprise). Отсутствие означает вход через управляемый realm платформы. */
                 idpAlias?: string;
@@ -4388,7 +4416,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -4405,6 +4433,7 @@ export interface operations {
                     "application/json": components["schemas"]["DataRequest"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             /** @description Пользователь является единственным владельцем организации (FR-50) */
             409: {
@@ -4423,7 +4452,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -4440,6 +4469,7 @@ export interface operations {
                     "application/json": components["schemas"]["DataRequest"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
@@ -4449,7 +4479,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4468,6 +4498,7 @@ export interface operations {
                     "application/json": components["schemas"]["Member"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
             /** @description Пользователь уже состоит в другой организации */
@@ -4487,7 +4518,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4544,7 +4575,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4564,6 +4595,7 @@ export interface operations {
                     "application/json": components["schemas"]["Subscription"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -4576,7 +4608,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4596,6 +4628,7 @@ export interface operations {
                     "application/json": components["schemas"]["Subscription"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -4671,6 +4704,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceCommandList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -4682,7 +4716,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4740,6 +4774,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceCommand"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -4774,6 +4809,7 @@ export interface operations {
                     "application/json": components["schemas"]["LatestReadingList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -4806,6 +4842,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeviceStatusList"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -4817,7 +4854,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4858,7 +4895,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4877,6 +4914,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -4921,6 +4959,7 @@ export interface operations {
                     "application/json": components["schemas"]["ActivityLogPage"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["PlanFeatureUnavailable"];
             404: components["responses"]["NotFound"];
@@ -4960,7 +4999,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
                 /** @description Значение ETag, полученное при чтении ресурса */
                 "If-Match": components["parameters"]["IfMatch"];
@@ -5024,7 +5063,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -5065,7 +5104,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
                 "Idempotency-Key": components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -5129,6 +5168,7 @@ export interface operations {
                     "application/json": components["schemas"]["SupportDeviceView"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

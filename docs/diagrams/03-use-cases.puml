@@ -176,10 +176,10 @@ OrgAdmin --> UC_THRESH
 OrgAdmin --> UC_USAGE
 OrgAdmin --> UC_EXPORT_HISTORY
 OrgAdmin --> UC_NOTIF_LOG
+OrgAdmin --> UC_ASSIGN_ROLE
+OrgAdmin --> UC_ASSIGN_SITE_ROLE
+OrgAdmin --> UC_REMOVE_MEMBER
 
-Owner --> UC_ASSIGN_ROLE
-Owner --> UC_ASSIGN_SITE_ROLE
-Owner --> UC_REMOVE_MEMBER
 Owner --> UC_SUBSCRIBE
 Owner --> UC_CHANGE_PLAN
 Owner --> UC_EXPORT

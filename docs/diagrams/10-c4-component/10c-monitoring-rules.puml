@@ -51,7 +51,7 @@ Container_Ext(otel, "OpenTelemetry Collector", "OTel", "Трейсы, метри
 
 Container_Boundary(mr, "Monitoring & Rules") {
 
-    Component(grpcapi, "gRPC API", "Go, grpc-go", "CreateRule, UpdateRule, GetRule, ListRules, ListRulesBySite,\nDeleteRule, GetAlert, ListAlerts, AcknowledgeAlert, ResolveAlert.\nПерехватчики: трассировка, проверка заголовка организации,\nприём уже разрешённого перечня площадок от шлюза.\nСостав методов совпадает с контрактом ровно: метода оценки\nпоказания здесь нет — показания приходят сообщением")
+    Component(grpcapi, "gRPC API", "Go, grpc-go", "CreateRule, UpdateRule, GetRule, ListRules, ListRulesBySite,\nDeleteRule, CountRules, GetAlert, ListAlerts, AcknowledgeAlert, ResolveAlert.\nПерехватчики: трассировка, проверка заголовка организации,\nприём уже разрешённого перечня площадок от шлюза.\nСостав методов совпадает с контрактом ровно: метода оценки\nпоказания здесь нет — показания приходят сообщением")
 
     Component(rulemgr, "Rule Manager", "Go", "Создание и изменение правил уровня устройства и уровня площадки.\nПеред записью проверяет принадлежность объекта организации\nвызовом (внешнего ключа между схемами нет): GetSite для правила\nплощадки, GetDeviceMetadata для правила устройства — иначе\nсуществование чужого устройства раскрывается ответом (FR-51).\nКвота: лимит из GetPlanLimits, ЗАНЯТОЕ считает этот сервис под\nблокировкой в транзакции записи — иначе две параллельные\nоперации превышают лимит (FR-24, решение Р-11)")
 
@@ -85,6 +85,7 @@ Container_Boundary(mr, "Monitoring & Rules") {
 ' ================== СВЯЗИ ==================
 
 Rel(gateway, grpcapi, "Операции над правилами и тревогами", "gRPC (mTLS)")
+Rel(tenant_svc, grpcapi, "CountRules — занятое для отчёта об использовании", "gRPC")
 Rel(grpcapi, rulemgr, "Операции над правилами", "in-process")
 Rel(grpcapi, lifecycle, "Подтверждение, ручное закрытие", "in-process")
 Rel(rulemgr, tenant_svc, "GetPlanLimits, GetSite", "gRPC")

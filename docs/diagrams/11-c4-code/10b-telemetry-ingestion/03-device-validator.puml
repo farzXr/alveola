@@ -67,11 +67,19 @@ package "internal/telemetry/ingestion/app/validate" #E8F5E9 {
         --
         устройство не найдено
             → DEVICE_UNKNOWN
-        устройство не привязано
-            → DEVICE_UNBOUND
+        устройство заблокировано, его
         сертификат отозван или истёк
             → DEVICE_BLOCKED
-        организация приостановлена
+        устройство не привязано
+            → DEVICE_UNBOUND
+        организация заблокирована
+        администратором (BLOCKED_ADMIN)
+            → TENANT_BLOCKED
+        организация не в TRIAL, ACTIVE
+        или PENDING_PAYMENT (до
+        подтверждения адреса,
+        приостановлена за неоплату,
+        ожидает удаления)
             → TENANT_SUSPENDED
         реестр недоступен
             → DOWNSTREAM_UNAVAILABLE
@@ -92,7 +100,7 @@ package "internal/telemetry/ingestion/app/validate" #E8F5E9 {
     }
 
     interface DeviceResolver <<port>> {
-        +ValidateDevice(ctx, DeviceID) (Resolution, error)
+        +ResolveDevice(ctx, DeviceID) (Resolution, error)
         --
         Вызывается БЕЗ x-tenant-id:
         организация здесь как раз и
@@ -107,7 +115,7 @@ package "internal/telemetry/ingestion/app/validate" #E8F5E9 {
         +Invalidate(ctx, DeviceID, generation int64) error
         --
         Запись принимается, только если её
-        версия привязки больше уже
+        версия привязки не меньше
         сохранённой (04). Время жизни
         задаёт сам кэш, а не вызывающий:
         иначе два места определяют один

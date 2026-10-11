@@ -1,11 +1,11 @@
 ' Level 4 — Device / Claim Code Verifier
-' Пакет: internal/device/domain/claim
+' Пакет: internal/device/identity/domain
 @startuml
 skinparam classAttributeIconSize 0
 hide empty members
 title Level 4 — Claim Code Verifier (Device Identity)
 
-package "internal/device/domain/claim" #E8F5E9 {
+package "internal/device/identity/domain" #E8F5E9 {
 
     class Verifier <<struct>> {
         -repo : ClaimRepository
@@ -20,9 +20,9 @@ package "internal/device/domain/claim" #E8F5E9 {
 
     class DeviceClaim <<struct>> {
         +DeviceID : DeviceID
-        +ClaimCodeHash : [32]byte
+        +ClaimCodeHMAC : [32]byte
         +FailedAttempts : int
-        +Locked : bool
+        +LockedUntil : *time.Time
         +RotatedAt : time.Time
         --
         Открытого кода в типе НЕТ:
@@ -31,8 +31,16 @@ package "internal/device/domain/claim" #E8F5E9 {
     }
 
     interface Hasher <<port>> {
-        +Hash(code Secret) [32]byte
+        +Hash(DeviceID, code Secret) [32]byte
         +Compare(code Secret, h [32]byte) bool
+        --
+        Hash — имитовставка HMAC-SHA256 с
+        ключом платформы (crypto.hmac_key)
+        над меткой области, device_id и
+        кодом: без ключа копия базы
+        бесполезна, а имитовставку одного
+        устройства нельзя перенести в
+        строку другого (FR-14b)
         --
         Compare — сравнение за постоянное
         время (subtle.ConstantTimeCompare).

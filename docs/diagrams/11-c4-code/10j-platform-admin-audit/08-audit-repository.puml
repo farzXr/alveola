@@ -27,9 +27,15 @@ title Level 4 — Audit Repository (Platform Admin & Audit)
 package "internal/admin/adapter/repo" #E8F5E9 {
 
     interface AuditRepository <<port>> {
-        +Insert(ctx, AuditEntry) (uuid.UUID, error)
-        +Complete(ctx, uuid.UUID, Outcome) error
-        +Query(ctx, Filter) ([]AuditEntry, string, error)
+        +Append(ctx, Entry) error
+        --
+        Порт объявлен в internal/admin/app/audit
+        (audit.Repository), реализация — здесь.
+        Завершение двухфазной операции —
+        вторая запись (phase = COMPLETE,
+        correlation_id), а не отдельный метод.
+        Чтение журнала (Query) добавляется
+        с Audit Query API консоли (R1.4.2)
         --
         Методов Update и Delete НЕТ
         и не будет: интерфейс не
@@ -39,21 +45,41 @@ package "internal/admin/adapter/repo" #E8F5E9 {
     class PGAuditRepo <<struct>> {
         -pool : *pg.AuditPool
         --
-        ОТДЕЛЬНЫЙ пул с ролью
-        alveola_audit
+        repo.AuditRepo. pg.AuditPool — тот же
+        пул приложения с SET LOCAL ROLE
+        alveola_audit_writer в каждой
+        транзакции: набор прав тот же, что у
+        отдельного пула, без второго пароля и
+        второго лимита соединений. Вставка —
+        без RETURNING: права SELECT у роли
+        записи нет
     }
 
     class auditRole <<db>> {
         --
-        Роль записи:
-        GRANT INSERT, SELECT
-          ON audit.audit_log,
-             audit.activity_log
-          TO alveola_audit;
+        Роль записи (только INSERT):
+        GRANT INSERT
+          ON audit.audit_log
+          TO alveola_audit_writer;
+        CREATE POLICY writer_insert
+          ON audit.audit_log
+          FOR INSERT
+          TO alveola_audit_writer
+          WITH CHECK (true);
+        --
+        Рабочая роль — записи своей
+        организации (TC-FR35-03):
+        GRANT SELECT ON audit.audit_log
+          TO alveola_app;
+        политика tenant_isolation
+          FOR SELECT TO alveola_app
+        --
+        Владелец отказывается от изменения:
         REVOKE UPDATE, DELETE, TRUNCATE
-          ON audit.audit_log,
-             audit.activity_log
-          FROM alveola_audit;
+          ON audit.audit_log
+          FROM alveola_owner;
+        Таблица audit.activity_log и права
+        на неё — задача R2.7.1
         --
         Роль чтения поперёк организаций
         (доступ И-9):
@@ -85,13 +111,21 @@ package "internal/admin/adapter/repo" #E8F5E9 {
           RETURNS trigger AS $$
         BEGIN
           RAISE EXCEPTION
-            'audit_log is append-only';
+            'audit_log is append-only: % запрещён',
+            TG_OP;
         END $$ LANGUAGE plpgsql;
 
         CREATE TRIGGER audit_immutable
           BEFORE UPDATE OR DELETE
           ON audit.audit_log
           FOR EACH ROW
+          EXECUTE FUNCTION
+            audit.deny_modification();
+
+        CREATE TRIGGER audit_no_truncate
+          BEFORE TRUNCATE
+          ON audit.audit_log
+          FOR EACH STATEMENT
           EXECUTE FUNCTION
             audit.deny_modification();
         --
@@ -125,9 +159,14 @@ package "internal/admin/adapter/repo" #E8F5E9 {
 
     class truncateRule <<db>> {
         --
-        REVOKE TRUNCATE
+        REVOKE ALL ON audit.audit_log
+          FROM PUBLIC;
+        REVOKE UPDATE, DELETE, TRUNCATE
           ON audit.audit_log
-          FROM PUBLIC, alveola_audit;
+          FROM alveola_owner;
+        плюс триггер audit_no_truncate
+        (BEFORE TRUNCATE … FOR EACH
+        STATEMENT, см. triggerGuard)
         --
         **Исправление.** Отзыв прав на
         изменение и удаление не
@@ -147,12 +186,17 @@ package "internal/admin/adapter/repo" #E8F5E9 {
         никаких особых прав, кроме тех,
         что уже выданы.
 
-        Дополнительно: право владельца
-        схемы на опустошение отзывается
-        тоже, а сама операция вынесена в
-        отдельную миграцию, применяемую
-        вручную и только при выводе
-        системы из эксплуатации.
+        Дополнительно: право на опустошение
+        отзывается и у владельца таблицы, а
+        для суперпользователя, на которого
+        отзыв прав не действует, опустошение
+        запрещает триггер на оператор BEFORE
+        TRUNCATE. Откат миграции журнала
+        отвергается (RAISE EXCEPTION в
+        разделе Down): он уничтожил бы журнал
+        без следа. Вывод системы из
+        эксплуатации — отдельная операция,
+        выполняемая вручную, вне миграций.
     }
 
     class rlsRule <<rule>> {
@@ -214,8 +258,13 @@ package "internal/admin/adapter/repo" #E8F5E9 {
         Совместить это в одной таблице с
         неизменяемостью и обезличиванием
         не удаётся: у записей разные сроки
-        хранения (3 года против срока
+        хранения (5 лет против срока
         тарифа) и разные права чтения.
+
+        На R0 создан только журнал
+        операторов (audit.audit_log, R0.2.7);
+        журнал организации (audit.activity_log)
+        — задача R2.7.1 (FR-35a).
 
         | Таблица | Что фиксирует | Кто пишет |
         | Журнал операторов | Действия

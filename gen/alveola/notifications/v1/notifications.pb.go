@@ -29,16 +29,22 @@ const (
 //
 // Введён потому, что канал push не имеет единственной реализации:
 // для Android существует доменный провайдер (RuStore Push), для веба
-// и PWA — собственный сервер Web Push, и только для iOS альтернативы
-// APNs нет. Без явного поля выбор провайдера пришлось бы выводить из
-// формата токена — неявно и ненадёжно.
+// и PWA — Web Push, и только для iOS альтернативы APNs нет. Без явного
+// поля выбор провайдера пришлось бы выводить из формата токена —
+// неявно и ненадёжно.
 //
 // Приоритет доставки: при наличии у пользователя нескольких
 // подтверждённых токенов используется провайдер БЕЗ трансграничной
-// передачи (PUSH_PROVIDER_WEBPUSH, PUSH_PROVIDER_RUSTORE), а
-// трансграничный — как резервный. Это обязательство поведения
-// системы по NFR-COMPL-2, а не рекомендация
-// (08-threat-model-and-data-protection.md, раздел 2.6).
+// передачи — единственный такой PUSH_PROVIDER_RUSTORE, — а
+// трансграничные (APNs, FCM, HMS, Web Push) — как резервные. Web Push не
+// является каналом без посредника: сообщение уходит на адрес службы
+// push браузера (Google, Mozilla, Apple), VAPID лишь аутентифицирует
+// сервер приложения (NFR-COMPL-2; 08-threat-model-and-data-protection.md,
+// раздел 5.7). Это обязательство поведения системы, а не рекомендация.
+//
+// Перечисление сообщениями этого файла не используется (поле
+// push_provider — alveola.common.v1.PushProvider); оставлено, потому
+// что удаление несовместимо.
 type PushProvider int32
 
 const (
@@ -46,7 +52,7 @@ const (
 	PushProvider_PUSH_PROVIDER_APNS        PushProvider = 1 // iOS, вне РФ — альтернативы нет
 	PushProvider_PUSH_PROVIDER_FCM         PushProvider = 2 // Android с сервисами Google, вне РФ — резервный
 	PushProvider_PUSH_PROVIDER_RUSTORE     PushProvider = 3 // Android, юрисдикция РФ — приоритетный
-	PushProvider_PUSH_PROVIDER_WEBPUSH     PushProvider = 4 // браузер и PWA, собственный сервер (VAPID)
+	PushProvider_PUSH_PROVIDER_WEBPUSH     PushProvider = 4 // браузер и PWA, служба push браузера вне РФ (VAPID)
 )
 
 // Enum value maps for PushProvider.
@@ -102,7 +108,7 @@ const (
 	DeliveryStatus_DELIVERY_STATUS_SENT        DeliveryStatus = 2
 	DeliveryStatus_DELIVERY_STATUS_DELIVERED   DeliveryStatus = 3
 	DeliveryStatus_DELIVERY_STATUS_FAILED      DeliveryStatus = 4
-	DeliveryStatus_DELIVERY_STATUS_SUPPRESSED  DeliveryStatus = 5 // подавлено режимом «Не беспокоить»
+	DeliveryStatus_DELIVERY_STATUS_SUPPRESSED  DeliveryStatus = 5 // не отправлялось; причина — SuppressionReason
 )
 
 // Enum value maps for DeliveryStatus.
@@ -696,7 +702,10 @@ func (x *AlertLifecycleChangeRequest) GetChangedAt() *timestamppb.Timestamp {
 
 type AlertLifecycleChangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Сколько запланированных напоминаний было отменено этим переходом
+	// Сколько незавершённых доставок (QUEUED) отменено этим переходом.
+	// Имя поля историческое: напоминания планирует и отменяет Monitoring
+	// & Rules (решение Р-3), Notifications отменяет только доставки, уже
+	// стоящие в его очереди.
 	CancelledReminders int32 `protobuf:"varint,1,opt,name=cancelled_reminders,json=cancelledReminders,proto3" json:"cancelled_reminders,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -754,6 +763,15 @@ type NotificationDelivery struct {
 	Attempt           int32                  `protobuf:"varint,10,opt,name=attempt,proto3" json:"attempt,omitempty"`
 	SentAt            *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=sent_at,json=sentAt,proto3" json:"sent_at,omitempty"`
 	DeliveredAt       *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=delivered_at,json=deliveredAt,proto3" json:"delivered_at,omitempty"`
+	// Площадка тревоги — снимок (FR-57); пусто — нераспределено либо
+	// системное уведомление. Нужна фильтру журнала по площадке (FR-58).
+	SiteId string `protobuf:"bytes,13,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
+	// Номер напоминания: 0 — первичное оповещение (пара alert_id,
+	// repeat_index — ключ идемпотентности доставки).
+	RepeatIndex int32 `protobuf:"varint,14,opt,name=repeat_index,json=repeatIndex,proto3" json:"repeat_index,omitempty"`
+	// Причина подавления у status = DELIVERY_STATUS_SUPPRESSED: журнал
+	// обязан показывать, почему оповещение не ушло (US-608).
+	SuppressionReason SuppressionReason `protobuf:"varint,15,opt,name=suppression_reason,json=suppressionReason,proto3,enum=alveola.notifications.v1.SuppressionReason" json:"suppression_reason,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -872,6 +890,27 @@ func (x *NotificationDelivery) GetDeliveredAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *NotificationDelivery) GetSiteId() string {
+	if x != nil {
+		return x.SiteId
+	}
+	return ""
+}
+
+func (x *NotificationDelivery) GetRepeatIndex() int32 {
+	if x != nil {
+		return x.RepeatIndex
+	}
+	return 0
+}
+
+func (x *NotificationDelivery) GetSuppressionReason() SuppressionReason {
+	if x != nil {
+		return x.SuppressionReason
+	}
+	return SuppressionReason_SUPPRESSION_REASON_UNSPECIFIED
+}
+
 type GetNotificationLogRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -879,7 +918,11 @@ type GetNotificationLogRequest struct {
 	UserId   string                 `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	// Фильтр по площадке (FR-58). Без него сотрудник с ролью на одной
 	// площадке получает журнал доставки по всей организации.
-	SiteFilter    *v1.SiteFilter  `protobuf:"bytes,4,opt,name=site_filter,json=siteFilter,proto3" json:"site_filter,omitempty"`
+	SiteFilter *v1.SiteFilter `protobuf:"bytes,4,opt,name=site_filter,json=siteFilter,proto3" json:"site_filter,omitempty"`
+	// Интервал по моменту создания записи. В REST
+	// (listNotificationDeliveries) фильтра по времени нет, и на R0 поле не
+	// обрабатывается; задача, которой он понадобится, добавит его в REST
+	// вместе с обработкой.
 	Range         *v1.TimeRange   `protobuf:"bytes,5,opt,name=range,proto3" json:"range,omitempty"`
 	Page          *v1.PageRequest `protobuf:"bytes,6,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -1523,8 +1566,12 @@ type VerifyContactChannelRequest struct {
 	ChannelId        string                 `protobuf:"bytes,1,opt,name=channel_id,json=channelId,proto3" json:"channel_id,omitempty"`
 	TenantId         string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	VerificationCode string                 `protobuf:"bytes,3,opt,name=verification_code,json=verificationCode,proto3" json:"verification_code,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Владелец канала — пользователь вызова. Подтверждать можно только
+	// свой канал (x-required-permission: self): канал другого пользователя
+	// — NOT_FOUND, как у RemoveContactChannelRequest.
+	UserId        string `protobuf:"bytes,4,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *VerifyContactChannelRequest) Reset() {
@@ -1574,6 +1621,13 @@ func (x *VerifyContactChannelRequest) GetTenantId() string {
 func (x *VerifyContactChannelRequest) GetVerificationCode() string {
 	if x != nil {
 		return x.VerificationCode
+	}
+	return ""
+}
+
+func (x *VerifyContactChannelRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
 	}
 	return ""
 }
@@ -2330,7 +2384,7 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\n" +
 	"changed_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tchangedAt\"O\n" +
 	"\x1cAlertLifecycleChangeResponse\x12/\n" +
-	"\x13cancelled_reminders\x18\x01 \x01(\x05R\x12cancelledReminders\"\x8c\x04\n" +
+	"\x13cancelled_reminders\x18\x01 \x01(\x05R\x12cancelledReminders\"\xa4\x05\n" +
 	"\x14NotificationDelivery\x12\x1f\n" +
 	"\vdelivery_id\x18\x01 \x01(\tR\n" +
 	"deliveryId\x12\x1b\n" +
@@ -2345,7 +2399,10 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\aattempt\x18\n" +
 	" \x01(\x05R\aattempt\x123\n" +
 	"\asent_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\x06sentAt\x12=\n" +
-	"\fdelivered_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\vdeliveredAt\"\xa9\x02\n" +
+	"\fdelivered_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\vdeliveredAt\x12\x17\n" +
+	"\asite_id\x18\r \x01(\tR\x06siteId\x12!\n" +
+	"\frepeat_index\x18\x0e \x01(\x05R\vrepeatIndex\x12Z\n" +
+	"\x12suppression_reason\x18\x0f \x01(\x0e2+.alveola.notifications.v1.SuppressionReasonR\x11suppressionReason\"\xa9\x02\n" +
 	"\x19GetNotificationLogRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x19\n" +
 	"\balert_id\x18\x02 \x01(\tR\aalertId\x12\x17\n" +
@@ -2401,12 +2458,13 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\aaddress\x18\x04 \x01(\tR\aaddress\x12D\n" +
 	"\rpush_provider\x18\x05 \x01(\x0e2\x1f.alveola.common.v1.PushProviderR\fpushProvider\x12'\n" +
 	"\x0fconsent_version\x18\x06 \x01(\tR\x0econsentVersion\x12'\n" +
-	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKey\"\x86\x01\n" +
+	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKey\"\x9f\x01\n" +
 	"\x1bVerifyContactChannelRequest\x12\x1d\n" +
 	"\n" +
 	"channel_id\x18\x01 \x01(\tR\tchannelId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12+\n" +
-	"\x11verification_code\x18\x03 \x01(\tR\x10verificationCode\"\x86\x01\n" +
+	"\x11verification_code\x18\x03 \x01(\tR\x10verificationCode\x12\x17\n" +
+	"\auser_id\x18\x04 \x01(\tR\x06userId\"\x86\x01\n" +
 	"\x1aListContactChannelsRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x122\n" +
@@ -2577,57 +2635,58 @@ var file_alveola_notifications_v1_notifications_proto_depIdxs = []int32{
 	1,  // 11: alveola.notifications.v1.NotificationDelivery.status:type_name -> alveola.notifications.v1.DeliveryStatus
 	37, // 12: alveola.notifications.v1.NotificationDelivery.sent_at:type_name -> google.protobuf.Timestamp
 	37, // 13: alveola.notifications.v1.NotificationDelivery.delivered_at:type_name -> google.protobuf.Timestamp
-	40, // 14: alveola.notifications.v1.GetNotificationLogRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
-	41, // 15: alveola.notifications.v1.GetNotificationLogRequest.range:type_name -> alveola.common.v1.TimeRange
-	42, // 16: alveola.notifications.v1.GetNotificationLogRequest.page:type_name -> alveola.common.v1.PageRequest
-	10, // 17: alveola.notifications.v1.NotificationLogPage.deliveries:type_name -> alveola.notifications.v1.NotificationDelivery
-	43, // 18: alveola.notifications.v1.NotificationLogPage.page:type_name -> alveola.common.v1.PageResponse
-	15, // 19: alveola.notifications.v1.SetChannelPreferencesRequest.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
-	44, // 20: alveola.notifications.v1.SetChannelPreferencesRequest.update_mask:type_name -> google.protobuf.FieldMask
-	38, // 21: alveola.notifications.v1.ChannelPreferences.channels:type_name -> alveola.common.v1.Channel
-	16, // 22: alveola.notifications.v1.ChannelPreferences.do_not_disturb:type_name -> alveola.notifications.v1.DoNotDisturbWindow
-	38, // 23: alveola.notifications.v1.ChannelPreferences.critical_channel_during_dnd:type_name -> alveola.common.v1.Channel
-	38, // 24: alveola.notifications.v1.ContactChannel.channel:type_name -> alveola.common.v1.Channel
-	2,  // 25: alveola.notifications.v1.ContactChannel.verification_status:type_name -> alveola.notifications.v1.VerificationStatus
-	37, // 26: alveola.notifications.v1.ContactChannel.verified_at:type_name -> google.protobuf.Timestamp
-	45, // 27: alveola.notifications.v1.ContactChannel.push_provider:type_name -> alveola.common.v1.PushProvider
-	37, // 28: alveola.notifications.v1.ContactChannel.consent_at:type_name -> google.protobuf.Timestamp
-	38, // 29: alveola.notifications.v1.AddContactChannelRequest.channel:type_name -> alveola.common.v1.Channel
-	45, // 30: alveola.notifications.v1.AddContactChannelRequest.push_provider:type_name -> alveola.common.v1.PushProvider
-	42, // 31: alveola.notifications.v1.ListContactChannelsRequest.page:type_name -> alveola.common.v1.PageRequest
-	17, // 32: alveola.notifications.v1.ContactChannelList.channels:type_name -> alveola.notifications.v1.ContactChannel
-	43, // 33: alveola.notifications.v1.ContactChannelList.page:type_name -> alveola.common.v1.PageResponse
-	12, // 34: alveola.notifications.v1.GetNotificationLogResponse.result:type_name -> alveola.notifications.v1.NotificationLogPage
-	15, // 35: alveola.notifications.v1.GetChannelPreferencesResponse.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
-	15, // 36: alveola.notifications.v1.SetChannelPreferencesResponse.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
-	17, // 37: alveola.notifications.v1.AddContactChannelResponse.channel:type_name -> alveola.notifications.v1.ContactChannel
-	17, // 38: alveola.notifications.v1.VerifyContactChannelResponse.channel:type_name -> alveola.notifications.v1.ContactChannel
-	21, // 39: alveola.notifications.v1.ListContactChannelsResponse.result:type_name -> alveola.notifications.v1.ContactChannelList
-	4,  // 40: alveola.notifications.v1.SendSystemNotificationRequest.template:type_name -> alveola.notifications.v1.SystemTemplate
-	31, // 41: alveola.notifications.v1.SendSystemNotificationRequest.direct:type_name -> alveola.notifications.v1.DirectRecipient
-	33, // 42: alveola.notifications.v1.SendSystemNotificationRequest.params:type_name -> alveola.notifications.v1.SendSystemNotificationRequest.ParamsEntry
-	38, // 43: alveola.notifications.v1.DirectRecipient.channel:type_name -> alveola.common.v1.Channel
-	30, // 44: alveola.notifications.v1.NotificationsService.SendSystemNotification:input_type -> alveola.notifications.v1.SendSystemNotificationRequest
-	11, // 45: alveola.notifications.v1.NotificationsService.GetNotificationLog:input_type -> alveola.notifications.v1.GetNotificationLogRequest
-	13, // 46: alveola.notifications.v1.NotificationsService.GetChannelPreferences:input_type -> alveola.notifications.v1.GetChannelPreferencesRequest
-	14, // 47: alveola.notifications.v1.NotificationsService.SetChannelPreferences:input_type -> alveola.notifications.v1.SetChannelPreferencesRequest
-	18, // 48: alveola.notifications.v1.NotificationsService.AddContactChannel:input_type -> alveola.notifications.v1.AddContactChannelRequest
-	19, // 49: alveola.notifications.v1.NotificationsService.VerifyContactChannel:input_type -> alveola.notifications.v1.VerifyContactChannelRequest
-	20, // 50: alveola.notifications.v1.NotificationsService.ListContactChannels:input_type -> alveola.notifications.v1.ListContactChannelsRequest
-	22, // 51: alveola.notifications.v1.NotificationsService.RemoveContactChannel:input_type -> alveola.notifications.v1.RemoveContactChannelRequest
-	32, // 52: alveola.notifications.v1.NotificationsService.SendSystemNotification:output_type -> alveola.notifications.v1.SendSystemNotificationResponse
-	24, // 53: alveola.notifications.v1.NotificationsService.GetNotificationLog:output_type -> alveola.notifications.v1.GetNotificationLogResponse
-	25, // 54: alveola.notifications.v1.NotificationsService.GetChannelPreferences:output_type -> alveola.notifications.v1.GetChannelPreferencesResponse
-	26, // 55: alveola.notifications.v1.NotificationsService.SetChannelPreferences:output_type -> alveola.notifications.v1.SetChannelPreferencesResponse
-	27, // 56: alveola.notifications.v1.NotificationsService.AddContactChannel:output_type -> alveola.notifications.v1.AddContactChannelResponse
-	28, // 57: alveola.notifications.v1.NotificationsService.VerifyContactChannel:output_type -> alveola.notifications.v1.VerifyContactChannelResponse
-	29, // 58: alveola.notifications.v1.NotificationsService.ListContactChannels:output_type -> alveola.notifications.v1.ListContactChannelsResponse
-	23, // 59: alveola.notifications.v1.NotificationsService.RemoveContactChannel:output_type -> alveola.notifications.v1.RemoveContactChannelResponse
-	52, // [52:60] is the sub-list for method output_type
-	44, // [44:52] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	3,  // 14: alveola.notifications.v1.NotificationDelivery.suppression_reason:type_name -> alveola.notifications.v1.SuppressionReason
+	40, // 15: alveola.notifications.v1.GetNotificationLogRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
+	41, // 16: alveola.notifications.v1.GetNotificationLogRequest.range:type_name -> alveola.common.v1.TimeRange
+	42, // 17: alveola.notifications.v1.GetNotificationLogRequest.page:type_name -> alveola.common.v1.PageRequest
+	10, // 18: alveola.notifications.v1.NotificationLogPage.deliveries:type_name -> alveola.notifications.v1.NotificationDelivery
+	43, // 19: alveola.notifications.v1.NotificationLogPage.page:type_name -> alveola.common.v1.PageResponse
+	15, // 20: alveola.notifications.v1.SetChannelPreferencesRequest.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
+	44, // 21: alveola.notifications.v1.SetChannelPreferencesRequest.update_mask:type_name -> google.protobuf.FieldMask
+	38, // 22: alveola.notifications.v1.ChannelPreferences.channels:type_name -> alveola.common.v1.Channel
+	16, // 23: alveola.notifications.v1.ChannelPreferences.do_not_disturb:type_name -> alveola.notifications.v1.DoNotDisturbWindow
+	38, // 24: alveola.notifications.v1.ChannelPreferences.critical_channel_during_dnd:type_name -> alveola.common.v1.Channel
+	38, // 25: alveola.notifications.v1.ContactChannel.channel:type_name -> alveola.common.v1.Channel
+	2,  // 26: alveola.notifications.v1.ContactChannel.verification_status:type_name -> alveola.notifications.v1.VerificationStatus
+	37, // 27: alveola.notifications.v1.ContactChannel.verified_at:type_name -> google.protobuf.Timestamp
+	45, // 28: alveola.notifications.v1.ContactChannel.push_provider:type_name -> alveola.common.v1.PushProvider
+	37, // 29: alveola.notifications.v1.ContactChannel.consent_at:type_name -> google.protobuf.Timestamp
+	38, // 30: alveola.notifications.v1.AddContactChannelRequest.channel:type_name -> alveola.common.v1.Channel
+	45, // 31: alveola.notifications.v1.AddContactChannelRequest.push_provider:type_name -> alveola.common.v1.PushProvider
+	42, // 32: alveola.notifications.v1.ListContactChannelsRequest.page:type_name -> alveola.common.v1.PageRequest
+	17, // 33: alveola.notifications.v1.ContactChannelList.channels:type_name -> alveola.notifications.v1.ContactChannel
+	43, // 34: alveola.notifications.v1.ContactChannelList.page:type_name -> alveola.common.v1.PageResponse
+	12, // 35: alveola.notifications.v1.GetNotificationLogResponse.result:type_name -> alveola.notifications.v1.NotificationLogPage
+	15, // 36: alveola.notifications.v1.GetChannelPreferencesResponse.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
+	15, // 37: alveola.notifications.v1.SetChannelPreferencesResponse.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
+	17, // 38: alveola.notifications.v1.AddContactChannelResponse.channel:type_name -> alveola.notifications.v1.ContactChannel
+	17, // 39: alveola.notifications.v1.VerifyContactChannelResponse.channel:type_name -> alveola.notifications.v1.ContactChannel
+	21, // 40: alveola.notifications.v1.ListContactChannelsResponse.result:type_name -> alveola.notifications.v1.ContactChannelList
+	4,  // 41: alveola.notifications.v1.SendSystemNotificationRequest.template:type_name -> alveola.notifications.v1.SystemTemplate
+	31, // 42: alveola.notifications.v1.SendSystemNotificationRequest.direct:type_name -> alveola.notifications.v1.DirectRecipient
+	33, // 43: alveola.notifications.v1.SendSystemNotificationRequest.params:type_name -> alveola.notifications.v1.SendSystemNotificationRequest.ParamsEntry
+	38, // 44: alveola.notifications.v1.DirectRecipient.channel:type_name -> alveola.common.v1.Channel
+	30, // 45: alveola.notifications.v1.NotificationsService.SendSystemNotification:input_type -> alveola.notifications.v1.SendSystemNotificationRequest
+	11, // 46: alveola.notifications.v1.NotificationsService.GetNotificationLog:input_type -> alveola.notifications.v1.GetNotificationLogRequest
+	13, // 47: alveola.notifications.v1.NotificationsService.GetChannelPreferences:input_type -> alveola.notifications.v1.GetChannelPreferencesRequest
+	14, // 48: alveola.notifications.v1.NotificationsService.SetChannelPreferences:input_type -> alveola.notifications.v1.SetChannelPreferencesRequest
+	18, // 49: alveola.notifications.v1.NotificationsService.AddContactChannel:input_type -> alveola.notifications.v1.AddContactChannelRequest
+	19, // 50: alveola.notifications.v1.NotificationsService.VerifyContactChannel:input_type -> alveola.notifications.v1.VerifyContactChannelRequest
+	20, // 51: alveola.notifications.v1.NotificationsService.ListContactChannels:input_type -> alveola.notifications.v1.ListContactChannelsRequest
+	22, // 52: alveola.notifications.v1.NotificationsService.RemoveContactChannel:input_type -> alveola.notifications.v1.RemoveContactChannelRequest
+	32, // 53: alveola.notifications.v1.NotificationsService.SendSystemNotification:output_type -> alveola.notifications.v1.SendSystemNotificationResponse
+	24, // 54: alveola.notifications.v1.NotificationsService.GetNotificationLog:output_type -> alveola.notifications.v1.GetNotificationLogResponse
+	25, // 55: alveola.notifications.v1.NotificationsService.GetChannelPreferences:output_type -> alveola.notifications.v1.GetChannelPreferencesResponse
+	26, // 56: alveola.notifications.v1.NotificationsService.SetChannelPreferences:output_type -> alveola.notifications.v1.SetChannelPreferencesResponse
+	27, // 57: alveola.notifications.v1.NotificationsService.AddContactChannel:output_type -> alveola.notifications.v1.AddContactChannelResponse
+	28, // 58: alveola.notifications.v1.NotificationsService.VerifyContactChannel:output_type -> alveola.notifications.v1.VerifyContactChannelResponse
+	29, // 59: alveola.notifications.v1.NotificationsService.ListContactChannels:output_type -> alveola.notifications.v1.ListContactChannelsResponse
+	23, // 60: alveola.notifications.v1.NotificationsService.RemoveContactChannel:output_type -> alveola.notifications.v1.RemoveContactChannelResponse
+	53, // [53:61] is the sub-list for method output_type
+	45, // [45:53] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_alveola_notifications_v1_notifications_proto_init() }

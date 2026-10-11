@@ -117,7 +117,10 @@ type ThresholdRule struct {
 	// есть через интервал передачи, что нарушает NFR-PERF-1.
 	ForDurationSec *int32 `protobuf:"varint,8,opt,name=for_duration_sec,json=forDurationSec,proto3,oneof" json:"for_duration_sec,omitempty"`
 	// Период напоминания по неподтверждённой тревоге. Не задано — 900
-	// секунд; 0 отключает напоминания.
+	// секунд; 0 отключает напоминания; ненулевой период — не меньше 300
+	// секунд, меньшее значение — INVALID_ARGUMENT (10c/11, intervalRule:
+	// частые напоминания не добавляют сведений, но умножают расход квоты
+	// оповещений).
 	RepeatIntervalSec *int32                 `protobuf:"varint,9,opt,name=repeat_interval_sec,json=repeatIntervalSec,proto3,oneof" json:"repeat_interval_sec,omitempty"`
 	Severity          v1.Severity            `protobuf:"varint,10,opt,name=severity,proto3,enum=alveola.common.v1.Severity" json:"severity,omitempty"`
 	Enabled           bool                   `protobuf:"varint,11,opt,name=enabled,proto3" json:"enabled,omitempty"`
@@ -284,14 +287,24 @@ type CreateRuleRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	// Ровно одно из двух в зависимости от scope (FR-21c).
-	DeviceId          string                `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
-	Metric            v1.Metric             `protobuf:"varint,3,opt,name=metric,proto3,enum=alveola.common.v1.Metric" json:"metric,omitempty"`
-	Operator          v1.ComparisonOperator `protobuf:"varint,4,opt,name=operator,proto3,enum=alveola.common.v1.ComparisonOperator" json:"operator,omitempty"`
-	Value             float64               `protobuf:"fixed64,5,opt,name=value,proto3" json:"value,omitempty"`
-	HysteresisValue   float64               `protobuf:"fixed64,6,opt,name=hysteresis_value,json=hysteresisValue,proto3" json:"hysteresis_value,omitempty"`
-	ForDurationSec    int32                 `protobuf:"varint,7,opt,name=for_duration_sec,json=forDurationSec,proto3" json:"for_duration_sec,omitempty"`
-	RepeatIntervalSec int32                 `protobuf:"varint,8,opt,name=repeat_interval_sec,json=repeatIntervalSec,proto3" json:"repeat_interval_sec,omitempty"`
-	Severity          v1.Severity           `protobuf:"varint,9,opt,name=severity,proto3,enum=alveola.common.v1.Severity" json:"severity,omitempty"`
+	DeviceId string                `protobuf:"bytes,2,opt,name=device_id,json=deviceId,proto3" json:"device_id,omitempty"`
+	Metric   v1.Metric             `protobuf:"varint,3,opt,name=metric,proto3,enum=alveola.common.v1.Metric" json:"metric,omitempty"`
+	Operator v1.ComparisonOperator `protobuf:"varint,4,opt,name=operator,proto3,enum=alveola.common.v1.ComparisonOperator" json:"operator,omitempty"`
+	Value    float64               `protobuf:"fixed64,5,opt,name=value,proto3" json:"value,omitempty"`
+	// Поля 6–8 без признака присутствия, хотя «0» и «не задано» у них
+	// различаются (ThresholdRule, FR-21a): 0 — гистерезис ровно на пороге,
+	// срабатывание на первом показании, без напоминаний; не задано —
+	// умолчание. Добавить optional к существующим полям buf breaking не
+	// позволяет («changed cardinality»), поэтому порт модуля на R0 —
+	// указатели, а REST передаёт «не задано» значением null. Совместимое
+	// исправление (новые поля с присутствием, 6–8 — deprecated) выбирается
+	// в R2.5.1, до выделения сервиса (R2.5.4).
+	HysteresisValue   float64 `protobuf:"fixed64,6,opt,name=hysteresis_value,json=hysteresisValue,proto3" json:"hysteresis_value,omitempty"`
+	ForDurationSec    int32   `protobuf:"varint,7,opt,name=for_duration_sec,json=forDurationSec,proto3" json:"for_duration_sec,omitempty"`
+	RepeatIntervalSec int32   `protobuf:"varint,8,opt,name=repeat_interval_sec,json=repeatIntervalSec,proto3" json:"repeat_interval_sec,omitempty"`
+	// SEVERITY_UNSPECIFIED — WARNING: предупреждение — середина шкалы, не
+	// будящая дежурного ночью и не теряющаяся среди информационных.
+	Severity v1.Severity `protobuf:"varint,9,opt,name=severity,proto3,enum=alveola.common.v1.Severity" json:"severity,omitempty"`
 	// Квота правил считается ЗДЕСЬ, а не в Tenant Management (решение
 	// Р-11): эффективный набор правил устройства вне владельца схемы
 	// rules не вычислим. Tenant отдаёт только числовой лимит
@@ -307,10 +320,14 @@ type CreateRuleRequest struct {
 	// бы способом обойти лимит тарифа. При нехватке квоты хотя бы на одном
 	// устройстве — RESOURCE_EXHAUSTED с перечнем устройств.
 	//
-	// Код RESOURCE_EXHAUSTED по умолчанию отображается в HTTP 429.
-	// Здесь требуется 409: 429 означает «повторите позже», тогда как
-	// исчерпанная квота сама не освободится. Отображение задано явно в
-	// Error Mapper (10a/13).
+	// Код RESOURCE_EXHAUSTED отображается в HTTP 429 с типом
+	// quota-exceeded и полем quota (ресурс rules, занято и предел на
+	// устройстве запроса), без Retry-After: исчерпанная квота сама не
+	// освободится, а от превышения частоты её отличает тип проблемы. 409
+	// остаётся конфликту, который клиент разрешает повтором с другими
+	// данными, а исчерпанная квота требует удалить правило или сменить
+	// тариф. Отображение задано явно в Error Mapper (10a/13,
+	// quotaCodeRule).
 	IdempotencyKey string    `protobuf:"bytes,10,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	Scope          RuleScope `protobuf:"varint,11,opt,name=scope,proto3,enum=alveola.monitoringrules.v1.RuleScope" json:"scope,omitempty"`
 	// Заполняется при scope = RULE_SCOPE_SITE. Существование и
@@ -448,8 +465,10 @@ type UpdateRuleRequest struct {
 	UpdateMask     *fieldmaskpb.FieldMask `protobuf:"bytes,4,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
 	IdempotencyKey string                 `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	// Ожидаемая версия правила (ThresholdRule.etag, заголовок If-Match
-	// REST). Не совпала — FAILED_PRECONDITION (412 precondition-failed);
-	// пусто — без проверки.
+	// REST). Не совпала — ABORTED (412 precondition-failed): это конфликт
+	// параллельных изменений, который клиент разрешает перечитыванием и
+	// повтором, а FAILED_PRECONDITION означает состояние, которое повтор
+	// не исправит; пусто — без проверки.
 	IfMatch       string `protobuf:"bytes,13,opt,name=if_match,json=ifMatch,proto3" json:"if_match,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1006,8 +1025,9 @@ type Alert struct {
 	// Номер напоминания: 0 — первичное оповещение.
 	RepeatIndex int32 `protobuf:"varint,12,opt,name=repeat_index,json=repeatIndex,proto3" json:"repeat_index,omitempty"`
 	// Монотонный номер события внутри тревоги. Публикуется в топике
-	// событий; потребитель отбрасывает сообщение с меньшим номером, чем
-	// уже обработанное.
+	// событий; потребитель отбрасывает сообщение с номером не больше уже
+	// обработанного: равный — повторная доставка, меньший — переигранное
+	// старое.
 	Seq                  int64                  `protobuf:"varint,18,opt,name=seq,proto3" json:"seq,omitempty"`
 	Resolution           v1.AlertResolution     `protobuf:"varint,19,opt,name=resolution,proto3,enum=alveola.common.v1.AlertResolution" json:"resolution,omitempty"`
 	TriggeredAt          *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=triggered_at,json=triggeredAt,proto3" json:"triggered_at,omitempty"`

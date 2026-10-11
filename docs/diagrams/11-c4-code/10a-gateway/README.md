@@ -7,7 +7,7 @@
 
 | # | Файл | Компонент на Level 3 | Пакет |
 |---|---|---|---|
-| 01 | [01-http-server.puml](01-http-server.puml) | HTTP Server | `adapter/httpin` |
+| 01 | [01-http-server.puml](01-http-server.puml) | HTTP Server | `platform/httpx` |
 | 02 | [02-middleware-chain.puml](02-middleware-chain.puml) | Middleware Chain | `platform/httpx` |
 | 03 | [03-bff-session-manager.puml](03-bff-session-manager.puml) | BFF Session Manager | `app/session` |
 | 04 | [04-authn-middleware.puml](04-authn-middleware.puml) | AuthN Middleware | `app/authn` |

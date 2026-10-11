@@ -40,7 +40,7 @@ const (
 //
 // Заголовок x-tenant-id обязателен для всех методов, КРОМЕ перечисленных
 // в 05-api-contracts-overview.md: IssueCertificate, RotateCertificate,
-// GetCertificateStatus, ValidateDevice, ForceRebind, ResetClaimCode,
+// GetCertificateStatus, ResolveDevice, ForceRebindDevice, ResetClaimCode,
 // FindDeviceBySerial. У каждого из них организация либо неизвестна по
 // построению, либо вызов выполняется поперёк организаций.
 type DeviceProvisioningServiceClient interface {
@@ -145,7 +145,7 @@ func (c *deviceProvisioningServiceClient) ResetClaimCode(ctx context.Context, in
 //
 // Заголовок x-tenant-id обязателен для всех методов, КРОМЕ перечисленных
 // в 05-api-contracts-overview.md: IssueCertificate, RotateCertificate,
-// GetCertificateStatus, ValidateDevice, ForceRebind, ResetClaimCode,
+// GetCertificateStatus, ResolveDevice, ForceRebindDevice, ResetClaimCode,
 // FindDeviceBySerial. У каждого из них организация либо неизвестна по
 // построению, либо вызов выполняется поперёк организаций.
 type DeviceProvisioningServiceServer interface {
@@ -397,7 +397,8 @@ type DeviceRegistryServiceClient interface {
 	DetachDeviceFromSite(ctx context.Context, in *DetachDeviceFromSiteRequest, opts ...grpc.CallOption) (*DetachDeviceFromSiteResponse, error)
 	// Вызывается конвейером приёма на каждое сообщение при промахе кэша.
 	// Результат разрешено кэшировать на cache_ttl_seconds, но принимать в
-	// кэш только запись с binding_generation больше текущей — иначе
+	// кэш только запись с binding_generation не меньше текущей (маркер
+	// инвалидации хранит номер из события смены привязки) — иначе
 	// задержанное событие смены привязки оставляет в кэше прежнюю
 	// организацию, и показания новой записываются чужой.
 	ResolveDevice(ctx context.Context, in *ResolveDeviceRequest, opts ...grpc.CallOption) (*ResolveDeviceResponse, error)
@@ -578,7 +579,8 @@ type DeviceRegistryServiceServer interface {
 	DetachDeviceFromSite(context.Context, *DetachDeviceFromSiteRequest) (*DetachDeviceFromSiteResponse, error)
 	// Вызывается конвейером приёма на каждое сообщение при промахе кэша.
 	// Результат разрешено кэшировать на cache_ttl_seconds, но принимать в
-	// кэш только запись с binding_generation больше текущей — иначе
+	// кэш только запись с binding_generation не меньше текущей (маркер
+	// инвалидации хранит номер из события смены привязки) — иначе
 	// задержанное событие смены привязки оставляет в кэше прежнюю
 	// организацию, и показания новой записываются чужой.
 	ResolveDevice(context.Context, *ResolveDeviceRequest) (*ResolveDeviceResponse, error)

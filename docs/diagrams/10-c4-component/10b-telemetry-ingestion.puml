@@ -37,7 +37,7 @@ title C4 (Level 3) - Component diagram: Telemetry Ingestion (Core)
 
 Container_Ext(kafka, "Kafka Cluster", "Apache Kafka, KRaft, RF=3", "Вход: telemetry.raw.v1, device.binding.changed.v1\nВыход: telemetry.validated.v1, telemetry.raw.dlq.v1\nОчередь неразобранных названа по ВХОДНОМУ топику: переигрывание\nвыполняется обратно в исходный, и из общей очереди определить его\nможно было бы только разбором каждого сообщения")
 Container_Ext(schema_registry, "Schema Registry", "Apicurio Registry", "Контракты Avro, режим совместимости FULL_TRANSITIVE")
-Container_Ext(device_identity, "Device Identity", "Go", "ValidateDevice: разрешение tenant_id и site_id")
+Container_Ext(device_identity, "Device Identity", "Go", "ResolveDevice: разрешение tenant_id и site_id")
 ContainerDb_Ext(redis, "Redis Cluster", "Redis", "Кэш результата валидации")
 ContainerDb_Ext(clickhouse, "ClickHouse Cluster", "ClickHouse", "telemetry.readings, шардирование по tenant_id")
 Container_Ext(otel, "OpenTelemetry Collector", "OTel", "Трейсы, метрики, логи")
@@ -48,9 +48,9 @@ Container_Boundary(ingestion, "Telemetry Ingestion") {
 
     Component(decoder, "Avro Decoder", "Go, hamba/avro + sr-клиент", "Разбор TelemetryRaw по схеме из Schema Registry.\nНекорректная прошивка одного клиента не должна ломать\nконвейер остальных — отсюда отдельный класс отказа")
 
-    Component(validator, "Device Validator", "Go, gRPC-клиент", "ValidateDevice на каждое сообщение: существует ли устройство,\nпривязано ли, не отозван ли сертификат, не заблокирована ли\nорганизация. Возвращает tenant_id и site_id.\nСамый нагруженный вызов в системе — отсюда кэш")
+    Component(validator, "Device Validator", "Go, gRPC-клиент", "ResolveDevice на каждое сообщение: существует ли устройство,\nпривязано ли, не отозван ли сертификат, не заблокирована ли\nорганизация. Возвращает tenant_id и site_id.\nСамый нагруженный вызов в системе — отсюда кэш")
 
-    Component(valcache, "Validation Cache", "Go (процессный) + Redis", "Двухуровневый кэш результата разрешения устройства.\nЗапись принимается, только если её ВЕРСИЯ ПРИВЯЗКИ больше уже\nсохранённой: точечная инвалидация по событию сокращает окно, но\nне закрывает его — задержка или потеря события при\nперепривязке означала бы запись показаний чужой организации\n(NFR-SEC-2). Время жизни записи — третий уровень страховки,\nа не механизм актуальности")
+    Component(valcache, "Validation Cache", "Go (процессный) + Redis", "Двухуровневый кэш результата разрешения устройства.\nЗапись принимается, только если её ВЕРСИЯ ПРИВЯЗКИ не меньше\nсохранённой (и маркера инвалидации): точечная инвалидация по событию сокращает окно, но\nне закрывает его — задержка или потеря события при\nперепривязке означала бы запись показаний чужой организации\n(NFR-SEC-2). Время жизни записи — третий уровень страховки,\nа не механизм актуальности")
 
     Component(invalidator, "Binding Change Consumer", "Go, franz-go", "Подписка на device.binding.changed → точечная инвалидация\nзаписи кэша по device_id")
 
@@ -75,7 +75,7 @@ Rel(decoder, schema_registry, "Схема по идентификатору", "R
 Rel(decoder, validator, "TelemetryRaw", "in-process")
 Rel(validator, valcache, "Чтение/запись результата", "in-process")
 Rel(valcache, redis, "Разделяемый уровень кэша, сравнение с заменой\nпо версии привязки", "Redis Protocol")
-Rel(validator, device_identity, "ValidateDevice (при промахе кэша)", "gRPC")
+Rel(validator, device_identity, "ResolveDevice (при промахе кэша)", "gRPC")
 Rel(kafka, invalidator, "device.binding.changed.v1\n(своя группа на каждую реплику)", "Kafka Protocol")
 Rel(invalidator, valcache, "Инвалидация по device_id", "in-process")
 Rel(validator, aqi, "Показание + tenant_id + site_id", "in-process")

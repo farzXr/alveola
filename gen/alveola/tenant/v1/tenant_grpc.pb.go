@@ -83,10 +83,19 @@ type TenantServiceClient interface {
 	ConfirmOwnerEmail(ctx context.Context, in *ConfirmOwnerEmailRequest, opts ...grpc.CallOption) (*ConfirmOwnerEmailResponse, error)
 	ListTenants(ctx context.Context, in *ListTenantsRequest, opts ...grpc.CallOption) (*ListTenantsResponse, error)
 	// ---- Квоты ----
+	// Устарел и не вызывается: квоту устройств считает Device Identity в
+	// транзакции привязки по пределу из GetPlanLimits (правило решения
+	// Р-11: предел отдаёт владелец тарифа, занятое считает владелец
+	// объектов). Сохранён для совместимости; судьба метода решается при
+	// выделении Tenant (R2.5.6).
 	CheckDeviceQuota(ctx context.Context, in *CheckDeviceQuotaRequest, opts ...grpc.CallOption) (*CheckDeviceQuotaResponse, error)
 	// Устарел: квоту правил считает Monitoring & Rules (решение Р-11).
 	// Сохранён для совместимости до R2 и возвращает UNIMPLEMENTED.
 	CheckRuleQuota(ctx context.Context, in *CheckRuleQuotaRequest, opts ...grpc.CallOption) (*CheckRuleQuotaResponse, error)
+	// Не вызывается: пользователей создаёт только Tenant Management, и
+	// квота проверяется в транзакции приглашения и приёма приглашения под
+	// консультативной блокировкой; вызов вне транзакции создания был бы
+	// советом, а не проверкой. Сохранён для совместимости (R2.5.6).
 	CheckUserQuota(ctx context.Context, in *CheckUserQuotaRequest, opts ...grpc.CallOption) (*CheckUserQuotaResponse, error)
 	CheckSiteQuota(ctx context.Context, in *CheckSiteQuotaRequest, opts ...grpc.CallOption) (*CheckSiteQuotaResponse, error)
 	GetUsageReport(ctx context.Context, in *GetUsageReportRequest, opts ...grpc.CallOption) (*GetUsageReportResponse, error)
@@ -126,10 +135,13 @@ type TenantServiceClient interface {
 	// создавала.
 	GetEffectiveScope(ctx context.Context, in *GetEffectiveScopeRequest, opts ...grpc.CallOption) (*GetEffectiveScopeResponse, error)
 	// Числовые лимиты тарифа организации. Вызывается Monitoring & Rules
-	// вместо CheckRuleQuota: эффективный набор правил устройства вне
-	// владельца схемы rules не вычислим, поэтому лимит отдаёт Tenant, а
-	// считает M&R под консультативной блокировкой в той же транзакции,
-	// что и вставка правила (решение Р-11).
+	// вместо CheckRuleQuota и Device Identity вместо CheckDeviceQuota:
+	// правила и устройства лежат вне схемы tenants, и занятое
+	// (эффективный набор правил устройства, привязанные устройства) вне
+	// владельца соответствующей схемы не вычислимо. Поэтому лимит отдаёт
+	// Tenant, а считает владелец объектов под консультативной блокировкой
+	// в той же транзакции, что и вставка правила либо привязка
+	// устройства (решение Р-11).
 	GetPlanLimits(ctx context.Context, in *GetPlanLimitsRequest, opts ...grpc.CallOption) (*GetPlanLimitsResponse, error)
 	// Оформление подписки с оплатой (FR-39). Прежде существовали только
 	// чтение и смена тарифа, то есть оформить и оплатить подписку было
@@ -655,10 +667,19 @@ type TenantServiceServer interface {
 	ConfirmOwnerEmail(context.Context, *ConfirmOwnerEmailRequest) (*ConfirmOwnerEmailResponse, error)
 	ListTenants(context.Context, *ListTenantsRequest) (*ListTenantsResponse, error)
 	// ---- Квоты ----
+	// Устарел и не вызывается: квоту устройств считает Device Identity в
+	// транзакции привязки по пределу из GetPlanLimits (правило решения
+	// Р-11: предел отдаёт владелец тарифа, занятое считает владелец
+	// объектов). Сохранён для совместимости; судьба метода решается при
+	// выделении Tenant (R2.5.6).
 	CheckDeviceQuota(context.Context, *CheckDeviceQuotaRequest) (*CheckDeviceQuotaResponse, error)
 	// Устарел: квоту правил считает Monitoring & Rules (решение Р-11).
 	// Сохранён для совместимости до R2 и возвращает UNIMPLEMENTED.
 	CheckRuleQuota(context.Context, *CheckRuleQuotaRequest) (*CheckRuleQuotaResponse, error)
+	// Не вызывается: пользователей создаёт только Tenant Management, и
+	// квота проверяется в транзакции приглашения и приёма приглашения под
+	// консультативной блокировкой; вызов вне транзакции создания был бы
+	// советом, а не проверкой. Сохранён для совместимости (R2.5.6).
 	CheckUserQuota(context.Context, *CheckUserQuotaRequest) (*CheckUserQuotaResponse, error)
 	CheckSiteQuota(context.Context, *CheckSiteQuotaRequest) (*CheckSiteQuotaResponse, error)
 	GetUsageReport(context.Context, *GetUsageReportRequest) (*GetUsageReportResponse, error)
@@ -698,10 +719,13 @@ type TenantServiceServer interface {
 	// создавала.
 	GetEffectiveScope(context.Context, *GetEffectiveScopeRequest) (*GetEffectiveScopeResponse, error)
 	// Числовые лимиты тарифа организации. Вызывается Monitoring & Rules
-	// вместо CheckRuleQuota: эффективный набор правил устройства вне
-	// владельца схемы rules не вычислим, поэтому лимит отдаёт Tenant, а
-	// считает M&R под консультативной блокировкой в той же транзакции,
-	// что и вставка правила (решение Р-11).
+	// вместо CheckRuleQuota и Device Identity вместо CheckDeviceQuota:
+	// правила и устройства лежат вне схемы tenants, и занятое
+	// (эффективный набор правил устройства, привязанные устройства) вне
+	// владельца соответствующей схемы не вычислимо. Поэтому лимит отдаёт
+	// Tenant, а считает владелец объектов под консультативной блокировкой
+	// в той же транзакции, что и вставка правила либо привязка
+	// устройства (решение Р-11).
 	GetPlanLimits(context.Context, *GetPlanLimitsRequest) (*GetPlanLimitsResponse, error)
 	// Оформление подписки с оплатой (FR-39). Прежде существовали только
 	// чтение и смена тарифа, то есть оформить и оплатить подписку было

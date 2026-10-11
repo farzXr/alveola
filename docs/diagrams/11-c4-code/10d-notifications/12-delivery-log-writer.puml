@@ -54,8 +54,10 @@ package "internal/notification/adapter/repo" #E8F5E9 {
         +ChannelID : ChannelID
         +Channel : Channel
         +PushProvider : *PushProvider
+        +UserID : *UserID
         +MaskedAddress : string
         +Status : DeliveryStatus
+        +SuppressionReason : *SuppressionReason
         +ProviderMessageID : *string
         +FailureReason : *string
         +Attempt : int
@@ -75,10 +77,16 @@ package "internal/notification/adapter/repo" #E8F5E9 {
         StatusFailed
         StatusSuppressed
         --
-        Suppressed — подавлено окном
-        «Не беспокоить» (FR-30).
-        Отдельный статус, а не отсутствие
-        записи
+        Suppressed — доставка не выполнена
+        по правилу; причина — в
+        SuppressionReason (окно «Не
+        беспокоить», канал не подтверждён
+        или отозван, тариф, квота, область
+        действия, тревога подтверждена или
+        закрыта — R0.8.4). Отдельный
+        статус, а не отсутствие записи.
+        UserID пуст у адресата, заданного
+        адресом (приглашённый, FR-7)
     }
 
     class suppressedRule <<rule>> {
@@ -97,8 +105,14 @@ package "internal/notification/adapter/repo" #E8F5E9 {
         --
         RLS: ENABLE + FORCE,
         USING + WITH CHECK по tenant_id
-        Индекс по (tenant_id, alert_id)
-        и (tenant_id, sent_at DESC)
+        Индекс по (tenant_id, alert_id,
+        repeat_index) и (tenant_id,
+        sent_at DESC)
+        --
+        repeat_index в индексе: ключ
+        идемпотентности доставки — пара
+        (alert_id, repeat_index), 10d/01
+        DispatchKey; 06, раздел 4.1.1
     }
 }
 
@@ -117,9 +131,16 @@ note right of DeliveryRecord
   оповещение шло 40 секунд» невозможно
   отличить деградацию FCM от
   деградации RuStore, и SLO
-  «доля доставок через доменного
-  провайдера» (Каталог SLO, 12)
+  «доля доставок push через RuStore
+  Push» (Каталог SLO, 14)
   не вычисляется.
+
+  На R0–R2.7.2 провайдер один
+  (WEBPUSH), колонки в журнале нет:
+  провайдер берётся из канала
+  (channel_id). Колонку и строку
+  модели данных добавляет R2.7.3
+  вместе с резервным провайдером.
 end note
 
 note bottom of deliveriesTable

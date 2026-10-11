@@ -25,18 +25,20 @@ package "internal/telemetry/ingestion/adapter/bus" #E8F5E9 {
     }
 
     class DeadLetterEnvelope <<struct>> {
+        +ID : uuid.UUID
+        +TenantID : uuid.UUID
         +OriginalTopic : string
         +OriginalPartition : int32
         +OriginalOffset : int64
         +OriginalKey : []byte
         +OriginalPayload : []byte
+        +OriginalHeaders : map[string]string
         +FailureClass : FailureClass
         +FailureMessage : string
-        +ServiceName : string
         +Replayable : bool
+        +ConsumerGroup : string
         +FailedAt : time.Time
         +RetryCount : int
-        +TraceID : string
         --
         OriginalPayload хранится целиком:
         без него переигрывание невозможно,
@@ -69,10 +71,16 @@ package "internal/telemetry/ingestion/adapter/bus" #E8F5E9 {
 
     class TableSink <<struct>> {
         -pool : *pg.Pool
+        -cipher : *crypto.Cipher
         --
         R0–R1: таблица failed_messages
-        с теми же полями, что у конверта.
-        Проверяется тем же TC-NFR-REL2-01
+        с теми же полями, что у конверта
+        (msgbus.FailedMessages в
+        platform/msgbus). Тело пишется
+        шифротекстом, повторная запись
+        того же отказа попадает в ту же
+        строку. Проверяется тем же
+        TC-NFR-REL2-01
     }
 
     class ErrDLQUnavailable <<error>> {

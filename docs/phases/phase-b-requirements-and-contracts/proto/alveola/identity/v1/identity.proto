@@ -40,7 +40,13 @@ service IdentityService {
   rpc UpdateProfile(UpdateProfileRequest) returns (UpdateProfileResponse);
 
   // Создание учётной записи в провайдере при приглашении участника
-  // (FR-7). Вызывается Tenant Management.
+  // (FR-7). НЕ ВЫЗЫВАЕТСЯ: приглашённый создаёт учётную запись сам на
+  // странице провайдера и принимает приглашение вошедшим
+  // (acceptInvitation), а действия у провайдера при добавлении участника
+  // выполняет подписчик tenant.member.changed (ADDED) модуля Identity.
+  // Учётная запись до согласия приглашённого — персональные данные не
+  // принявшего приглашение (10g/03). Сохранён для совместимости; судьба
+  // метода решается при выделении Identity (R2.5.6).
   rpc CreateUserForInvitation(CreateUserForInvitationRequest) returns (CreateUserForInvitationResponse);
 
   // Отключение учётной записи при исключении участника (FR-49).
@@ -60,7 +66,12 @@ service IdentityService {
   rpc DeleteByTenant(DeleteByTenantRequest) returns (DeleteByTenantResponse);
 
   // Проверка второго фактора для операций, требующих повышения уровня
-  // аутентификации (FR-4).
+  // аутентификации (FR-4, FR-2a). НЕ ВЫЗЫВАЕТСЯ: проверку выполняет
+  // Gateway по утверждениям acr/amr и auth_time проверенного токена
+  // (authn.StepUpPolicy, 10g/06) — там, где принимается решение о
+  // доступе; вызов отдельного сервиса был бы второй точкой решения
+  // (NFR-SEC-7). Сохранён для совместимости; судьба метода решается при
+  // выделении Identity (R2.5.6).
   rpc VerifyStepUp(VerifyStepUpRequest) returns (VerifyStepUpResponse);
 
   // Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой

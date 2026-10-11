@@ -20,7 +20,6 @@ package "internal/telemetry/aggregation/domain/query" #E8F5E9 {
         +Resolution : Resolution
         +Source : Source
         +EstimatedPoints : int
-        +Downsample : bool
     }
 
     enum Resolution <<enum>> {
@@ -40,17 +39,26 @@ package "internal/telemetry/aggregation/domain/query" #E8F5E9 {
 
     class selectionTable <<table>> {
         --
-        период ≤ 24 ч   → Raw
-        период ≤ 31 сут → Hour
-        период  > 31 сут → Day
+        Raw  — окно ≤ 24 ч
+        Hour — окно ≤ 90 сут (по умолчанию)
+        Day  — в пределах срока хранения
         --
-        Порог по ЧИСЛУ ТОЧЕК, а не
-        только по длине: 20 устройств
-        за сутки в сыром виде — это
+        Разрешение выбирает КЛИЕНТ
+        (параметр resolution); селектор
+        его проверяет, а не меняет.
+        Порог — и по ширине окна, и по
+        ЧИСЛУ ТОЧЕК: 20 устройств за
+        сутки в сыром виде — это
         20 × 2880 = 57 600 точек.
 
-        При превышении maxPoints
-        разрешение понижается на шаг
+        При превышении ширины окна либо
+        maxPoints (по умолчанию 5000, не
+        более 20000) — отказ 400 с
+        допустимым разрешением и
+        допустимой шириной окна, а НЕ
+        понижение разрешения: молча
+        пониженный ряд клиент принял бы
+        за запрошенный (FR-25, TC-FR25-01)
     }
 
     class pointMath <<note-type>> {

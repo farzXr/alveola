@@ -2,10 +2,11 @@
 ' Пакет: internal/platform/httpx
 '
 ' Правки этой редакции:
-'   1. Имя спана НЕ берётся из шаблона маршрута при создании спана:
-'      внешняя обёртка стартует спан ДО маршрутизации, и шаблон в
-'      этот момент пуст. Спан ПЕРЕИМЕНОВЫВАЕТСЯ внутри обработчика,
-'      когда маршрут уже известен.
+'   1. Имя спана — шаблон маршрута, найденный ДО создания спана:
+'      ServeMux заполняет r.Pattern только у своей копии запроса,
+'      поэтому Trace вычисляет шаблон заранее (mux.Handler(r) —
+'      поиск без вызова) и записывает его в r.Pattern до otelhttp.
+'      Переименование спана не требуется (R0.2.2).
 '   2. Порядок прикладных прослоек приведён к решению: проверка
 '      состояния организации и предел частоты — ДО разрешения
 '      области действия. Прежний порядок пропускал запросы сверх
@@ -26,15 +27,17 @@ package "internal/platform/httpx" #E8F5E9 {
         не импортируют транспортный пакет
     }
 
-    class Chain <<struct>> {
-        -mw : []Middleware
+    class Chain <<func>> {
+        +Chain(h http.Handler, mws ...Middleware) http.Handler
+        +NewRouter(mux *http.ServeMux) *Router
+        +(r *Router) Group(prefix string, mws ...Middleware) *Router
         --
-        +New(mw ...Middleware) Chain
-        +Then(h http.Handler) http.Handler
-        +Append(mw ...Middleware) Chain
-        --
-        Применение в обратном порядке:
-        первый в списке — внешний
+        Первый в списке — внешний: порядок
+        записи совпадает с порядком
+        исполнения. Router — группы
+        маршрутов с общим префиксом и
+        общими прослойками поверх того же
+        ServeMux
     }
 
     class RequestID <<middleware>> {
@@ -45,67 +48,53 @@ package "internal/platform/httpx" #E8F5E9 {
     }
 
     class Recoverer <<middleware>> {
-        +New(log *slog.Logger) Middleware
+        +Recoverer(pw ProblemWriter, logger *slog.Logger) Middleware
         --
-        Паника → 500 через ErrorMapper.
-        Стек в лог, наружу не отдаётся
+        Паника → 500 через ProblemWriter.
+        Стек в лог, наружу не отдаётся.
+        Внешняя прослойка: ловит панику и
+        в остальных прослойках
     }
 
-    class RealIP <<middleware>> {
-        -trustedProxies : []netip.Prefix
-        --
-        +New(trusted []netip.Prefix) Middleware
+    class ClientIP <<middleware>> {
+        +ParseTrustedProxies(cidrs []string) ([]netip.Prefix, error)
+        +ClientIP(trusted []netip.Prefix) Middleware
         --
         X-Forwarded-For принимается ТОЛЬКО
-        от доверенных префиксов: заголовок
+        от доверенных префиксов
+        (http.trusted_proxies), разбор
+        справа налево до первого
+        недоверенного адреса: заголовок
         подделывается клиентом тривиально
     }
 
-    class Timeout <<middleware>> {
-        +New(d time.Duration) Middleware
+    class Trace <<middleware>> {
+        +Trace(mux *http.ServeMux, tel *otel.Telemetry) Middleware
         --
-        Обёртка над http.TimeoutHandler —
-        собственной реализации не требуется
+        otelhttp: спан и метрики HTTP.
+        Шаблон маршрута находится ДО
+        создания спана (mux.Handler(r) —
+        поиск без вызова) и записывается
+        в r.Pattern: ServeMux заполняет
+        его только у своей копии запроса,
+        после всех прослоек с
+        r.WithContext
+        --
+        Паника внутри спана помечает его
+        Error и передаётся дальше
+        Recoverer: иначе трасса ответа 500
+        выглядела бы успешной, и tail
+        sampling её не сохранил бы
     }
 
-    class Telemetry <<middleware>> {
-        +New(svc string) Middleware
+    class AccessLog <<middleware>> {
+        +AccessLog(logger *slog.Logger) Middleware
         --
-        Внешняя обёртка трассировки.
-        Имя спана при создании — метод и
-        путь БЕЗ параметров; шаблон
-        маршрута подставляется позже
-    }
-
-    class SpanRenamer <<middleware>> {
-        +New() Middleware
-        --
-        Ставится ПОСЛЕ маршрутизатора и
-        переименовывает текущий спан в
-        «метод + шаблон маршрута»
-        --
-        **Исправление.** Прежде имя спана
-        предполагалось брать из шаблона
-        маршрута в момент создания спана.
-        В этот момент шаблон ПУСТ:
-        маршрутизация ещё не выполнена —
-        её выполняет обработчик, который
-        обёртка вызывает.
-
-        Следствие: имя спана пустое либо
-        равно полному пути с
-        идентификаторами. Второе хуже
-        первого: каждый запрос образует
-        отдельное имя операции, и
-        группировка по операциям
-        становится невозможной — а именно
-        по ней считаются квантили
-        задержки в каталоге SLO.
-
-        Переименование внутри обработчика
-        решает задачу без собственной
-        реализации трассировки: спан уже
-        создан, его имя изменяемо.
+        Запись о запросе: метод, шаблон
+        маршрута, статус, размер,
+        длительность. Фактический путь и
+        строку запроса не пишет — в них
+        бывают токены приглашений
     }
 }
 
@@ -114,37 +103,40 @@ package "stdlib / otel" #ECEFF1 {
     class "otelhttp" as OT <<external>>
 }
 
-Chain *-- "0..*" Middleware
+Chain ..> Middleware : применяет
 Chain ..> H : оборачивает
 RequestID ..> Middleware : возвращает
 Recoverer ..> Middleware : возвращает
-RealIP ..> Middleware : возвращает
-Timeout ..> Middleware : возвращает
-Telemetry ..> Middleware : возвращает
-Telemetry --> OT
-SpanRenamer ..> Middleware : возвращает
-Chain ..> SpanRenamer
+ClientIP ..> Middleware : возвращает
+Trace ..> Middleware : возвращает
+Trace --> OT
+AccessLog ..> Middleware : возвращает
 
 note right of Chain
   Порядок в цепочке значим.
 
   **Транспортная часть:**
-  Telemetry → RequestID → Recoverer →
-  RealIP → Timeout → маршрутизатор →
-  SpanRenamer → прикладные
+  Recoverer → RequestID → ClientIP →
+  Trace → AccessLog → маршрутизатор →
+  прикладные (оборачивают обработчик
+  каждой операции на маршруте)
 
-  Recoverer должен быть ВНУТРИ Telemetry:
-  иначе паника не попадёт в трассу как
-  ошибка. И ВНЕ прикладных — иначе не
-  поймает их панику.
+  Recoverer — внешний: ловит панику и в
+  прослойках, и в обработчике. В трассу
+  паника попадает через Trace, который
+  помечает спан ошибкой и передаёт
+  панику дальше.
 
-  SpanRenamer — ПОСЛЕ маршрутизатора:
-  до него шаблон маршрута неизвестен.
+  Таймаута-прослойки нет:
+  http.TimeoutHandler буферизует ответ
+  и ломает потоковые ответы; пределы
+  задают ReadHeaderTimeout и
+  WriteTimeout сервера.
 
   **Прикладная часть:**
-  authn → tenantctx → tenant-status →
-  ratelimit → scope → idempotency →
-  обработчик
+  authn → step-up → tenantctx →
+  tenant-status → ratelimit → scope →
+  idempotency → обработчик
 
   Порядок выведен из цены каждого шага:
 
@@ -168,7 +160,7 @@ note right of Chain
     пришлось бы отдельно.
 end note
 
-note bottom of RealIP
+note bottom of ClientIP
   Единственный компонент цепочки,
   который нельзя взять готовым.
 

@@ -1,5 +1,5 @@
 ' Level 4 — API Gateway / AuthN Middleware
-' Пакет: internal/gateway/app/authn
+' Пакет: internal/platform/authn (подключается шлюзом)
 '
 ' Правки этой редакции:
 '   1. Утверждение об адресате токена — МНОЖЕСТВО, а не строка: по
@@ -19,18 +19,26 @@ skinparam classAttributeIconSize 0
 hide empty members
 title Level 4 — AuthN Middleware (API Gateway)
 
-package "internal/gateway/app/authn" #E8F5E9 {
+package "internal/platform/authn" #E8F5E9 {
 
     class Authenticator <<struct>> {
-        -keys : KeySource
-        -issuer : string
-        -audience : string
+        -realms : []*realm
         -allowedAlgs : []string
         -clockSkew : time.Duration
         --
-        +Middleware() httpx.Middleware
         +Verify(ctx, raw string) (Principal, error)
         -validateClaims(c Claims) error
+        --
+        Две области Keycloak: клиентская
+        и alveola-platform. Издатель
+        токена (iss) выбирает проверяющий
+        области; у каждой свои издатель,
+        адресат и набор ключей (KeySource).
+        Роль platform:support читается
+        только из alveola-platform,
+        tenant_id — только из клиентской.
+        Middleware(a, pw, realms...) —
+        функция пакета, а не метод
     }
 
     class algRule <<rule>> {
@@ -62,17 +70,24 @@ package "internal/gateway/app/authn" #E8F5E9 {
     }
 
     class Principal <<struct>> {
+        +Realm : Realm
         +Subject : string
-        +TenantID : TenantID
+        +UserID : uuid.UUID
+        +Email : string
+        +EmailVerified : bool
+        +Name : string
+        +TenantID : uuid.UUID
+        +OrgRole : string
+        +PlatformRole : string
         +ACR : string
         +AMR : []string
         +AuthTime : time.Time
-        +Scopes : []string
         +ExpiresAt : time.Time
         --
-        +HasScope(s string) bool
+        +HasPlatformRole(role string) bool
         --
-        Роли организации ЗДЕСЬ НЕТ:
+        OrgRole — только для отображения:
+        решения о доступе его не читают,
         см. noRoleClaimRule
     }
 
@@ -117,11 +132,13 @@ package "internal/gateway/app/authn" #E8F5E9 {
 
         Утверждение о роли в токене
         остаётся (его выпускает поставщик
-        идентичности), но для решений о
-        доступе не читается — и это
-        закреплено отсутствием
-        соответствующего поля в Principal:
-        прочитать его неоткуда.
+        идентичности) и разбирается в поле
+        Principal.OrgRole — только для
+        отображения. Для решений о доступе
+        оно не читается: authz.Subject
+        содержит лишь организацию и
+        пользователя, и передать роль из
+        токена в проверку прав некуда.
     }
 
     class Claims <<struct>> {
@@ -224,6 +241,15 @@ package "internal/gateway/app/authn" #E8F5E9 {
         Наружу отдаётся 401 БЕЗ детализации:
         «подпись неверна» и «срок истёк» —
         разная информация для атакующего
+        --
+        Недоступность поставщика (документ
+        обнаружения, JWKS) — НЕ 401, а 503
+        (apperr.Unavailable): клиент должен
+        повторить запрос, а не решить, что
+        сессия кончилась. Обнаружение —
+        при первой проверке токена области:
+        недоступный Keycloak не мешает
+        процессу подняться
     }
 }
 

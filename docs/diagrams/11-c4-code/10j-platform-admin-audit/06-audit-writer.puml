@@ -227,9 +227,17 @@ note bottom of Writer
   Единственный компонент с правом
   записи в схему audit.
 
-  Права роли БД: только INSERT и
-  SELECT. UPDATE и DELETE отозваны
-  плюс триггер-запрет (08).
+  Права роли БД (alveola_audit_writer):
+  только INSERT, без SELECT. UPDATE,
+  DELETE и TRUNCATE отозваны, в том
+  числе у владельца, плюс триггеры-
+  запреты на строку и на TRUNCATE (08).
+
+  На R0 (R0.2.7) есть запись Entry и
+  порт audit.Repository.Append; Writer
+  с Begin, Complete и Rejected, снимком
+  названия и шифрованием ключом
+  организации — задача R1.4.2.
 end note
 
 @enduml

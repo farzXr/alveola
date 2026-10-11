@@ -99,15 +99,17 @@ package "internal/monitoring/adapter/repo" #E8F5E9 {
         --
         rules.alerts
         --
-        tenant_id, alert_id PK
+        alert_id PK, tenant_id
         device_id, site_id, rule_id
         kind, state, severity
         dedup_key
-        metric, trigger_value, threshold
-        repeat_count
+        metric, value, threshold
+        seq, repeat_index
         triggered_at, acknowledged_at,
         acknowledged_by_user_id, resolved_at
-        resolution, closed_by_user_id
+        resolution
+        closed_by_user_id — с ручным
+        закрытием (R1.6.1)
         --
         RLS: ENABLE + FORCE, USING + WITH CHECK
         --

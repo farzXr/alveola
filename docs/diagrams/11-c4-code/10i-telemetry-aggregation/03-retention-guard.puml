@@ -39,7 +39,8 @@ package "internal/telemetry/aggregation/app/retention" #E8F5E9 {
         horizon := now - RetentionDays
 
         if until < horizon:
-            → ErrOutsideRetention
+            → пустой ряд,
+              AvailableFrom = horizon
               (весь период за границей)
         if from < horizon:
             from = horizon
@@ -49,10 +50,14 @@ package "internal/telemetry/aggregation/app/retention" #E8F5E9 {
     class explicitAnswerRule <<rule>> {
         --
         Период ЦЕЛИКОМ за пределами
-        срока → ЯВНАЯ ошибка с указанием
-        доступной глубины
+        срока → пустой ряд с ЯВНЫМ
+        указанием доступного начала
+        (availableFrom), а не ошибка:
+        так требуют контракт
+        getTelemetryHistory и TC-FR25-02
         --
-        Пустой ряд неотличим от «данных
+        Пустой ряд без availableFrom
+        неотличим от «данных
         не было»: клиент тарифа Basic,
         запросивший прошлый год,
         прочитает пустоту как

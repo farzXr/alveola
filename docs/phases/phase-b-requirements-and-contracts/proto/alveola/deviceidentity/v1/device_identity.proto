@@ -18,7 +18,7 @@ import "alveola/common/v1/common.proto";
 //
 // Заголовок x-tenant-id обязателен для всех методов, КРОМЕ перечисленных
 // в 05-api-contracts-overview.md: IssueCertificate, RotateCertificate,
-// GetCertificateStatus, ValidateDevice, ForceRebind, ResetClaimCode,
+// GetCertificateStatus, ResolveDevice, ForceRebindDevice, ResetClaimCode,
 // FindDeviceBySerial. У каждого из них организация либо неизвестна по
 // построению, либо вызов выполняется поперёк организаций.
 service DeviceProvisioningService {
@@ -106,7 +106,8 @@ service DeviceRegistryService {
 
   // Вызывается конвейером приёма на каждое сообщение при промахе кэша.
   // Результат разрешено кэшировать на cache_ttl_seconds, но принимать в
-  // кэш только запись с binding_generation больше текущей — иначе
+  // кэш только запись с binding_generation не меньше текущей (маркер
+  // инвалидации хранит номер из события смены привязки) — иначе
   // задержанное событие смены привязки оставляет в кэше прежнюю
   // организацию, и показания новой записываются чужой.
   rpc ResolveDevice(ResolveDeviceRequest) returns (ResolveDeviceResponse);
@@ -461,8 +462,9 @@ message ResolveDeviceResponse {
   // потому, что иного источника тарифного срока в конвейере приёма нет,
   // а он записывается в колонку показания и определяет его удаление.
   int32 retention_days = 5;
-  // Версия привязки. Кэш принимает запись только при значении больше
-  // текущего.
+  // Версия привязки. Кэш принимает запись только при значении не меньше
+  // текущего: номер меняется в той же транзакции, что и привязка, и
+  // результат с тем же номером описывает то же состояние.
   int64 binding_generation = 6;
   // Заполняется при valid = false.
   alveola.common.v1.FailureClass failure = 7;

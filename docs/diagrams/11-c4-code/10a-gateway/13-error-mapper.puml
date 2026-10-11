@@ -117,6 +117,11 @@ package "internal/gateway/adapter/httpin/problem" #E8F5E9 {
     }
 
     class classification <<table>> {
+        разбор запроса (тип, формат,
+          обязательный параметр)      → 400
+          тип bad-request
+        port.ErrInvalidInput          → 422
+          + перечень нарушений
         ErrUnauthenticated            → 401
         ErrMFARequired                → 401
           + WWW-Authenticate с
@@ -128,12 +133,18 @@ package "internal/gateway/adapter/httpin/problem" #E8F5E9 {
         tenant.ErrSuspended           → 403
           + тип «организация
             приостановлена»
+        tenant.ErrBlocked             → 403
+          + тип «организация
+            заблокирована»
         idem.OutcomeConflict          → 409
         idem.OutcomeInFlight          → 409
         port.ErrConflict              → 409
+        port.ErrPreconditionFailed    → 412
+          + тип «ресурс изменён»
         port.ErrQuota                 → 429
-          + заголовок с исчерпанным
-            пределом
+          + поле quota тела
+            (QuotaProblem: ресурс,
+            занято, предел)
         ratelimit.ErrLimitExceeded    → 429
           + Retry-After
         scope.ErrUnavailable          → 503

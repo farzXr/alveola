@@ -17,28 +17,34 @@ skinparam classAttributeIconSize 0
 hide empty members
 title Level 4 — Device Validator Service (Device Identity)
 
-package "internal/device/app/validate" #E8F5E9 {
+package "internal/device/identity/app/validate" #E8F5E9 {
 
     class Service <<struct>> {
         -repo : ValidationRepository
         -clock : Clock
         -cacheTTL : time.Duration
         --
-        +ValidateDevice(ctx, DeviceID) (Resolution, error)
-        +ValidateDevices(ctx, []DeviceID) (map[DeviceID]Resolution, error)
+        +ResolveDevice(ctx, DeviceID) (Resolution, error)
+        +ResolveDevices(ctx, []DeviceID) (map[DeviceID]Resolution, error)
         --
         САМЫЙ НАГРУЖЕННЫЙ внутренний вызов
         системы: без кэша — по одному на
         каждое сообщение телеметрии.
         --
-        Пакетный метод обязателен в
-        контракте: при выборке из брокера
-        в 500 сообщений одиночный вызов
-        означает 500 обращений по сети, и
-        задержка обработки выборки
-        определяется их числом, а не
-        работой. Предел размера пакета —
-        1000 устройств
+        Пакетный метод обязателен, когда
+        вызов становится сетевым, — с
+        выделением Telemetry Ingestion в
+        отдельный сервис (R2.5.3, вместе
+        с RPC в device_identity.proto):
+        при выборке из брокера в 500
+        сообщений одиночный вызов означает
+        500 обращений по сети, и задержка
+        обработки выборки определяется их
+        числом, а не работой. Предел
+        размера пакета — 1000 устройств.
+        На R0–R1 вызов внутрипроцессный и
+        одиночный, повторы снимает кэш
+        потребителя (10b/04)
     }
 
     class Resolution <<struct>> {
@@ -46,6 +52,8 @@ package "internal/device/app/validate" #E8F5E9 {
         +TenantID : TenantID
         +SiteID : *SiteID
         +Room : *string
+        (на R0 пусто: строка И-4 не выдаёт
+        роли колонку room, TC-FR13-04)
         +RetentionDays : int
         +BindingGeneration : int64
         +Failure : FailureClass
@@ -78,6 +86,7 @@ package "internal/device/app/validate" #E8F5E9 {
         DEVICE_UNKNOWN
         DEVICE_UNBOUND
         DEVICE_BLOCKED
+        TENANT_BLOCKED
         TENANT_SUSPENDED
         DOWNSTREAM_UNAVAILABLE
         OTHER
@@ -94,9 +103,13 @@ package "internal/device/app/validate" #E8F5E9 {
 
     class singleQuery <<optimization>> {
         --
-        ОДИН запрос с JOIN:
+        ОДИН запрос по первичному ключу:
         DEVICES ⋈ DEVICE_CERTIFICATES
-               ⋈ TENANTS.status
+        (сертификаты — с R1.1.x); статус
+        организации — денормализованная
+        колонка DEVICES.tenant_status, без
+        межсхемного соединения с TENANTS
+        (tenant-isolation.md, раздел 5.1)
         --
         Три отдельных запроса на каждое
         сообщение телеметрии — это
@@ -142,18 +155,22 @@ package "internal/device/app/validate" #E8F5E9 {
            необходимых таблиц (доступ
            И-4 в реестре служебных
            доступов);
-        2. представление, отдающее ровно
-           эти столбцы, — обращение к
-           таблицам напрямую этой роли
-           запрещено;
+        2. отдельная политика чтения
+           validator_read (FOR SELECT
+           TO alveola_validator
+           USING (true)) на
+           devices.devices: колоночные
+           права не обходят политику
+           изоляции, и без неё роль не
+           видит ни одной строки — вся
+           телеметрия ушла бы в DLQ как
+           DEVICE_UNKNOWN;
         3. отсутствие права обхода
            политики изоляции: роль НЕ
            имеет признака BYPASSRLS, а
-           таблицы, к которым у неё есть
-           доступ, политику не требуют,
-           потому что запрос по
-           первичному ключу устройства
-           и так однозначен.
+           её политика открывает ровно
+           одну таблицу и только в
+           пределах столбцов из п. 1.
 
         Третий пункт существен: выдать
         такой роли право обхода политики
@@ -189,8 +206,11 @@ note right of rlsException
   RLS, а ограничением ПРАВ РОЛИ:
   роль validator имеет SELECT только
   на device_id, tenant_id, site_id,
-  room, status и статус сертификата —
-  и ни на что больше.
+  status, binding_generation,
+  tenant_status, retention_days и
+  статус сертификата — и ни на что
+  больше: колонку room роль не видит
+  (TC-FR13-04).
 
   Это отступление зафиксировано явно,
   а не оставлено неявным следствием

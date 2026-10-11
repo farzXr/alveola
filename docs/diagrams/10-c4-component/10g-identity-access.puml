@@ -19,7 +19,7 @@ LAYOUT_TOP_DOWN()
 
 title C4 (Level 3) - Component diagram: Identity & Access
 
-Container_Ext(gateway, "API Gateway", "Go", "Профиль, роль в тенанте")
+Container_Ext(gateway, "API Gateway", "Go", "Профиль. Проверку второго фактора (acr/amr, auth_time; FR-4, FR-2a)\nвыполняет сам шлюз — там, где принимается решение о доступе (10g/06)")
 System_Ext(idp, "Keycloak", "Внешний IdP, контур РФ", "ЕДИНСТВЕННОЕ хранилище учётных данных:\nпароли, MFA, федерация корпоративного SSO")
 Container_Ext(tenant_svc, "Tenant Management", "Go", "Членство в организации, роль, площадки")
 Container_Ext(notifications, "Notifications", "Go", "Запрос контактов получателей")
@@ -29,17 +29,17 @@ Container_Ext(otel, "OpenTelemetry Collector", "OTel", "Трейсы, метри
 
 Container_Boundary(ia, "Identity & Access") {
 
-    Component(grpcapi, "gRPC API", "Go, grpc-go", "GetProfile, ListProfiles, GetContactsForUsers.\nInterceptors: otel, x-tenant-id, двойная проверка организации")
+    Component(grpcapi, "gRPC API", "Go, grpc-go", "ResolveSubject, GetProfile, UpdateProfile, CreateUserForInvitation,\nDisableUser, DeleteUser, DeleteByTenant, VerifyStepUp, RequestPasswordReset.\nInterceptors: otel, x-tenant-id, двойная проверка организации")
 
     Component(claims, "Claims Mapper", "Go", "Преобразует claims токена IdP во внутреннее представление:\nidp_subject_id → user_id, email, отображаемое имя.\n\nРоль в организации берётся НЕ отсюда: её владелец —\nTenant Management. Дублирование роли в двух местах создало бы\nвторой источник истины и расхождение при смене роли")
 
     Component(provisioner, "Profile Provisioner", "Go", "Создаёт локальный профиль при первом входе (just-in-time)\nи обновляет его при изменении claims.\nЛокальный профиль — проекция, а не мастер-запись: при\nрасхождении с IdP выигрывает IdP")
 
-    Component(idpclient, "IdP Admin Client", "Go, OIDC + Admin API", "Операции, инициируемые платформой, но ИСПОЛНЯЕМЫЕ IdP:\nсоздание пользователя в управляемой области (realm) при принятии\nприглашения, инициирование сброса пароля (FR-6), отключение\nучётной записи при исключении из организации.\nПароль платформу не проходит ни на одном шаге")
+    Component(idpclient, "IdP Admin Client", "Go, OIDC + Admin API", "Операции, инициируемые платформой, но ИСПОЛНЯЕМЫЕ IdP:\nпривязка учётной записи к организации (атрибут tenant_id) и письмо\nподтверждения адреса, письмо восстановления доступа (FR-6),\nотключение учётной записи при исключении из организации.\nУчётную запись создаёт сам пользователь на странице IdP.\nПароль платформу не проходит ни на одном шаге")
 
     Component(ssobroker, "SSO Broker Config", "Go", "Настройка федерации корпоративного SAML/OIDC-провайдера клиента\nв управляемый realm (FR-3). Включается feature-флагом\nПО ТЕНАНТУ, а не глобально: одна организация с некорректно\nнастроенным провайдером не должна ломать вход остальным.\n\nМодель — один realm с брокерингом, а не realm на организацию:\nпоследнее не масштабируется за несколько сотен клиентов")
 
-    Component(mfaguard, "MFA Claim Verifier", "Go", "Проверяет признак пройденной многофакторной аутентификации в\nтокене оператора техподдержки (FR-4).\nСаму MFA выполняет IdP — здесь только проверка того, что она\nбыла пройдена; без этого требование остаётся декларацией")
+    Component(members, "Member Events Consumer", "Go, platform/msgbus", "Подписчик tenant.member.changed (identity.members).\nADDED — атрибут tenant_id учётной записи и письмо подтверждения\nадреса; REMOVED — отключение учётной записи у IdP и обезличивание\nпрофиля. Действие во внешней системе — по событию из исходящей\nтаблицы Tenant Management, а не вызовом после её коммита (10e/08)")
 
     Component(repo, "Profile Repository", "Go, Bob + pgx/v5", "Схема profiles. Обращение — в явной транзакции с\nset_config('app.tenant_id', $1, true).\nСхема не содержит и не может содержать полей для учётных\nданных — это проверяется при ревью миграций")
 }
@@ -51,8 +51,10 @@ Rel(notifications, grpcapi, "Email и отображаемое имя получ
 Rel(grpcapi, claims, "Claims из проверенного токена", "in-process")
 Rel(claims, provisioner, "Профиль создать или обновить", "in-process")
 Rel(provisioner, repo, "Запись проекции профиля", "in-process")
-Rel(grpcapi, mfaguard, "Запрос от оператора техподдержки", "in-process")
-Rel(grpcapi, idpclient, "Создание учётной записи, сброс пароля, отключение", "in-process")
+Rel(tenant_svc, members, "tenant.member.changed.v1", "шина событий")
+Rel(members, idpclient, "Атрибут tenant_id, письмо подтверждения, отключение", "in-process")
+Rel(members, repo, "Обезличивание профиля", "in-process")
+Rel(grpcapi, idpclient, "Письмо восстановления доступа (RequestPasswordReset)", "in-process")
 Rel(idpclient, idp, "Admin API управляемой области (realm)", "HTTPS")
 Rel(claims, idp, "Метаданные провайдера, ключи подписи", "OIDC/JWKS")
 Rel(ssobroker, idp, "Регистрация внешнего провайдера тенанта", "Admin API")
@@ -79,11 +81,11 @@ end note
 note right of claims
   Роль в организации здесь НЕ хранится.
 
-  Claims токена содержат роль уровня организации
-  для быстрой проверки на Gateway, но источник
-  истины — Tenant Management. Появление второй
-  записи роли означало бы расхождение между тем,
-  что показано пользователю, и тем, что реально
+  Роли уровня организации в токене нет вовсе:
+  источник истины — Tenant Management, и Gateway
+  читает роль из tenants.users на каждый запрос.
+  Вторая запись роли означала бы расхождение между
+  тем, что показано пользователю, и тем, что реально
   применяется при проверке прав.
 end note
 

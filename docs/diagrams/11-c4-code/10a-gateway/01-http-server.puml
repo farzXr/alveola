@@ -1,38 +1,37 @@
 ' Level 4 — API Gateway / HTTP Server
-' Пакет: internal/gateway/adapter/httpin
+' Пакет: internal/platform/httpx — слушатель общий для трёх
+' слушателей процесса (клиентский, консоль поддержки, служебный);
+' клиентский собирается в cmd/alveola (PublicServer), R0.2.3
 @startuml
 skinparam classAttributeIconSize 0
 hide empty members
 title Level 4 — HTTP Server (API Gateway)
 
-package "internal/gateway/adapter/httpin" #E8F5E9 {
+package "internal/platform/httpx" #E8F5E9 {
 
     class Server <<struct>> {
+        -name : string
         -srv : *http.Server
-        -mux : *http.ServeMux
-        -log : *slog.Logger
+        -shutdownTimeout : time.Duration
+        -logger : *slog.Logger
         --
-        +New(cfg Config, h http.Handler) *Server
+        +NewServer(name, addr string, h http.Handler, cfg config.HTTP, logger *slog.Logger) *Server
         +Serve(ctx context.Context) error
-        -shutdown(ctx context.Context) error
+        +Addr() string
     }
 
-    class Config <<struct>> {
+    class "config.HTTP" as Config <<struct>> {
         +Addr : string
+        +SupportAddr : string
+        +OpsAddr : string
         +ReadHeaderTimeout : time.Duration
-        +ReadTimeout : time.Duration
         +WriteTimeout : time.Duration
-        +IdleTimeout : time.Duration
-        +ShutdownGrace : time.Duration
-        --
-        +Validate() error
+        +ShutdownTimeout : time.Duration
+        +TrustedProxies : []string
     }
 
-    class RouteTable <<struct>> {
-        -mux : *http.ServeMux
-        --
-        +Handle(pattern string, h http.Handler)
-        +Pattern(r *http.Request) string
+    class Trace <<middleware>> {
+        +Trace(mux *http.ServeMux, tel *otel.Telemetry) Middleware
     }
 }
 
@@ -44,63 +43,60 @@ package "stdlib" #ECEFF1 {
     }
 }
 
-Server *-- Config
-Server *-- RouteTable
+Server ..> Config : адрес и таймауты
 Server --> HS : владеет
-RouteTable --> SM : владеет
-RouteTable ..> H : регистрирует
+Trace ..> SM : mux.Handler(r) — поиск шаблона без вызова
+Trace ..> H : оборачивает
 
 note right of Config
   ReadHeaderTimeout ОБЯЗАТЕЛЕН:
   без него gosec (G112, Slowloris)
   блокирует merge в CI.
 
-  Validate() вызывается при старте —
-  невалидный конфиг означает отказ
-  запуска, а не отказ через час
-  под нагрузкой.
+  Значения проверяет config.Load при
+  старте (validator) — невалидный
+  конфиг означает отказ запуска, а не
+  отказ через час под нагрузкой.
 end note
 
-note right of RouteTable
-  Pattern() возвращает совпавший шаблон
-  маршрута, например
+note right of Trace
+  Имя спана и метка метрики http.route —
+  совпавший шаблон маршрута, например
   "GET /api/v1/devices/{id}".
-
-  Используется как имя спана и метка
-  метрики. Фактический путь дал бы по
-  ряду на каждый идентификатор
-  устройства — неограниченную
-  кардинальность.
+  Фактический путь дал бы по ряду на
+  каждый идентификатор устройства —
+  неограниченную кардинальность.
 
   **Существенная оговорка о моменте.**
-  Шаблон становится известен ТОЛЬКО
-  после маршрутизации, то есть внутри
-  обработчика. Обёртка трассировки
-  стартует спан РАНЬШЕ — она вызывает
-  маршрутизатор, а не наоборот.
+  ServeMux заполняет r.Pattern только у
+  своей копии запроса — после всех
+  прослоек, каждая из которых делает
+  r.WithContext. Обёртка трассировки
+  этого значения не видит.
 
-  Поэтому спан создаётся с
-  предварительным именем и
-  ПЕРЕИМЕНОВЫВАЕТСЯ прослойкой,
-  стоящей после маршрутизатора
-  (02, SpanRenamer). Попытка задать
-  имя сразу даёт либо пустое значение,
-  либо полный путь с
-  идентификаторами — и тогда
-  группировка по операциям, на которой
-  держатся квантили задержки в
-  каталоге SLO, не работает.
+  Поэтому Trace находит шаблон заранее:
+  mux.Handler(r) — поиск без вызова
+  обработчика — и записывает его в
+  r.Pattern до otelhttp. Спан сразу
+  создаётся с правильным именем;
+  переименовывать его не нужно.
 end note
 
 note bottom of Server
   Serve() реализует graceful shutdown:
-  по SIGTERM вызывается srv.Shutdown
-  с ShutdownGrace.
+  по отмене контекста (SIGTERM)
+  вызывается srv.Shutdown с пределом
+  http.shutdown_timeout; запрос, не
+  уложившийся в предел, — ошибка
+  Serve, а не молчаливый обрыв.
+  Контекст запросов — WithoutCancel:
+  запросы в полёте не получают отмену.
 
   Wire не управляет жизненным циклом
   (в отличие от fx), поэтому остановка
-  пишется явно и запускается через
-  errgroup из cmd/.
+  пишется явно: App.Run в cmd/alveola
+  под errgroup; служебный слушатель
+  останавливается последним.
 end note
 
 @enduml

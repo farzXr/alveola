@@ -1,7 +1,7 @@
 # Data Contracts — Kafka-схемы, модель данных и определение AQI
 
 **Проект:** Alveola
-**Версия документа:** 1.3
+**Версия документа:** 1.4
 **Связанные документы:** SA (`docs/SA/`), `03-srs.md`, `13a-technology-stack.md`, `docs/diagrams/09-c4-container/09b-data-messaging-observability.puml`, `docs/diagrams/11-c4-code/00-cross-cutting/tenant-isolation.md`
 
 ---
@@ -69,7 +69,7 @@ flowchart LR
     M --> KC["Kafka Connect<br/>(MQTT Source)"]
     KC -->|"key = device_id"| T1["telemetry.raw<br/>БЕЗ tenant_id"]
     T1 --> TI["Telemetry Ingestion"]
-    TI -.->|"ValidateDevice<br/>(кэш в Redis)"| DI["Device Identity"]
+    TI -.->|"ResolveDevice<br/>(кэш в Redis)"| DI["Device Identity"]
     TI -->|"key = tenant_id+device_id"| T2["telemetry.validated<br/>tenant_id + site_id + AQI"]
     T2 --> MR["Monitoring & Rules"]
     T2 --> SNK["ClickHouse Sink<br/>(своя consumer group)"]
@@ -93,7 +93,7 @@ Device Runtime получает соответствие «устройство 
 Telemetry Ingestion — **единственная точка разрешения организации по устройству**. Он:
 
 1. читает `telemetry.raw` (ключ — `device_id`);
-2. вызывает `ValidateDevice(device_id, certificate_serial_hex)` у Device
+2. вызывает `ResolveDevice(device_id, certificate_serial_hex)` у Device
    Identity, получая `tenant_id`, `site_id`, `retention_days`,
    `binding_generation`, признак привязки, статус организации и статус
    сертификата (результат кэшируется в Redis на 60 с; инвалидация — по
@@ -139,12 +139,12 @@ Telemetry Ingestion — **единственная точка разрешени
 Connect**, квоты Kafka `per-client` не способны различить тенантов.
 Ограничение «шумного соседа» применяется на **EMQX** (NFR-SEC-6):
 
-| Уровень | Механизм EMQX | Значение |
-|---|---|---|
-| Устройство | `limiter.client.messages_rate` | 0,2 сообщения/с в среднем, всплеск до 5 |
-| Устройство | `limiter.client.bytes_rate` | 2 КБ/с в среднем, всплеск до 32 КБ |
-| Слушатель (узел) | `limiter.listener.messages_rate` | Защита узла в целом: 2000 сообщений/с |
-| Слушатель (узел) | `limiter.listener.max_conn_rate` | 50 подключений/с — против флуда TLS-рукопожатий |
+| Уровень | Механизм EMQX | Целевое значение | R0–R1 (EMQX 5.8.6) |
+|---|---|---|---|
+| Устройство | `limiter.client.messages_rate` | 0,2 сообщения/с в среднем, всплеск до 5 | 1 сообщение/с без всплеска: `listeners.tcp.default.messages_rate = "1/s"`, ограничение слушателя действует на каждого клиента |
+| Устройство | `limiter.client.bytes_rate` | 2 КБ/с в среднем, всплеск до 32 КБ | 2 КБ/с без всплеска: `listeners.tcp.default.bytes_rate = "2KB/s"` |
+| Слушатель (узел) | `limiter.listener.messages_rate` | Защита узла в целом: 2000 сообщений/с | Не применяется: общего предела на слушатель в EMQX 5.8 нет |
+| Слушатель (узел) | `limiter.listener.max_conn_rate` | 50 подключений/с — против флуда TLS-рукопожатий | 50 подключений/с: `listeners.tcp.default.max_conn_rate = "50/s"` |
 
 Три уточнения, без которых таблица вводит в заблуждение:
 
@@ -169,6 +169,20 @@ Connect**, квоты Kafka `per-client` не способны различит�
 запас, допускает минимальный настраиваемый интервал 10 с (FR-18) и
 всплеск при выгрузке буфера устройства после потери связи.
 
+**Отклонение R0–R1.** EMQX 5.8.6 (вариант A решения ОВ-8,
+`13a-technology-stack.md`, раздел 4.3) при ограничении ниже 1 сообщения/с
+не восполняет ведро вовсе: значения «1/5s», «5/25s», «1/2s» и «12/m»
+останавливают приём от клиента до разрыва по простою, а всплеска у
+ограничения слушателя нет. Поэтому на R0–R1 действует наименьшее
+работающее значение — 1 сообщение/с. Это тридцатикратный запас к
+штатному интервалу вместо шестикратного: организация со 100 устройствами
+может выдать до 100 сообщений/с, вдвое больше расчётного пика платформы.
+Риск принят, потому что на R0–R1 к брокеру подключаются только тестовые
+устройства пилотного контура (`16-roadmap-backlog.md`, раздел 2.1).
+Лишние сообщения не теряются: брокер перестаёт читать сокет клиента, и
+устройство публикует медленнее. Целевое значение возвращается вместе с
+выбором версии брокера (R2.0.3) и проверяется на кластере (R2.3.1).
+
 Квоты Kafka при этом сохраняются, но с другой целью — защита от
 аномального поведения самих сервисов-потребителей, а не организаций.
 
@@ -184,11 +198,11 @@ Connect**, квоты Kafka `per-client` не способны различит�
 | `device.heartbeat.v1` | `device_id` | Kafka Connect (MQTT Source, топик `devices/+/heartbeat`) | Device Runtime |
 | `device.status.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Monitoring & Rules |
 | `device.binding.changed.v1` | `device_id` | Device Identity | Telemetry Ingestion (инвалидация кэша), Device Runtime, Monitoring & Rules |
-| `tenant.status.changed.v1` | `tenant_id` | Tenant Management | Device Identity (денормализация статуса), Notifications |
+| `tenant.status.changed.v1` | `tenant_id` | Tenant Management | Device Identity (денормализация статуса), Scheduler (пересчёт срока хранения показаний по эффективному сроку тарифа, решение Р-7: событие — единственное, несущее тариф), Notifications (уведомления биллинга, с R3) |
 | `alerts.events.v1` | `alert_id` | Monitoring & Rules | Notifications |
 | `rules.changed.v1` | `tenant_id` | Monitoring & Rules | Monitoring & Rules (рассылка инвалидации кэша), Tenant Management (счётчик правил площадки для FR-59) |
 | `site.lifecycle.changed.v1` | `tenant_id` | Tenant Management | Device Identity (запрет закрепления за площадкой в архиве), Monitoring & Rules (удаление правил удалённой площадки), Gateway (инвалидация кэша решений) |
-| `tenant.member.changed.v1` | `tenant_id` | Tenant Management | Notifications (удаление контактных каналов и настроек исключённого участника), Gateway (инвалидация кэша решений) |
+| `tenant.member.changed.v1` | `tenant_id` | Tenant Management | Identity & Access (привязка учётной записи к организации и письмо подтверждения адреса при добавлении; отключение учётной записи и обезличивание профиля при исключении), Notifications (отзыв контактных каналов исключённого участника — шифротекст адреса стирается, строка остаётся целью ссылки журнала доставки — и удаление его настроек), Gateway (завершение сессий BFF участника при смене роли и исключении; с движком авторизации — и инвалидация кэша решений) |
 | `notifications.requested.v1` | `tenant_id` | Tenant Management, Identity & Access | Notifications |
 
 Соглашение об именовании: `<домен>.<сущность>.<событие>.v<N>`. Номер
@@ -209,7 +223,7 @@ Connect**, квоты Kafka `per-client` не способны различит�
 сообщения внутри партиции одного топика, а между топиками порядка нет.
 Практическое следствие — напоминание (`repeat_index > 0`) могло прийти
 после `ACKNOWLEDGED` и уйти пользователю, что нарушает FR-29. Один топик
-`alerts.events` со union-схемой (раздел 3.4) и ключом `alert_id`
+`alerts.events` со union-схемой (раздел 3.5) и ключом `alert_id`
 упорядочивает все события одной тревоги строго.
 
 **`site.lifecycle.changed` — каскад по событию вместо внешнего ключа.**
@@ -272,6 +286,12 @@ webhook EMQX (`$SYS`-события подключения и отключени
 межсхемный `JOIN devices × tenants` после разделения сервисов невозможен.
 Статус денормализован в `devices.DEVICES.tenant_status` и обновляется
 потребителем `tenant.status.changed` (`tenant-isolation.md`, строка И-4).
+Статус в номер привязки не входит, а кэш разрешения устройства
+(раздел 2.2) по этому событию не сбрасывается: приостановка вступает в
+силу для брокера и конвейера в пределах срока записи кэша — до 60 с.
+Для штатного состояния, не связанного с данными другой организации,
+этого достаточно; отвязка и перепривязка закрываются номером привязки
+немедленно (раздел 3.6).
 
 ### 3.0 Конверт сообщения: обязательные заголовки Kafka
 
@@ -292,6 +312,23 @@ Kafka**. Заголовки обязательны для всех топико�
 
 Идемпотентность записи в ClickHouse обеспечивается не заголовком, а
 `insert_deduplication_token`, равным `event_id` (раздел 4.4).
+
+**На R0–R1** Kafka нет: событие проходит через исходящую таблицу и
+внутреннюю шину (`13a-technology-stack.md`, раздел 13), и заголовки
+конверта — колонки `<схема>.outbox` (раздел 4.1.2) и поля события шины
+`msgbus.Event`: `event_id` — колонка `id` (`Event.ID`), `event_type` —
+`event_type` (`Event.Type`), `tenant_id` — `tenant_id` (`Event.TenantID`),
+`traceparent` — `traceparent` (`Event.Traceparent`); ключ
+партиционирования — `relation_key` (`Event.Key`, формирует
+`msgbus.PartitionKey`), момент события — `created_at` (`Event.OccurredAt`).
+Тело — JSON с полями Avro-схемы топика; время `timestamp-millis` в нём —
+число миллисекунд (`msgbus.Millis`), поэтому на R2 тот же набор полей
+кодируется Avro без преобразования значений. Заголовки `schema_id`,
+`tracestate` и `producer` появляются вместе с Kafka и реестром схем
+(R2.2.2, R2.2.3). Полноту обязательных заголовков на R0–R1 обеспечивают
+ограничение `outbox_event_check` (у доменного события `topic` и
+`event_type` обязательны) и проверка `outbox.Writer`; `TC-NFR-REL2-03`
+применяется к адаптеру Kafka.
 
 **Поля `schema_version` внутри тела сообщения удалены.** Прежде они
 присутствовали в большинстве схем одновременно с заголовком `schema_id`.
@@ -321,21 +358,61 @@ Kafka. Даёт те же поля под стандартными именам�
     { "name": "device_id", "type": "string", "doc": "CN операционного сертификата, проставляется EMQX" },
     { "name": "mqtt_client_id", "type": "string" },
     { "name": "received_at", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "Время приёма брокером — доверенное" },
-    { "name": "measured_at", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "Время по часам устройства — недоверенное, может расходиться" },
+    { "name": "measured_at", "type": ["null", { "type": "long", "logicalType": "timestamp-millis" }], "default": null, "doc": "Время по часам устройства — недоверенное, может расходиться; null — часы устройства ещё не синхронизированы" },
     { "name": "co2_ppm", "type": "float" },
     { "name": "temperature_c", "type": "float" },
     { "name": "humidity_pct", "type": "float" },
     { "name": "firmware_version", "type": ["null", "string"], "default": null },
-    { "name": "certificate_serial_hex", "type": ["null", "string"], "default": null, "doc": "Серийный номер клиентского сертификата, проставляется EMQX как user property. Нужен ValidateDevice для проверки, что предъявлен действующий сертификат, а не отозванный ранее. null допустим только в R0, где mTLS ещё не включён" },
+    { "name": "certificate_serial_hex", "type": ["null", "string"], "default": null, "doc": "Серийный номер клиентского сертификата, проставляется EMQX как user property. Нужен ResolveDevice для проверки, что предъявлен действующий сертификат, а не отозванный ранее. null допустим только в R0, где mTLS ещё не включён" },
     { "name": "buffered", "type": "boolean", "default": false, "doc": "true — показание выгружено из буфера устройства после потери связи (BR-22); используется, чтобы не порождать тревогу по устаревшему значению" }
   ]
 }
 ```
 
 Поле `certificate_serial_hex` появилось здесь потому, что
-`ValidateDeviceRequest` его требует, а заполнить его иначе нечем: реестр
+`ResolveDeviceRequest` его требует, а заполнить его иначе нечем: реестр
 устройств не знает, какой именно сертификат предъявлен в текущей сессии.
 Проставляет его брокер из свойств TLS-соединения.
+
+**Тело публикации устройства.** В топик `devices/{device_id}/telemetry`
+устройство публикует JSON-объект с именами полей этой схемы — только те,
+что известны ему самому:
+
+    {"measured_at": 1790845200000, "co2_ppm": 640.5, "temperature_c": 22.4,
+     "humidity_pct": 45.1, "firmware_version": "0.1.0", "buffered": false}
+
+Обязательны три показания. `measured_at` — миллисекунды UTC по часам
+устройства, и до синхронизации часов (SNTP) устройство его не передаёт.
+`device_id` берётся из топика, который подтвердил ACL брокера, а
+`mqtt_client_id`, `received_at` и `certificate_serial_hex` проставляет
+приёмная сторона. Неизвестные поля игнорируются (раздел 6.1). На R0–R1
+моста нет: `received_at` — момент приёма показания подписчиком внутри
+процесса приложения (`13a-technology-stack.md`, раздел 13), он и служит
+опорным `observed_at`. Эталон формата — общие файлы, по которым
+проверяются и прошивка, и декодер конвейера приёма. Признак живости
+публикуется в `devices/{device_id}/heartbeat` тем же способом: поля
+`DeviceHeartbeat` (раздел 3.3a) без `device_id` и `received_at`.
+
+**Проверка схемы — не только типы.** Показание вне физического
+диапазона датчика — не измерение, а дефект прошивки, и в хранилище и
+расчёт индекса оно не попадает. Конвейер приёма отвергает его с классом
+`SCHEMA_INVALID` (в очередь неразобранных — исходное тело и перечень
+нарушенных полей без значений):
+
+| Проверка | Предел |
+|---|---|
+| Размер тела | не более 2048 байт, до разбора (штатное тело ≈ 120 байт; ограничение брокера — 2 КБ/с на устройство, раздел 2.3) |
+| `co2_ppm`, `temperature_c`, `humidity_pct` | обязательны, числа, не `null` |
+| `co2_ppm` | [0, 40000] — предел измерения датчика, с которого индекс постоянен (раздел 5.3) |
+| `temperature_c` | [−40, +85] — физический диапазон датчика (раздел 5.3) |
+| `humidity_pct` | [0, 100] |
+| `measured_at` | если передано — позже 1970-01-01: часы устройства недоверенные и с текущим временем не сравниваются |
+| `firmware_version` | не длиннее 64 символов, без управляющих символов (попадает в журналы) |
+
+Пределы — часть контракта данных: последний диапазон версии 2 методики
+AQI интерполируется ровно до них (раздел 5.2), поэтому их изменение
+требует новой версии методики. Неизвестные поля по-прежнему
+игнорируются (раздел 6.1).
 
 ### 3.2 `telemetry.validated` — TelemetryValidated.avsc
 
@@ -365,7 +442,7 @@ Kafka. Даёт те же поля под стандартными именам�
 ```
 
 `retention_days` и `site_id` приходят в конвейер приёма из того же
-ответа `ValidateDevice`, что и `tenant_id`: иного источника тарифного
+ответа `ResolveDevice`, что и `tenant_id`: иного источника тарифного
 срока в конвейере нет.
 
 **Два времени, а не одно.** `observed_at` — опорное время приёма
@@ -411,7 +488,7 @@ Kafka. Даёт те же поля под стандартными именам�
   "doc": "Отдельный признак живости с постоянным периодом 30 секунд (FR-18a). tenant_id отсутствует по той же причине, что в telemetry.raw: сертификат выдаётся до привязки.",
   "fields": [
     { "name": "device_id", "type": "string", "doc": "CN операционного сертификата, проставляется EMQX" },
-    { "name": "sent_at", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "Время по часам устройства — справочно" },
+    { "name": "sent_at", "type": ["null", { "type": "long", "logicalType": "timestamp-millis" }], "default": null, "doc": "Время по часам устройства — справочно; null — часы устройства ещё не синхронизированы" },
     { "name": "received_at", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "Опорное время: именно по нему вычисляется срок, после которого устройство считается потерявшим связь" },
     { "name": "firmware_version", "type": ["null", "string"], "default": null },
     { "name": "uptime_sec", "type": ["null", "long"], "default": null },
@@ -479,8 +556,8 @@ Kafka. Даёт те же поля под стандартными именам�
   "fields": [
     { "name": "alert_id", "type": "string" },
     { "name": "tenant_id", "type": "string" },
-    { "name": "seq", "type": "long", "doc": "Монотонный номер события внутри тревоги. Потребитель отбрасывает сообщение с seq меньше уже обработанного — защита от переупорядочивания при переигрывании DLQ" },
-    { "name": "occurred_at", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    { "name": "seq", "type": "long", "doc": "Монотонный номер события внутри тревоги. Потребитель отбрасывает сообщение с seq не больше уже обработанного: равный номер — повторная доставка, меньший — переигранное старое событие (защита от переупорядочивания при переигрывании DLQ)" },
+    { "name": "occurred_at", "type": { "type": "long", "logicalType": "timestamp-millis" }, "doc": "AlertTriggered — момент срабатывания тревоги, у напоминаний тот же (получатель видит время тревоги, а не время напоминания; момент публикации — в конверте); AlertStateChanged — момент перехода" },
     { "name": "payload", "type": [
         {
           "type": "record",
@@ -531,12 +608,12 @@ Kafka. Даёт те же поля под стандартными именам�
   "namespace": "alveola.device.v1",
   "fields": [
     { "name": "device_id", "type": "string" },
-    { "name": "change_kind", "type": { "type": "enum", "name": "BindingChangeKind", "symbols": ["UNKNOWN", "BOUND", "UNBOUND", "FORCE_REBOUND", "SITE_ASSIGNED", "SITE_DETACHED", "SITE_CHANGED"], "default": "UNKNOWN" }, "doc": "Потребители реагируют по-разному: смена площадки не требует инвалидации привязки, но требует инвалидации кэша области действия" },
+    { "name": "change_kind", "type": { "type": "enum", "name": "BindingChangeKind", "symbols": ["UNKNOWN", "BOUND", "UNBOUND", "FORCE_REBOUND", "SITE_ASSIGNED", "SITE_DETACHED", "SITE_CHANGED"], "default": "UNKNOWN" }, "doc": "Потребители реагируют по-разному, но кэш разрешения устройства сбрасывается при любом виде смены, включая смену площадки: запись кэша несёт site_id, а вид, добавленный позже, обязан инвалидировать без ветвления (10b/05). Смена площадки требует и инвалидации кэша области действия" },
     { "name": "previous_tenant_id", "type": ["null", "string"], "default": null },
     { "name": "current_tenant_id", "type": ["null", "string"], "default": null, "doc": "null = устройство отвязано" },
     { "name": "previous_site_id", "type": ["null", "string"], "default": null },
     { "name": "current_site_id", "type": ["null", "string"], "default": null },
-    { "name": "binding_generation", "type": "long", "doc": "Монотонный счётчик привязок устройства. Кэш валидации принимает запись только с generation больше текущей — без этого потерянное или задержанное событие оставляет в кэше чужую организацию, см. 10b/04" },
+    { "name": "binding_generation", "type": "long", "doc": "Монотонный счётчик привязок устройства. Кэш валидации принимает запись только с generation не меньше текущей; инвалидация оставляет маркер с номером из события — без этого потерянное или задержанное событие оставляет в кэше чужую организацию, см. 10b/04" },
     { "name": "certificate_revoked", "type": "boolean", "default": false },
     { "name": "changed_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
   ]
@@ -558,7 +635,7 @@ Kafka. Даёт те же поля под стандартными именам�
   "fields": [
     { "name": "request_id", "type": "string", "doc": "Ключ идемпотентности доставки" },
     { "name": "tenant_id", "type": "string" },
-    { "name": "template", "type": { "type": "enum", "name": "SystemTemplate", "symbols": ["UNKNOWN", "INVITATION", "PAYMENT_FAILED", "SUBSCRIPTION_SUSPENDED", "CHANNEL_VERIFICATION", "DATA_EXPORT_READY", "RETENTION_DOWNGRADE_WARNING"], "default": "UNKNOWN" } },
+    { "name": "template", "type": { "type": "enum", "name": "SystemTemplate", "symbols": ["UNKNOWN", "INVITATION", "PAYMENT_FAILED", "SUBSCRIPTION_SUSPENDED", "CHANNEL_VERIFICATION", "DATA_EXPORT_READY", "RETENTION_DOWNGRADE_WARNING", "SUSPENSION_WARNING"], "default": "UNKNOWN" } },
     { "name": "recipient", "type": [
         { "type": "record", "name": "RecipientUser", "fields": [ { "name": "user_id", "type": "string" } ] },
         { "type": "record", "name": "RecipientAddress", "fields": [
@@ -577,6 +654,67 @@ Kafka. Даёт те же поля под стандартными именам�
 каналов: адресат и канал заданы в самом событии. Правило подавления по
 DND применяется только к оповещениям о тревогах.
 
+### 3.7a `tenant.member.changed` — TenantMemberChanged.avsc
+
+Изменение состава участников организации: добавление (владелец при
+регистрации организации, приглашённый при принятии приглашения), смена
+роли и исключение. Публикуется из `tenants.outbox` в той же транзакции,
+что и изменение `tenants.users`. Состав полей задан назначением
+потребителей: Identity & Access по `ADDED` выставляет учётной записи
+атрибут `tenant_id` и запрашивает письмо подтверждения адреса, по
+`REMOVED` отключает учётную запись у провайдера идентификации и
+обезличивает профиль; Gateway по `ROLE_CHANGED` и `REMOVED` завершает
+сессии BFF участника; Notifications по `REMOVED` отзывает его контактные
+каналы (шифротекст адреса стирается, строка остаётся целью ссылки
+журнала доставки). Прежде у топика были только ключ и потребители, и каждый
+потребитель выводил бы поля сам.
+
+```json
+{
+  "type": "record",
+  "name": "TenantMemberChanged",
+  "namespace": "alveola.tenant.v1",
+  "fields": [
+    { "name": "tenant_id", "type": "string" },
+    { "name": "user_id", "type": "string", "doc": "Идентификатор пользователя платформы; совпадает с субъектом учётной записи провайдера (sub)" },
+    { "name": "change_kind", "type": { "type": "enum", "name": "MemberChangeKind", "symbols": ["UNKNOWN", "ADDED", "ROLE_CHANGED", "REMOVED"], "default": "UNKNOWN" } },
+    { "name": "org_role", "type": { "type": "enum", "name": "OrgRole", "symbols": ["UNKNOWN", "OWNER", "ADMIN", "OPERATOR", "VIEWER"], "default": "UNKNOWN" }, "doc": "Роль после изменения; у исключённого — роль на момент исключения" },
+    { "name": "previous_org_role", "type": ["null", "OrgRole"], "default": null, "doc": "Роль до изменения; null — участник добавлен" },
+    { "name": "changed_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}
+```
+
+Адреса и имени участника в событии нет: учётную запись потребитель
+находит по `user_id`, а тело события хранится в исходящей таблице и
+после доставки — персональные данные в нём пережили бы обезличивание
+участника.
+
+### 3.7b `tenant.status.changed` — TenantStatusChanged.avsc
+
+Смена состояния организации: подтверждение адреса владельца
+(`PENDING_VERIFICATION` → `TRIAL`), истечение пробного периода
+(`TRIAL` → `PENDING_PAYMENT`), с R3 — переходы биллинга. Публикуется из
+`tenants.outbox` в той же транзакции, что и переход. Тариф входит в
+тело: отдельного события смены тарифа нет, и по этому событию
+потребители сверяют зависящие от тарифа параметры (срок хранения
+показаний).
+
+```json
+{
+  "type": "record",
+  "name": "TenantStatusChanged",
+  "namespace": "alveola.tenant.v1",
+  "fields": [
+    { "name": "tenant_id", "type": "string" },
+    { "name": "status", "type": { "type": "enum", "name": "TenantStatus", "symbols": ["UNKNOWN", "PENDING_VERIFICATION", "TRIAL", "ACTIVE", "PENDING_PAYMENT", "SUSPENDED_NONPAYMENT", "BLOCKED_ADMIN", "PENDING_DELETION"], "default": "UNKNOWN" } },
+    { "name": "previous_status", "type": "TenantStatus" },
+    { "name": "plan", "type": { "type": "enum", "name": "Plan", "symbols": ["UNKNOWN", "TRIAL", "BASIC", "PRO", "ENTERPRISE"], "default": "UNKNOWN" } },
+    { "name": "changed_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}
+```
+
 ### 3.8 Dead Letter Queue
 
 **DLQ есть у каждого топика, который потребляется**, то есть у семи из
@@ -591,11 +729,11 @@ DND применяется только к оповещениям о трево�
 | `device.heartbeat.v1` | — | Device Runtime: потеря отдельного признака живости безвредна — следующий придёт через 30 с; очередь неразобранных для потока такой частоты сама стала бы нагрузкой |
 | `device.status.changed.v1` | `device.status.changed.dlq.v1` | Monitoring & Rules |
 | `device.binding.changed.v1` | `device.binding.changed.dlq.v1` | Telemetry Ingestion, Device Runtime, Monitoring & Rules |
-| `tenant.status.changed.v1` | `tenant.status.changed.dlq.v1` | Device Identity, Notifications |
+| `tenant.status.changed.v1` | `tenant.status.changed.dlq.v1` | Device Identity, Scheduler, Notifications |
 | `alerts.events.v1` | `alerts.events.dlq.v1` | Notifications |
 | `rules.changed.v1` | `rules.changed.dlq.v1` | Tenant Management. Для Monitoring & Rules очередь не нужна — потеря сообщения инвалидации ограничена временем жизни записи кэша; для Tenant Management она означает расхождение счётчика правил площадки, то есть ложный отказ либо ложное разрешение удаления площадки (FR-59), и требует разбора |
 | `site.lifecycle.changed.v1` | `site.lifecycle.changed.dlq.v1` | Device Identity, Monitoring & Rules |
-| `tenant.member.changed.v1` | `tenant.member.changed.dlq.v1` | Notifications |
+| `tenant.member.changed.v1` | `tenant.member.changed.dlq.v1` | Identity & Access, Notifications, Gateway |
 | `notifications.requested.v1` | `notifications.requested.dlq.v1` | Notifications |
 
 Прежний перечень («каждый топик имеет DLQ», но названы четыре из шести) и
@@ -610,11 +748,11 @@ DND применяется только к оповещениям о трево�
 
 | Класс | Куда идёт | Почему |
 |---|---|---|
-| `SCHEMA_INVALID`, `OTHER` | DLQ | Данные испорчены, повтор не поможет, нужен разбор человеком |
+| `SCHEMA_INVALID`, `OTHER` | DLQ (на R0–R1: `SCHEMA_INVALID` — сразу; `OTHER` — неклассифицированная ошибка обработчика — после исчерпания повторов, с `replayable = true`) | Данные испорчены, повтор не поможет, нужен разбор человеком. Неклассифицированную ошибку внутрипроцессная шина сначала повторяет: ошибочно повторённый дефект всё равно дойдёт до DLQ, а ошибочно отброшенный временный отказ потерял бы событие |
 | `DEVICE_UNKNOWN` | DLQ, но с подавлением повторов по `device_id` (одно сообщение в час) | Признак ошибки провижининга или попытки подключения постороннего устройства — сведения нужны, но не 120 раз в час на устройство |
-| `DEVICE_UNBOUND`, `DEVICE_BLOCKED`, `TENANT_SUSPENDED`, `TENANT_BLOCKED` | **Отсекается ACL и авторизационным hook брокера**, до Kafka не доходит | Штатное состояние, а не отказ: у устройства без привязки нет права публиковать. Счётчик отказов — метрика брокера |
+| `DEVICE_UNBOUND`, `DEVICE_BLOCKED`, `TENANT_SUSPENDED`, `TENANT_BLOCKED` | **Отсекается ACL и авторизационным hook брокера**, до Kafka не доходит. При недоступности hook брокер пропускает публикацию (закрытый отказ остановил бы приём всей платформы), и её отбрасывает конвейер приёма той же проверкой — тоже без DLQ | Штатное состояние, а не отказ: у устройства без привязки нет права публиковать. Счётчик отказов — метрика брокера (`emqx_authorization_deny`) и решений hook |
 | `CERT_REVOKED`, `CERT_EXPIRED` | Отсекается брокером при TLS-рукопожатии | То же |
-| `DOWNSTREAM_UNAVAILABLE`, `RULE_SET_UNAVAILABLE` | **Не DLQ:** пауза партиции с экспоненциальным отступом (`PauseFetchPartitions`) | Отправка всего потока в DLQ при недоступности зависимости приводит к тому, что переигранные показания приходят вне порядка и ломают `for_duration` и гистерезис оценки порогов |
+| `DOWNSTREAM_UNAVAILABLE`, `RULE_SET_UNAVAILABLE` | **Не DLQ:** пауза партиции с экспоненциальным отступом (`PauseFetchPartitions`). На R0–R1 (внутрипроцессная шина) — повтор задания доставки с экспоненциальной отсрочкой, следующие сообщения того же ключа ждут; в DLQ сообщение попадает только по исчерпании попыток, с `replayable = true` | Отправка всего потока в DLQ при недоступности зависимости приводит к тому, что переигранные показания приходят вне порядка и ломают `for_duration` и гистерезис оценки порогов. Запись по исчерпании попыток — не поток, а единичный отказ, который иначе был бы потерян (NFR-REL-2) |
 
 ```json
 {
@@ -706,7 +844,8 @@ erDiagram
         uuid user_id PK
         uuid tenant_id FK
         string idp_subject_id UK
-        string email
+        bytes email_ciphertext
+        bytes email_hmac
         string display_name
         string org_role
         string status
@@ -732,7 +871,8 @@ erDiagram
     INVITATIONS {
         uuid invitation_id PK
         uuid tenant_id FK
-        string email
+        bytes email_ciphertext
+        bytes email_hmac
         string role
         string token_hash
         uuid invited_by_user_id
@@ -912,8 +1052,10 @@ erDiagram
 
 1. **Персональные данные в журнале шифруются ключом организации**
    (`tenant_name_ciphertext`, `before_state_ciphertext`,
-   `after_state_ciphertext`). Ключ хранится в OpenBao; при удалении данных
-   организации уничтожается **ключ**, а не записи. Записи остаются
+   `after_state_ciphertext`). Ключ организации хранится обёрнутым
+   мастер-ключом (R0–R1 — `platform.TENANT_KEYS`, раздел 4.1.2; с R2 —
+   OpenBao); при удалении данных организации уничтожается **ключ**, а
+   не записи. Записи остаются
    неизменяемыми и при этом нечитаемыми — обезличивание достигается
    криптографически (crypto-shredding).
 2. **Свободный текст заменён кодом.** Поле `reason` было произвольной
@@ -952,9 +1094,9 @@ erDiagram
 | `ALERTS`: частичный `UNIQUE (tenant_id, dedup_key) WHERE state IN ('FIRING','ACKNOWLEDGED')` | Глобальный `UNIQUE` по `dedup_key` **запрещал бы повторную тревогу**: после `RESOLVED` новое нарушение того же правила не смогло бы создать запись, и FR-22/FR-23 срабатывали бы ровно один раз за всё время жизни правила. Частичный индекс подавляет дубликат только среди **открытых** тревог — ровно то, что требуется |
 | `ALERTS.metric`, `ALERTS.threshold` | Снимок метрики и порога на момент срабатывания. Без них журнал тревог становится нечитаемым после изменения или удаления правила, а поля `Alert.metric` и `Alert.threshold` контракта REST заполнять нечем |
 | `ALERTS.site_id`, `NOTIFICATION_DELIVERIES.site_id` | Снимок площадки. Без них фильтрация по площадке (FR-57, FR-58) невыполнима, и Operator площадки видит либо тревоги всей организации, либо ничего |
-| `ALERTS.seq` | Монотонный номер события внутри тревоги, публикуемый в `alerts.events`; источник — последовательность на организацию |
-| `NOTIFICATION_DELIVERIES.user_id` | Адресат. `channel_id` его не заменяет: канал может быть отозван и переиспользован, а журнал доставки обязан сохранять, **кому** ушло оповещение |
-| `INVITATIONS`: `UNIQUE (token_hash)`, частичный `UNIQUE (tenant_id, lower(email)) WHERE status = 'PENDING'` | Поиск приглашения идёт по хешу токена (уникальность обязательна); второй индекс исключает два действующих приглашения на один адрес, но не мешает пригласить повторно после отклонения |
+| `ALERTS.seq` | Монотонный номер события внутри тревоги, публикуемый в `alerts.events`; источник — одна последовательность схемы `rules` (`rules.alert_event_seq`), общая для всех организаций. Монотонная поперёк организаций, она монотонна и внутри каждой тревоги — а потребителю нужно только это: отбросить событие с меньшим `seq`. Последовательность на организацию добавляла бы объект базы на каждую организацию без выигрыша в гарантии |
+| `NOTIFICATION_DELIVERIES.user_id` | Адресат. `channel_id` его не заменяет: канал может быть отозван и переиспользован, а журнал доставки обязан сохранять, **кому** ушло оповещение. `NULL` допустим: адресат задан адресом и пользователем платформы не является — приглашённый (FR-7, письмо-приглашение; у такой записи нет и `alert_id`). Журнал обязан показывать и такие записи (FR-31), поэтому обязательность колонки их бы потеряла |
+| `INVITATIONS`: `UNIQUE (token_hash)`, частичный `UNIQUE (tenant_id, email_hmac) WHERE status = 'PENDING'` | Поиск приглашения идёт по хешу токена (уникальность обязательна); второй индекс исключает два действующих приглашения на один адрес, но не мешает пригласить повторно после отклонения. Индекс строится по имитовставке адреса, а не по `lower(email)`: открытого адреса в таблице нет (FR-28c), а имитовставка вычисляется от нормализованного адреса (без пробелов по краям, в нижнем регистре), поэтому сравнение остаётся нечувствительным к регистру |
 | `DEVICE_CLAIMS.claim_code_hmac` вместо `claim_code_hash` | Шестизначный код имеет 10⁶ значений: простой хеш обращается полным перебором за доли секунды при утечке дампа. Требуется HMAC с ключом (pepper в OpenBao) либо Argon2id |
 | `DEVICE_CLAIMS.locked_until` вместо `locked boolean` | Блокировка обязана сниматься по времени: булев флаг делает устройство навсегда непривязываемым после пяти неверных попыток, чем может воспользоваться любой, кто знает серийный номер |
 | `DEVICES.binding_generation` | Монотонный счётчик привязок. Публикуется в `device.binding.changed` и используется кэшем валидации для отсечения устаревших записей (раздел 3.6) |
@@ -1067,26 +1209,42 @@ Monitoring & Rules при загрузке набора правил, а не з
 В ER-диаграмму раздела 4.1 не включены, поскольку не являются частью
 предметной модели, но существуют в схемах и подлежат миграциям.
 
-**`tenants.OUTBOX`, `devices.OUTBOX`, `rules.OUTBOX`** — очереди
-исходящих изменений. Таблица есть у **каждой** схемы, чей владелец
-публикует события или отношения: одна таблица в схеме `tenants` не
-подходит, потому что запись в чужую схему запрещена правилом раздела 4.2,
-а именно Device Identity и Monitoring & Rules публикуют события привязки и
-тревог.
+**`tenants.OUTBOX`, `devices.OUTBOX`, `rules.OUTBOX`, а также
+`ingestion.OUTBOX` и `runtime.OUTBOX`** — очереди исходящих изменений.
+Таблица есть у **каждой** схемы, чей владелец публикует события или
+отношения: одна таблица в схеме `tenants` не подходит, потому что запись
+в чужую схему запрещена правилом раздела 4.2, а именно Device Identity и
+Monitoring & Rules публикуют события привязки и тревог. Пока шина
+событий построена на исходящих таблицах и очереди river (R0–R1,
+`13a-technology-stack.md`, раздел 13), собственная исходящая таблица
+нужна и модулям без таблиц PostgreSQL: Telemetry Ingestion публикует
+`telemetry.validated`, Device Runtime — `device.status.changed`. Схема
+`ingestion` удаляется с переходом шины на Kafka (R2.2.2): конвейер
+публикует в топик напрямую. Все таблицы создаются одной функцией
+`platform.create_outbox(<схема>)` из миграции модуля: копии DDL разошлись
+бы при первой правке, а публикатор рассчитывает на одинаковые колонки,
+индексы, права и политики во всех схемах.
 
 | Поле | Назначение |
 |---|---|
-| `id` | Первичный ключ |
+| `id` | Первичный ключ; он же заголовок `event_id` конверта (UUIDv7, раздел 3.0) |
 | `tenant_id` | Организация; в `devices.OUTBOX` допускает `NULL` для событий непривязанного устройства |
 | `relation_key` | `(entity_type, entity_id, relation, subject)` для отношений либо ключ агрегата для доменных событий. Задаёт область упорядочивания |
 | `seq` | Монотонный номер внутри `relation_key`. **Без него** повторная публикация выдачи права после уже применённого отзыва восстанавливает отозванное право |
 | `kind`, `op` | Вид записи (отношение, доменное событие) и операция (`WRITE`, `DELETE`) |
 | `priority` | Отзыв прав публикуется раньше выдачи — **между разными** `relation_key`; внутри одного ключа приоритет не действует, порядок задаёт `seq` |
 | `payload jsonb` | Отношение или тело события |
-| `created_at`, `published_at` | — |
+| `topic`, `event_type` | Топик (раздел 3) и тип события; обязательны у доменного события, у отношения пусты |
+| `traceparent` | W3C Trace Context для сквозного трейса через шину (раздел 3.0) |
+| `created_at`, `published_at` | `created_at` — момент записи в той же транзакции, что и доменное изменение; он же момент события (`occurred_at`) |
 | `locked_until`, `attempts`, `last_error` | Аренда записи публикатором и учёт неудачных попыток: `FOR UPDATE` снимается на `COMMIT`, поэтому «взять и потом отметить» двумя автокоммитными запросами не исключает, что две реплики возьмут одну запись |
 
-Индекс: `(priority DESC, relation_key, seq) WHERE published_at IS NULL`.
+Индексы: `(priority DESC, relation_key, seq) WHERE published_at IS NULL` —
+выборка публикатором; `(relation_key, seq) WHERE published_at IS NULL` —
+проверка, что у записи нет неопубликованной предшественницы того же
+ключа: в аренду берётся только «голова» ключа, иначе при нескольких
+репликах публикатора записи одного ключа уходили бы параллельно и
+порядок `seq` нарушался.
 
 Запись выполняется **в той же транзакции**, что доменное изменение;
 публикация — отдельным процессом. Механизм целиком, включая порядок
@@ -1094,10 +1252,38 @@ Monitoring & Rules при загрузке набора правил, а не з
 `docs/diagrams/11-c4-code/00-cross-cutting/transactional-outbox.puml`.
 
 **`platform.FAILED_MESSAGES`** (R0–R1, где DLQ реализован таблицей, а не
-топиком) — та же структура, что `DeadLetterEnvelope` (раздел 3.8).
-Единственная таблица комплекта **без** RLS: в ней хранятся сообщения, для
-которых `tenant_id` определить не удалось, и это как раз причина отказа.
-Компенсирующие меры — в `tenant-isolation.md`, строка И-7.
+топиком) — та же структура, что `DeadLetterEnvelope` (раздел 3.8), плюс
+`id` (первичный ключ; детерминирован из потребителя и `event_id`, поэтому
+повторная запись того же отказа не создаёт второй строки) и `tenant_id`
+(может быть `NULL`). `original_headers` — `jsonb`-объект строк,
+`original_partition` и `retry_count` — `bigint`; внутри процесса партиций
+нет, и шина пишет партицию 0, а вместо смещения — номер доставки
+потребителю. `original_payload` хранится шифротекстом (AES-256-GCM, ключ
+платформы `crypto.master_key`, связанные данные — `id` строки).
+Единственная таблица комплекта с колонкой `tenant_id` **без** RLS: в ней
+хранятся сообщения, для которых `tenant_id` определить не удалось, и это
+как раз причина отказа. Компенсирующие меры — в `tenant-isolation.md`,
+строка И-7.
+
+**`platform.BUS_DELIVERIES` и таблицы river в схеме `platform`** (R0–R1,
+где шина событий — исходящие таблицы и очередь river, а не Kafka). Публикатор
+outbox передаёт событие внутренней шине (`platform/msgbus/inproc`), и она в
+одной транзакции записывает доставку в `BUS_DELIVERIES` и ставит задание river
+на каждого подписчика топика. Журнал доставок (`consumer`, `event_id`,
+`topic`, `partition_key`, `delivery_seq`, `status` — `PENDING`, `PROCESSED`
+или `FAILED`, `job_id`, `created_at`, `finished_at`; первичный ключ
+`(consumer, event_id)`) даёт то, чего нет у очереди river: отсечение повторов
+по `event_id` у каждого потребителя, порядок в пределах ключа
+партиционирования (доступно только задание «головы» ключа, задание следующего
+события ждёт в состоянии river `pending`) и учёт исхода. Завершённые доставки
+удаляются периодическим заданием той же шины через 7 суток, незавершённые —
+никогда. Колонки `tenant_id` в журнале нет (организация входит в
+`partition_key` текстом), поэтому RLS к нему не применяется; тела событий всех
+организаций лежат в аргументах заданий `platform.river_job` — так же, как в
+топике Kafka на R2. К этим таблицам обращается только пакет шины, обработчики
+запросов их не читают; права рабочей роли выданы поимённо на таблицы river и
+журнал доставок, а не на всю схему `platform`, где лежит `FAILED_MESSAGES`
+(строка И-7).
 
 **`scheduler.*`** — таблицы очереди заданий river. Владелец — Scheduler.
 Сторонние сервисы в них **не пишут**: задание планируется самим
@@ -1106,10 +1292,22 @@ Scheduler'ом по событию из outbox владельца
 схему была бы тем самым антипаттерном shared database, который закрывает
 раздел 4.2.
 
-**`rules.*` (river)** — второй, независимый экземпляр очереди заданий, в
-схеме Monitoring & Rules: напоминания по неподтверждённым тревогам
-(решение Р-3) требуют планирования в одной транзакции с изменением
-тревоги, и владелец схемы здесь совпадает.
+**`rules.*` (river)** — собственный, независимый экземпляр очереди
+заданий в схеме Monitoring & Rules: напоминания по неподтверждённым
+тревогам (решение Р-3) требуют планирования в одной транзакции с
+изменением тревоги, и владелец схемы здесь совпадает.
+
+**`tenants.*`, `notifications.*`, `platform.*` (river)** — очереди заданий
+по тому же правилу «клиент river — на схему владельца»: истечение
+пробного периода в Tenant Management; очередь доставки оповещений
+Notifications на R0–R1 — до перехода на RabbitMQ (решение Р-12 на малой
+нагрузке, `13a-technology-stack.md`, раздел 13): очереди `critical` и
+`default` со своими исполнителями, задание ставится в одной транзакции с
+записью журнала `NOTIFICATION_DELIVERIES`, а в аргументах задания —
+только идентификаторы и снимок тревоги, без адреса (таблицы river вне
+RLS); доставка событий внутрипроцессной шины на R0–R1 (вместе с журналом
+доставок `platform.BUS_DELIVERIES`, см. его абзац). Таблицы river каждой
+схемы создаёт Go-миграция модуля; задание ставит только владелец схемы.
 
 **`rules.RULE_EVAL_STATE`** — состояние оценки порогового правила на
 паре «правило × устройство».
@@ -1117,7 +1315,7 @@ Scheduler'ом по событию из outbox владельца
 | Поле | Назначение |
 |---|---|
 | `tenant_id`, `rule_id`, `device_id` | Составной первичный ключ |
-| `side` | Текущая сторона относительно порога и гистерезиса |
+| `phase` | Фаза автомата оценки (`10c/07`): `PENDING` — нарушение идёт, выдержка не истекла; `FIRING` — нарушение подтверждено; `RECOVERING` — возврат идёт, выдержка возврата не истекла. Фаза `NORMAL` строкой не хранится — строка удаляется. Прежнее поле `side` (три значения) не отличало «нарушение идёт, выдержка не истекла» от «тревога подтверждена» (`10c/08`) |
 | `since_at` | Момент начала непрерывного нарушения либо возврата |
 | `updated_at` | — |
 
@@ -1130,6 +1328,47 @@ Scheduler'ом по событию из outbox владельца
 «число правил × число устройств», не как поток показаний.
 
 Обе таблицы защищены RLS наравне с предметными.
+
+**`platform.TENANT_KEYS`** — ключи шифрования персональных данных
+организации (конвертное шифрование, FR-28c): мастер-ключ платформы
+(`crypto.master_key`) → ключ организации (AES-256, случайный) → шифротекст
+поля. Ключ организации хранится **только обёрнутым** мастер-ключом.
+
+| Поле | Назначение |
+|---|---|
+| `tenant_id`, `version` | Составной первичный ключ: строка на версию ключа. Ротация — новая версия; номер версии входит в заголовок шифротекста, и прежние значения читаются своей версией без перешифровки |
+| `wrapped_key` | Ключ организации, зашифрованный мастер-ключом |
+| `kek_id` | Отпечаток мастер-ключа: при его ротации показывает, какие строки ещё обёрнуты прежним |
+| `created_at` | — |
+
+Таблица платформенная (её ведёт `platform/crypto`, а не модуль), но строки
+принадлежат организациям: RLS по `tenant_id`. Рабочая роль только читает и
+вставляет — изменить или удалить ключ приложение не может; уничтожение
+ключа при удалении данных организации — отдельная операция с записью в
+журнал аудита (R1.5.4). Внешнего ключа на `tenants.TENANTS` нет: ключ
+переживает строку организации до завершения удаления её данных (FR-47).
+На R0–R1 ключи лежат в базе, а не в OpenBao (его на этих релизах нет,
+`13a-technology-stack.md`, раздел 13): обёрнутый ключ без мастер-ключа
+бесполезен, а хранилище скрыто за интерфейсом `crypto.KeyStore`, который
+на R2 заменяется OpenBao без изменения формата данных.
+
+**`notifications.ALERT_PROGRESS`** — порядок событий тревоги у
+Notifications (порт SeqGuard, 10d/01): строка на тревогу.
+
+| Поле | Назначение |
+|---|---|
+| `alert_id` | Первичный ключ |
+| `tenant_id` | Организация (RLS) |
+| `last_seq` | Номер последнего обработанного события `alerts.events` (раздел 3.5) |
+| `state` | Состояние, которое это событие сообщило: `FIRING`, `ACKNOWLEDGED`, `RESOLVED` |
+| `updated_at` | — |
+
+Проверка и запись — одним `INSERT … ON CONFLICT DO UPDATE … WHERE last_seq
+< EXCLUDED.last_seq` в транзакции эффекта события (постановка доставок,
+отмена незавершённых): событие с номером не больше записанного
+отбрасывается. Без таблицы номер терялся бы при перезапуске, и
+переигранное «сработала» после «подтверждена» давало бы оповещение по
+подтверждённой тревоге.
 
 **`CONTACT_CHANNELS.push_provider`** — тип провайдера доставки для
 канала `PUSH`: `APNS | FCM | RUSTORE | HMS | WEBPUSH` (FR-27a). Для
@@ -1144,12 +1383,29 @@ Scheduler'ом по событию из outbox владельца
 
 | Поле | Назначение |
 |---|---|
-| `address_ciphertext bytea` | Адрес, зашифрованный ключом организации из OpenBao. Расшифровывается только адаптером канала доставки в момент отправки |
+| `address_ciphertext bytea` | Адрес, зашифрованный ключом организации (`platform.TENANT_KEYS`, обёрнут мастер-ключом; с R2 — хранилище OpenBao за тем же интерфейсом `crypto.KeyStore`). Связанные данные шифротекста — организация и канал: перенесённый в чужую строку шифротекст не расшифровывается. Расшифровывается только адаптером канала доставки в момент отправки |
 | `address_hmac bytea` | HMAC-SHA256 адреса с ключом-pepper. Нужен для поиска «есть ли уже такой канал у пользователя» и для идемпотентности. **Именно HMAC, а не простой хеш:** пространство телефонных номеров РФ — порядка 10¹⁰ значений, то есть простой хеш обращается перебором за минуты |
 | `address_masked text` | Маска для отображения и журнала доставки (`+7 *** *** 12 34`, `i***@example.com`). Хранится отдельно, чтобы журнал не требовал расшифровки |
 
 Прежняя схема содержала одно поле `address` в открытом виде, что
 противоречило заявленной мере защиты.
+
+**Адрес учётной записи — по той же схеме.** Канал `EMAIL` — это адрес
+учётной записи, и пока тот же адрес лежал открытым текстом в
+`tenants.USERS`, копия базы раскрывала контакт, который
+`CONTACT_CHANNELS` шифрует (FR-28c, US-611). Поэтому `USERS`,
+`INVITATIONS` и `profiles.PROFILES` хранят адрес только шифротекстом
+ключом организации (`email_ciphertext`; связанные данные — метка поля и
+идентификатор строки, шифротекст нельзя перенести в другую строку), а
+`USERS` и `INVITATIONS` — ещё и имитовставку `email_hmac` с меткой поля и
+организацией: по ней ищется участник при приглашении и сверяется адрес
+принимающего с адресом приглашения. Одинаковый адрес в двух
+организациях даёт разные имитовставки — по копии базы нельзя сопоставить
+одного человека в двух организациях. У профиля имитовставки нет: поиска
+по адресу профиля не существует. В REST адрес отдаётся открытым только
+участникам своей организации (схемы `Member`, `Invitation`,
+`CurrentUser`); маска применяется там, где показываются контакты
+(журнал доставки, перечень каналов).
 
 **`NOTIFICATION_PREFERENCES.critical_channel_during_dnd` вместо
 `dnd_overridden_by_critical`.** Булев флаг позволял пользователю
@@ -1165,14 +1421,16 @@ Scheduler'ом по событию из outbox владельца
 
 | Схема | Таблицы | Сервис-владелец (единственный, кто пишет) |
 |---|---|---|
-| `profiles` | PROFILES (`idp_subject_id`, отображаемое имя, признак подтверждения адреса) | Identity & Access |
-| `tenants` | TENANTS, USERS, INVITATIONS, SUBSCRIPTIONS, DATA_REQUESTS, SITES, USER_SITE_ROLES, OUTBOX | Tenant Management |
-| `devices` | DEVICES, DEVICE_CLAIMS, DEVICE_CERTIFICATES, **OUTBOX** | Device Identity (модуль Provisioning пишет только DEVICE_CLAIMS и DEVICE_CERTIFICATES) |
+| `profiles` | PROFILES (`idp_subject_id`, адрес шифротекстом `email_ciphertext`, отображаемое имя, признак подтверждения адреса) | Identity & Access |
+| `tenants` | TENANTS, USERS, INVITATIONS, SUBSCRIPTIONS, DATA_REQUESTS, SITES, USER_SITE_ROLES, OUTBOX, таблицы river (периодическое задание истечения пробного периода) | Tenant Management |
+| `devices` | DEVICES, DEVICE_CLAIMS, DEVICE_CERTIFICATES, **OUTBOX** | Device Identity (модуль Provisioning пишет только DEVICE_CERTIFICATES). Коды привязки DEVICE_CLAIMS пишет Device Identity: погашение кода входит в транзакцию привязки, перевыпуск — в транзакцию отвязки (10f/08), а транзакция через границу модулей невыразима |
 | `rules` | RULES, ALERTS, RULE_EVAL_STATE, **OUTBOX**, таблицы river | Monitoring & Rules |
-| `notifications` | CONTACT_CHANNELS, NOTIFICATION_PREFERENCES, NOTIFICATION_DELIVERIES | Notifications |
+| `notifications` | CONTACT_CHANNELS, NOTIFICATION_PREFERENCES, NOTIFICATION_DELIVERIES, ALERT_PROGRESS, таблицы river (R0–R1) | Notifications |
 | `audit` | AUDIT_LOG (административный, append-only, NFR-AUD-1), ACTIVITY_LOG (действия пользователей и автоматики) | Platform Admin & Audit |
 | `scheduler` | Таблицы river, SCHEDULER_RUNS | Scheduler |
-| `platform` | FAILED_MESSAGES (R0–R1) | Сервис, обнаруживший отказ |
+| `ingestion` | OUTBOX (R0–R1: публикация `telemetry.validated`; сами показания хранятся в ClickHouse, раздел 4.4) | Telemetry Ingestion |
+| `runtime` | OUTBOX (публикация `device.status.changed`: состояние связи хранится в Redis, а событие обязано идти через исходящую таблицу) | Device Runtime |
+| `platform` | FAILED_MESSAGES (R0–R1); TENANT_KEYS (R0–R1, раздел 4.1.2); BUS_DELIVERIES и таблицы river внутрипроцессной шины (R0–R1) | FAILED_MESSAGES — сервис, обнаруживший отказ (роль `alveola_dlq_writer`); TENANT_KEYS — общий пакет `platform/crypto`; BUS_DELIVERIES и таблицы river — внутренняя шина `platform/msgbus` |
 
 **Владелец таблицы ALERTS — Monitoring & Rules**, а не Notifications:
 владельцем жизненного цикла тревоги должен быть тот, кто её создаёт и кто
@@ -1200,8 +1458,11 @@ Scheduler'а и оповещения Alertmanager. Совместить это �
 поперёк организаций нужно **одной** роли и **одной** таблице. Поэтому
 политика остаётся, а для роли `alveola_audit_reader` добавляется отдельная
 политика `USING (true)` — строка И-9 реестра служебных доступов. Таким
-образом утверждение «единственная таблица комплекта без RLS —
-`platform.FAILED_MESSAGES`» остаётся верным без исключений.
+образом утверждение «единственная таблица комплекта с колонкой
+`tenant_id` без RLS — `platform.FAILED_MESSAGES`» остаётся верным без
+исключений. Служебные таблицы без `tenant_id` — журнал доставок шины
+`platform.BUS_DELIVERIES` и таблицы river — под политику не подпадают;
+их ограничения описаны в разделе 4.1.2.
 
 Записи о действиях уровня платформы, не относящихся ни к одной
 организации, имеют незаполненный `tenant_id`: под обычной политикой такая
@@ -1254,7 +1515,10 @@ Scheduler'а и оповещения Alertmanager. Совместить это �
 - **Ни одна роль в базе не имеет атрибута `BYPASSRLS`**, включая роль
   Platform Admin. Каждой служебной операции нужен собственный узкий
   предикат, а не снятие изоляции целиком; отсутствие `BYPASSRLS`
-  проверяется запросом к `pg_roles` в наборе изоляционных тестов
+  проверяется запросом к `pg_roles` в наборе изоляционных тестов.
+  Исключение одно — суперпользователь кластера: атрибут у него есть
+  всегда, поэтому приложение и миграции под ним не работают, а проверка
+  его не учитывает
 
 > **Транзакционная установка — обязательное условие, а не стилистика.**
 > Настройка, установленная без ограничения транзакцией
@@ -1348,7 +1612,9 @@ ENGINE = ReplicatedReplacingMergeTree(
     '/clickhouse/tables/{shard}/telemetry_readings', '{replica}')
 PARTITION BY toYYYYMM(observed_at)
 ORDER BY (tenant_id, device_id, observed_at)
-TTL observed_at + toIntervalDay(retention_days) DELETE
+-- toDateTime: выражение TTL обязано иметь тип DateTime или Date,
+-- DateTime64 ClickHouse отвергает; секунды для срока в сутках достаточно
+TTL toDateTime(observed_at) + toIntervalDay(retention_days) DELETE
 SETTINGS index_granularity = 8192;
 
 -- Распределённая таблица: шардирование по tenant_id (NFR-SCAL-1)
@@ -1431,7 +1697,7 @@ CREATE TABLE telemetry.readings_daily ON CLUSTER alveola
 )
 ENGINE = ReplicatedAggregatingMergeTree(
     '/clickhouse/tables/{shard}/telemetry_daily', '{replica}')
-PARTITION BY toYYYY(day)
+PARTITION BY toYear(day)   -- функции toYYYY в ClickHouse нет
 ORDER BY (tenant_id, device_id, aqi_formula_version, day)
 TTL day + toIntervalDay(retention_days) DELETE;
 
@@ -1500,7 +1766,12 @@ GROUP BY tenant_id, device_id, day, aqi_formula_version;
 с ключом сортировки `(tenant_id, device_id, observed_at)` устраняет
 дубликаты при слиянии; на запись дополнительно передаётся
 `insert_deduplication_token = event_id` (раздел 3.0), что отсекает повтор
-ещё до вставки.
+ещё до вставки. На одноузловой топологии R0–R1 таблица создаётся
+нереплицируемым `ReplacingMergeTree` без `ON CLUSTER` и без
+`readings_dist` (`13a-technology-stack.md`, раздел 13). У такого движка
+токен дедупликации действует только при заданной настройке
+`non_replicated_deduplication_window` (у реплицируемого окно включено по
+умолчанию), поэтому она указывается в `SETTINGS` таблицы.
 
 **TTL по колонке `retention_days` работает и является штатным
 механизмом.** Утверждение «штатный TTL допускает только одно значение на
@@ -1511,7 +1782,7 @@ TTL, а сервис-очистка нужна только для двух сл
 
 | Случай | Что делает Scheduler |
 |---|---|
-| Смена тарифа или переопределение срока | `ALTER TABLE telemetry.readings UPDATE retention_days = ? WHERE tenant_id = ?`, затем `ALTER TABLE … MATERIALIZE TTL IN PARTITION …`. Без этого при понижении тарифа старые строки хранятся дольше оплаченного, а при повышении — удаляются раньше, чем интерфейс их обещает |
+| Смена тарифа или переопределение срока | По каждой из трёх таблиц (`readings`, `readings_hourly`, `readings_daily`) `ALTER TABLE … UPDATE retention_days = ? WHERE tenant_id = ? AND retention_days != ?`, затем `ALTER TABLE … MATERIALIZE TTL`; срок — эффективный, с учётом индивидуального расширения (FR-45). Без этого при понижении тарифа старые строки хранятся дольше оплаченного, а при повышении — удаляются раньше, чем интерфейс их обещает. На R0–R1 TTL пересчитывается по всей таблице, а не `IN PARTITION`: объём — единицы гигабайт, а перечень партиций с данными организации потребовал бы отдельного запроса; таблица без строк с отличающимся сроком мутации не получает (каждая мутация переписывает части). Запускает пересчёт событие `tenant.status.changed` (раздел 3) |
 | Удаление данных организации (FR-47) | `DELETE FROM … WHERE tenant_id = ?` по всем трём таблицам |
 
 **У агрегатов есть собственный TTL.** Прежняя схема не удаляла часовые
@@ -1551,13 +1822,23 @@ TTL, а сервис-очистка нужна только для двух сл
 
 Запросы истории выполняются **только к распределённым таблицам**:
 обращение к локальной `telemetry.readings` на шардированном кластере
-возвращает данные одного шарда, то есть часть организаций.
+возвращает данные одного шарда, то есть часть организаций. На
+одноузловой топологии R0–R1 распределённых таблиц нет
+(`13a-technology-stack.md`, раздел 13), и запросы идут к локальным
+таблицам; `*_dist` появляются с кластером ClickHouse (R2.1.3).
 
 | Разрешение запроса | Таблица | Как читаются значения |
 |---|---|---|
-| `raw` (окно до 24 ч) | `readings_dist` | Колонки напрямую, предикат `observed_at BETWEEN ? AND ?` |
-| `hour` | `readings_hourly_dist` | `avgMerge(co2_avg)`, `maxMerge(co2_max)`, `countMerge(samples)` с `GROUP BY tenant_id, device_id, hour`; предикат по колонке `hour`, не `observed_at` |
-| `day` | `readings_daily_dist` | То же с `GROUP BY … day`, предикат по колонке `day` |
+| `raw` (окно до 24 ч) | `readings_dist` | Колонки напрямую с `FINAL` (дубликаты, ещё не схлопнутые слиянием), предикат `observed_at >= ? AND observed_at < ?` |
+| `hour` (окно до 90 суток) | `readings_hourly_dist` | `avgMerge(co2_avg)`, `maxMerge(co2_max)`, `countMerge(samples)` с `GROUP BY tenant_id, device_id, aqi_formula_version, hour`; предикат по колонке `hour`, не `observed_at` |
+| `day` (в пределах срока хранения) | `readings_daily_dist` | То же с `GROUP BY … aqi_formula_version, day`, предикат по колонке `day` |
+
+Число точек ответа ограничено параметром `maxPoints` (по умолчанию
+5000, не более 20000). Окно шире допустимого для разрешения либо больше
+`maxPoints` точек — отказ `400` с допустимым разрешением и допустимой
+шириной окна (`HistoryRangeProblem`), а не понижение разрешения
+(FR-25). Интервал, частично попавший в окно, входит целиком; смена
+методики внутри интервала даёт две точки — по одной на версию.
 
 Точка данных агрегированного разрешения содержит `{avg, max, samples}` и
 версию методики, а не одно значение: схема точки для сырых и для
@@ -1636,9 +1917,24 @@ Alveola на базе ESP32 не измеряет ни один из этих п
 I = I_low + (I_high − I_low) × (x − x_low) / (x_high − x_low)
 ```
 
-Последний диапазон каждой метрики **открыт справа** (`x_high = +∞`) и
-даёт постоянное значение `I_high`: иначе значение вне таблицы не
-классифицируется вовсе.
+Последний диапазон каждой метрики **открыт справа** (`x_high = +∞`):
+иначе значение вне таблицы не классифицируется вовсе. Внутри него индекс
+интерполируется от `I_low` до `I_high` на отрезке от `x_low` до
+**верхнего предела измерения метрики** и постоянен — равен `I_high` — за
+ним. Предел измерения совпадает с пределом проверки схемы показания
+(раздел 3.1): CO₂ — 40000 ppm, температура — отклонение 63 °C (диапазон
+датчика −40…+85 °C при комфорте 22 °C), влажность — отклонение 50 п. п.
+(0…100 %). Постоянное `I_high` сразу от `x_low` давало бы скачок на
+границе диапазонов, запрещённый свойством непрерывности (раздел 5.3).
+Интерполяция до предела измерения сохраняет и непрерывность, и подпись
+диапазона индекса, а постоянный участок лежит за пределом измерения и
+для принятого показания недостижим.
+
+Так считает версия методики 2 (`effectiveFrom` = 2026-10-03T00:00:00Z).
+Версия 1 (показания с более ранним `observed_at`) давала на открытом
+диапазоне температуры и влажности постоянное `I_high` — со скачком на
+границе; она не переписывается (раздел 5.4), и свойство непрерывности
+для неё не проверяется.
 
 Сводный индекс — **максимум** из под-индексов (принцип «по худшему
 показателю», как в EPA):
@@ -1687,6 +1983,18 @@ aqi_dominant_metric = argmax(...)
 внешнего фона физически возможно (проветривание при холодной погоде,
 погрешность датчика) и означает хорошее качество воздуха, а не отказ.
 
+**Категория сводного индекса** определяется по самому индексу, а не по
+метрике, и границы индекса тоже полуоткрытые: `[0, 50)` — `good`
+(«Хорошее»), `[50, 100)` — `acceptable` («Приемлемое»), `[100, 150)` —
+`unhealthyForSensitive` («Вредно для чувствительных групп»), `[150, 200)` —
+`unhealthy` («Вредно»), `[200, 300)` — `veryUnhealthy` («Очень вредно»),
+`[300, 500]` — `hazardous` («Опасно»). Так граничное значение относится к
+той же категории, что и в таблице CO₂ (800 ppm → индекс 50 →
+«Приемлемое»), а индекс, у которого доминирует температура или
+влажность, получает категорию по той же шкале. Одним правилом
+пользуются сервер (`LatestReading.aqiCategory`) и клиент, который
+раскрашивает точки истории, где передаётся только число.
+
 **Температура, °C** — двусторонняя, комфорт 22 °C, `x = |C − 22|`:
 
 | `x`, °C | Соответствует, °C | Индекс |
@@ -1695,7 +2003,7 @@ aqi_dominant_metric = argmax(...)
 | `[2, 4)` | 18 – 20 и 24 – 26 | 50 – 100 |
 | `[4, 6)` | 16 – 18 и 26 – 28 | 100 – 150 |
 | `[6, 10)` | 12 – 16 и 28 – 32 | 150 – 200 |
-| `[10, ∞)` | ниже 12 и выше 32 | 200 – 300 |
+| `[10, ∞)` | ниже 12 и выше 32 | 200 – 300, при `x ≥ 63` — 300 |
 
 Отрицательная температура — **нормальное значение**, а не признак отказа
 датчика: неотапливаемый склад зимой является законным объектом
@@ -1710,7 +2018,7 @@ aqi_dominant_metric = argmax(...)
 | `[0, 10)` | 40 – 60 | 0 – 50 |
 | `[10, 20)` | 30 – 40 и 60 – 70 | 50 – 100 |
 | `[20, 30)` | 20 – 30 и 70 – 80 | 100 – 150 |
-| `[30, ∞)` | ниже 20 и выше 80 | 150 – 200 |
+| `[30, ∞)` | ниже 20 и выше 80 | 150 – 200, при `x ≥ 50` — 200 |
 
 Диапазоны влажности симметричны относительно 50 %, в отличие от прежней
 редакции (30 – 40 против 60 – 65): асимметрия в двусторонней метрике
@@ -1719,7 +2027,8 @@ aqi_dominant_metric = argmax(...)
 
 **Проверка непротиворечивости при старте.** Сервис проверяет, что для
 каждой метрики диапазоны упорядочены, смежны (конец предыдущего равен
-началу следующего), первый начинается с нуля, последний открыт справа, а
+началу следующего), первый начинается с нуля, последний открыт справа и
+индекс в нём постоянен (участок за пределом измерения, раздел 5.2), а
 диапазоны индекса не перекрываются. Нарушение — отказ запуска: молча
 считать AQI по противоречивой таблице хуже, чем не считать вовсе.
 Прежняя таблица CO₂ («800 | 801») эту проверку не прошла бы.
@@ -1743,6 +2052,11 @@ aqi_dominant_metric = argmax(...)
 - изменение точек перелома = увеличение версии; исторические данные
   **не** пересчитываются, чтобы не менять задним числом картину, по
   которой клиент уже принимал решения;
+- изменение правила расчёта при тех же точках перелома — тоже новая
+  версия. Версия 1 (показания с `observed_at` раньше
+  2026-10-03T00:00:00Z) давала постоянное `I_high` на всём открытом
+  диапазоне. Версия 2 интерполирует его до верхнего предела измерения
+  (раздел 5.2);
 - API возвращает `aqiFormulaVersions` — **массив** версий, встреченных в
   запрошенном окне, плюс версию на каждой точке данных. Скалярное поле
   выражало бы только однородное окно;
@@ -1827,7 +2141,16 @@ CO₂, температуре и влажности не существует, �
   `reserved`, иначе номер переиспользуется и старый клиент читает чужое
   значение.
 - OpenAPI: несовместимое изменение — только с увеличением версии пути;
-  совместимость проверяется сборкой клиентов из спецификации.
+  совместимость проверяется сборкой клиентов из спецификации. Исключение —
+  период до первого публичного выпуска (R2), пока спецификация помечена
+  `x-status: draft` (`05-api-contracts-overview.md`, раздел 2.3): клиент
+  один — веб-приложение из того же репозитория, порождённое из той же
+  спецификации, и расхождение ловит сверка порождённого кода
+  (`make gen-check`). Так в R0 изменены код успешного ответа
+  `unbindDevice` (204 → 200 с телом, v1.3.10) и обязательность полей
+  ответа (`CurrentUser`, v1.3.2; `NotificationDelivery.userId`, v1.3.15).
+  Контракты gRPC и в этот период меняются только совместимо
+  (`buf breaking`).
 
 ### 6.3 Схемы баз данных
 
@@ -1858,3 +2181,4 @@ CO₂, температуре и влажности не существует, �
 | 1.1 | Поток телеметрии разделён на `telemetry.raw` (без `tenant_id`) и `telemetry.validated`; введены топики жизненного цикла тревоги; ER-модель дополнена приглашениями, контактными каналами, журналом доставки, кодами привязки, сертификатами, подписками и запросами на выгрузку; разорвана связь `AUDIT_LOG → TENANTS`; добавлены схема ClickHouse и определение AQI |
 | 1.2 | Введены `SITES` и `USER_SITE_ROLES` (BR-28); `DEVICES` и `RULES` получили `site_id`; `CONTACT_CHANNELS.push_provider`; раздел служебных таблиц; требования к настройке RLS |
 | 1.3 | Добавлен словарь полей (1.1) и конверт сообщения (3.0). События тревог слиты в топик `alerts.events` с ключом `alert_id`; добавлены топики `device.presence`, `tenant.status.changed`, `notifications.requested`; DLQ перечислены полностью, штатные состояния выведены из DLQ. У всех перечислений задан `default`. Режим совместимости — `FULL_TRANSITIVE`. Схема ClickHouse: алиасы колонок в материализованных представлениях, партиционирование по месяцу, `ReplacingMergeTree`, `readings_daily` и распределённые таблицы над агрегатами, TTL агрегатов, версия методики в ключе группировки, `site_id` во всех таблицах, кодеки. Добавлены `devices.OUTBOX` и `rules.OUTBOX`, реестр служебных доступов (вынесен в `tenant-isolation.md`), частичный `UNIQUE` по `dedup_key`, `site_id` в `ALERTS` и `NOTIFICATION_DELIVERIES`, перечень индексов, шифрование адресов и журнала аудита, разделение журналов `AUDIT_LOG` и `ACTIVITY_LOG`. Точки перелома AQI переведены на полуоткрытые интервалы и отклонение от комфорта; добавлена нормативная основа |
+| 1.4 | 2026-10-04. Приведение к реализации R0 (задача R0.10.6): вызов разрешения устройства назван `ResolveDevice`; пределы частоты публикации на R0–R1 (EMQX 5.8.6) рядом с целевыми; конверт события на R0–R1 (колонки outbox, `msgbus.Event`); схемы `TenantMemberChanged` (3.7a) и `TenantStatusChanged` (3.7b), потребители событий `tenant.*` (Identity & Access, Gateway, Scheduler), отзыв каналов исключённого участника; тело публикации устройства в MQTT и пределы проверки схемы показания, необязательные `measured_at` и `sent_at`; правило `seq` «не больше обработанного» и смысл `occurred_at`; `SUSPENSION_WARNING` в `SystemTemplate`; номер привязки «не меньше» и инвалидация кэша при любом виде смены; задержка приостановки организации в пределах срока записи кэша; DLQ на внутрипроцессной шине (повтор, затем `replayable = true`; `DEVICE_UNBOUND` при недоступности hook отбрасывает конвейер); адрес учётной записи в `USERS`, `INVITATIONS`, `PROFILES` — `email_ciphertext` и `email_hmac`, частичный `UNIQUE` по `email_hmac`; ключи организаций в `platform.TENANT_KEYS` вместо OpenBao на R0–R1; служебные таблицы `ingestion.OUTBOX`, `runtime.OUTBOX`, `platform.BUS_DELIVERIES`, `notifications.ALERT_PROGRESS`, очереди river в схемах `tenants`, `notifications`, `platform`; колонки и индексы outbox, функция `platform.create_outbox`; колонки и шифрование `platform.FAILED_MESSAGES`; `RULE_EVAL_STATE.phase` вместо `side`; источник `ALERTS.seq`; `NULL` в `NOTIFICATION_DELIVERIES.user_id`; коды привязки пишет Device Identity; уточнено утверждение о единственной таблице без RLS, исключение суперпользователя из правила `BYPASSRLS`; DDL ClickHouse 25.3 (`toDateTime` в TTL, `toYear`), одноузловая топология R0–R1 и окно дедупликации, пересчёт срока хранения по трём таблицам, окна истории, `maxPoints` и группировка по версии методики; AQI версии 2 — интерполяция открытого диапазона до предела измерения, категории сводного индекса; исключение для несовместимых правок REST до первого публичного выпуска |

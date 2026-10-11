@@ -24,13 +24,13 @@
 | 03 | [03-rotation-handler.puml](03-rotation-handler.puml) | Rotation Handler | `provisioning/app/pki` |
 | 04 | [04-revocation-manager.puml](04-revocation-manager.puml) | Revocation Manager | `provisioning/app/pki` |
 | 05 | [05-crl-publisher.puml](05-crl-publisher.puml) | CRL Publisher (респондера OCSP нет) | `provisioning/adapter/pki` |
-| 06 | [06-claim-code-verifier.puml](06-claim-code-verifier.puml) | Claim Code Verifier | `provisioning/domain/claim` |
-| 07 | [07-attempt-limiter.puml](07-attempt-limiter.puml) | Attempt Limiter | `provisioning/app/claim` |
-| 08 | [08-binding-manager.puml](08-binding-manager.puml) | Binding Manager | `provisioning/app/binding` |
-| 09 | [09-site-assignment-handler.puml](09-site-assignment-handler.puml) | Site Assignment Handler | `provisioning/app/binding` |
+| 06 | [06-claim-code-verifier.puml](06-claim-code-verifier.puml) | Claim Code Verifier | `identity/domain` |
+| 07 | [07-attempt-limiter.puml](07-attempt-limiter.puml) | Attempt Limiter | `identity/app/claim` |
+| 08 | [08-binding-manager.puml](08-binding-manager.puml) | Binding Manager | `identity/app/binding` |
+| 09 | [09-site-assignment-handler.puml](09-site-assignment-handler.puml) | Site Assignment Handler | `identity/app/binding` |
 | 10 | [10-device-validator-service.puml](10-device-validator-service.puml) | Device Validator Service | `identity/app/validate` |
 | 11 | [11-binding-event-producer.puml](11-binding-event-producer.puml) | Binding Outbox Writer + Outbox Publisher | `provisioning/adapter/outbox`, `cmd/device-outbox-publisher` |
-| 12 | [12-force-rebind-handler.puml](12-force-rebind-handler.puml) | Force Rebind Handler | `provisioning/app/binding` |
+| 12 | [12-force-rebind-handler.puml](12-force-rebind-handler.puml) | Force Rebind Handler | `identity/app/binding` |
 | 13 | [13-device-repository.puml](13-device-repository.puml) | Device Repository | `identity/adapter/repo` |
 
 ## Два самых нагруженных и самых опасных места

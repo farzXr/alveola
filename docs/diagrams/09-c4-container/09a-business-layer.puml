@@ -134,7 +134,7 @@ Rel(device, device_gateway, "Первичный выпуск и ротация �
 Rel(device_gateway, provisioning_svc, "Запрос на сертификат", "HTTPS")
 Rel(provisioning_svc, step_ca, "Выпуск и отзыв сертификата, публикация списка отзыва", "HTTPS API")
 Rel(provisioning_svc, messaging_layer, "Бан идентификатора клиента при отзыве, принудительный разрыв сессии, обновление списка отзыва", "HTTP API брокера")
-Rel(device, messaging_layer, "Показания и heartbeat в devices/{device_id}/telemetry", "MQTT/TLS")
+Rel(device, messaging_layer, "Показания в devices/{device_id}/telemetry,\nheartbeat в devices/{device_id}/heartbeat", "MQTT/TLS")
 Rel(messaging_layer, device, "Команды в devices/{device_id}/commands", "MQTT/TLS")
 Rel(device_runtime_svc, messaging_layer, "Публикация команды устройству", "HTTP API брокера")
 Rel(device, data_layer, "Загрузка подписанного образа прошивки (OTA)", "HTTPS")

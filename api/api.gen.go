@@ -595,7 +595,6 @@ func (e HistoryRangeProblemAllowedResolution) Valid() bool {
 const (
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable       HistoryRangeProblemType = "https://api.alveola.ru/problems/authz-unavailable"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsbadRequest             HistoryRangeProblemType = "https://api.alveola.ru/problems/bad-request"
-	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsclaimLocked            HistoryRangeProblemType = "https://api.alveola.ru/problems/claim-locked"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsconflict               HistoryRangeProblemType = "https://api.alveola.ru/problems/conflict"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsdowngradeBlocked       HistoryRangeProblemType = "https://api.alveola.ru/problems/downgrade-blocked"
 	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsforbidden              HistoryRangeProblemType = "https://api.alveola.ru/problems/forbidden"
@@ -618,8 +617,6 @@ func (e HistoryRangeProblemType) Valid() bool {
 	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable:
 		return true
 	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsbadRequest:
-		return true
-	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsclaimLocked:
 		return true
 	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsconflict:
 		return true
@@ -994,7 +991,6 @@ func (e PlatformStatusState) Valid() bool {
 const (
 	ProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable       ProblemType = "https://api.alveola.ru/problems/authz-unavailable"
 	ProblemTypeHttpsapiAlveolaRuproblemsbadRequest             ProblemType = "https://api.alveola.ru/problems/bad-request"
-	ProblemTypeHttpsapiAlveolaRuproblemsclaimLocked            ProblemType = "https://api.alveola.ru/problems/claim-locked"
 	ProblemTypeHttpsapiAlveolaRuproblemsconflict               ProblemType = "https://api.alveola.ru/problems/conflict"
 	ProblemTypeHttpsapiAlveolaRuproblemsdowngradeBlocked       ProblemType = "https://api.alveola.ru/problems/downgrade-blocked"
 	ProblemTypeHttpsapiAlveolaRuproblemsforbidden              ProblemType = "https://api.alveola.ru/problems/forbidden"
@@ -1017,8 +1013,6 @@ func (e ProblemType) Valid() bool {
 	case ProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable:
 		return true
 	case ProblemTypeHttpsapiAlveolaRuproblemsbadRequest:
-		return true
-	case ProblemTypeHttpsapiAlveolaRuproblemsclaimLocked:
 		return true
 	case ProblemTypeHttpsapiAlveolaRuproblemsconflict:
 		return true
@@ -1081,7 +1075,6 @@ func (e QuotaProblemQuotaResource) Valid() bool {
 const (
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable       QuotaProblemType = "https://api.alveola.ru/problems/authz-unavailable"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsbadRequest             QuotaProblemType = "https://api.alveola.ru/problems/bad-request"
-	QuotaProblemTypeHttpsapiAlveolaRuproblemsclaimLocked            QuotaProblemType = "https://api.alveola.ru/problems/claim-locked"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsconflict               QuotaProblemType = "https://api.alveola.ru/problems/conflict"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsdowngradeBlocked       QuotaProblemType = "https://api.alveola.ru/problems/downgrade-blocked"
 	QuotaProblemTypeHttpsapiAlveolaRuproblemsforbidden              QuotaProblemType = "https://api.alveola.ru/problems/forbidden"
@@ -1104,8 +1097,6 @@ func (e QuotaProblemType) Valid() bool {
 	case QuotaProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable:
 		return true
 	case QuotaProblemTypeHttpsapiAlveolaRuproblemsbadRequest:
-		return true
-	case QuotaProblemTypeHttpsapiAlveolaRuproblemsclaimLocked:
 		return true
 	case QuotaProblemTypeHttpsapiAlveolaRuproblemsconflict:
 		return true
@@ -1207,7 +1198,6 @@ func (e SiteDeleteConflictBlockingReferencesResourceType) Valid() bool {
 const (
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsauthzUnavailable       SiteDeleteConflictType = "https://api.alveola.ru/problems/authz-unavailable"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsbadRequest             SiteDeleteConflictType = "https://api.alveola.ru/problems/bad-request"
-	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsclaimLocked            SiteDeleteConflictType = "https://api.alveola.ru/problems/claim-locked"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsconflict               SiteDeleteConflictType = "https://api.alveola.ru/problems/conflict"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsdowngradeBlocked       SiteDeleteConflictType = "https://api.alveola.ru/problems/downgrade-blocked"
 	SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsforbidden              SiteDeleteConflictType = "https://api.alveola.ru/problems/forbidden"
@@ -1230,8 +1220,6 @@ func (e SiteDeleteConflictType) Valid() bool {
 	case SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsauthzUnavailable:
 		return true
 	case SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsbadRequest:
-		return true
-	case SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsclaimLocked:
 		return true
 	case SiteDeleteConflictTypeHttpsapiAlveolaRuproblemsconflict:
 		return true
@@ -1801,7 +1789,6 @@ func (e UsageWarningResource) Valid() bool {
 const (
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable       ValidationProblemType = "https://api.alveola.ru/problems/authz-unavailable"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsbadRequest             ValidationProblemType = "https://api.alveola.ru/problems/bad-request"
-	ValidationProblemTypeHttpsapiAlveolaRuproblemsclaimLocked            ValidationProblemType = "https://api.alveola.ru/problems/claim-locked"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsconflict               ValidationProblemType = "https://api.alveola.ru/problems/conflict"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsdowngradeBlocked       ValidationProblemType = "https://api.alveola.ru/problems/downgrade-blocked"
 	ValidationProblemTypeHttpsapiAlveolaRuproblemsforbidden              ValidationProblemType = "https://api.alveola.ru/problems/forbidden"
@@ -1824,8 +1811,6 @@ func (e ValidationProblemType) Valid() bool {
 	case ValidationProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable:
 		return true
 	case ValidationProblemTypeHttpsapiAlveolaRuproblemsbadRequest:
-		return true
-	case ValidationProblemTypeHttpsapiAlveolaRuproblemsclaimLocked:
 		return true
 	case ValidationProblemTypeHttpsapiAlveolaRuproblemsconflict:
 		return true
@@ -2329,7 +2314,7 @@ type Device struct {
 	BindingGeneration int64      `json:"bindingGeneration"`
 	BoundAt           *time.Time `json:"boundAt,omitempty"`
 
-	// Connectivity Текущее состояние подключения. Включается в карточку и в список, чтобы дашборд не выполнял отдельный запрос на каждое устройство.
+	// Connectivity Текущее состояние подключения. Включается в карточку и в список, чтобы дашборд не выполнял отдельный запрос на каждое устройство. На R0 сервер поле не заполняет: состояние всех устройств организации отдаёт один запрос getDevicesStatus, и клиент объединяет его со списком.
 	Connectivity    *DeviceStatus      `json:"connectivity,omitempty"`
 	DeviceId        openapi_types.UUID `json:"deviceId"`
 	FirmwareVersion *string            `json:"firmwareVersion,omitempty"`
@@ -2459,10 +2444,12 @@ type DeviceScopedRule struct {
 	Operator        DeviceScopedRuleOperator `json:"operator"`
 
 	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. Ненулевой период — не меньше 300 секунд (10c/11-repeat-scheduler.puml, intervalRule): меньшие значения не добавляют сведений, но умножают расход квоты оповещений; меньшее значение — 422.
-	RepeatIntervalSec *float64                  `json:"repeatIntervalSec,omitempty"`
-	Scope             DeviceScopedRuleScope     `json:"scope"`
-	Severity          *DeviceScopedRuleSeverity `json:"severity,omitempty"`
-	Value             float64                   `json:"value"`
+	RepeatIntervalSec *float64              `json:"repeatIntervalSec,omitempty"`
+	Scope             DeviceScopedRuleScope `json:"scope"`
+
+	// Severity null или отсутствие поля при создании — warning: предупреждение не будит дежурного ночью, как critical, и не теряется среди информационных.
+	Severity *DeviceScopedRuleSeverity `json:"severity,omitempty"`
+	Value    float64                   `json:"value"`
 }
 
 // DeviceScopedRuleMetric defines model for DeviceScopedRule.Metric.
@@ -2474,7 +2461,7 @@ type DeviceScopedRuleOperator string
 // DeviceScopedRuleScope defines model for DeviceScopedRule.Scope.
 type DeviceScopedRuleScope string
 
-// DeviceScopedRuleSeverity defines model for DeviceScopedRule.Severity.
+// DeviceScopedRuleSeverity null или отсутствие поля при создании — warning: предупреждение не будит дежурного ночью, как critical, и не теряется среди информационных.
 type DeviceScopedRuleSeverity string
 
 // DeviceStatus defines model for DeviceStatus.
@@ -2919,9 +2906,11 @@ type SiteScopedRule struct {
 	Operator        SiteScopedRuleOperator `json:"operator"`
 
 	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. Ненулевой период — не меньше 300 секунд (10c/11-repeat-scheduler.puml, intervalRule): меньшие значения не добавляют сведений, но умножают расход квоты оповещений; меньшее значение — 422.
-	RepeatIntervalSec *float64                `json:"repeatIntervalSec,omitempty"`
-	Scope             SiteScopedRuleScope     `json:"scope"`
-	Severity          *SiteScopedRuleSeverity `json:"severity,omitempty"`
+	RepeatIntervalSec *float64            `json:"repeatIntervalSec,omitempty"`
+	Scope             SiteScopedRuleScope `json:"scope"`
+
+	// Severity null или отсутствие поля при создании — warning: предупреждение не будит дежурного ночью, как critical, и не теряется среди информационных.
+	Severity *SiteScopedRuleSeverity `json:"severity,omitempty"`
 
 	// SiteId Правило применяется ко всем устройствам площадки, для которых нет собственного правила по той же метрике.
 	SiteId openapi_types.UUID `json:"siteId"`
@@ -2937,7 +2926,7 @@ type SiteScopedRuleOperator string
 // SiteScopedRuleScope defines model for SiteScopedRule.Scope.
 type SiteScopedRuleScope string
 
-// SiteScopedRuleSeverity defines model for SiteScopedRule.Severity.
+// SiteScopedRuleSeverity null или отсутствие поля при создании — warning: предупреждение не будит дежурного ночью, как critical, и не теряется среди информационных.
 type SiteScopedRuleSeverity string
 
 // SsoConfig defines model for SsoConfig.
@@ -3121,9 +3110,11 @@ type ThresholdRuleCommon struct {
 	Operator        ThresholdRuleCommonOperator `json:"operator"`
 
 	// RepeatIntervalSec Период напоминания о неподтверждённой тревоге. null — значение по умолчанию 900; 0 отключает напоминания. Ненулевой период — не меньше 300 секунд (10c/11-repeat-scheduler.puml, intervalRule): меньшие значения не добавляют сведений, но умножают расход квоты оповещений; меньшее значение — 422.
-	RepeatIntervalSec *float64                     `json:"repeatIntervalSec,omitempty"`
-	Severity          *ThresholdRuleCommonSeverity `json:"severity,omitempty"`
-	Value             float64                      `json:"value"`
+	RepeatIntervalSec *float64 `json:"repeatIntervalSec,omitempty"`
+
+	// Severity null или отсутствие поля при создании — warning: предупреждение не будит дежурного ночью, как critical, и не теряется среди информационных.
+	Severity *ThresholdRuleCommonSeverity `json:"severity,omitempty"`
+	Value    float64                      `json:"value"`
 }
 
 // ThresholdRuleCommonMetric defines model for ThresholdRuleCommon.Metric.
@@ -3132,7 +3123,7 @@ type ThresholdRuleCommonMetric string
 // ThresholdRuleCommonOperator defines model for ThresholdRuleCommon.Operator.
 type ThresholdRuleCommonOperator string
 
-// ThresholdRuleCommonSeverity defines model for ThresholdRuleCommon.Severity.
+// ThresholdRuleCommonSeverity null или отсутствие поля при создании — warning: предупреждение не будит дежурного ночью, как critical, и не теряется среди информационных.
 type ThresholdRuleCommonSeverity string
 
 // ThresholdRuleList defines model for ThresholdRuleList.
@@ -3306,7 +3297,7 @@ type CompleteLoginParams struct {
 
 // StartLoginParams defines parameters for StartLogin.
 type StartLoginParams struct {
-	// ReturnTo Относительный путь возврата после входа; абсолютные URI отклоняются
+	// ReturnTo Относительный путь возврата после входа, по умолчанию «/». Абсолютные URI, пути вида //host и пути с обратной косой чертой отклоняются (400): браузер понял бы их как адрес другого сайта — открытое перенаправление после входа.
 	ReturnTo *string `form:"returnTo,omitempty" json:"returnTo,omitempty"`
 
 	// IdpAlias Псевдоним корпоративного провайдера идентификации для входа через федерацию (FR-3, тариф Enterprise). Отсутствие означает вход через управляемый realm платформы.
@@ -3335,7 +3326,7 @@ type HandleBillingWebhookParamsProvider string
 
 // BootstrapDeviceParams defines parameters for BootstrapDevice.
 type BootstrapDeviceParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3347,31 +3338,31 @@ type RotateDeviceCertificateJSONBody struct {
 
 // RotateDeviceCertificateParams defines parameters for RotateDeviceCertificate.
 type RotateDeviceCertificateParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // AcceptInvitationParams defines parameters for AcceptInvitation.
 type AcceptInvitationParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // DeleteOwnProfileParams defines parameters for DeleteOwnProfile.
 type DeleteOwnProfileParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // ExportOwnDataParams defines parameters for ExportOwnData.
 type ExportOwnDataParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // CreateOrganizationParams defines parameters for CreateOrganization.
 type CreateOrganizationParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3397,7 +3388,7 @@ type ListAlertsParamsState string
 
 // AcknowledgeAlertParams defines parameters for AcknowledgeAlert.
 type AcknowledgeAlertParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3408,7 +3399,7 @@ type ResolveAlertJSONBody struct {
 
 // ResolveAlertParams defines parameters for ResolveAlert.
 type ResolveAlertParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3437,7 +3428,7 @@ type CreateDataRequestJSONBody struct {
 
 // CreateDataRequestParams defines parameters for CreateDataRequest.
 type CreateDataRequestParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3458,7 +3449,7 @@ type ListDevicesParams struct {
 
 // BindDeviceParams defines parameters for BindDevice.
 type BindDeviceParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3472,7 +3463,7 @@ type GetDevicesStatusParams struct {
 
 // UnbindDeviceParams defines parameters for UnbindDevice.
 type UnbindDeviceParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3484,7 +3475,7 @@ type UpdateDeviceJSONBody struct {
 
 // UpdateDeviceParams defines parameters for UpdateDevice.
 type UpdateDeviceParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3495,7 +3486,7 @@ type RevokeDeviceCertificateByReasonJSONBody struct {
 
 // RevokeDeviceCertificateByReasonParams defines parameters for RevokeDeviceCertificateByReason.
 type RevokeDeviceCertificateByReasonParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3510,13 +3501,13 @@ type ListDeviceCommandsParams struct {
 
 // CreateDeviceCommandParams defines parameters for CreateDeviceCommand.
 type CreateDeviceCommandParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // DetachDeviceFromSiteParams defines parameters for DetachDeviceFromSite.
 type DetachDeviceFromSiteParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3527,7 +3518,7 @@ type AssignDeviceToSiteJSONBody struct {
 
 // AssignDeviceToSiteParams defines parameters for AssignDeviceToSite.
 type AssignDeviceToSiteParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3554,13 +3545,13 @@ type ListInvitationsParams struct {
 
 // CreateInvitationParams defines parameters for CreateInvitation.
 type CreateInvitationParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // RevokeInvitationParams defines parameters for RevokeInvitation.
 type RevokeInvitationParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3578,7 +3569,7 @@ type ListMembersParams struct {
 
 // RemoveMemberParams defines parameters for RemoveMember.
 type RemoveMemberParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3590,7 +3581,7 @@ type UpdateMemberRoleJSONBody struct {
 
 // UpdateMemberRoleParams defines parameters for UpdateMemberRole.
 type UpdateMemberRoleParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3615,7 +3606,7 @@ type CreateContactChannelJSONBody struct {
 
 // CreateContactChannelParams defines parameters for CreateContactChannel.
 type CreateContactChannelParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3627,7 +3618,7 @@ type CreateContactChannelJSONBodyPushProvider string
 
 // RemoveContactChannelParams defines parameters for RemoveContactChannel.
 type RemoveContactChannelParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3638,7 +3629,7 @@ type VerifyContactChannelJSONBody struct {
 
 // VerifyContactChannelParams defines parameters for VerifyContactChannel.
 type VerifyContactChannelParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3660,7 +3651,7 @@ type UpdateNotificationPreferencesParams struct {
 	// IfMatch Значение ETag, полученное при чтении ресурса
 	IfMatch IfMatch `json:"If-Match"`
 
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3676,13 +3667,13 @@ type ListRulesParams struct {
 
 // CreateRuleParams defines parameters for CreateRule.
 type CreateRuleParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // DeleteRuleParams defines parameters for DeleteRule.
 type DeleteRuleParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3691,7 +3682,7 @@ type UpdateRuleParams struct {
 	// IfMatch Значение ETag, полученное при чтении ресурса
 	IfMatch IfMatch `json:"If-Match"`
 
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3703,13 +3694,13 @@ type ListSitesParams struct {
 
 // CreateSiteParams defines parameters for CreateSite.
 type CreateSiteParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // DeleteSiteParams defines parameters for DeleteSite.
 type DeleteSiteParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3718,7 +3709,7 @@ type UpdateSiteParams struct {
 	// IfMatch Значение ETag, полученное при чтении ресурса
 	IfMatch IfMatch `json:"If-Match"`
 
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3730,7 +3721,7 @@ type ListSiteRolesParams struct {
 
 // RevokeSiteRoleParams defines parameters for RevokeSiteRole.
 type RevokeSiteRoleParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3742,13 +3733,13 @@ type GrantSiteRoleJSONBody struct {
 
 // GrantSiteRoleParams defines parameters for GrantSiteRole.
 type GrantSiteRoleParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // UpdateSsoConfigParams defines parameters for UpdateSsoConfig.
 type UpdateSsoConfigParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 
 	// IfMatch Значение ETag, полученное при чтении ресурса
@@ -3762,7 +3753,7 @@ type ChangePlanJSONBody struct {
 
 // ChangePlanParams defines parameters for ChangePlan.
 type ChangePlanParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3771,7 +3762,7 @@ type ChangePlanJSONBodyPlan string
 
 // CancelSubscriptionParams defines parameters for CancelSubscription.
 type CancelSubscriptionParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3786,7 +3777,7 @@ type CreateSubscriptionJSONBody struct {
 
 // CreateSubscriptionParams defines parameters for CreateSubscription.
 type CreateSubscriptionParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3801,7 +3792,7 @@ type CreateSubscriptionJSONBodyPlan string
 
 // ResumeSubscriptionParams defines parameters for ResumeSubscription.
 type ResumeSubscriptionParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3838,7 +3829,7 @@ type SupportForceRebindDeviceJSONBody struct {
 
 // SupportForceRebindDeviceParams defines parameters for SupportForceRebindDevice.
 type SupportForceRebindDeviceParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3849,7 +3840,7 @@ type SupportResetClaimCodeJSONBody struct {
 
 // SupportResetClaimCodeParams defines parameters for SupportResetClaimCode.
 type SupportResetClaimCodeParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3868,13 +3859,13 @@ type SupportBlockOrganizationJSONBody struct {
 
 // SupportBlockOrganizationParams defines parameters for SupportBlockOrganization.
 type SupportBlockOrganizationParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // SupportSetLimitOverrideParams defines parameters for SupportSetLimitOverride.
 type SupportSetLimitOverrideParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -3885,7 +3876,7 @@ type SupportUnblockOrganizationJSONBody struct {
 
 // SupportUnblockOrganizationParams defines parameters for SupportUnblockOrganization.
 type SupportUnblockOrganizationParams struct {
-	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (политика 2.5 из 05-api-contracts-overview.md). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -10022,6 +10013,22 @@ func (response AcceptInvitation200JSONResponse) VisitAcceptInvitationResponse(w 
 	return err
 }
 
+type AcceptInvitation400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response AcceptInvitation400ApplicationProblemPlusJSONResponse) VisitAcceptInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type AcceptInvitation401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -10133,6 +10140,22 @@ func (response DeleteOwnProfile202JSONResponse) VisitDeleteOwnProfileResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteOwnProfile400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteOwnProfile400ApplicationProblemPlusJSONResponse) VisitDeleteOwnProfileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10320,6 +10343,22 @@ func (response ExportOwnData202JSONResponse) VisitExportOwnDataResponse(w http.R
 	return err
 }
 
+type ExportOwnData400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ExportOwnData400ApplicationProblemPlusJSONResponse) VisitExportOwnDataResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ExportOwnData401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -10432,6 +10471,22 @@ func (response CreateOrganization400ApplicationProblemPlusJSONResponse) VisitCre
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrganization401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response CreateOrganization401ApplicationProblemPlusJSONResponse) VisitCreateOrganizationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10651,6 +10706,22 @@ func (response ListAlerts200JSONResponse) VisitListAlertsResponse(w http.Respons
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAlerts400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListAlerts400ApplicationProblemPlusJSONResponse) VisitListAlertsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -10888,6 +10959,22 @@ func (response AcknowledgeAlert200JSONResponse) VisitAcknowledgeAlertResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeAlert400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response AcknowledgeAlert400ApplicationProblemPlusJSONResponse) VisitAcknowledgeAlertResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11192,6 +11279,22 @@ func (response ListActivityLog200JSONResponse) VisitListActivityLogResponse(w ht
 	return err
 }
 
+type ListActivityLog400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListActivityLog400ApplicationProblemPlusJSONResponse) VisitListActivityLogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListActivityLog401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -11308,6 +11411,22 @@ func (response ListDataRequests200JSONResponse) VisitListDataRequestsResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListDataRequests400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListDataRequests400ApplicationProblemPlusJSONResponse) VisitListDataRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -11723,6 +11842,22 @@ func (response ListDevices200JSONResponse) VisitListDevicesResponse(w http.Respo
 	return err
 }
 
+type ListDevices400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListDevices400ApplicationProblemPlusJSONResponse) VisitListDevicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListDevices401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -12014,6 +12149,22 @@ func (response GetDevicesStatus200JSONResponse) VisitGetDevicesStatusResponse(w 
 	return err
 }
 
+type GetDevicesStatus400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetDevicesStatus400ApplicationProblemPlusJSONResponse) VisitGetDevicesStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetDevicesStatus401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -12129,6 +12280,22 @@ func (response UnbindDevice200JSONResponse) VisitUnbindDeviceResponse(w http.Res
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UnbindDevice400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response UnbindDevice400ApplicationProblemPlusJSONResponse) VisitUnbindDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -12690,6 +12857,22 @@ func (response ListDeviceCommands200JSONResponse) VisitListDeviceCommandsRespons
 	return err
 }
 
+type ListDeviceCommands400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListDeviceCommands400ApplicationProblemPlusJSONResponse) VisitListDeviceCommandsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListDeviceCommands401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -12971,6 +13154,22 @@ func (response GetDeviceCommand200JSONResponse) VisitGetDeviceCommandResponse(w 
 	return err
 }
 
+type GetDeviceCommand400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetDeviceCommand400ApplicationProblemPlusJSONResponse) VisitGetDeviceCommandResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetDeviceCommand401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -13086,6 +13285,22 @@ func (response DetachDeviceFromSite200JSONResponse) VisitDetachDeviceFromSiteRes
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DetachDeviceFromSite400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DetachDeviceFromSite400ApplicationProblemPlusJSONResponse) VisitDetachDeviceFromSiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -13611,6 +13826,22 @@ func (response ListInvitations200JSONResponse) VisitListInvitationsResponse(w ht
 	return err
 }
 
+type ListInvitations400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListInvitations400ApplicationProblemPlusJSONResponse) VisitListInvitationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListInvitations401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -13899,6 +14130,22 @@ func (response RevokeInvitation204Response) VisitRevokeInvitationResponse(w http
 	return nil
 }
 
+type RevokeInvitation400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeInvitation400ApplicationProblemPlusJSONResponse) VisitRevokeInvitationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RevokeInvitation401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -14033,6 +14280,22 @@ func (response ListInvoices200JSONResponse) VisitListInvoicesResponse(w http.Res
 	return err
 }
 
+type ListInvoices400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListInvoices400ApplicationProblemPlusJSONResponse) VisitListInvoicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListInvoices401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -14151,6 +14414,22 @@ func (response ListMembers200JSONResponse) VisitListMembersResponse(w http.Respo
 	return err
 }
 
+type ListMembers400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListMembers400ApplicationProblemPlusJSONResponse) VisitListMembersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListMembers401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -14262,6 +14541,22 @@ type RemoveMember204Response struct {
 func (response RemoveMember204Response) VisitRemoveMemberResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type RemoveMember400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveMember400ApplicationProblemPlusJSONResponse) VisitRemoveMemberResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type RemoveMember401ApplicationProblemPlusJSONResponse struct {
@@ -14562,6 +14857,22 @@ func (response ListContactChannels200JSONResponse) VisitListContactChannelsRespo
 	return err
 }
 
+type ListContactChannels400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListContactChannels400ApplicationProblemPlusJSONResponse) VisitListContactChannelsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListContactChannels401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -14850,6 +15161,22 @@ type RemoveContactChannel204Response struct {
 func (response RemoveContactChannel204Response) VisitRemoveContactChannelResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type RemoveContactChannel400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RemoveContactChannel400ApplicationProblemPlusJSONResponse) VisitRemoveContactChannelResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type RemoveContactChannel401ApplicationProblemPlusJSONResponse struct {
@@ -15148,6 +15475,22 @@ func (response ListNotificationDeliveries200JSONResponse) VisitListNotificationD
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNotificationDeliveries400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListNotificationDeliveries400ApplicationProblemPlusJSONResponse) VisitListNotificationDeliveriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -15663,6 +16006,22 @@ func (response ListRules200JSONResponse) VisitListRulesResponse(w http.ResponseW
 	return err
 }
 
+type ListRules400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListRules400ApplicationProblemPlusJSONResponse) VisitListRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRules401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -15949,6 +16308,22 @@ type DeleteRule204Response struct {
 func (response DeleteRule204Response) VisitDeleteRuleResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type DeleteRule400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteRule400ApplicationProblemPlusJSONResponse) VisitDeleteRuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type DeleteRule401ApplicationProblemPlusJSONResponse struct {
@@ -16403,6 +16778,22 @@ func (response ListSites200JSONResponse) VisitListSitesResponse(w http.ResponseW
 	return err
 }
 
+type ListSites400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListSites400ApplicationProblemPlusJSONResponse) VisitListSitesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListSites401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -16689,6 +17080,22 @@ type DeleteSite204Response struct {
 func (response DeleteSite204Response) VisitDeleteSiteResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type DeleteSite400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response DeleteSite400ApplicationProblemPlusJSONResponse) VisitDeleteSiteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type DeleteSite401ApplicationProblemPlusJSONResponse struct {
@@ -17104,6 +17511,22 @@ func (response ListSiteRoles200JSONResponse) VisitListSiteRolesResponse(w http.R
 	return err
 }
 
+type ListSiteRoles400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ListSiteRoles400ApplicationProblemPlusJSONResponse) VisitListSiteRolesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListSiteRoles401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -17216,6 +17639,22 @@ type RevokeSiteRole204Response struct {
 func (response RevokeSiteRole204Response) VisitRevokeSiteRoleResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type RevokeSiteRole400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response RevokeSiteRole400ApplicationProblemPlusJSONResponse) VisitRevokeSiteRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type RevokeSiteRole401ApplicationProblemPlusJSONResponse struct {
@@ -18079,6 +18518,22 @@ func (response CancelSubscription200JSONResponse) VisitCancelSubscriptionRespons
 	return err
 }
 
+type CancelSubscription400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response CancelSubscription400ApplicationProblemPlusJSONResponse) VisitCancelSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CancelSubscription401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -18396,6 +18851,22 @@ func (response ResumeSubscription200JSONResponse) VisitResumeSubscriptionRespons
 	return err
 }
 
+type ResumeSubscription400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response ResumeSubscription400ApplicationProblemPlusJSONResponse) VisitResumeSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ResumeSubscription401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -18526,6 +18997,22 @@ func (response GetLatestReadings200JSONResponse) VisitGetLatestReadingsResponse(
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLatestReadings400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response GetLatestReadings400ApplicationProblemPlusJSONResponse) VisitGetLatestReadingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -18832,6 +19319,22 @@ func (response SupportListAuditLog200JSONResponse) VisitSupportListAuditLogRespo
 	return err
 }
 
+type SupportListAuditLog400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response SupportListAuditLog400ApplicationProblemPlusJSONResponse) VisitSupportListAuditLogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SupportListAuditLog401ApplicationProblemPlusJSONResponse struct {
 	UnauthorizedApplicationProblemPlusJSONResponse
 }
@@ -18929,6 +19432,22 @@ func (response SupportFindDevice200JSONResponse) VisitSupportFindDeviceResponse(
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SupportFindDevice400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response SupportFindDevice400ApplicationProblemPlusJSONResponse) VisitSupportFindDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -19351,6 +19870,22 @@ func (response SupportListOrganizations200JSONResponse) VisitSupportListOrganiza
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SupportListOrganizations400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response SupportListOrganizations400ApplicationProblemPlusJSONResponse) VisitSupportListOrganizationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }

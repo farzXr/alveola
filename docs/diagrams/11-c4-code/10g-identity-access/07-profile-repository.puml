@@ -30,7 +30,7 @@ package "internal/identity/adapter/repo" #E8F5E9 {
         user_id uuid PK
         tenant_id uuid NOT NULL
         idp_subject_id text UNIQUE NOT NULL
-        email citext
+        email_ciphertext bytea
         email_verified boolean NOT NULL
                        DEFAULT false
         display_name text
@@ -41,7 +41,9 @@ package "internal/identity/adapter/repo" #E8F5E9 {
         RLS: ENABLE + FORCE,
         USING + WITH CHECK по tenant_id
         --
-        Почта объявлена допускающей
+        Почта хранится шифротекстом
+        ключом организации — FR-28c,
+        R0.10.8 — и объявлена допускающей
         отсутствие значения: после
         обезличивания она затирается, а
         строка сохраняется — на
@@ -112,7 +114,7 @@ package "internal/identity/adapter/repo" #E8F5E9 {
          tenant_id)
         --
         Тот же приём, что для
-        ValidateDevice (10f/10):
+        ResolveDevice (10f/10):
         когда tenant_id неизвестен,
         изоляцию обеспечивает
         ограничение прав роли, а не RLS

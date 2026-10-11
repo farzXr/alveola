@@ -10,42 +10,70 @@ package "internal/platform/outbox" #E8F5E9 {
 
     class Publisher <<struct>> {
         -pool : *pg.Pool
-        -authz : RelationSink
-        -bus : EventSink
-        -batch : int
-        -interval : time.Duration
+        -table : Table
+        -sink : Sink
+        -opts : PublisherOptions
         --
         +Run(ctx context.Context) error
+        +PublishOnce(ctx) (int, error)
         -claim(ctx) ([]Message, error)
-        -publish(ctx, Message) error
         -markPublished(ctx, []uuid.UUID) error
+        -fail(ctx, []uuid.UUID, error) error
+        --
+        Один публикатор — одна таблица
+        схема.outbox; работает под ролью
+        alveola_outbox_publisher (И-3).
+        Batch 100, опрос 200 мс, аренда
+        30 с, предельная отсрочка 5 мин
     }
 
     class claimQuery <<sql>> {
         --
-        SELECT * FROM tenants.outbox
-        WHERE published_at IS NULL
-        ORDER BY priority DESC, created_at
-        LIMIT $1
-        FOR UPDATE SKIP LOCKED
+        WITH claimed AS (
+          SELECT o.id FROM tenants.outbox o
+          WHERE o.published_at IS NULL
+            AND (o.locked_until IS NULL
+                 OR o.locked_until < now())
+            AND NOT EXISTS (
+              SELECT 1 FROM tenants.outbox prev
+              WHERE prev.relation_key = o.relation_key
+                AND prev.published_at IS NULL
+                AND prev.seq < o.seq)
+          ORDER BY o.priority DESC,
+                   o.relation_key, o.seq
+          LIMIT $1
+          FOR UPDATE SKIP LOCKED)
+        UPDATE tenants.outbox o
+        SET locked_until = now() + 30 s,
+            attempts = o.attempts + 1
+        FROM claimed WHERE o.id = claimed.id
+        RETURNING ...
         --
-        SKIP LOCKED: несколько реплик
-        публикатора не берут одну запись.
+        Аренда (locked_until), а не
+        блокировка на время публикации:
+        аренда, передача и отметка — три
+        отдельные транзакции.
+
+        NOT EXISTS — «голова ключа»: в пакете
+        не больше одной записи на ключ, и две
+        реплики не публикуют записи одного
+        ключа параллельно.
 
         ORDER BY priority DESC: отзыв прав
-        публикуется раньше выдачи
+        публикуется раньше несвязанной
+        выдачи
     }
 
-    interface RelationSink <<port>> {
-        +Write(ctx, RelationPayload) error
-        +Delete(ctx, RelationPayload) error
+    interface Sink <<port>> {
+        +Publish(ctx, msgs []Message) error
         --
-        R0–R1: встроенная библиотека
-        R1+:   gRPC-клиент Permify
-    }
-
-    interface EventSink <<port>> {
-        +Publish(ctx, topic string, payload []byte) error
+        R0–R1: внутрипроцессная шина
+        (platform/msgbus/inproc).
+        R1: движок авторизации для
+        записей RELATION (R1.3.2).
+        R2: Kafka (R2.2.2).
+        Ошибка — пакет передаётся снова,
+        получатель идемпотентен по ID
     }
 
     class idempotency <<rule>> {
@@ -65,18 +93,21 @@ package "internal/platform/outbox" #E8F5E9 {
     }
 
     class Metrics <<struct>> {
-        +PendingAge : metric.Float64ObservableGauge
+        +PendingAge : metric.Float64Gauge
         +PublishLatency : metric.Float64Histogram
         +Failures : metric.Int64Counter
         --
+        alveola_outbox_pending_age_seconds,
+        alveola_outbox_publish_latency_seconds,
+        alveola_outbox_failures_total;
+        метка — только table.
         PendingAge — возраст старейшей
         неопубликованной записи.
         SLO: ≤ 5 секунд
     }
 }
 
-Publisher --> RelationSink
-Publisher --> EventSink
+Publisher --> Sink
 Publisher *-- Metrics
 Publisher ..> claimQuery
 Publisher ..> idempotency

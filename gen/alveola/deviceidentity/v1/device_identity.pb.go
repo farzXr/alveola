@@ -1906,8 +1906,9 @@ type ResolveDeviceResponse struct {
 	// потому, что иного источника тарифного срока в конвейере приёма нет,
 	// а он записывается в колонку показания и определяет его удаление.
 	RetentionDays int32 `protobuf:"varint,5,opt,name=retention_days,json=retentionDays,proto3" json:"retention_days,omitempty"`
-	// Версия привязки. Кэш принимает запись только при значении больше
-	// текущего.
+	// Версия привязки. Кэш принимает запись только при значении не меньше
+	// текущего: номер меняется в той же транзакции, что и привязка, и
+	// результат с тем же номером описывает то же состояние.
 	BindingGeneration int64 `protobuf:"varint,6,opt,name=binding_generation,json=bindingGeneration,proto3" json:"binding_generation,omitempty"`
 	// Заполняется при valid = false.
 	Failure v1.FailureClass `protobuf:"varint,7,opt,name=failure,proto3,enum=alveola.common.v1.FailureClass" json:"failure,omitempty"`

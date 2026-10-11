@@ -14,7 +14,7 @@
 | 03 | [03-profile-provisioner.puml](03-profile-provisioner.puml) | Profile Provisioner | `app/profiles` |
 | 04 | [04-idp-admin-client.puml](04-idp-admin-client.puml) | IdP Admin Client | `adapter/idp` |
 | 05 | [05-sso-broker-config.puml](05-sso-broker-config.puml) | SSO Broker Config | `app/sso` |
-| 06 | [06-mfa-claim-verifier.puml](06-mfa-claim-verifier.puml) | MFA Claim Verifier (в шлюзе, не здесь) | `gateway/domain/claims` |
+| 06 | [06-mfa-claim-verifier.puml](06-mfa-claim-verifier.puml) | MFA Claim Verifier (в шлюзе, не здесь) | `platform/authn` (`StepUpPolicy`; вызывает шлюз) |
 | 07 | [07-profile-repository.puml](07-profile-repository.puml) | Profile Repository | `adapter/repo` |
 
 ## Чего в контейнере нет и не будет

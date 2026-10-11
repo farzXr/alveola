@@ -16,7 +16,7 @@ title Level 4 — gRPC API (Monitoring & Rules)
 package "gen/alveola/monitoringrules/v1 (СГЕНЕРИРОВАНО)" #ECEFF1 {
     interface MonitoringRulesServiceServer <<generated>> {
         +CreateRule / UpdateRule / GetRule
-        +ListRules / ListRulesBySite / DeleteRule
+        +ListRules / ListRulesBySite / DeleteRule / CountRules
         +GetAlert / ListAlerts
         +AcknowledgeAlert / ResolveAlert
         --
@@ -102,7 +102,9 @@ package "internal/monitoring/adapter/grpcin" #E8F5E9 {
         ErrForbidden          → PermissionDenied
         ErrQuotaExceeded      → ResourceExhausted
         ErrInvalidRule        → InvalidArgument
-        ErrConflict           → Aborted
+        ErrConflict           → FailedPrecondition
+        ErrPreconditionFailed → Aborted
+          (устаревшая версия правила, If-Match)
         ErrLimitsUnavailable  → Unavailable
         --
         Исчерпание квоты доходит до клиента
@@ -137,7 +139,7 @@ note right of ScopeFromMetadata
 
   Исключений из этого правила у данного
   сервиса нет: в отличие от
-  ValidateDevice, все его методы
+  ResolveDevice, все его методы
   вызываются после определения
   организации.
 end note

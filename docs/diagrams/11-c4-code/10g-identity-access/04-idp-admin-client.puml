@@ -8,10 +8,19 @@ title Level 4 — IdP Admin Client (Identity & Access)
 package "internal/identity/adapter/idp" #E8F5E9 {
 
     interface Provisioner <<port>> {
-        +CreateUser(ctx, CreateUserInput) (subject string, error)
-        +TriggerPasswordReset(ctx, subject string) error
+        +GetUser(ctx, subject string) (Account, error)
+        +FindByEmail(ctx, email string) (Account, error)
+        +SetAttribute(ctx, subject, name, value string) error
+        +SendVerifyEmail(ctx, subject, clientID, redirectURI string) error
+        +ExecuteActionsEmail(ctx, subject string, actions []string,
+             lifespan time.Duration, clientID, redirectURI string) error
         +DisableUser(ctx, subject string) error
-        +EnableUser(ctx, subject string) error
+        --
+        SetAttribute — привязка к организации
+        (атрибут tenant_id); ExecuteActionsEmail
+        с UPDATE_PASSWORD — восстановление
+        доступа (FR-6). Учётную запись создаёт
+        сам пользователь на странице IdP
     }
 
     class KeycloakAdmin <<struct>> {
@@ -43,8 +52,9 @@ package "internal/identity/adapter/idp" #E8F5E9 {
         --
         Секрет из Vault. Сервисная учётная
         запись с минимальным набором
-        admin-ролей: manage-users в одном
-        realm, не realm-admin
+        admin-ролей: manage-users и
+        view-users в одном realm, не
+        realm-admin
     }
 
     class tokenCache <<struct>> {
@@ -129,8 +139,8 @@ end note
 
 note bottom of ClientCredentials
   Права сервисной учётной записи
-  ограничены manage-users в одном
-  realm.
+  ограничены manage-users и view-users
+  в одном realm.
 
   realm-admin позволил бы изменять
   конфигурацию потоков аутентификации

@@ -23,7 +23,6 @@ package "internal/identity/domain/claims" #E8F5E9 {
         +Name : string
         +PreferredUsername : string
         +TenantID : string
-        +Role : string
         +AMR : []string
         --
         Приходят от Keycloak. Форма
@@ -45,10 +44,10 @@ package "internal/identity/domain/claims" #E8F5E9 {
         переносится
         --
         Владелец роли — Tenant Management
-        (USERS.org_role). Claim в токене
-        существует для быстрой проверки
-        на Gateway, но источником истины
-        не является.
+        (USERS.org_role). Утверждения роли
+        в токене нет: преобразователь роли
+        у клиента не настроен, и роль на
+        Gateway читается из USERS.
 
         Сохранение роли здесь создало бы
         вторую запись, расходящуюся с
@@ -69,7 +68,15 @@ package "internal/identity/domain/claims" #E8F5E9 {
         всей истории действий при
         каждом таком изменении.
 
-        sub неизменен в пределах realm
+        sub неизменен в пределах realm.
+
+        Идентификатор пользователя
+        платформы (user_id) равен sub:
+        у Keycloak sub — UUID, в том
+        числе у пользователей из
+        брокеринга; idp_subject_id
+        хранит то же значение. Токен с
+        sub не в виде UUID отвергается
     }
 
     class verifiedRule <<rule>> {

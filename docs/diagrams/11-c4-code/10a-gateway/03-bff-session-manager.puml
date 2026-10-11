@@ -194,8 +194,18 @@ package "internal/gateway/app/session" #E8F5E9 {
         +Read(r *http.Request) (SessionID, bool)
         +Clear(w http.ResponseWriter)
         --
-        Имя с префиксом __Host-, HttpOnly,
-        Secure, SameSite=Lax, Path=/
+        Две куки, обе Secure, SameSite=Lax,
+        Path=/, с префиксом __Host-:
+        __Host-sid (HttpOnly) — идентификатор
+        сессии; __Host-csrf (НЕ HttpOnly) —
+        токен двойной отправки: клиент
+        повторяет его в X-CSRF-Token, шлюз
+        сверяет заголовок и с кукой, и с
+        токеном сессии (csrfRule).
+        Без TLS в dev (session.secure =
+        false) — имена sid и csrf: куку
+        __Host- без Secure браузер
+        отбрасывает
         --
         Префикс __Host- обязателен: он
         запрещает браузеру принимать

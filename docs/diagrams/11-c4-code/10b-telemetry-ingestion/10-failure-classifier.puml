@@ -44,6 +44,7 @@ package "internal/telemetry/ingestion/domain/failure" #E8F5E9 {
         DEVICE_UNKNOWN
         DEVICE_UNBOUND
         DEVICE_BLOCKED
+        TENANT_BLOCKED
         TENANT_SUSPENDED
         DOWNSTREAM_UNAVAILABLE
         OTHER
@@ -135,7 +136,8 @@ package "internal/telemetry/ingestion/domain/failure" #E8F5E9 {
           прошивки
 
         DEVICE_UNKNOWN, DEVICE_UNBOUND,
-        DEVICE_BLOCKED, TENANT_SUSPENDED
+        DEVICE_BLOCKED, TENANT_BLOCKED,
+        TENANT_SUSPENDED
           replayable=false, incident=false
           ОЖИДАЕМЫЕ состояния, не отказы.
           В очередь неразобранных НЕ

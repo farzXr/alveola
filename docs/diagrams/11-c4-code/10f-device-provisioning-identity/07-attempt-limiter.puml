@@ -1,5 +1,5 @@
 ' Level 4 — Device / Attempt Limiter
-' Пакет: internal/device/provisioning/app/claim
+' Пакет: internal/device/identity/app/claim
 '
 ' Компонент перенесён из domain в app: он выполняет ввод-вывод
 ' (фиксируемая транзакция) и принимает транзакцию в сигнатуре, что
@@ -9,7 +9,7 @@ skinparam classAttributeIconSize 0
 hide empty members
 title Level 4 — Attempt Limiter (Device Provisioning)
 
-package "internal/device/provisioning/app/claim" #E8F5E9 {
+package "internal/device/identity/app/claim" #E8F5E9 {
 
     class AttemptLimiter <<struct>> {
         -pool : TxRunner
@@ -36,11 +36,17 @@ package "internal/device/provisioning/app/claim" #E8F5E9 {
         +PerDevice : int
         +PerUser : int
         +PerTenant : int
-        +PerSubnet : int
+        +PerAddress : int
         +LockDuration : time.Duration
         --
-        5 / 10 / 20 / 60 попыток;
+        По 5 неуспешных попыток подряд
+        по каждому измерению (FR-14a);
         время блокировки 15 минут
+        --
+        Прежние 5 / 10 / 20 / 60 расходились
+        с FR-14a («не более 5 подряд по
+        каждому измерению»): требование
+        нормативнее диаграммы
     }
 
     class Decision <<value>> {
@@ -92,7 +98,13 @@ package "internal/device/provisioning/app/claim" #E8F5E9 {
         --
         Ограничение по ЧЕТЫРЁМ измерениям:
         устройство, пользователь,
-        организация, подсеть /24
+        организация, адрес обратившегося
+        (IPv4 целиком, у IPv6 — сеть /64)
+        --
+        Подсеть /24 с пределом 5
+        блокировала бы весь офис за одним
+        NAT после пяти чужих ошибок; сеть
+        /64 у IPv6 получает один абонент
         --
         **Логика прежней редакции была
         перевёрнута.**

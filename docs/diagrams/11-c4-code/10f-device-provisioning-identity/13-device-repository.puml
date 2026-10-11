@@ -25,7 +25,7 @@ package "порты, объявленные в пакетах-потребите
         +Save(ctx, tx, Device) error
         +CountByTenant(ctx, tx) (int, error)
         --
-        Объявлен в provisioning/app/binding.
+        Объявлен в identity/app/binding.
         Организация не передаётся: она
         задана параметром соединения
     }
@@ -33,7 +33,7 @@ package "порты, объявленные в пакетах-потребите
     interface UnscopedDeviceLookup <<port>> {
         +BySerial(ctx, serial string) (DeviceHead, error)
         --
-        Объявлен в provisioning/app/claim.
+        Объявлен в identity/app/claim.
         --
         Поиск БЕЗ организации — отдельный
         порт, а не метод предыдущего.
@@ -57,7 +57,7 @@ package "порты, объявленные в пакетах-потребите
     }
     interface ClaimRepository <<port>> {
         --
-        Объявлен в provisioning/app/claim
+        Объявлен в identity/app/claim
     }
 
     interface ValidationRepository <<port>> {
@@ -92,34 +92,45 @@ package "internal/device/identity/adapter/repo" #E8F5E9 {
     }
 
     class PGUnscopedRepo <<struct>> {
-        -pool : *pg.UnscopedPool
+        -pool : *pg.Pool
         --
-        ОТДЕЛЬНЫЙ пул с ролью привязки
+        pool.InSystemTenantTx (привязка) и
+        pool.InSystemTx (загрузка партии)
+        с ролью привязки alveola_binder
         (доступ И-1 в реестре служебных
-        доступов): она видит ТОЛЬКО
+        доступов): она изменяет ТОЛЬКО
         непривязанные устройства.
         --
-        Отдельный пул, а не отдельный
-        метод в общем: роль задаётся при
-        подключении, и переключать её
-        внутри соединения означало бы
-        оставлять расширенные права на
-        соединении, возвращённом в пул
+        Тот же пул, а не отдельный: роль
+        переключается SET LOCAL ROLE внутри
+        транзакции и снимается её
+        завершением, поэтому расширенные
+        права не остаются на соединении,
+        возвращённом в пул
+        (tenant-isolation.md, InSystemTx)
     }
 
     class PGValidationRepo <<struct>> {
-        -pool : *pg.ValidatorPool
+        -pool : *pg.Pool
         --
-        ОТДЕЛЬНЫЙ пул с ролью
-        alveola_validator
+        pool.InSystemTx(ctx,
+        RoleValidator, …): роль
+        alveola_validator (доступ И-4)
+        только на время транзакции
     }
 
     class validatorRole <<db>> {
         --
         GRANT SELECT (device_id, tenant_id,
-              site_id, room, status)
+              site_id, status,
+              binding_generation,
+              tenant_status, retention_days)
           ON devices.devices
           TO alveola_validator;
+        CREATE POLICY validator_read
+          ON devices.devices FOR SELECT
+          TO alveola_validator
+          USING (true);
         GRANT SELECT (device_id, status,
               expires_at, revoked_at)
           ON devices.device_certificates
@@ -151,9 +162,10 @@ PGValidationRepo ..|> BoundDeviceLister
 PGValidationRepo ..> validatorRole
 
 note right of validatorRole
-  Второй пул соединений и вторая роль
-  БД — цена того, что ValidateDevice
-  работает без tenant-контекста.
+  Вторая роль БД (SET LOCAL ROLE в
+  транзакции общего пула) — цена того,
+  что ResolveDevice работает без
+  tenant-контекста.
 
   Обычная роль сервиса имеет доступ ко
   всем колонкам и полагается на RLS.

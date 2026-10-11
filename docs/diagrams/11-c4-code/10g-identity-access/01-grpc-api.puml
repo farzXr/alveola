@@ -22,10 +22,10 @@ package "internal/identity/adapter/grpcin" #E8F5E9 {
         -profiles : *profiles.Service
         -sso : *sso.Manager
         --
-        +GetProfile / ListProfiles
-        +GetContactsForUsers
-        +AnonymizeProfile
-        +ConfigureSSO / DisableSSO / GetSSOStatus
+        +ResolveSubject / GetProfile / UpdateProfile
+        +CreateUserForInvitation
+        +DisableUser / DeleteUser / DeleteByTenant
+        +VerifyStepUp / RequestPasswordReset
         --
         Состав совпадает с контрактом
         ровно. Прежде диаграмма описывала
@@ -99,7 +99,7 @@ package "internal/identity/adapter/grpcin" #E8F5E9 {
         ErrProfileNotFound → NotFound
         ErrIdPUnavailable  → Unavailable
         ErrSSONotEnabled   → FailedPrecondition
-        ErrMFARequired     → PermissionDenied
+        ErrMFARequired     → Unauthenticated
     }
 
     class contractExists <<note-type>> {
@@ -148,8 +148,8 @@ note right of Contacts
 end note
 
 note bottom of Server
-  Четыре метода — весь публичный
-  интерфейс контейнера.
+  Девять методов identity.proto — весь
+  публичный интерфейс контейнера.
 
   Всё остальное, что обычно ожидают от
   «сервиса пользователей» (вход,

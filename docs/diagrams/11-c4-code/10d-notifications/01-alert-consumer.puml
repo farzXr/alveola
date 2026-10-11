@@ -26,7 +26,7 @@ package "internal/notification/adapter/bus" #E8F5E9 {
         --
         +Run(ctx context.Context) error
         -handleTriggered(ctx, AlertTriggered) error
-        -handleLifecycle(ctx, AlertLifecycleChanged) error
+        -handleLifecycle(ctx, AlertStateChanged) error
         -handleSystem(ctx, NotificationRequested) error
         --
         Разбор объединённой схемы идёт по
@@ -41,6 +41,11 @@ package "internal/notification/adapter/bus" #E8F5E9 {
         Отбрасывает событие с порядковым
         номером не больше уже
         обработанного для этой тревоги.
+        Номер хранится в таблице
+        notifications.alert_progress
+        (06, раздел 4.1.2) и проверяется
+        в транзакции эффекта события: он
+        обязан переживать перезапуск.
         --
         Ключ партиционирования даёт порядок
         при штатной работе, но не помогает
@@ -95,10 +100,13 @@ package "internal/notification/adapter/bus" #E8F5E9 {
         ACKNOWLEDGED → CancelPending:
           отменить незавершённые доставки
           (FR-29)
-        RESOLVED     → CancelPending,
-          при основании RECOVERY_CONFIRMED
-          дополнительно отправить
-          уведомление о возврате в норму
+        RESOLVED     → CancelPending
+          (на R0 — только отмена:
+          уведомления о возврате в норму
+          при RECOVERY_CONFIRMED нет — ни
+          требования, ни шаблона в
+          TemplateKind 10d/08; решение —
+          R1.0.1)
         FIRING       → игнорировать:
           исходное оповещение уже
           отправлено по событию
@@ -201,10 +209,16 @@ note bottom of DispatchKey
   какие нарушения считаются одной
   тревогой.
 
-  Срок жизни отметки — 24 часа: больше
-  максимального периода напоминания,
-  чтобы повторная доставка события не
-  прошла как новое напоминание.
+  Отметкой служит сама запись журнала
+  доставки (NOTIFICATION_DELIVERIES), без
+  срока жизни: внутри пары повтор события
+  пропускает адресата и канал, у которых
+  запись уже есть. Совпадение — по
+  каналу (channel_id), а не по виду
+  канала: у пользователя бывает
+  несколько каналов одного вида (две
+  push-подписки), и второй не получил бы
+  оповещения.
 end note
 
 @enduml

@@ -26,8 +26,8 @@ title C4 (Level 3) - Component diagram: Tenant Management
 
 Container_Ext(gateway, "API Gateway", "Go", "Операции организации, площадок и ролей")
 Container_Ext(authz, "Движок авторизации", "Permify", "Хранилище отношений пользователь → площадка → роль")
-Container_Ext(device_identity, "Device Identity", "Go", "CheckDeviceQuota, GetSite — вызовы ТОЛЬКО в эту сторону")
-Container_Ext(monitoring, "Monitoring & Rules", "Go", "GetPlanLimits, GetSite — вызовы ТОЛЬКО в эту сторону")
+Container_Ext(device_identity, "Device Identity", "Go", "GetTenant, GetPlanLimits, GetSite — к Tenant;\nCountDevices — от Tenant для отчёта об использовании")
+Container_Ext(monitoring, "Monitoring & Rules", "Go", "GetPlanLimits, GetSite — к Tenant;\nCountRules — от Tenant для отчёта об использовании")
 Container_Ext(kafka, "Kafka Cluster", "Apache Kafka", "Вход: device.binding.changed.v1, rules.changed.v1\nВыход: site.lifecycle.changed.v1, tenant.member.changed.v1,\ntenant.status.changed.v1, notifications.requested.v1")
 Container_Ext(platform_admin, "Platform Admin & Audit", "Go", "Блокировка, индивидуальные лимиты, журнал аудита")
 Container_Ext(idp, "Keycloak", "OIDC", "Каталог учётных записей: отключение исключённого участника")
@@ -49,7 +49,7 @@ Container_Boundary(tm, "Tenant Management") {
 
     Component(outbox_p, "Outbox Publisher", "Go", "ЕДИНСТВЕННЫЙ компонент с правом записи в движок авторизации.\nЗапрет для остальных закрыт network policy namespace identity,\nа не соглашением в документе (модель угроз, раздел 1.7).\n\nОтзыв прав публикуется как приоритетное сообщение: задержка\nприменения отзыва — показатель безопасности, а не\nпроизводительности (Каталог SLO, раздел 4a)")
 
-    Component(quota, "Quota Service", "Go", "GetPlanLimits (отдаёт ПРЕДЕЛЫ тарифа), CheckDeviceQuota,\nCheckUserQuota, CheckSiteQuota — по объектам ЭТОЙ схемы.\n\nКвоту ПРАВИЛ этот сервис не проверяет (решение Р-11): таблица\nправил лежит в чужой схеме, и проверка сводилась к доверию\nпереданному числу. Предел отдаёт владелец тарифа, занятое считает\nвладелец объектов.\n\nИндивидуальное расширение тарифа действует ДО указанного срока:\nпрежде срок в модели данных был, но не учитывался, и повышенный\nпредел сохранялся навсегда")
+    Component(quota, "Quota Service", "Go", "GetPlanLimits (отдаёт ПРЕДЕЛЫ тарифа), проверка квот\nпользователей и площадок — по объектам ЭТОЙ схемы, в транзакции создания;\nGetUsageReport — занятое устройствами и правилами берёт у владельцев\n(CountDevices, CountRules).\n\nКвоты ПРАВИЛ и УСТРОЙСТВ этот сервис не проверяет (решение Р-11): их\nтаблицы лежат в чужих схемах, и проверка сводилась бы к доверию\nпереданному числу. Предел отдаёт владелец тарифа, занятое считает\nвладелец объектов.\n\nИндивидуальное расширение тарифа действует ДО указанного срока:\nпрежде срок в модели данных был, но не учитывался, и повышенный\nпредел сохранялся навсегда")
 
     Component(members, "Membership Manager", "Go", "Приглашения, принятие, смена роли уровня организации,\nисключение. Последнего Owner нельзя исключить или понизить:\nорганизация не должна остаться без ответственного (FR-50).\n\nИсключение — АНОНИМИЗАЦИЯ, а не смена состояния: почта и имя\nзатираются в той же транзакции. Прежде они оставались, что\nпротиворечило обязательству о прекращении обработки.\n\nОтключение учётной записи у поставщика идентичности и событие\nисключения (для удаления контактных каналов в службе доставки)\nидут через исходящую таблицу, а не вызовом после коммита: отказ\nмежду коммитом и вызовом оставлял участника исключённым в базе и\nдействующим у поставщика")
 
@@ -66,8 +66,10 @@ Container_Boundary(tm, "Tenant Management") {
 
 Rel(gateway, grpcapi, "Операции организации и площадок", "gRPC (mTLS)")
 Rel(platform_admin, grpcapi, "BlockTenant, SetCustomLimitOverride", "gRPC (mTLS)")
-Rel(device_identity, grpcapi, "CheckDeviceQuota, GetSite при закреплении устройства", "gRPC")
+Rel(device_identity, grpcapi, "GetTenant, GetPlanLimits при привязке; GetSite при закреплении устройства", "gRPC")
 Rel(monitoring, grpcapi, "GetPlanLimits, GetSite при создании правила", "gRPC")
+Rel(quota, device_identity, "CountDevices — занятое для отчёта об использовании", "gRPC")
+Rel(quota, monitoring, "CountRules — занятое для отчёта об использовании", "gRPC")
 
 Rel(grpcapi, sitemgr, "Площадки", "in-process")
 Rel(grpcapi, siteroles, "Роли на площадке", "in-process")

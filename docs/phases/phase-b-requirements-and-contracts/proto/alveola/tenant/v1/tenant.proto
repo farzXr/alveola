@@ -17,7 +17,8 @@ import "alveola/common/v1/common.proto";
 //
 // Заголовок x-tenant-id обязателен для всех методов, КРОМЕ следующих, где
 // организация либо неизвестна по построению, либо вызов выполняется
-// поперёк организаций: CreateTenant, AcceptInvitation, ListTenants.
+// поперёк организаций: CreateTenant, AcceptInvitation, ListTenants,
+// HandlePaymentEvent.
 // Перечень нормативен и совпадает с 05-api-contracts-overview.md.
 //
 // GetSite вызывается Device Identity и Monitoring & Rules при закреплении
@@ -40,10 +41,19 @@ service TenantService {
   rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse); // только Platform Admin (FR-32)
 
   // ---- Квоты ----
+  // Устарел и не вызывается: квоту устройств считает Device Identity в
+  // транзакции привязки по пределу из GetPlanLimits (правило решения
+  // Р-11: предел отдаёт владелец тарифа, занятое считает владелец
+  // объектов). Сохранён для совместимости; судьба метода решается при
+  // выделении Tenant (R2.5.6).
   rpc CheckDeviceQuota(CheckDeviceQuotaRequest) returns (CheckDeviceQuotaResponse);
   // Устарел: квоту правил считает Monitoring & Rules (решение Р-11).
   // Сохранён для совместимости до R2 и возвращает UNIMPLEMENTED.
   rpc CheckRuleQuota(CheckRuleQuotaRequest) returns (CheckRuleQuotaResponse);
+  // Не вызывается: пользователей создаёт только Tenant Management, и
+  // квота проверяется в транзакции приглашения и приёма приглашения под
+  // консультативной блокировкой; вызов вне транзакции создания был бы
+  // советом, а не проверкой. Сохранён для совместимости (R2.5.6).
   rpc CheckUserQuota(CheckUserQuotaRequest) returns (CheckUserQuotaResponse);
   rpc CheckSiteQuota(CheckSiteQuotaRequest) returns (CheckSiteQuotaResponse);
   rpc GetUsageReport(GetUsageReportRequest) returns (GetUsageReportResponse);
@@ -94,10 +104,13 @@ service TenantService {
   rpc GetEffectiveScope(GetEffectiveScopeRequest) returns (GetEffectiveScopeResponse);
 
   // Числовые лимиты тарифа организации. Вызывается Monitoring & Rules
-  // вместо CheckRuleQuota: эффективный набор правил устройства вне
-  // владельца схемы rules не вычислим, поэтому лимит отдаёт Tenant, а
-  // считает M&R под консультативной блокировкой в той же транзакции,
-  // что и вставка правила (решение Р-11).
+  // вместо CheckRuleQuota и Device Identity вместо CheckDeviceQuota:
+  // правила и устройства лежат вне схемы tenants, и занятое
+  // (эффективный набор правил устройства, привязанные устройства) вне
+  // владельца соответствующей схемы не вычислимо. Поэтому лимит отдаёт
+  // Tenant, а считает владелец объектов под консультативной блокировкой
+  // в той же транзакции, что и вставка правила либо привязка
+  // устройства (решение Р-11).
   rpc GetPlanLimits(GetPlanLimitsRequest) returns (GetPlanLimitsResponse);
 
   // Оформление подписки с оплатой (FR-39). Прежде существовали только
@@ -201,6 +214,10 @@ message Tenant {
   CustomLimitOverride custom_limit_override = 7;
   // Заполняется при переходе в PENDING_DELETION (BR-20, 30 дней)
   google.protobuf.Timestamp deletion_scheduled_at = 8;
+  // Причина текущего статуса: BlockTenantRequest.reason при блокировке
+  // администратором (FR-33). Хранится в tenants.tenants.status_reason,
+  // которую добавляет задача блокировки организации (R1.4.3); до неё
+  // поле пусто.
   string status_reason = 9;
 }
 

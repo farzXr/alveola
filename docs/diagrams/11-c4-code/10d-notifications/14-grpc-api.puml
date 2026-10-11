@@ -17,7 +17,7 @@ title Level 4 — gRPC API (Notifications)
 
 package "gen/alveola/notifications/v1 (СГЕНЕРИРОВАНО)" #ECEFF1 {
     interface NotificationsServiceServer <<generated>> {
-        +DispatchAlert / HandleAlertLifecycleChange
+        +SendSystemNotification
         +GetNotificationLog
         +GetChannelPreferences / SetChannelPreferences
         +AddContactChannel / VerifyContactChannel

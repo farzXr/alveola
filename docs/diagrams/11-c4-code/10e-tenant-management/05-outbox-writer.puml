@@ -8,39 +8,64 @@ title Level 4 — Outbox Writer (Tenant Management)
 
 package "internal/platform/outbox" #E8F5E9 {
 
-    interface Writer <<port>> {
-        +Enqueue(ctx, tx pgx.Tx, m Message) error
+    class Writer <<struct>> {
+        +Enqueue(ctx, tx pgx.Tx, m Message) (Message, error)
+        +Table() Table
         --
         Принимает tx ОБЯЗАТЕЛЬНО.
         Метода без транзакции не
         существует — иначе запись прав
         могла бы уйти отдельно от
         доменного изменения
-    }
-
-    class PGWriter <<struct>> {
         --
-        +Enqueue(ctx, tx, Message) error
+        До вставки берёт
+        pg_advisory_xact_lock ключа
+        (outbox:схема:relation_key):
+        вторая транзакция того же ключа
+        ждёт фиксации первой, и порядок
+        seq совпадает с порядком COMMIT.
+        Вставка — без RETURNING: права
+        SELECT у рабочей роли нет
     }
 
     class Message <<struct>> {
         +ID : uuid.UUID
-        +TenantID : TenantID
+        +TenantID : uuid.UUID
+        +Key : string
         +Kind : Kind
-        +Priority : uint8
+        +Op : Op
+        +Priority : int16
+        +Topic : string
+        +EventType : string
         +Payload : json.RawMessage
+        +Traceparent : string
         +CreatedAt : time.Time
+        +Seq : int64
+        +Attempts : int
         --
-        PublishedAt заполняет публикатор
+        ID — event_id (UUIDv7), Key —
+        relation_key, CreatedAt — occurred_at.
+        Seq выдаёт база, Attempts и
+        PublishedAt ведёт публикатор
     }
 
     enum Kind <<enum>> {
-        KindRelationWrite
-        KindRelationDelete
         KindDomainEvent
+        KindRelation
         --
-        RelationDelete публикуется с
-        ПОВЫШЕННЫМ приоритетом: отзыв
+        DOMAIN_EVENT — событие для шины
+        (platform/msgbus); RELATION —
+        отношение для движка авторизации
+        (R1.3.2)
+    }
+
+    enum Op <<enum>> {
+        OpWrite
+        OpDelete
+        --
+        Только у RELATION. Отзыв (DELETE)
+        публикуется с ПОВЫШЕННЫМ
+        приоритетом (Priority): отзыв
         прав должен применяться раньше
         выдачи
     }
@@ -60,27 +85,41 @@ package "internal/platform/outbox" #E8F5E9 {
 
     class outboxTable <<table>> {
         --
-        tenants.outbox
+        tenants.outbox (та же структура у
+        devices, rules, ingestion, runtime:
+        все создаёт platform.create_outbox)
         --
         id uuid PK
         tenant_id uuid NOT NULL
+          (в devices.outbox допускает NULL)
+        relation_key text NOT NULL
+        seq bigint IDENTITY
         kind text NOT NULL
+        op text
         priority smallint NOT NULL
+        topic text
+        event_type text
         payload jsonb NOT NULL
+        traceparent text
         created_at timestamptz NOT NULL
         published_at timestamptz
+        locked_until timestamptz
+        attempts integer NOT NULL
+        last_error text
         --
-        INDEX (published_at, priority DESC,
-               created_at)
+        INDEX (priority DESC,
+               relation_key, seq)
+        WHERE published_at IS NULL
+        INDEX (relation_key, seq)
         WHERE published_at IS NULL
     }
 }
 
-PGWriter ..|> Writer
 Writer ..> Message
 Message --> Kind
+Message --> Op
 Message *-- RelationPayload
-PGWriter ..> outboxTable
+Writer ..> outboxTable
 
 note right of Writer
   Сигнатура — весь смысл компонента.

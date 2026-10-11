@@ -6,27 +6,31 @@ hide empty members
 title Level 4 — REST Handlers (API Gateway)
 
 package "api/ (СГЕНЕРИРОВАНО из alveola-api.yaml)" #ECEFF1 {
-    interface ServerInterface <<generated>> {
-        +ListDevices(w, r, orgId, params)
-        +BindDevice(w, r, orgId)
-        +AssignDeviceToSite(w, r, orgId, deviceId)
-        +ListSites(w, r, orgId, params)
-        +CreateSite(w, r, orgId)
-        +DeleteSite(w, r, orgId, siteId)
-        +GrantSiteRole(w, r, orgId, siteId, userId)
-        +ListAlerts(w, r, orgId, params)
-        +AcknowledgeAlert(w, r, orgId, alertId)
-        ... ещё ~30 методов
+    interface StrictServerInterface <<generated>> {
+        +ListDevices(ctx, ListDevicesRequestObject) (ListDevicesResponseObject, error)
+        +BindDevice(ctx, BindDeviceRequestObject) (BindDeviceResponseObject, error)
+        +AssignDeviceToSite(ctx, AssignDeviceToSiteRequestObject) (AssignDeviceToSiteResponseObject, error)
+        +ListSites(ctx, ListSitesRequestObject) (ListSitesResponseObject, error)
+        +CreateSite(ctx, CreateSiteRequestObject) (CreateSiteResponseObject, error)
+        +DeleteSite(ctx, DeleteSiteRequestObject) (DeleteSiteResponseObject, error)
+        +GrantSiteRole(ctx, GrantSiteRoleRequestObject) (GrantSiteRoleResponseObject, error)
+        +ListAlerts(ctx, ListAlertsRequestObject) (ListAlertsResponseObject, error)
+        +AcknowledgeAlert(ctx, AcknowledgeAlertRequestObject) (AcknowledgeAlertResponseObject, error)
+        ... ещё 72 метода (всего в контракте 81 операция)
     }
     class Device <<generated>>
     class Site <<generated>>
     class SiteRoleGrant <<generated>>
     class Problem <<generated>>
 
-    note bottom of ServerInterface
+    note bottom of StrictServerInterface
       Не редактируется вручную.
       Источник истины — alveola-api.yaml.
-      Генератор — oapi-codegen (std-http).
+      Генератор — oapi-codegen (std-http-server
+      + strict-server): обработчик получает
+      разобранный запрос и возвращает
+      типизированный ответ; разбор параметров
+      и запись ответа — в NewStrictHandler.
     end note
 }
 
@@ -39,7 +43,7 @@ package "internal/gateway/adapter/rest" #E8F5E9 {
         -alerts : port.AlertService
         -scope : *scope.Resolver
         --
-        Реализует ServerInterface
+        Реализует StrictServerInterface
     }
 
     class deviceHandlers <<struct>> {
@@ -73,7 +77,7 @@ package "internal/gateway/adapter/rest" #E8F5E9 {
     }
 }
 
-Handlers ..|> ServerInterface
+Handlers ..|> StrictServerInterface
 Handlers *-- deviceHandlers
 Handlers *-- siteHandlers
 Handlers *-- alertHandlers

@@ -65,7 +65,13 @@ type IdentityServiceClient interface {
 	GetProfile(ctx context.Context, in *GetProfileRequest, opts ...grpc.CallOption) (*GetProfileResponse, error)
 	UpdateProfile(ctx context.Context, in *UpdateProfileRequest, opts ...grpc.CallOption) (*UpdateProfileResponse, error)
 	// Создание учётной записи в провайдере при приглашении участника
-	// (FR-7). Вызывается Tenant Management.
+	// (FR-7). НЕ ВЫЗЫВАЕТСЯ: приглашённый создаёт учётную запись сам на
+	// странице провайдера и принимает приглашение вошедшим
+	// (acceptInvitation), а действия у провайдера при добавлении участника
+	// выполняет подписчик tenant.member.changed (ADDED) модуля Identity.
+	// Учётная запись до согласия приглашённого — персональные данные не
+	// принявшего приглашение (10g/03). Сохранён для совместимости; судьба
+	// метода решается при выделении Identity (R2.5.6).
 	CreateUserForInvitation(ctx context.Context, in *CreateUserForInvitationRequest, opts ...grpc.CallOption) (*CreateUserForInvitationResponse, error)
 	// Отключение учётной записи при исключении участника (FR-49).
 	// Отключение, а не удаление: удаление выполняется отдельным шагом саги
@@ -81,7 +87,12 @@ type IdentityServiceClient interface {
 	// Удаление всех профилей организации. Шаг той же саги.
 	DeleteByTenant(ctx context.Context, in *DeleteByTenantRequest, opts ...grpc.CallOption) (*DeleteByTenantResponse, error)
 	// Проверка второго фактора для операций, требующих повышения уровня
-	// аутентификации (FR-4).
+	// аутентификации (FR-4, FR-2a). НЕ ВЫЗЫВАЕТСЯ: проверку выполняет
+	// Gateway по утверждениям acr/amr и auth_time проверенного токена
+	// (authn.StepUpPolicy, 10g/06) — там, где принимается решение о
+	// доступе; вызов отдельного сервиса был бы второй точкой решения
+	// (NFR-SEC-7). Сохранён для совместимости; судьба метода решается при
+	// выделении Identity (R2.5.6).
 	VerifyStepUp(ctx context.Context, in *VerifyStepUpRequest, opts ...grpc.CallOption) (*VerifyStepUpResponse, error)
 	// Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой
 	// на смену пароля, если учётная запись с этим адресом есть. Пароль через
@@ -226,7 +237,13 @@ type IdentityServiceServer interface {
 	GetProfile(context.Context, *GetProfileRequest) (*GetProfileResponse, error)
 	UpdateProfile(context.Context, *UpdateProfileRequest) (*UpdateProfileResponse, error)
 	// Создание учётной записи в провайдере при приглашении участника
-	// (FR-7). Вызывается Tenant Management.
+	// (FR-7). НЕ ВЫЗЫВАЕТСЯ: приглашённый создаёт учётную запись сам на
+	// странице провайдера и принимает приглашение вошедшим
+	// (acceptInvitation), а действия у провайдера при добавлении участника
+	// выполняет подписчик tenant.member.changed (ADDED) модуля Identity.
+	// Учётная запись до согласия приглашённого — персональные данные не
+	// принявшего приглашение (10g/03). Сохранён для совместимости; судьба
+	// метода решается при выделении Identity (R2.5.6).
 	CreateUserForInvitation(context.Context, *CreateUserForInvitationRequest) (*CreateUserForInvitationResponse, error)
 	// Отключение учётной записи при исключении участника (FR-49).
 	// Отключение, а не удаление: удаление выполняется отдельным шагом саги
@@ -242,7 +259,12 @@ type IdentityServiceServer interface {
 	// Удаление всех профилей организации. Шаг той же саги.
 	DeleteByTenant(context.Context, *DeleteByTenantRequest) (*DeleteByTenantResponse, error)
 	// Проверка второго фактора для операций, требующих повышения уровня
-	// аутентификации (FR-4).
+	// аутентификации (FR-4, FR-2a). НЕ ВЫЗЫВАЕТСЯ: проверку выполняет
+	// Gateway по утверждениям acr/amr и auth_time проверенного токена
+	// (authn.StepUpPolicy, 10g/06) — там, где принимается решение о
+	// доступе; вызов отдельного сервиса был бы второй точкой решения
+	// (NFR-SEC-7). Сохранён для совместимости; судьба метода решается при
+	// выделении Identity (R2.5.6).
 	VerifyStepUp(context.Context, *VerifyStepUpRequest) (*VerifyStepUpResponse, error)
 	// Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой
 	// на смену пароля, если учётная запись с этим адресом есть. Пароль через

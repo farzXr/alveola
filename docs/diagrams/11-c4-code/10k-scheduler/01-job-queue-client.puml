@@ -8,8 +8,8 @@ title Level 4 — Job Queue Client (Scheduler)
 package "internal/platform/jobs" #E8F5E9 {
 
     interface Enqueuer <<port>> {
-        +Enqueue(ctx, tx pgx.Tx, j Job) error
-        +EnqueueAt(ctx, tx pgx.Tx, j Job, at time.Time) error
+        +Enqueue(ctx, tx pgx.Tx, args JobArgs, opts *InsertOpts) error
+        +EnqueueAt(ctx, tx pgx.Tx, args JobArgs, at time.Time) error
         --
         Принимает tx: задание ставится
         в очередь в ТОЙ ЖЕ транзакции,
@@ -17,34 +17,53 @@ package "internal/platform/jobs" #E8F5E9 {
     }
 
     interface Worker <<port>> {
-        +Work(ctx, j Job) error
-        +Kind() string
+        +Work(ctx, j *Job[T]) error
+        --
+        jobs.Worker[T] — псевдоним
+        river.Worker[T]; тип задания —
+        Kind() аргументов T (JobArgs)
     }
 
     class Client <<struct>> {
-        -river : *river.Client
-        -workers : map[string]Worker
+        -river : *river.Client[pgx.Tx]
+        -workers : *river.Workers
         --
-        +Register(w Worker)
-        +Enqueue(ctx, tx, Job) error
+        +Periodic(j *PeriodicJob) error
+        +Enqueue(ctx, tx, args, opts) error
+        +EnqueueAt(ctx, tx, args, at) error
+        +CancelByArg(ctx, tx, kind, key, value) (int, error)
         +Run(ctx context.Context) error
+        --
+        Register[T](c, w Worker[T]) —
+        функция пакета: у методов Go нет
+        параметров типа; после Run —
+        ErrStarted.
+        Клиент — на схему модуля-владельца;
+        очереди critical (10 воркеров) и
+        default (5) — отдельные пулы
     }
 
     class Job <<struct>> {
+        +Args : T
         +Kind : string
-        +Args : json.RawMessage
-        +MaxAttempts : int
+        +Queue : string
         +Priority : int
+        +MaxAttempts : int
         --
-        Args сериализуются: задание
-        переживает перезапуск пода
+        jobs.Job[T] — псевдоним
+        river.Job[T]. Args сериализуются:
+        задание переживает перезапуск
+        пода. Очередь, приоритет и
+        уникальность задаются InsertOpts
     }
 
-    class RetryPolicy <<struct>> {
-        +MaxAttempts : int
-        +Backoff : BackoffFunc
+    class RetryPolicy <<river>> {
         --
-        Экспоненциально с джиттером.
+        Политика river по умолчанию:
+        отсрочка растёт как четвёртая
+        степень номера попытки, с
+        джиттером; MaxAttempts — в
+        InsertOpts (по умолчанию 25).
         Исчерпание попыток → задание
         в состояние discarded с
         сохранением, а не удалением

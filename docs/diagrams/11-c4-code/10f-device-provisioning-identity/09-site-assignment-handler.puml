@@ -1,5 +1,5 @@
 ' Level 4 — Device / Site Assignment Handler
-' Пакет: internal/device/provisioning/app/binding
+' Пакет: internal/device/identity/app/binding
 '
 ' Правки этой редакции:
 '   1. Смена площадки УДАЛЯЕТ прежнее отношение, а не только
@@ -15,7 +15,7 @@ skinparam classAttributeIconSize 0
 hide empty members
 title Level 4 — Site Assignment Handler (Device Identity)
 
-package "internal/device/app/binding" #E8F5E9 {
+package "internal/device/identity/app/binding" #E8F5E9 {
 
     class SiteAssignment <<struct>> {
         -repo : DeviceRepository

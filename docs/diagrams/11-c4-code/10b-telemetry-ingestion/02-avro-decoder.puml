@@ -21,7 +21,7 @@ package "internal/telemetry/ingestion/adapter/avro" #E8F5E9 {
         +DeviceID : string
         +MQTTClientID : string
         +ReceivedAt : time.Time
-        +MeasuredAt : time.Time
+        +MeasuredAt : *time.Time
         +CO2PPM : float32
         +TemperatureC : float32
         +HumidityPct : float32

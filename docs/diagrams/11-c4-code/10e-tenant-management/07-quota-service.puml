@@ -26,8 +26,8 @@ package "internal/tenant/app/quota" #E8F5E9 {
         -clock : Clock
         --
         +GetPlanLimits(ctx, TenantID) (Limits, error)
-        +CheckDevice(ctx, tx, TenantID) (Result, error)
         +CheckUser(ctx, tx, TenantID) (Result, error)
+        +CheckUserAccept(ctx, tx, TenantID) (Result, error)
         +CheckSite(ctx, tx, TenantID) (Result, error)
         +UsageReport(ctx, TenantID) (Usage, error)
         --
@@ -184,12 +184,15 @@ Service ..> siteQuotaRule
 
 note right of Service
   Квота устройств проверяется при
-  ПРИВЯЗКЕ, а не при bootstrap (FR-15).
+  ПРИВЯЗКЕ, а не при bootstrap (FR-15),
+  и проверяет её Device Identity
+  (10f/08): занятое — привязанные
+  устройства его схемы, предел — из
+  GetPlanLimits этого сервиса.
 
   На этапе provisioning организация ещё
   не определена — проверять квоту не
-  у кого. Это видно по сигнатуре:
-  CheckDevice требует TenantID.
+  у кого.
 end note
 
 note bottom of ruleQuotaMoved
@@ -204,10 +207,11 @@ note bottom of ruleQuotaMoved
   сделало бы изменение чужой схемы
   ломающим изменением для этого сервиса.
 
-  Квоты устройств, пользователей и
-  площадок остаются здесь именно потому,
-  что соответствующие таблицы
-  принадлежат этой схеме.
+  Квоты пользователей и площадок
+  проверяются здесь именно потому, что
+  соответствующие таблицы принадлежат
+  этой схеме; квоту устройств по тому
+  же правилу проверяет Device Identity.
 
   Недоступность этого сервиса — отказ
   операции создания (503 с Retry-After),

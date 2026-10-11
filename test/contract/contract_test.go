@@ -532,15 +532,12 @@ func TestSchemathesis(t *testing.T) {
 	}
 	require.NoError(t, err)
 
-	// Два прохода. Корректные по схеме запросы (positive) — со всеми
-	// проверками. Неверные (negative) — без status_code_conformance: у
-	// getLatestReadings в контракте нет ответа 400, и отказ на
-	// неразбираемый параметр (400 bad-request — ответ BadRequest каталога
-	// контракта) Schemathesis считал бы «незадокументированным кодом».
-	// Это дефект контракта, а не реализации: передан в R0.10.6; когда
-	// '400' появится у операции, второй проход станет таким же, как
-	// первый. Остальные проверки негативного прохода (отказ 4xx, а не
-	// 2xx/5xx; тип содержимого; схема тела ответа) действуют.
+	// Два прохода. Корректные по схеме запросы (positive) и неверные
+	// (negative) — оба с проверкой status_code_conformance: каждый код
+	// ответа обязан быть объявлен у операции. До R0.10.6 негативный проход
+	// её не выполнял — у getLatestReadings и ещё 32 операций в контракте не
+	// было ответа 400, которым Gateway отвечает на неразбираемый параметр
+	// (BadRequest каталога контракта); с v1.3.17 он объявлен.
 	//
 	// В негативном проходе выключена и positive_data_acceptance
 	// («допустимые данные принимаются»): Schemathesis отбрасывает
@@ -553,7 +550,7 @@ func TestSchemathesis(t *testing.T) {
 	// данных проверяет позитивный проход.
 	passes := map[string][]string{
 		"positive": {"--mode", "positive"},
-		"negative": {"--mode", "negative", "--exclude-checks", "status_code_conformance,positive_data_acceptance"},
+		"negative": {"--mode", "negative", "--exclude-checks", "positive_data_acceptance"},
 	}
 	for _, name := range []string{"positive", "negative"} {
 		cmd := []string{

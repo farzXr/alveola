@@ -59,22 +59,28 @@ service NotificationsService {
 //
 // Введён потому, что канал push не имеет единственной реализации:
 // для Android существует доменный провайдер (RuStore Push), для веба
-// и PWA — собственный сервер Web Push, и только для iOS альтернативы
-// APNs нет. Без явного поля выбор провайдера пришлось бы выводить из
-// формата токена — неявно и ненадёжно.
+// и PWA — Web Push, и только для iOS альтернативы APNs нет. Без явного
+// поля выбор провайдера пришлось бы выводить из формата токена —
+// неявно и ненадёжно.
 //
 // Приоритет доставки: при наличии у пользователя нескольких
 // подтверждённых токенов используется провайдер БЕЗ трансграничной
-// передачи (PUSH_PROVIDER_WEBPUSH, PUSH_PROVIDER_RUSTORE), а
-// трансграничный — как резервный. Это обязательство поведения
-// системы по NFR-COMPL-2, а не рекомендация
-// (08-threat-model-and-data-protection.md, раздел 2.6).
+// передачи — единственный такой PUSH_PROVIDER_RUSTORE, — а
+// трансграничные (APNs, FCM, HMS, Web Push) — как резервные. Web Push не
+// является каналом без посредника: сообщение уходит на адрес службы
+// push браузера (Google, Mozilla, Apple), VAPID лишь аутентифицирует
+// сервер приложения (NFR-COMPL-2; 08-threat-model-and-data-protection.md,
+// раздел 5.7). Это обязательство поведения системы, а не рекомендация.
+//
+// Перечисление сообщениями этого файла не используется (поле
+// push_provider — alveola.common.v1.PushProvider); оставлено, потому
+// что удаление несовместимо.
 enum PushProvider {
   PUSH_PROVIDER_UNSPECIFIED = 0;
   PUSH_PROVIDER_APNS        = 1; // iOS, вне РФ — альтернативы нет
   PUSH_PROVIDER_FCM         = 2; // Android с сервисами Google, вне РФ — резервный
   PUSH_PROVIDER_RUSTORE     = 3; // Android, юрисдикция РФ — приоритетный
-  PUSH_PROVIDER_WEBPUSH     = 4; // браузер и PWA, собственный сервер (VAPID)
+  PUSH_PROVIDER_WEBPUSH     = 4; // браузер и PWA, служба push браузера вне РФ (VAPID)
 }
 
 enum DeliveryStatus {
@@ -83,7 +89,7 @@ enum DeliveryStatus {
   DELIVERY_STATUS_SENT        = 2;
   DELIVERY_STATUS_DELIVERED   = 3;
   DELIVERY_STATUS_FAILED      = 4;
-  DELIVERY_STATUS_SUPPRESSED  = 5; // подавлено режимом «Не беспокоить»
+  DELIVERY_STATUS_SUPPRESSED  = 5; // не отправлялось; причина — SuppressionReason
 }
 
 enum VerificationStatus {
@@ -146,7 +152,10 @@ message AlertLifecycleChangeRequest {
 }
 
 message AlertLifecycleChangeResponse {
-  // Сколько запланированных напоминаний было отменено этим переходом
+  // Сколько незавершённых доставок (QUEUED) отменено этим переходом.
+  // Имя поля историческое: напоминания планирует и отменяет Monitoring
+  // & Rules (решение Р-3), Notifications отменяет только доставки, уже
+  // стоящие в его очереди.
   int32 cancelled_reminders = 1;
 }
 
@@ -166,6 +175,15 @@ message NotificationDelivery {
   int32 attempt = 10;
   google.protobuf.Timestamp sent_at = 11;
   google.protobuf.Timestamp delivered_at = 12;
+  // Площадка тревоги — снимок (FR-57); пусто — нераспределено либо
+  // системное уведомление. Нужна фильтру журнала по площадке (FR-58).
+  string site_id = 13;
+  // Номер напоминания: 0 — первичное оповещение (пара alert_id,
+  // repeat_index — ключ идемпотентности доставки).
+  int32 repeat_index = 14;
+  // Причина подавления у status = DELIVERY_STATUS_SUPPRESSED: журнал
+  // обязан показывать, почему оповещение не ушло (US-608).
+  SuppressionReason suppression_reason = 15;
 }
 
 message GetNotificationLogRequest {
@@ -175,6 +193,10 @@ message GetNotificationLogRequest {
   // Фильтр по площадке (FR-58). Без него сотрудник с ролью на одной
   // площадке получает журнал доставки по всей организации.
   alveola.common.v1.SiteFilter site_filter = 4;
+  // Интервал по моменту создания записи. В REST
+  // (listNotificationDeliveries) фильтра по времени нет, и на R0 поле не
+  // обрабатывается; задача, которой он понадобится, добавит его в REST
+  // вместе с обработкой.
   alveola.common.v1.TimeRange range = 5;
   alveola.common.v1.PageRequest page = 6;
 
@@ -290,6 +312,10 @@ message VerifyContactChannelRequest {
   string channel_id = 1;
   string tenant_id = 2;
   string verification_code = 3;
+  // Владелец канала — пользователь вызова. Подтверждать можно только
+  // свой канал (x-required-permission: self): канал другого пользователя
+  // — NOT_FOUND, как у RemoveContactChannelRequest.
+  string user_id = 4;
 }
 
 message ListContactChannelsRequest {

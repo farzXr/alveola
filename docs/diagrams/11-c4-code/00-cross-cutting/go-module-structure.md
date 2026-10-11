@@ -37,7 +37,8 @@ alveola/
 │   ├── tenant-outbox-publisher/   # отдельный Deployment: единственный, кому
 │   └── device-outbox-publisher/   # разрешена запись отношений (authorization-model.md)
 │
-├── api/                      # СГЕНЕРИРОВАНО из alveola-api.yaml
+├── api/                      # api.gen.go СГЕНЕРИРОВАН из alveola-api.yaml;
+│                             # oapi-codegen.yaml и overlay.yaml пишутся вручную
 ├── gen/                      # СГЕНЕРИРОВАНО из proto (buf)
 │
 ├── internal/
@@ -51,14 +52,19 @@ alveola/
 │   │   ├── msgbus/           # порт publish/subscribe
 │   │   ├── jobs/             # обёртка river: клиент, PeriodicJob, выбор лидера
 │   │   ├── authn/            # разбор токена, проверка acr/amr (MFA)
-│   │   └── httpx/            # сцепление middleware, RequestID, Recoverer
+│   │   ├── httpx/            # сцепление middleware, RequestID, Recoverer
+│   │   ├── apperr/           # виды ошибок на границе модуля → коды HTTP и gRPC
+│   │   ├── clock/            # источник времени: System в работе, Fake в тестах
+│   │   ├── crypto/           # шифрование хранимых значений, имитовставки
+│   │   ├── ratelimit/        # ограничение частоты попыток на Redis
+│   │   └── testkit/          # контейнеры интеграционных тестов; в бинарь не входит
 │   │
 │   ├── gateway/              # BFF, middleware, REST-обработчики, gRPC-клиенты
 │   ├── identity/
 │   ├── tenant/
 │   ├── device/
-│   │   ├── provisioning/     # сертификаты, коды привязки, отзыв
-│   │   ├── identity/         # реестр устройств, привязка, площадка
+│   │   ├── provisioning/     # сертификаты, отзыв
+│   │   ├── identity/         # реестр устройств, коды привязки, привязка, площадка
 │   │   └── runtime/          # присутствие, статус, команды
 │   ├── telemetry/
 │   │   ├── ingestion/
@@ -71,6 +77,7 @@ alveola/
 ├── migrations/               # goose: DDL + политики RLS
 │   ├── postgres/
 │   └── clickhouse/
+├── test/                     # наборы вне модулей: isolation, contract, e2e, load, devicesim
 ├── scripts/
 └── deploy/                   # Helm-чарты, манифесты
 ```
@@ -208,57 +215,133 @@ var _ profiles.Repository = (*ProfileRepo)(nil) // проверка на эта�
 через `files`:
 
 ```yaml
-# .golangci.yml
-linters-settings:
-  depguard:
-    rules:
-      # Никому, кроме самого monitoring, нельзя внутрь monitoring.
-      monitoring-internals:
-        files:
-          - "**/internal/**"
-          - "!**/internal/monitoring/**"
-        deny:
-          - pkg: alveola/internal/monitoring/domain
-            desc: >
-              Домен другого модуля недоступен. Используйте
-              alveola/internal/monitoring/port — иначе выделение модуля в
-              сервис на R2 станет breaking change (NFR-MAINT-1).
-          - pkg: alveola/internal/monitoring/app
-            desc: Сценарии другого модуля недоступны. Только port.
-          - pkg: alveola/internal/monitoring/adapter
-            desc: Адаптеры другого модуля недоступны. Только port.
+# .golangci.yml (формат golangci-lint v2: настройки — внутри linters)
+version: "2"
+linters:
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        # Никому, кроме самого monitoring, нельзя внутрь monitoring.
+        monitoring-internals:
+          files:
+            - '**/internal/**'
+            - '!**/internal/monitoring/**'
+          deny:
+            - pkg: alveola/internal/monitoring/app
+              desc: >
+                Внутренности модуля monitoring недоступны извне. Разрешён только
+                alveola/internal/monitoring/port.
+            - pkg: alveola/internal/monitoring/domain
+              desc: >
+                То же для доменного слоя monitoring.
+            - pkg: alveola/internal/monitoring/adapter
+              desc: >
+                То же для адаптеров monitoring. Подстановка реализации
+                выполняется в cmd/, а не импортом адаптера потребителем.
 
-      # Домен не знает об инфраструктуре — одно правило на все модули.
-      domain-purity:
-        files:
-          - "**/internal/*/domain/**"
-          - "**/internal/*/*/domain/**"
-        deny:
-          - pkg: alveola/internal/platform/pg
-            desc: Доменный слой не знает о базе данных.
-          - pkg: alveola/internal/platform/msgbus
-            desc: Доменный слой не знает о шине сообщений.
-          - pkg: github.com/jackc/pgx
-            desc: Транзакция не передаётся в домен. Единица работы — в app.
+        # Вложенный контекст — свой блок: префикс alveola/internal/device/app
+        # не совпадает с alveola/internal/device/provisioning/app.
+        device-provisioning-internals:
+          files:
+            - '**/internal/**'
+            - '!**/internal/device/provisioning/**'
+          deny:
+            - pkg: alveola/internal/device/provisioning/app
+              desc: >
+                Внутренности модуля device/provisioning недоступны извне. Разрешён только
+                alveola/internal/device/provisioning/port.
+            - pkg: alveola/internal/device/provisioning/domain
+              desc: >
+                То же для доменного слоя device/provisioning.
+            - pkg: alveola/internal/device/provisioning/adapter
+              desc: >
+                То же для адаптеров device/provisioning. Подстановка реализации
+                выполняется в cmd/, а не импортом адаптера потребителем.
 
-      # platform не зависит от модулей.
-      platform-purity:
-        files:
-          - "**/internal/platform/**"
-        deny:
-          - pkg: alveola/internal/
-            desc: >
-              Общая инфраструктура не импортирует модули. Требуется
-              интерфейс в platform и реализация в модуле.
+        # Домен не знает об инфраструктуре — одно правило на все модули.
+        domain-purity:
+          files:
+            - '**/internal/*/domain/**'
+            - '**/internal/*/*/domain/**'
+          deny:
+            - pkg: alveola/internal/platform/pg
+              desc: Доменный слой не знает о базе данных.
+            - pkg: alveola/internal/platform/ch
+              desc: Доменный слой не знает об аналитическом хранилище.
+            - pkg: alveola/internal/platform/msgbus
+              desc: Доменный слой не знает о шине сообщений.
+            - pkg: alveola/internal/platform/authz
+              desc: Доменный слой не знает о движке прав. Проверка прав — в app.
+            - pkg: github.com/jackc/pgx
+              desc: Транзакция не передаётся в домен. Единица работы — в app.
+            - pkg: github.com/twmb/franz-go
+              desc: Доменный слой не знает о брокере сообщений.
+            - pkg: github.com/redis/go-redis
+              desc: Доменный слой не знает о кэше.
+
+        # platform не зависит от модулей. Режим lax и allow нужны потому,
+        # что префикс alveola/internal/ совпадает и с самим platform:
+        # без allow запрещён был бы импорт platform/config из platform/pg.
+        # При совпадении с allow и deny побеждает более длинный префикс.
+        platform-purity:
+          list-mode: lax
+          files:
+            - '**/internal/platform/**'
+          allow:
+            - alveola/internal/platform
+          deny:
+            - pkg: alveola/internal/
+              desc: >
+                Общая инфраструктура не импортирует модули. Требуется
+                интерфейс в platform и реализация в модуле.
+
+        # Порождённые из контрактов типы — только в адаптерах
+        # (раздел 2.2, следствие 3).
+        generated-in-adapters-only:
+          files:
+            - '**/internal/*/app/**'
+            - '**/internal/*/domain/**'
+            - '**/internal/*/*/app/**'
+            - '**/internal/*/*/domain/**'
+          deny:
+            - pkg: alveola/gen/
+              desc: Порождённые из .proto типы используются только в адаптерах.
+            - pkg: alveola/api
+              desc: То же для типов из alveola-api.yaml — их разбирает адаптер Gateway.
 ```
 
 Блок `monitoring-internals` порождается для каждого модуля скриптом
 [`scripts/gen-depguard.sh`](../../../../scripts/gen-depguard.sh) из
-перечня каталогов `internal/*`: ручное поддержание восьми почти
-одинаковых блоков разойдётся с раскладкой при первом же новом модуле.
-Скрипт запускается в CI в режиме `--check` — расхождение
+раскладки каталогов `internal/`: модулем считается каталог
+`internal/<m>` или `internal/<группа>/<m>`, в котором есть хотя бы один
+из слоёв `port`, `domain`, `app`, `adapter`. Исключены `platform`
+(общая инфраструктура, раздел 2.3) и `gateway` (он импортирует порты
+всех модулей по построению и собственного `port` не имеет). На R0 это
+одиннадцать почти одинаковых блоков, и ручное их поддержание
+разойдётся с раскладкой при первом же новом модуле. Скрипт запускается
+в CI (шаг 1, `make lint-boundaries`) в режиме `--check` — расхождение
 [`.golangci.yml`](../../../../.golangci.yml) с раскладкой каталогов
-блокирует слияние.
+блокирует слияние. Там же `scripts/test-depguard.sh` кладёт в
+`internal/` временные файлы с запрещёнными и разрешёнными импортами и
+сверяет замечания depguard с ожидаемыми: «0 issues» одинаково выглядит
+и при чистом коде, и при правилах, которые линтер не прочитал.
+
+**Модулем для depguard является bounded context, а не каталог первого
+уровня.** Контексты Device Provisioning, Device Identity & Registry,
+Device Runtime, Telemetry Ingestion и Telemetry Aggregation лежат во
+вложенных каталогах (`internal/device/provisioning`,
+`internal/device/identity`, `internal/device/runtime`,
+`internal/telemetry/ingestion`, `internal/telemetry/aggregation`), и
+блок на каталог `device` с запретом `alveola/internal/device/app` не
+запрещает ничего: такого пакета нет, а префикс
+`alveola/internal/device/provisioning/app` с ним не совпадает. Поэтому
+скрипт порождает блок на каждый вложенный контекст
+(`device-provisioning-internals`, `device-identity-internals`,
+`device-runtime-internals`, `telemetry-ingestion-internals`,
+`telemetry-aggregation-internals`); этим же запрещается и обращение
+соседних контекстов одного каталога к внутренностям друг друга.
 
 Расхождение опасно именно молчаливостью: отсутствующий блок не является
 ошибкой конфигурации — линтер не жалуется, сборка проходит, и новый
@@ -271,9 +354,17 @@ linters-settings:
 `domain-purity`, `platform-purity` и `generated-in-adapters-only` не
 порождаются: они одни на все модули и от раскладки не зависят.
 
-Как альтернативу depguard допустимо взять `go-arch-lint`, где правила
-задаются на уровне слоёв и компонентов декларативно; выбор оставлен за
-началом реализации, но правило проверяется в CI в любом случае.
+**Средство проверки — depguard** (решение R0.0.5, основание —
+[`implementation/01-decisions.md`](../../../phases/phase-f-project-management/implementation/01-decisions.md),
+раздел «Проверка границ модулей»). go-arch-lint, задающий правила на
+уровне слоёв декларативно, отвергнут: правила уже выражены в
+`.golangci.yml` и порождаются `gen-depguard.sh`, а второй инструмент
+потребовал бы второй конфигурации тех же правил, расходящейся с первой
+так же молча, как отсутствующий блок. depguard входит в golangci-lint и
+выполняется в шаге 1 конвейера без отдельной установки. Схема
+конфигурации проверяется `golangci-lint config verify` в том же шаге:
+golangci-lint v2 при `run` молча пропускает ключи формата v1
+(`linters-settings`), и правила, записанные под ними, не действуют.
 
 ## 4. Композиция и жизненный цикл
 
@@ -288,17 +379,26 @@ linters-settings:
 ```go
 //go:build wireinject
 
-// internal/gateway/wire.go
+// cmd/alveola/wire.go
 func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error) {
     wire.Build(
-        pg.NewPool, ch.NewClient, authz.NewPermify, jobs.NewClient,
-        tenant.NewService, monitoring.NewService,
-        gateway.NewServer,
+        newTelemetry, newLogger, newPool, newClickHouse, newBus,
+        newTenantModule, newMonitoring, newAuthorizer,
+        newPublicServer, newSupportServer, newOpsServer,
         wire.Struct(new(App), "*"),
     )
     return nil, nil, nil // тело заменяется генератором
 }
 ```
+
+Инжектор находится в `cmd/alveola`, а не в пакете под `internal/`:
+правила depguard `<модуль>-internals` (раздел 3) запрещают любому пакету
+`internal/` вне модуля импортировать его `app` и `adapter`, а инжектор
+связывает именно их (сервисы из `app`, репозитории из `adapter/repo`).
+Все модули видит только `cmd/` — это и есть «Wire связывает их в `cmd/`»
+из раздела 2.2. Провайдеры — функции `new…` в `cmd/alveola/providers.go`;
+их перечень записан прямо в `wire.Build`, без `wire.NewSet`, поэтому
+пакет `github.com/google/wire` в бинарь не попадает.
 
 Точка входа отделяет `main` от `run`, чтобы `os.Exit` не выполнялся в
 области видимости отложенных вызовов: `os.Exit` их не запускает, и
@@ -330,12 +430,12 @@ func run() error {
     }
     defer cleanup()
 
-    g, ctx := errgroup.WithContext(ctx)
-    g.Go(func() error { return app.HTTP.Serve(ctx) }) // graceful shutdown внутри
-    g.Go(func() error { return app.GRPC.Serve(ctx) })
-    g.Go(func() error { return app.Consumers.Run(ctx) })
-    g.Go(func() error { return app.Jobs.Run(ctx) })
-    return g.Wait()
+    // App.Run запускает компоненты под errgroup и задаёт порядок
+    // остановки: готовность (/readyz → 503) снимается первой, клиентский
+    // слушатель и слушатель поддержки дожидаются запросов в полёте,
+    // служебный (зонды и метрики) останавливается последним; отказ любого
+    // компонента останавливает остальные (cmd/alveola/app.go)
+    return app.Run(ctx)
 }
 ```
 
@@ -351,17 +451,23 @@ Graceful shutdown обязателен: без него rolling update теря�
 
 | Каталог | Генератор | Источник истины |
 |---|---|---|
-| `api/` | oapi-codegen (`std-http-server`) | `alveola-api.yaml` |
-| `gen/` | buf + protoc-gen-go / go-grpc | `proto/*.proto` |
-| `internal/*/adapter/repo/models` | Bob | схема БД после `goose up` |
-| моки в `*_test.go` | mockery | интерфейсы портов |
+| `api/api.gen.go` | oapi-codegen (`std-http-server` + `strict-server`; настройки `api/oapi-codegen.yaml` и `api/overlay.yaml` пишутся вручную) | `alveola-api.yaml` |
+| `internal/gateway/adapter/httpin/unimplemented.gen.go` | `scripts/gen-unimplemented.sh` (заглушки нереализованных операций Gateway) | `api/api.gen.go` |
+| `gen/` | buf + protoc-gen-go / go-grpc (локальные плагины через `go tool`) | `proto/*.proto` |
+| `cmd/alveola/wire_gen.go` | Wire (`make gen-wire`) | инжектор `cmd/alveola/wire.go` (тег сборки `wireinject`) |
+| `internal/<модуль>/adapter/repo/models`, `…/dberrors`; `internal/platform/testkit/models`, `…/dberrors` | Bob (`scripts/gen-db.sh`, `make gen-db`) | схема БД после `alveola migrate up` во временном PostgreSQL и `bobgen.yaml` рядом с каталогом |
+| `mocks/` рядом с интерфейсом порта (пакет `mocks`) | mockery (`make gen-mocks`, конфигурация `.mockery.yaml`) | интерфейсы портов |
+| `packages/api-client/src/schema.gen.ts` | openapi-typescript | `alveola-api.yaml` |
 | `.golangci.yml`, блоки depguard | `scripts/gen-depguard.sh` | раскладка `internal/` |
 
-Эти каталоги **не редактируются вручную** и находятся под контролем
+Эти файлы **не редактируются вручную** и находятся под контролем
 версий только для воспроизводимости сборки. Правка сгенерированного
 файла переживёт до первой регенерации — и именно поэтому такой правки
-не должно быть в принципе: она создаёт расхождение, которое CI
-обнаружит не сразу.
+не должно быть в принципе. Шаг 4 конвейера (`make gen-check`)
+перепорождает весь перечень и блокирует слияние, если результат
+расходится с закоммиченным, поэтому ручная правка обнаруживается в том
+же запросе на слияние; блоки depguard сверяет `gen-depguard.sh --check`
+в шаге 1.
 
 Имена, порождаемые генераторами, обязаны совпадать с диаграммами уровня 4.
 Два места, где расхождение уже возникало и закрыто явным правилом:
@@ -370,8 +476,13 @@ Graceful shutdown обязателен: без него rolling update теря�
   метода в сгенерированном `ServerInterface` берётся именно из него; без
   `operationId` oapi-codegen порождает имена вида
   `GetOrganizationsOrgIdDevices`, которых нет ни на одной диаграмме;
-- `option go_package` в `.proto` задаёт путь `alveola/gen/<пакет>/v1`, и
-  на диаграммах используется тот же путь (не `gen/tenantv1`).
+- `option go_package` в `.proto` задаёт путь
+  `alveola/gen/alveola/<пакет>/v1;<пакет>v1` (например,
+  `alveola/gen/alveola/tenant/v1`, пакет Go `tenantv1`): каталог
+  повторяет путь пакета protobuf `alveola.<пакет>.v1`, а `buf.gen.yaml`
+  в режиме managed задаёт тот же префикс `go_package_prefix:
+  alveola/gen`. На диаграммах используется тот же путь (не
+  `gen/tenantv1` и не `alveola/gen/<пакет>/v1`).
 
 ## 6. Переход R0–R1 → R2
 

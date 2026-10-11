@@ -13,11 +13,22 @@
 ' Тот же механизм в R0–R1 обслуживает событийную шину вместо
 ' Kafka и очередь уведомлений вместо RabbitMQ — меняется только
 ' получатель, гарантии сохраняются
-' (16-roadmap-backlog.md, раздел 2.1).
+' (16-roadmap-backlog.md, раздел 2.1). На R0–R1 получатель
+' доменных событий — внутрипроцессная шина platform/msgbus
+' (очередь river в схеме platform), а публикатор работает внутри
+' процесса приложения под служебной ролью alveola_outbox_publisher
+' (строка И-3 реестра). Отдельный Deployment со своим
+' ServiceAccount, показанный ниже, вводится с движком авторизации
+' (R1.3.2): запись в движок разрешена только ему.
 '
-' Таблицы OUTBOX объявлены в схемах tenants, devices и rules
-' (06-data-contracts.md, раздел 4.2). У каждой — свой публикатор:
-' tenants → движок авторизации, devices и rules → Kafka.
+' Таблица OUTBOX есть у каждой схемы, владелец которой публикует
+' события или отношения: tenants, devices и rules, а на R0–R1 ещё
+' ingestion и runtime (06-data-contracts.md, раздел 4.1.2). Все они
+' создаются одной функцией platform.create_outbox, поэтому колонки,
+' индексы, права и политики совпадают. У каждой таблицы — свой
+' публикатор: tenants и devices → движок авторизации (отношения) и
+' шина (события), rules, ingestion и runtime → шина; на R2 шина —
+' Kafka.
 ' ============================================================
 @startuml
 skinparam sequenceMessageAlign center
@@ -74,7 +85,7 @@ loop опрос неопубликованных записей
   pub -> pg : BEGIN
   activate pub
   activate pg
-  pub -> pg : WITH claimed AS (\n  SELECT id FROM outbox\n  WHERE published_at IS NULL\n    AND (locked_until IS NULL OR locked_until < now())\n  ORDER BY priority DESC, relation_key, seq\n  FOR UPDATE SKIP LOCKED LIMIT $batch)\nUPDATE outbox SET locked_until = now() + interval '30 s',\n  attempts = attempts + 1\nWHERE id IN (SELECT id FROM claimed)\nRETURNING *
+  pub -> pg : WITH claimed AS (\n  SELECT o.id FROM outbox o\n  WHERE o.published_at IS NULL\n    AND (o.locked_until IS NULL OR o.locked_until < now())\n    AND NOT EXISTS (SELECT 1 FROM outbox prev\n      WHERE prev.relation_key = o.relation_key\n        AND prev.published_at IS NULL AND prev.seq < o.seq)\n  ORDER BY o.priority DESC, o.relation_key, o.seq\n  FOR UPDATE SKIP LOCKED LIMIT $batch)\nUPDATE outbox o SET locked_until = now() + interval '30 s',\n  attempts = o.attempts + 1\nFROM claimed WHERE o.id = claimed.id\nRETURNING *
   pub -> pg : COMMIT
   deactivate pg
 
@@ -94,11 +105,21 @@ loop опрос неопубликованных записей
     раньше несвязанной выдачи);
     relation_key, seq — внутри одного ключа
     порядок строго хронологический.
+
+    NOT EXISTS — «голова ключа»: запись
+    берётся, только если у её ключа нет
+    неопубликованной предшественницы.
+    ORDER BY и SKIP LOCKED этого не дают:
+    пока одна реплика публикует запись 5
+    ключа, другая взяла бы запись 6 и
+    могла опубликовать её раньше. Условие
+    не зависит от аренды предшественницы,
+    поэтому гонки реплик нет; в пакете не
+    больше одной записи на ключ.
   end note
 
-  group Батч упорядочен по (relation_key, seq)
-    pub -> pub : схлопнуть записи одного\nrelation_key: применяется\nтолько последняя (op = желаемое\nсостояние кортежа)
-    pub -> authz : WriteRelationships / DeleteRelationships\nв порядке seq
+  group Батч: не больше одной записи на relation_key
+    pub -> authz : WriteRelationships / DeleteRelationships\n(записи разных ключей; следующая запись\nключа берётся только после отметки этой)
     activate authz
     authz --> pub : ok
     deactivate authz
@@ -141,11 +162,14 @@ group Отказ ПОСЛЕ публикации, ДО отметки published_
     восстановил бы отозванное право.
 
     Именно поэтому порядок внутри
-    relation_key задан seq, а батч
-    схлопывается до последнего состояния:
-    повторно применяется не «какая-то из
-    операций», а актуальное состояние
-    кортежа.
+    relation_key задан seq, а следующая
+    запись ключа не берётся в аренду,
+    пока предыдущая не отмечена
+    published_at: Delete не может быть
+    взят раньше, чем отмечен Write того
+    же ключа, и повторно применяется не
+    «какая-то из операций», а последняя
+    опубликованная операция ключа.
 
     Отсюда требование at-least-once, а не
     exactly-once: последнее недостижимо, а
@@ -166,10 +190,18 @@ group Движок недоступен длительно
     проверки действует fail-closed.
 
     attempts и last_error позволяют отделить
-    «движок недоступен» от «запись невалидна»:
-    вторая после N попыток уходит в
-    outbox_dead и поднимает алерт, не
-    блокируя очередь.
+    «движок недоступен» от «запись невалидна».
+    Отвергнутая запись остаётся в очереди:
+    следующая попытка — через
+    Lease·2^(attempts−1), не более 5 минут;
+    задерживается только её ключ, а
+    застрявшая запись видна метрикой
+    возраста старейшей записи. Отдельной
+    таблицы для невалидных записей нет:
+    на R0–R1 получатель — внутренняя шина,
+    отказ которой временный. Куда уходит
+    запись, которую движок отвергает
+    всегда, решает R1.3.2.
   end note
 end
 
@@ -182,7 +214,7 @@ loop раз в 15 минут
   activate authz
   authz --> rec : кортежи
   deactivate authz
-  rec -> rec : сравнить; расхождения\n→ метрика\nauthz_relation_drift_total
+  rec -> rec : сравнить; расхождения\n→ метрика\nalveola_outbox_drift_total,\nметка check="authz_relation"
   rec -> writer : Enqueue(исправляющие записи)
   deactivate rec
 end
