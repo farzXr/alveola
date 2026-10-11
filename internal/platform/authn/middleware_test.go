@@ -126,3 +126,26 @@ func TestRequireStepUp(t *testing.T) {
 	bare := RequireStepUp(StaffPolicy, clk, pw)(http.NotFoundHandler())
 	assert.Equal(t, http.StatusUnauthorized, serve(bare, "").Code)
 }
+
+// RequirePlatformRole: сотрудник с ролью проходит, без роли — 403, без
+// субъекта — 401 (R0.4.6).
+func TestRequirePlatformRole(t *testing.T) {
+	t.Parallel()
+	h := RequirePlatformRole(PlatformSupport, problemStatus)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	run := func(p *Principal) int {
+		r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/v1/support/organizations", http.NoBody)
+		if p != nil {
+			r = r.WithContext(WithPrincipal(r.Context(), *p))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	assert.Equal(t, http.StatusNoContent, run(&Principal{Realm: RealmPlatform, PlatformRole: PlatformSupport}))
+	assert.Equal(t, http.StatusForbidden, run(&Principal{Realm: RealmPlatform}))
+	assert.Equal(t, http.StatusForbidden, run(&Principal{Realm: RealmClient, PlatformRole: PlatformSupport}),
+		"роль из области клиентов не принимается")
+	assert.Equal(t, http.StatusUnauthorized, run(nil))
+}

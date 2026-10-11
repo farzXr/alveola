@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 
 	"alveola/api"
 	"alveola/internal/platform/apperr"
@@ -35,7 +36,21 @@ type Options struct {
 	// ответ не подходит (кука в ответе: выход BFF). Регистрируются вместо
 	// порождённых, обёрнутые в Auth.
 	Custom map[string]http.Handler
+	// StepUp — подтверждение второго фактора для операций с
+	// необратимыми последствиями (FR-2a; authn.RequireStepUp): шаблон
+	// маршрута → проверка, после Auth. Нарушение — 401 с параметрами
+	// повторной аутентификации, а не отказ (R0.4.6).
+	StepUp map[string]httpx.Middleware
+	// Include — какие операции регистрировать на этом слушателе; nil —
+	// все. Клиентский слушатель консоль поддержки не обслуживает, а
+	// слушатель консоли — ничего, кроме неё (отдельный периметр, T-71;
+	// IsSupport).
+	Include func(pattern string) bool
 }
+
+// IsSupport — операция консоли поддержки (/support/**): сервер admin
+// контракта обслуживает только их.
+func IsSupport(pattern string) bool { return strings.Contains(pattern, " "+BaseURL+"/support/") }
 
 // Register регистрирует маршруты всех операций контракта на mux.
 //
@@ -87,6 +102,9 @@ type authMux struct {
 }
 
 func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	if m.opts.Include != nil && !m.opts.Include(pattern) {
+		return
+	}
 	if public, ok := m.opts.Public[pattern]; ok {
 		m.mux.Handle(pattern, dropEmptyQuery(public))
 		return
@@ -101,6 +119,9 @@ func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 	}
 	if m.opts.Tenant != nil {
 		next = m.opts.Tenant(next)
+	}
+	if stepUp, ok := m.opts.StepUp[pattern]; ok {
+		next = stepUp(next)
 	}
 	m.mux.Handle(pattern, m.opts.Auth(next))
 }

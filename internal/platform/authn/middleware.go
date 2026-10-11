@@ -92,6 +92,31 @@ func RequireStepUp(policy StepUpPolicy, clk clock.Clock, pw httpx.ProblemWriter)
 	}
 }
 
+var errNoPlatformRole = errors.New("authn: у сотрудника нет роли платформы, требуемой операцией")
+
+// RequirePlatformRole требует роль сотрудника платформы role
+// (x-required-permission platform:support операций консоли поддержки).
+// Нет роли — 403: сотрудник аутентифицирован, но операция ему не
+// разрешена. Ставится после Middleware и RequireStepUp: сотрудник без
+// подтверждённого второго фактора получает требование подтверждения, а
+// не отказ (FR-2a, US-105).
+func RequirePlatformRole(role string, pw httpx.ProblemWriter) httpx.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p, ok := FromContext(r.Context())
+			if !ok {
+				unauthenticated(w, r, pw, apperr.Wrap(apperr.Unauthenticated, errNoPrincipal))
+				return
+			}
+			if !p.HasPlatformRole(role) {
+				pw.Write(w, r, apperr.Wrap(apperr.Forbidden, errNoPlatformRole))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 func unauthenticated(w http.ResponseWriter, r *http.Request, pw httpx.ProblemWriter, err error) {
 	// RFC 6750: ответ 401 на запрос к ресурсу, защищённому токеном
 	// доступа, несёт схему аутентификации.

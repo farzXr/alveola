@@ -136,6 +136,14 @@ func (a *KeycloakAdmin) AllowRedirect(t testing.TB, realm, clientID, uri string)
 	a.do(t, http.MethodPut, "/admin/realms/"+realm+"/clients/"+id, map[string]any{"redirectUris": uris}, http.StatusNoContent)
 }
 
+// CreateClient создаёт клиента области realm по представлению rep
+// (ClientRepresentation Keycloak) — например, клиента теста с прямой
+// выдачей токена по паролю, которой у клиентов области нет (R0.4.6).
+func (a *KeycloakAdmin) CreateClient(t testing.TB, realm string, rep map[string]any) {
+	t.Helper()
+	a.do(t, http.MethodPost, "/admin/realms/"+realm+"/clients", rep, http.StatusCreated)
+}
+
 // Token — токен области realm по форме form (client_credentials,
 // authorization_code). Ответ — поля ответа конечной точки токенов.
 func (kc KeycloakServer) Token(t testing.TB, realm string, form url.Values) map[string]any {

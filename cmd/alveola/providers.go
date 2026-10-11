@@ -22,6 +22,7 @@ import (
 	"alveola/internal/gateway/adapter/sessionstore"
 	gatewayonboarding "alveola/internal/gateway/app/onboarding"
 	"alveola/internal/gateway/app/session"
+	"alveola/internal/gateway/app/staff"
 	"alveola/internal/gateway/app/tenantctx"
 	identitybus "alveola/internal/identity/adapter/bus"
 	"alveola/internal/identity/adapter/idp"
@@ -296,6 +297,8 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
 		Public:      public,
 		Custom:      bff.Custom(),
+		// Консоль поддержки — только на своём слушателе (T-71).
+		Include: func(pattern string) bool { return !httpin.IsSupport(pattern) },
 	})
 	h, err := apiStack(mux, cfg, tel, pw)
 	if err != nil {
@@ -305,10 +308,19 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 }
 
 // newSupportServer — консоль поддержки (/support/**): отдельный
-// слушатель и отдельный периметр с первого релиза (T-71). Маршруты —
-// с R1.4.
-func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter) (SupportServer, error) {
+// слушатель и отдельный периметр с первого релиза (T-71). Операции
+// консоли — только с токеном сотрудника области alveola-platform,
+// подтверждённым вторым фактором не старше 15 минут, и ролью
+// platform:support (staff.Middleware, R0.4.6). Сами операции — с R1.4;
+// до неё отвечают 404 (httpin.Unimplemented). Входа через BFF у консоли
+// на R0 нет: её веб-интерфейс и его вход — R1.4.
+func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
+	clk clock.Clock) (SupportServer, error) {
 	mux := http.NewServeMux()
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{}), pw, tel.Logger, httpin.Options{
+		Auth:    staff.Middleware(a, clk, pw),
+		Include: httpin.IsSupport,
+	})
 	h, err := apiStack(mux, cfg, tel, pw)
 	if err != nil {
 		return SupportServer{}, err

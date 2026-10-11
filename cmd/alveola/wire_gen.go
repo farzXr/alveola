@@ -151,7 +151,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	supportServer, err := newSupportServer(cfg, telemetry, problemWriter)
+	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock)
 	if err != nil {
 		cleanup4()
 		cleanup3()
