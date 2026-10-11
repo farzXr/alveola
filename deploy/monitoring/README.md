@@ -10,6 +10,8 @@ R0–R1 их предоставляет кластерный стек наблю
 |---|---|
 | `prometheus/ingestion.rules.yaml` | Записи и оповещение сохранности показаний `AL-INGEST-LOSS` (NFR-REL-1, US-403) |
 | `prometheus/ingestion.rules.test.yaml` | Модульные тесты правил (`promtool test rules`) |
+| `prometheus/backup.rules.yaml` | Возраст последней резервной копии PostgreSQL и ClickHouse, оповещение `AL-BACKUP-AGE` (T-75, M-74; R0.10.4) |
+| `prometheus/backup.rules.test.yaml` | Модульные тесты правил резервного копирования |
 
 Проверка — `make lint-alerts` (входит в `make lint`, шаг 1 CI):
 `promtool check rules`, `promtool test rules` и `scripts/check-alerts.py`
@@ -38,11 +40,27 @@ scrape_configs:
     metrics_path: /api/v5/prometheus/data_integration
     static_configs:
       - targets: ["emqx.alveola.svc:18083"]
+  # PostgreSQL: менеджер экземпляра CloudNativePG, порт metrics (9187) —
+  # в том числе время последней копии Barman Cloud Plugin (AL-BACKUP-AGE).
+  - job_name: cnpg
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [alveola]}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster, __meta_kubernetes_pod_container_port_name]
+        regex: alveola-pg;metrics
+        action: keep
 ```
+
+Время последней суточной копии ClickHouse — состояние CronJob
+`clickhouse-backup` из kube-state-metrics (метрика
+`kube_cronjob_status_last_successful_time`), который входит в кластерный
+стек наблюдаемости.
 
 Сетевой доступ: Prometheus → служебный порт приложения —
 `networkPolicy.metricsFrom` чарта; Prometheus → порт 18083 брокера —
-`deploy/staging/networkpolicy.yaml` (`allow-emqx`).
+`deploy/staging/networkpolicy.yaml` (`allow-emqx`); Prometheus → порт 9187
+PostgreSQL — там же (`allow-alveola-to-postgres`).
 
 Локально (`deploy/compose`, приложение — `make run`) оба источника
 читаются напрямую:

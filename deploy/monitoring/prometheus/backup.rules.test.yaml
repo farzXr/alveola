@@ -1,0 +1,75 @@
+# Модульные тесты правил (promtool test rules, make lint-alerts):
+# AL-BACKUP-AGE срабатывает, когда суточной копии PostgreSQL или
+# ClickHouse нет больше суток (с часом на выполнение копии) или время
+# копии не наблюдается, и только тогда.
+rule_files:
+  - backup.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Норма: обе копии сняты 10 минут назад (время в тесте отсчитывается от
+  # 0, значения метрик — Unix-время копии) — оповещения нет.
+  - interval: 1m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="alveola",pod="alveola-pg-1"}'
+        values: '0x120'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="alveola",cronjob="clickhouse-backup"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AL-BACKUP-AGE
+        exp_alerts: []
+
+  # Копия PostgreSQL перестала сниматься: последняя — в момент 0, через 25
+  # часов (сутки и час на выполнение) — оповещение; ClickHouse в норме
+  # (очередная копия — в момент 24 ч). Шаг рядов — минута: реже — ряд
+  # выпадает из окна выборки (5 минут), и «for» сбрасывается.
+  - interval: 1m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="alveola",pod="alveola-pg-1"}'
+        values: '0x1600'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="alveola",cronjob="clickhouse-backup"}'
+        values: '0x1439 86400x160'
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: AL-BACKUP-AGE
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: AL-BACKUP-AGE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              storage: postgresql
+              namespace: alveola
+            exp_annotations:
+              summary: 'Нет суточной резервной копии: postgresql'
+              description: >-
+                Последняя успешная копия
+                postgresql — 1d 2h 0m 0s назад
+                (RPO R0 — 24 ч).
+              runbook: 13-runbook.md, 4.36 «Провал резервного копирования»
+
+  # Метрики CronJob нет (kube-state-metrics не видит задание) — оповещение
+  # по ClickHouse через час.
+  - interval: 1m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="alveola",pod="alveola-pg-1"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: AL-BACKUP-AGE
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: AL-BACKUP-AGE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              storage: clickhouse
+              cronjob: clickhouse-backup
+            exp_annotations:
+              summary: 'Нет суточной резервной копии: clickhouse'
+              description: >-
+                Время последней копии clickhouse
+                не наблюдается: метрики нет.
+              runbook: 13-runbook.md, 4.36 «Провал резервного копирования»

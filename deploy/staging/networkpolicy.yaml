@@ -46,6 +46,15 @@ spec:
       ports:
         - port: 8000
         - port: 5432
+    # Метрики экземпляра, в том числе время последней копии
+    # (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp,
+    # AL-BACKUP-AGE, R0.10.4) — Prometheus.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 9187
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -71,6 +80,15 @@ spec:
       ports:
         - port: 8123
         - port: 9000
+    # REST API clickhouse-backup (R0.10.4) — только задание суточной копии
+    # (backup.yaml); восстановление идёт через kubectl exec.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: backup
+              app.kubernetes.io/component: clickhouse
+      ports:
+        - port: 7171
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

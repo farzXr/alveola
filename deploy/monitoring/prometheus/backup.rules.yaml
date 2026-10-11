@@ -1,0 +1,60 @@
+# Правила Prometheus резервного копирования (R0.10.4).
+#
+# AL-BACKUP-AGE — возраст последней успешной копии PostgreSQL и ClickHouse
+# (07-slo-catalog.md, раздел 17: SLO ≤ 24 ч у каждого хранилища; реестр —
+# раздел 2.3; плейбук — 13-runbook.md, 4.36). Мера M-74 модели угроз
+# против T-75: отказ копирования не должен оставаться незамеченным до
+# момента, когда копия понадобится.
+#
+# Источники:
+#   - PostgreSQL — метрика Barman Cloud Plugin
+#     barman_cloud_cloudnative_pg_io_last_available_backup_timestamp
+#     (менеджер экземпляра CloudNativePG, порт 9187): время последней
+#     копии по каталогу бакета, а не по памяти процесса — перезапуск пода
+#     её не сбрасывает;
+#   - ClickHouse — kube-state-metrics, время последнего успешного запуска
+#     CronJob clickhouse-backup (задание завершается успехом, только если
+#     копия выгружена в бакет; deploy/staging/backup/clickhouse-backup.sh).
+#     Метрики самого clickhouse-backup живут в памяти процесса и после
+#     перезапуска пода обнуляются — по ним оповещение ложно срабатывало бы.
+#
+# Копия снимается раз в сутки и длится минуты: возраст перед очередной
+# копией — ровно сутки. Поэтому порог — сутки, а for: 1h даёт копии час на
+# выполнение; оповещение означает «суточной копии нет больше 25 часов».
+# Отсутствие метрики — тоже оповещение: копирование, которое не
+# наблюдается, не отличить от неработающего.
+groups:
+  - name: alveola-backup
+    interval: 1m
+    rules:
+      - record: alveola:backup_age_seconds:max
+        expr: |
+          label_replace(
+            time() - max by (namespace) (barman_cloud_cloudnative_pg_io_last_available_backup_timestamp),
+            "storage", "postgresql", "", "")
+          or
+          label_replace(
+            time() - max by (namespace) (kube_cronjob_status_last_successful_time{cronjob="clickhouse-backup"}),
+            "storage", "clickhouse", "", "")
+
+      - alert: AL-BACKUP-AGE
+        expr: |
+          alveola:backup_age_seconds:max > 86400
+          or
+          label_replace(absent(barman_cloud_cloudnative_pg_io_last_available_backup_timestamp),
+            "storage", "postgresql", "", "")
+          or
+          label_replace(absent(kube_cronjob_status_last_successful_time{cronjob="clickhouse-backup"}),
+            "storage", "clickhouse", "", "")
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Нет суточной резервной копии: {{ $labels.storage }}'
+          # absent() даёт значение 1 — по нему и различаются случаи.
+          description: >-
+            {{ if lt $value 2.0 }}Время последней копии {{ $labels.storage }}
+            не наблюдается: метрики нет.{{ else }}Последняя успешная копия
+            {{ $labels.storage }} — {{ $value | humanizeDuration }} назад
+            (RPO R0 — 24 ч).{{ end }}
+          runbook: 13-runbook.md, 4.36 «Провал резервного копирования»

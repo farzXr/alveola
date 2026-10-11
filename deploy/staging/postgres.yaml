@@ -11,6 +11,14 @@
 # Keycloak (R0.4.1) — отдельная база keycloak с собственным владельцем в
 # том же кластере: без прав на базу alveola, с тем же резервным
 # копированием (данные IdP — персональные данные, NFR-SEC-3, NFR-SEC-4).
+#
+# Резервное копирование (R0.10.4) — Barman Cloud Plugin: суточная полная
+# копия кластера (базы alveola и keycloak вместе) по ScheduledBackup ниже
+# в бакет копий окружения (R0.0.4, шаг 8). Объект ObjectStore
+# alveola-backups (бакет, адрес S3, ключи, шифрование, срок хранения)
+# создаёт install.sh: его значения у staging и prod разные. Встроенная в
+# оператор поддержка barman-cloud (spec.backup.barmanObjectStore) не
+# используется: она объявлена устаревшей и удаляется в CloudNativePG 1.31.
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
@@ -32,6 +40,17 @@ spec:
     limits:
       cpu: "1"
       memory: 2Gi
+  # Архиватор WAL — тот же плагин: копия barman-cloud согласована только
+  # вместе с журналом предзаписи, записанным за время её снятия, поэтому
+  # без архиватора плагин копий не делает. Заявленная точка
+  # восстановления R0 — 24 часа (суточная копия, 16-roadmap-backlog.md,
+  # раздел 2.1); непрерывный архив сверх этого не обещается и не
+  # проверяется до R1.8.2 (восстановление на момент времени, RPO ≤ 1 ч).
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: alveola-backups
   bootstrap:
     initdb:
       database: alveola
@@ -98,3 +117,23 @@ spec:
   owner: keycloak
   encoding: UTF8
   ensure: present
+---
+# Суточная копия (R0.10.4; 16-roadmap-backlog.md, раздел 2.1: RPO 24 ч).
+# Расписание — шесть полей, первое — секунды; время оператора — UTC:
+# 00:00 UTC = 03:00 МСК, вне пиковых часов пилотных организаций.
+# immediate — первая копия сразу после создания объекта: кластер не живёт
+# сутки без копии. В prod (instances: 2) копия снимается с реплики
+# (target по умолчанию — prefer-standby) и не нагружает главный экземпляр.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: alveola-pg-daily
+spec:
+  schedule: "0 0 0 * * *"
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: alveola-pg
+  method: plugin
+  pluginConfiguration:
+    name: barman-cloud.cloudnative-pg.io

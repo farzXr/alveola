@@ -1,0 +1,160 @@
+# Резервное копирование ClickHouse и уборка бакета копий (R0.10.4).
+# Копия PostgreSQL (и базы Keycloak в том же кластере) — ScheduledBackup в
+# postgres.yaml; бакет, адрес и ключи — ConfigMap backup-config и Secret
+# backup-s3 (install.sh).
+#
+# Redis не копируется (13a-technology-stack.md, раздел 11.5;
+# 12-deployment-plan.md, раздел 4): кэши, счётчики частоты и индекс
+# присутствия восстанавливаются сами, а сессии BFF и ключи
+# идемпотентности из суточной копии вернули бы завершённые сессии
+# исключённых участников (session.Manager.EndUser) и ответы на запросы,
+# которых после восстановления баз уже нет.
+#
+# Сервис REST API clickhouse-backup (контейнер в поде ClickHouse): к нему
+# обращается задание ниже; сетевой доступ — networkpolicy.yaml.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-backup
+  labels:
+    app.kubernetes.io/name: clickhouse-backup
+spec:
+  selector:
+    clickhouse.altinity.com/chi: alveola
+  ports:
+    - {name: backup-api, port: 7171, targetPort: 7171}
+---
+# Суточная копия ClickHouse — через 15 минут после копии PostgreSQL
+# (00:00 UTC, postgres.yaml), чтобы копии не делили узлы и канал к S3.
+# Состояние задания (status.lastSuccessfulTime) — источник AL-BACKUP-AGE
+# для ClickHouse (deploy/monitoring/prometheus/backup.rules.yaml).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: clickhouse-backup
+  labels:
+    app.kubernetes.io/name: backup
+    app.kubernetes.io/component: clickhouse
+spec:
+  schedule: "15 3 * * *"
+  timeZone: Europe/Moscow
+  # Копия не запускается поверх незавершённой: два снимка одного узла
+  # clickhouse-backup параллельно не выполняет.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 4200
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: backup
+            app.kubernetes.io/component: clickhouse
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: curlimages/curl:8.11.1
+              command: ["sh", "/scripts/clickhouse-backup.sh"]
+              env:
+                - {name: CH_BACKUP_URL, value: "http://clickhouse-backup:7171"}
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {cpu: 100m, memory: 64Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+          volumes:
+            - name: scripts
+              configMap:
+                name: backup-scripts
+---
+# Уборка неактуальных версий бакета копий старше 35 дней (prune.sh): в
+# бакете prod с версионированием и Object Lock удалённые barman-cloud и
+# clickhouse-backup копии иначе хранились бы бессрочно (R0.0.4, раздел 8).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-prune
+  labels:
+    app.kubernetes.io/name: backup
+    app.kubernetes.io/component: prune
+spec:
+  schedule: "0 5 * * *"
+  timeZone: Europe/Moscow
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: backup
+            app.kubernetes.io/component: prune
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: prune
+              image: amazon/aws-cli:2.37.9
+              command: ["bash", "/scripts/prune.sh"]
+              env:
+                - {name: BACKUP_PRUNE_DAYS, value: "35"}
+                # Каталог CLI (кэш, история) — во временном томе: корневая
+                # ФС только для чтения.
+                - {name: HOME, value: /tmp}
+                # CLI 2.23+ по умолчанию добавляет контрольные суммы CRC к
+                # каждому запросу; часть S3-совместимых хранилищ их не
+                # принимает, а удалению версий они не нужны.
+                - {name: AWS_REQUEST_CHECKSUM_CALCULATION, value: when_required}
+                - {name: AWS_RESPONSE_CHECKSUM_VALIDATION, value: when_required}
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef: {name: backup-s3, key: ACCESS_KEY_ID}
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: {name: backup-s3, key: ACCESS_SECRET_KEY}
+              envFrom:
+                - configMapRef:
+                    name: backup-config
+              resources:
+                requests: {cpu: 50m, memory: 128Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: scripts
+              configMap:
+                name: backup-scripts
+            - name: tmp
+              emptyDir: {}

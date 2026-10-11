@@ -409,6 +409,29 @@ load-test: ## Нагрузка: MQTT-профиль и интерфейс одн
 	@$(MAKE) load-mqtt & mqtt=$$!; sleep 60; $(MAKE) load-api; api=$$?; wait $$mqtt; m=$$?; \
 		echo "load-mqtt: $$m, load-api: $$api"; exit $$(( m != 0 || api != 0 ))
 
+# --- Учебное восстановление (R0.10.4) -------------------------------------
+#
+# 16-roadmap-backlog.md, раздел 4.2: «восстановление из резервной копии
+# проверено учебным восстановлением». Против staging (KUBECONFIG —
+# административный kubeconfig staging, как у install.sh; адреса — E2E_*,
+# как у make test-e2e в staging): синтетическая организация → копия обоих
+# хранилищ → изменения после копии → уничтожение PostgreSQL и ClickHouse →
+# восстановление на момент копии → проверка (вход паролем, расшифровка
+# адреса участника, показания до копии на месте, изменений после копии
+# нет, приём работает) → состояние копий и RPO. В prod уничтожение
+# отказывает (restore.sh, BACKUP_ENV).
+RESTORE := deploy/staging/restore.sh
+
+.PHONY: restore-drill
+restore-drill: ## Учебное восстановление staging: копия → уничтожение → восстановление на момент копии → проверка данных и RPO (KUBECONFIG, E2E_*)
+	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Seed$$' -v ./test/e2e/
+	$(RESTORE) backup
+	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Marker$$' -v ./test/e2e/
+	DRILL_CONFIRM=$(HELM_NAMESPACE) $(RESTORE) destroy
+	RESTORE_TARGET=backup $(RESTORE) restore
+	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Verify$$' -v ./test/e2e/
+	$(RESTORE) status
+
 # --- Шаг 4. Contract tests ---------------------------------------------
 
 .PHONY: contracts-check

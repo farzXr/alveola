@@ -6,6 +6,15 @@
 # Пользователь alveola, пароль — из Secret alveola-ch (install.sh): в
 # манифесте пароля нет. Базу telemetry создают миграции
 # (alveola migrate clickhouse up, R0.3.4).
+#
+# Резервное копирование (R0.10.4) — clickhouse-backup рядом с сервером в
+# том же поде (ему нужен том данных: копия — жёсткие ссылки на части
+# таблиц после ALTER TABLE FREEZE, выгружаемые в S3). Сам он ничего по
+# расписанию не делает: суточную копию заказывает задание
+# clickhouse-backup (backup.yaml) через его REST API, восстановление —
+# deploy/staging/restore.sh (kubectl exec … clickhouse-backup
+# restore_remote). Бакет, адрес S3 и шифрование — ConfigMap backup-config,
+# ключи — Secret backup-s3 (install.sh).
 apiVersion: clickhouse.altinity.com/v1
 kind: ClickHouseInstallation
 metadata:
@@ -48,6 +57,87 @@ spec:
                 limits:
                   cpu: "2"
                   memory: 4Gi
+            - name: clickhouse-backup
+              # Altinity clickhouse-backup (решение R0.10.4): та же
+              # организация, что у оператора, и тот же способ, что в
+              # 12-deployment-plan.md, раздел 4.1. Режим server — REST API
+              # на 7171 (только из пространства имён: networkpolicy.yaml) и
+              # метрики /metrics для AL-BACKUP-AGE.
+              image: altinity/clickhouse-backup:2.8.1
+              args: ["server"]
+              env:
+                - {name: LOG_LEVEL, value: info}
+                - {name: API_LISTEN, value: "0.0.0.0:7171"}
+                - {name: API_ENABLE_METRICS, value: "true"}
+                # Сервер — в том же поде, пользователь default: оператор
+                # разрешает ему вход только с адресов пода.
+                - {name: CLICKHOUSE_HOST, value: localhost}
+                - {name: CLICKHOUSE_PORT, value: "9000"}
+                - {name: REMOTE_STORAGE, value: s3}
+                # Локальная копия удаляется после выгрузки (-1): том данных
+                # не растёт копиями. В бакете — 35 суточных копий (M-73,
+                # 08-threat-model-and-data-protection.md: срок хранения
+                # копий 35 дней); лишние clickhouse-backup удаляет сам после
+                # каждой выгрузки.
+                - {name: BACKUPS_TO_KEEP_LOCAL, value: "-1"}
+                - {name: BACKUPS_TO_KEEP_REMOTE, value: "35"}
+                # Копия до первой миграции (install.sh раньше выката
+                # приложения) — пустая, а не ошибка.
+                - {name: ALLOW_EMPTY_BACKUPS, value: "true"}
+                - {name: S3_PATH, value: clickhouse}
+                - {name: S3_COMPRESSION_FORMAT, value: zstd}
+                # Object Lock бакета prod требует контрольной суммы в каждом
+                # запросе записи (Content-MD5 или x-amz-checksum-*): без неё
+                # S3 отвергает выгрузку.
+                - {name: S3_CHECKSUM_ALGORITHM, value: CRC32}
+                - name: S3_BUCKET
+                  valueFrom:
+                    configMapKeyRef: {name: backup-config, key: BACKUP_S3_BUCKET}
+                - name: S3_ENDPOINT
+                  valueFrom:
+                    configMapKeyRef: {name: backup-config, key: BACKUP_S3_ENDPOINT}
+                - name: S3_REGION
+                  valueFrom:
+                    configMapKeyRef: {name: backup-config, key: BACKUP_S3_REGION}
+                - name: S3_FORCE_PATH_STYLE
+                  valueFrom:
+                    configMapKeyRef: {name: backup-config, key: BACKUP_S3_FORCE_PATH_STYLE}
+                # Шифрование на стороне хранилища (SSE-S3, AES256); пусто —
+                # без заголовка (хранилище его не поддерживает: install.sh,
+                # BACKUP_S3_SSE).
+                - name: S3_SSE
+                  valueFrom:
+                    configMapKeyRef: {name: backup-config, key: BACKUP_S3_SSE}
+                - name: S3_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: {name: backup-s3, key: ACCESS_KEY_ID}
+                - name: S3_SECRET_KEY
+                  valueFrom:
+                    secretKeyRef: {name: backup-s3, key: ACCESS_SECRET_KEY}
+              ports:
+                - {name: backup-api, containerPort: 7171}
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: "1"
+                  memory: 512Mi
+              # Пользователь clickhouse образа сервера (101): файлы тома
+              # данных принадлежат ему, и копия создаётся без root.
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 101
+                runAsGroup: 101
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: data, mountPath: /var/lib/clickhouse}
+                - {name: backup-tmp, mountPath: /tmp}
+          volumes:
+            - name: backup-tmp
+              emptyDir: {}
     volumeClaimTemplates:
       - name: data
         spec:

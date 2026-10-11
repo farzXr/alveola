@@ -14,3 +14,12 @@ resources:
   - mailpit.yaml
   - keycloak.yaml
   - networkpolicy.yaml
+  - backup.yaml
+# Скрипты заданий резервного копирования (R0.10.4). Суффикс хеша в имени
+# ConfigMap меняется вместе с содержимым, и kustomize переписывает ссылки
+# на него в заданиях: правка скрипта доходит до следующего запуска.
+configMapGenerator:
+  - name: backup-scripts
+    files:
+      - backup/clickhouse-backup.sh
+      - backup/prune.sh

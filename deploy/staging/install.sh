@@ -2,7 +2,9 @@
 #
 # Хранилища, брокер, SMTP-заглушка и Keycloak staging (R0.3.9, R0.4.1):
 # операторы CloudNativePG и Altinity, секреты, ConfigMap брокера и
-# областей Keycloak, манифесты deploy/staging. Выполняет администратор
+# областей Keycloak, манифесты deploy/staging; резервное копирование
+# (R0.10.4): cert-manager и Barman Cloud Plugin, ключи и параметры бакета
+# копий, ObjectStore. Выполняет администратор
 # кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
 # нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
@@ -10,6 +12,8 @@
 # Использование:
 #   KUBECONFIG=~/.kube/alveola-staging.yaml \
 #   STAGING_DEVICE_CIDRS=203.0.113.0/24 \
+#   BACKUP_S3_BUCKET=alveola-<суффикс>-backups-staging \
+#   BACKUP_S3_ACCESS_KEY=<access key alveola-backup> BACKUP_S3_SECRET_KEY=<secret key> \
 #     deploy/staging/install.sh
 #
 # Переменные:
@@ -19,6 +23,23 @@
 #                         без TLS); пусто — балансировщик без ограничения
 #                         источников, с предупреждением
 #   SKIP_OPERATORS=1      не ставить операторы (уже стоят)
+#   BACKUP_ENV            окружение копий: staging (по умолчанию) или prod;
+#                         учебное уничтожение (restore.sh destroy) в prod
+#                         отказывает
+#   BACKUP_S3_BUCKET      бакет копий окружения (R0.0.4, шаг 8), обязателен
+#   BACKUP_S3_ACCESS_KEY, BACKUP_S3_SECRET_KEY
+#                         ключи сервисного пользователя alveola-backup:
+#                         нужны только при первом запуске (секрет
+#                         backup-s3 не перезаписывается); в репозиторий и в
+#                         секреты GitHub не попадают (NFR-SEC-3)
+#   BACKUP_S3_ENDPOINT    адрес S3 API (https://s3.ru-3.storage.selcloud.ru)
+#   BACKUP_S3_REGION      регион подписи запросов (ru-3)
+#   BACKUP_S3_FORCE_PATH_STYLE
+#                         true — адрес бакета в пути, а не в имени хоста
+#                         (false; true — для локального S3 без DNS бакетов)
+#   BACKUP_S3_SSE         шифрование на стороне хранилища: AES256 (по
+#                         умолчанию) или пусто, если хранилище не
+#                         поддерживает SSE-S3 (R0.10.4, раздел 8)
 
 set -euo pipefail
 
@@ -26,6 +47,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NS="${NAMESPACE:-alveola}"
 CNPG_VERSION="1.30.1"
 ALTINITY_VERSION="0.27.4"
+# Barman Cloud Plugin — резервное копирование CloudNativePG (R0.10.4); ему
+# нужен cert-manager (TLS между оператором и плагином).
+CERT_MANAGER_VERSION="1.21.2"
+BARMAN_PLUGIN_VERSION="0.15.1"
+
+BACKUP_ENV="${BACKUP_ENV:-staging}"
+BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-https://s3.ru-3.storage.selcloud.ru}"
+BACKUP_S3_REGION="${BACKUP_S3_REGION:-ru-3}"
+BACKUP_S3_FORCE_PATH_STYLE="${BACKUP_S3_FORCE_PATH_STYLE:-false}"
+BACKUP_S3_SSE="${BACKUP_S3_SSE-AES256}"
+: "${BACKUP_S3_BUCKET:?BACKUP_S3_BUCKET обязателен: бакет копий окружения (R0.0.4, шаг 8)}"
+case "$BACKUP_ENV" in staging|prod) ;; *) echo "BACKUP_ENV: staging или prod, а не $BACKUP_ENV" >&2; exit 2 ;; esac
 
 log() { printf '==> %s\n' "$*" >&2; }
 
@@ -38,6 +71,18 @@ if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
     kubectl apply --server-side --force-conflicts -f \
         "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v${CNPG_VERSION}/cnpg-${CNPG_VERSION}.yaml"
     kubectl -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=300s
+
+    log "cert-manager $CERT_MANAGER_VERSION"
+    kubectl apply -f \
+        "https://github.com/cert-manager/cert-manager/releases/download/v${CERT_MANAGER_VERSION}/cert-manager.yaml"
+    kubectl -n cert-manager rollout status deployment/cert-manager-webhook --timeout=300s
+
+    log "Barman Cloud Plugin $BARMAN_PLUGIN_VERSION"
+    # В пространстве имён оператора (требование плагина); сертификаты ему
+    # выпускает cert-manager.
+    kubectl apply -f \
+        "https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v${BARMAN_PLUGIN_VERSION}/manifest.yaml"
+    kubectl -n cnpg-system rollout status deployment/barman-cloud --timeout=300s
 
     log "Altinity ClickHouse Operator $ALTINITY_VERSION"
     kubectl apply -f \
@@ -160,6 +205,69 @@ ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-
 # ключами, что у приложения (копии значений alveola-app).
 ensure_key alveola-migrate ALVEOLA_CRYPTO__MASTER_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)"
 ensure_key alveola-migrate ALVEOLA_CRYPTO__HMAC_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)"
+
+# --- 2а. Резервное копирование (R0.10.4) ----------------------------------
+# Ключи S3 — только здесь, в Secret кластера (R0.0.4, шаг 8): ни в
+# репозитории, ни в секретах GitHub (раннеры вне РФ, NFR-SEC-3). Параметры
+# бакета — ConfigMap backup-config: их читают clickhouse-backup и задания
+# backup.yaml; тот же бакет — в ObjectStore для CloudNativePG.
+if ! secret_exists backup-s3; then
+    : "${BACKUP_S3_ACCESS_KEY:?BACKUP_S3_ACCESS_KEY обязателен при первом запуске (ключ alveola-backup)}"
+    : "${BACKUP_S3_SECRET_KEY:?BACKUP_S3_SECRET_KEY обязателен при первом запуске}"
+    log "секрет backup-s3"
+    kubectl -n "$NS" create secret generic backup-s3 \
+        --from-literal=ACCESS_KEY_ID="$BACKUP_S3_ACCESS_KEY" \
+        --from-literal=ACCESS_SECRET_KEY="$BACKUP_S3_SECRET_KEY" \
+        --from-literal=REGION="$BACKUP_S3_REGION"
+fi
+log "ConfigMap backup-config"
+kubectl -n "$NS" create configmap backup-config \
+    --from-literal=BACKUP_ENV="$BACKUP_ENV" \
+    --from-literal=BACKUP_S3_BUCKET="$BACKUP_S3_BUCKET" \
+    --from-literal=BACKUP_S3_ENDPOINT="$BACKUP_S3_ENDPOINT" \
+    --from-literal=BACKUP_S3_REGION="$BACKUP_S3_REGION" \
+    --from-literal=BACKUP_S3_FORCE_PATH_STYLE="$BACKUP_S3_FORCE_PATH_STYLE" \
+    --from-literal=BACKUP_S3_SSE="$BACKUP_S3_SSE" \
+    --dry-run=client -o yaml | kubectl apply -f -
+
+# ObjectStore — до манифестов: Cluster ссылается на него с первого запуска,
+# и архиватор WAL без него не работает. Окно восстановления barman — 34
+# дня: старейшая хранимая копия — последняя перед точкой окна, то есть
+# моложе 35 дней (M-73) при суточном расписании; файлы старше окна barman
+# удаляет сам, а неактуальные версии в бакете с версионированием —
+# задание backup-prune (backup.yaml).
+encryption=""
+if [[ -n "$BACKUP_S3_SSE" ]]; then
+    encryption="encryption: ${BACKUP_S3_SSE}"
+fi
+log "ObjectStore alveola-backups → s3://${BACKUP_S3_BUCKET}/postgres"
+kubectl -n "$NS" apply -f - <<YAML
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: alveola-backups
+spec:
+  retentionPolicy: "34d"
+  configuration:
+    destinationPath: "s3://${BACKUP_S3_BUCKET}/postgres"
+    endpointURL: "${BACKUP_S3_ENDPOINT}"
+    s3Credentials:
+      accessKeyId: {name: backup-s3, key: ACCESS_KEY_ID}
+      secretAccessKey: {name: backup-s3, key: ACCESS_SECRET_KEY}
+      region: {name: backup-s3, key: REGION}
+    wal:
+      compression: gzip
+      maxParallel: 2
+      ${encryption}
+    data:
+      compression: gzip
+      jobs: 2
+      ${encryption}
+  instanceSidecarConfiguration:
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {cpu: "1", memory: 512Mi}
+YAML
 
 # --- 3. Конфигурация брокера — из deploy/emqx, как в dev и тестах --------
 log "ConfigMap emqx-config"
