@@ -37,6 +37,10 @@ const (
 	// Unavailable — недоступна зависимость, в том числе движок
 	// авторизации (R-7).
 	Unavailable
+	// BadRequest — запрос синтаксически некорректен: неверный тип или
+	// формат значения параметра, неразбираемое тело (ответ BadRequest
+	// контракта, R0.3.7). Нарушение смысловых ограничений — Invalid (422).
+	BadRequest
 )
 
 // kinds — единственная таблица отображения (00-conventions.md, раздел 8).
@@ -55,6 +59,7 @@ var kinds = [...]struct {
 	QuotaExceeded:   {"QuotaExceeded", http.StatusTooManyRequests, codes.ResourceExhausted},
 	RateLimited:     {"RateLimited", http.StatusTooManyRequests, codes.ResourceExhausted},
 	Unavailable:     {"Unavailable", http.StatusServiceUnavailable, codes.Unavailable},
+	BadRequest:      {"BadRequest", http.StatusBadRequest, codes.InvalidArgument},
 }
 
 func (k Kind) valid() bool { return int(k) < len(kinds) }

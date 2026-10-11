@@ -112,8 +112,11 @@ jobs:
           cache: pnpm
       - name: buf breaking и сверка сгенерированного кода с контрактами
         run: make contracts-check BASE_REF="$BASE_REF"
-      # Schemathesis против реализации появляется вместе с первым
-      # эндпоинтом — задача R0.3.7.
+      # Schemathesis против реализации (R0.3.7): Gateway поднимается в
+      # процессе теста, Schemathesis — в контейнере (Docker на раннере
+      # есть). Проверяются операции из test/contract/schemathesis.toml.
+      - name: Schemathesis против реализации
+        run: make test-contract
 
   commits:
     name: Commit messages

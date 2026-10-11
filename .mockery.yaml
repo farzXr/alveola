@@ -31,6 +31,11 @@ packages:
     interfaces:
       MessageSource:
       Pipeline:
+  # Порт текущих показаний (R0.3.7): обработчики Gateway проверяются без
+  # ClickHouse.
+  alveola/internal/telemetry/aggregation/port:
+    interfaces:
+      TelemetryAggregation:
   # Порты потребителя alerts.events и транспорта email (R0.3.6):
   # разбор события и формирование письма проверяются без базы и релея.
   alveola/internal/notification/adapter/bus:

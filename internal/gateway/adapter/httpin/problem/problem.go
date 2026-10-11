@@ -72,6 +72,7 @@ var templates = map[apperr.Kind]template{
 	apperr.RateLimited:     {"rate-limited", "Слишком много запросов", "Повторите запрос позже."},
 	apperr.Unavailable:     {"authz-unavailable", "Сервис временно недоступен", "Повторите запрос позже."},
 	apperr.Internal:        {"internal", "Внутренняя ошибка", "Произошла внутренняя ошибка."},
+	apperr.BadRequest:      {"bad-request", "Некорректный запрос", "Неверный формат параметра или тела запроса."},
 }
 
 // Mapper формирует ответ об ошибке.

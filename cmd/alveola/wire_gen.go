@@ -86,7 +86,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	problemWriter := newProblemWriter(logger)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter)
+	authenticator, err := newAuthenticator(cfg)
+	if err != nil {
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	telemetryAggregation := newTelemetryAggregation(conn)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, telemetryAggregation)
 	if err != nil {
 		cleanup3()
 		cleanup2()

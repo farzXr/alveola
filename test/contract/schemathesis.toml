@@ -1,0 +1,25 @@
+# Конфигурация Schemathesis для шага 4 CI «Contract tests»
+# (11-cicd-and-environments.md, раздел 2): проверка реализации Gateway
+# против alveola-api.yaml. Запуск — make test-contract
+# (test/contract/contract_test.go, контейнер schemathesis/schemathesis).
+#
+# Проверяются только реализованные операции: остальные отвечают 404
+# (httpin.Unimplemented) и по контракту не проверяемы. Задача,
+# реализующая операцию, добавляет её блок [[operations]] сюда.
+
+# Все проверки, включая отклонение неверных данных (negative) и отказ без
+# токена (ignored_auth).
+[checks]
+enabled = true
+
+[generation]
+# Повторяемость прогона в CI: один и тот же набор примеров.
+deterministic = true
+
+# GET /organizations/{orgId}/telemetry/latest (R0.3.7). orgId — организация
+# из токена теста: со случайным orgId каждый ответ был бы 404, и схема
+# ответа 200 не проверялась бы. Чужой orgId проверяют модульные тесты
+# Gateway (internal/gateway/adapter/httpin).
+[[operations]]
+include-operation-id = "getLatestReadings"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

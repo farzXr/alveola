@@ -4,7 +4,9 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"strings"
 	"syscall"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/eclipse/paho.golang/paho"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,13 +23,14 @@ import (
 	"alveola/internal/platform/testkit"
 )
 
-// Сквозной путь R0.3.1–R0.3.6 в собранном приложении (InitializeApp):
+// Сквозной путь R0.3.1–R0.3.7 в собранном приложении (InitializeApp):
 // организация и устройство — служебными подкомандами, токен — alveola
 // device token, показание — публикацией устройства в брокер. Результаты:
 // строка в ClickHouse (R0.3.4); правило устройства, заведённое по
 // событию привязки, и тревога с событием AlertTriggered по показанию выше
 // порога (R0.3.5); письмо о тревоге в SMTP-заглушке и запись журнала
-// доставки (R0.3.6).
+// доставки (R0.3.6); текущее показание через клиентский API с токеном
+// (R0.3.7).
 func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	a := setEnv(t)
 	ctx := context.Background()
@@ -128,4 +132,29 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 			SELECT count(*) FROM notifications.notification_deliveries d JOIN rules.alerts a USING (alert_id)
 			WHERE a.device_id = $1 AND d.status = 'SENT' AND d.channel = 'EMAIL'`) == 1
 	}, 10*time.Second, 200*time.Millisecond, "запись журнала доставки SENT")
+
+	// Текущие показания через клиентский API: последнее — 1200 ppm.
+	// Токен — пользователя этой организации; чужая организация — 404.
+	token := a.idp.Token(t, uuid.New(), uuid.MustParse(tenantID))
+	latest := func(org string) (int, string) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+			"http://"+a.public+"/api/v1/organizations/"+org+"/telemetry/latest", nil)
+		require.NoError(t, err)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, resp.Body.Close()) }()
+		body, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(body)
+	}
+	require.Eventually(t, func() bool {
+		status, body := latest(tenantID)
+		return status == http.StatusOK && strings.Contains(body, `"co2Ppm":1200`)
+	}, 10*time.Second, 200*time.Millisecond, "последнее показание через GET /telemetry/latest")
+	status, body := latest(tenantID)
+	assert.Contains(t, body, `"deviceId":"`+deviceID+`"`)
+	assert.Equal(t, http.StatusOK, status)
+	status, _ = latest(uuid.NewString())
+	assert.Equal(t, http.StatusNotFound, status, "чужая организация")
 }

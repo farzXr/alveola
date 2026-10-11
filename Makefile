@@ -155,8 +155,9 @@ ps: ## Состояние сервисов локального окружени
 gen: gen-api gen-proto gen-ts gen-wire gen-db gen-mocks ## Вся кодогенерация (повторный запуск не даёт диффа)
 
 .PHONY: gen-api
-gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen)
+gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen) и заглушки нереализованных операций Gateway
 	$(GO) tool oapi-codegen -config api/oapi-codegen.yaml $(OPENAPI_SPEC)
+	bash scripts/gen-unimplemented.sh
 
 .PHONY: gen-proto
 gen-proto: ## Go-код gRPC из .proto → gen/ (buf, protoc-gen-go, protoc-gen-go-grpc)
@@ -186,6 +187,7 @@ gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ ря
 # индексом git. Каталоги моделей Bob ищутся при выполнении (присваивание
 # «=», а не «:=»): к этому моменту gen-db уже создал новые.
 GENERATED = api gen cmd/alveola/wire_gen.go packages/api-client/src/schema.gen.ts \
+	internal/gateway/adapter/httpin/unimplemented.gen.go \
 	$(shell find internal -type d \( -name models -o -name dberrors -o -name mocks \) -not -path '*/node_modules/*' 2>/dev/null)
 
 .PHONY: gen-check
@@ -279,6 +281,10 @@ mutate-isolation: ## Шаг 12: мутации ENABLE/FORCE/NULLIF обязан�
 
 .PHONY: contracts-check
 contracts-check: gen-check proto-breaking ## Шаг 4: совместимость контрактов и сверка сгенерированного кода
+
+.PHONY: test-contract
+test-contract: ## Шаг 4: Schemathesis против реализации Gateway (test/contract, нужен Docker)
+	$(GO) test -race -count=1 -tags=contract ./test/contract/...
 
 .PHONY: proto-breaking
 proto-breaking: ## buf breaking против $(BASE_REF)
@@ -375,7 +381,7 @@ commits-check: ## Сообщения коммитов $(BASE_REF)..HEAD (и PR_T
 # --- Всё сразу ---------------------------------------------------------
 
 .PHONY: ci
-ci: lint secrets test contracts-check migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation clients ## Локальный прогон шагов CI в порядке конвейера
+ci: lint secrets test contracts-check test-contract migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation clients ## Локальный прогон шагов CI в порядке конвейера
 
 .PHONY: clean
 clean: ## Удалить собранные файлы и отчёты

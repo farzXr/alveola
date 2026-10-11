@@ -11,6 +11,7 @@ import (
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
 	deviceport "alveola/internal/device/identity/port"
+	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
@@ -20,6 +21,7 @@ import (
 	notificationemail "alveola/internal/notification/adapter/email"
 	notificationrepo "alveola/internal/notification/adapter/repo"
 	notificationdelivery "alveola/internal/notification/app/delivery"
+	"alveola/internal/platform/authn"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -30,6 +32,9 @@ import (
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
+	"alveola/internal/telemetry/aggregation/adapter/chquery"
+	aggregationlatest "alveola/internal/telemetry/aggregation/app/latest"
+	aggregationport "alveola/internal/telemetry/aggregation/port"
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
 	"alveola/internal/telemetry/ingestion/adapter/chsink"
 	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
@@ -93,8 +98,9 @@ func newBus(pool *pg.Pool, clk clock.Clock, dlq *msgbus.FailedMessages, logger *
 func newProblemWriter(logger *slog.Logger) httpx.ProblemWriter { return problem.New(logger) }
 
 // apiStack — middleware клиентского слушателя и слушателя поддержки в
-// порядке 00-conventions.md, раздел 14. Аутентификация и контекст
-// организации добавляются задачами R0.2.13 и R0.4.x.
+// порядке 00-conventions.md, раздел 14. Аутентификация ставится на
+// маршруты операций при регистрации (httpin.Register, R0.3.7) — после
+// журнала запроса и до разбора параметров.
 func apiStack(mux *http.ServeMux, cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter) (http.Handler, error) {
 	trusted, err := httpx.ParseTrustedProxies(cfg.HTTP.TrustedProxies)
 	if err != nil {
@@ -109,10 +115,27 @@ func apiStack(mux *http.ServeMux, cfg config.Config, tel *otel.Telemetry, pw htt
 	), nil
 }
 
-// newPublicServer — клиентский API и BFF. Маршруты /api/v1 регистрирует
-// Gateway (R0.3.7); до этого слушатель отвечает 404 на любой путь.
-func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter) (PublicServer, error) {
+// newAuthenticator — проверка токенов OIDC областей Keycloak (R0.2.13).
+// Без настроенной области процесс не собирается: клиентский API без
+// аутентификации не обслуживается. К сети при создании не обращается —
+// недоступный Keycloak не мешает подняться (authn.New).
+func newAuthenticator(cfg config.Config) (*authn.Authenticator, error) { return authn.New(cfg.OIDC) }
+
+// newTelemetryAggregation — порт модуля telemetry/aggregation (R0.3.7):
+// текущие показания из ClickHouse.
+func newTelemetryAggregation(conn driver.Conn) aggregationport.TelemetryAggregation {
+	return aggregationlatest.New(chquery.New(conn))
+}
+
+// newPublicServer — клиентский API и BFF. Маршруты /api/v1 — все
+// операции контракта (Gateway, R0.3.7): реализованные обслуживаются,
+// остальные отвечают 404 (httpin.Unimplemented). Аутентификация — токен
+// доступа области клиентов в заголовке Authorization (bearerAuth
+// контракта); вход через BFF с сессионной кукой добавит R0.4.2.
+func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
+	telemetry aggregationport.TelemetryAggregation) (PublicServer, error) {
 	mux := http.NewServeMux()
+	httpin.Register(mux, httpin.NewServer(telemetry), pw, tel.Logger, authn.Middleware(a, pw, authn.RealmClient))
 	h, err := apiStack(mux, cfg, tel, pw)
 	if err != nil {
 		return PublicServer{}, err

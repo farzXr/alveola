@@ -33,6 +33,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newIngestion,
 		newMonitoring,
 		newNotifications,
+		newAuthenticator,
+		newTelemetryAggregation,
 		newPublicServer,
 		newSupportServer,
 		newOpsServer,

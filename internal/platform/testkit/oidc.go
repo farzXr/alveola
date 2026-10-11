@@ -1,0 +1,127 @@
+package testkit
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+	"github.com/google/uuid"
+
+	"alveola/internal/platform/config"
+)
+
+// Области и клиенты поставщика идентичности тестов — те же имена, что в
+// dev (.env.example): токены проверяет тот же authn.Authenticator, что в
+// приложении.
+const (
+	OIDCClientRealm   = "alveola"
+	OIDCPlatformRealm = "alveola-platform"
+	OIDCClientID      = "alveola-bff"
+	OIDCPlatformID    = "alveola-support"
+)
+
+// OIDCProvider — поставщик идентичности в httptest: документ
+// обнаружения и набор ключей двух областей по путям Keycloak
+// (/realms/<область>/…) и выпуск подписанных токенов доступа.
+//
+// Нужен тестам HTTP API: настоящий Keycloak (Keycloak(t)) запускается
+// десятки секунд и требует настройки области, а проверке обработчика
+// важен только токен, который проходит authn.Verify. Разбор токенов
+// настоящего Keycloak проверяет platform/authn (R0.2.13).
+type OIDCProvider struct {
+	srv *httptest.Server
+	key *rsa.PrivateKey
+	kid string
+}
+
+// OIDC запускает поставщика идентичности на время теста.
+func OIDC(t testing.TB) *OIDCProvider {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("testkit: ключ поставщика идентичности: %v", err)
+	}
+	p := &OIDCProvider{key: key, kid: "testkit-" + uuid.NewString()[:8]}
+	mux := http.NewServeMux()
+	for _, realm := range []string{OIDCClientRealm, OIDCPlatformRealm} {
+		mux.HandleFunc("GET /realms/"+realm+"/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, map[string]string{
+				"issuer":   p.Issuer(realm),
+				"jwks_uri": p.Issuer(realm) + "/protocol/openid-connect/certs",
+			})
+		})
+		mux.HandleFunc("GET /realms/"+realm+"/protocol/openid-connect/certs", func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{
+				Key: &p.key.PublicKey, KeyID: p.kid, Algorithm: string(jose.RS256), Use: "sig",
+			}}})
+		})
+	}
+	p.srv = httptest.NewServer(mux)
+	t.Cleanup(p.srv.Close)
+	return p
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v) //nolint:errcheck // тестовый сервер
+}
+
+// Issuer — издатель области realm.
+func (p *OIDCProvider) Issuer(realm string) string { return p.srv.URL + "/realms/" + realm }
+
+// Config — раздел конфигурации oidc для обеих областей.
+func (p *OIDCProvider) Config() config.OIDC {
+	return config.OIDC{
+		IssuerURL: p.Issuer(OIDCClientRealm), ClientID: OIDCClientID,
+		PlatformIssuerURL: p.Issuer(OIDCPlatformRealm), PlatformClientID: OIDCPlatformID,
+	}
+}
+
+// Token — токен доступа пользователя user организации tenant в области
+// клиентов, действительный 10 минут: утверждения — как у токена Keycloak
+// после входа паролем (R0.2.13).
+func (p *OIDCProvider) Token(t testing.TB, user, tenant uuid.UUID) string {
+	t.Helper()
+	now := time.Now()
+	return p.Sign(t, map[string]any{
+		"iss":       p.Issuer(OIDCClientRealm),
+		"sub":       user.String(),
+		"aud":       []string{OIDCClientID, "account"},
+		"exp":       now.Add(10 * time.Minute).Unix(),
+		"iat":       now.Unix(),
+		"auth_time": now.Unix(),
+		"tenant_id": tenant.String(),
+		"role":      "OWNER",
+		"acr":       "1",
+		"amr":       []string{"pwd"},
+	})
+}
+
+// Sign подписывает произвольный набор утверждений ключом поставщика
+// (просроченный токен, чужой адресат).
+func (p *OIDCProvider) Sign(t testing.TB, claims map[string]any) string {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: jose.JSONWebKey{Key: p.key, KeyID: p.kid}},
+		(&jose.SignerOptions{}).WithType("JWT"))
+	if err != nil {
+		t.Fatalf("testkit: подпись токена: %v", err)
+	}
+	payload, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("testkit: утверждения токена: %v", err)
+	}
+	obj, err := signer.Sign(payload)
+	if err != nil {
+		t.Fatalf("testkit: подпись токена: %v", err)
+	}
+	raw, err := obj.CompactSerialize()
+	if err != nil {
+		t.Fatalf("testkit: токен: %v", err)
+	}
+	return raw
+}

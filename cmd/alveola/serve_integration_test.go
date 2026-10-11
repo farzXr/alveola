@@ -45,6 +45,8 @@ type addrs struct {
 	// mail, recipient — SMTP-заглушка и адрес оповещений теста (R0.3.6).
 	mail      testkit.MailpitServer
 	recipient string
+	// idp — поставщик идентичности: токены клиентского API (R0.3.7).
+	idp *testkit.OIDCProvider
 }
 
 // setEnv задаёт конфигурацию приложения переменными окружения — так же,
@@ -84,6 +86,14 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_SMTP__ADDR", a.mail.SMTPAddr)
 	t.Setenv("ALVEOLA_SMTP__TLS", "none")
 	t.Setenv("ALVEOLA_SMTP__ALERT_RECIPIENT", a.recipient)
+	// Проверка токенов клиентского API (R0.3.7): без области OIDC serve
+	// не собирается.
+	a.idp = testkit.OIDC(t)
+	oidc := a.idp.Config()
+	t.Setenv("ALVEOLA_OIDC__ISSUER_URL", oidc.IssuerURL)
+	t.Setenv("ALVEOLA_OIDC__CLIENT_ID", oidc.ClientID)
+	t.Setenv("ALVEOLA_OIDC__PLATFORM_ISSUER_URL", oidc.PlatformIssuerURL)
+	t.Setenv("ALVEOLA_OIDC__PLATFORM_CLIENT_ID", oidc.PlatformClientID)
 	return a
 }
 
@@ -257,9 +267,14 @@ func TestRun_SIGTERMStopsCleanly(t *testing.T) {
 	a := setEnv(t)
 	done := startRun(t, a)
 
-	code, err := get(t.Context(), "http://"+a.public+"/api/v1/organizations")
+	// Маршруты клиентского API зарегистрированы (R0.3.7) и требуют токена;
+	// путь вне контракта — 404.
+	code, err := get(t.Context(), "http://"+a.public+"/api/v1/organizations/"+uuid.NewString()+"/telemetry/latest")
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusNotFound, code, "маршрутов ещё нет")
+	assert.Equal(t, http.StatusUnauthorized, code, "без токена")
+	code, err = get(t.Context(), "http://"+a.public+"/api/v1/no-such-path")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, code)
 
 	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
 	select {
