@@ -103,6 +103,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # make gen включает TS-типы клиента (R0.9.1): нужны Node.js и pnpm.
+      # Версия pnpm берётся из поля packageManager package.json.
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
       - name: buf breaking и сверка сгенерированного кода с контрактами
         run: make contracts-check BASE_REF="$BASE_REF"
       # Schemathesis против реализации появляется вместе с первым
@@ -245,15 +252,32 @@ jobs:
       - name: Мутации ENABLE, FORCE, NULLIF роняют набор
         run: make mutate-isolation
 
-  # Шаг 13 (Clients: генерация клиента из спецификации, сборка веб- и
-  # мобильного приложений) — задача R0.9.1.
+  clients:
+    name: 13. Clients
+    # Типы клиента порождаются из alveola-api.yaml заново, затем eslint,
+    # tsc, vitest и сборка: несовместимое изменение спецификации ломает
+    # сборку клиента здесь, а не в эксплуатации (11-cicd, раздел 2).
+    # Шаг выполняется на каждом запросе, а не только при изменении
+    # apps/ и packages/: клиент ломается и от правки спецификации в docs/,
+    # а пропущенное по фильтру путей задание сделало бы «CI passed»
+    # красным. Мобильное приложение (Expo) добавляется сюда в R2.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Генерация клиента, eslint, tsc, vitest, сборка
+        run: make clients
 
   ci-passed:
     name: CI passed
     # Единственная обязательная проверка в правиле защиты ветки:
     # проваленное или пропущенное задание из needs делает её красной.
     if: always()
-    needs: [lint, secrets, test, contracts, migrations, deps, image, security, integration, isolation, commits]
+    needs: [lint, secrets, test, contracts, migrations, deps, image, security, integration, isolation, clients, commits]
     runs-on: ubuntu-24.04
     steps:
       - name: Все шаги конвейера успешны

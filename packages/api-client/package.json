@@ -1,0 +1,22 @@
+{
+  "name": "@alveola/api-client",
+  "private": true,
+  "description": "Типы и клиент клиентского API, порождённые из alveola-api.yaml",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "gen": "openapi-typescript ../../docs/phases/phase-b-requirements-and-contracts/api/alveola-api.yaml --output src/schema.gen.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "openapi-fetch": "catalog:"
+  },
+  "devDependencies": {
+    "openapi-typescript": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -73,8 +73,8 @@ GO_TOOLS := golangci-lint gitleaks govulncheck osv-scanner gosec actionlint syft
 GOLANGCI_LINT ?= golangci-lint
 
 # Инструменты на Node.js запускаются через npx с закреплённой версией:
-# отдельный package.json в корне появится с монорепозиторием клиента
-# (R0.9.1), и смешивать с ним линтеры CI незачем.
+# корневой package.json принадлежит монорепозиторию клиента (R0.9.1), и
+# смешивать с ним линтеры CI незачем.
 SPECTRAL  ?= npx --yes @stoplight/spectral-cli@6.17.0
 SQUAWK    ?= npx --yes squawk-cli@2.66.0
 GIT_CLIFF ?= npx --yes git-cliff@2.14.2
@@ -84,6 +84,13 @@ GIT_CLIFF ?= npx --yes git-cliff@2.14.2
 # подойдёт и brew install trivy той же минорной версии.
 TRIVY         ?= trivy
 TRIVY_VERSION := v0.75.0
+
+# Клиентская часть (R0.9.1): pnpm той версии, что указана в поле
+# packageManager корневого package.json (corepack enable). Turborepo по
+# умолчанию отправляет обезличенную статистику запусков в Vercel; сборке
+# она не нужна.
+PNPM ?= pnpm
+export TURBO_TELEMETRY_DISABLED := 1
 
 # Ревизия, с которой сравниваются контракты (buf breaking) и миграции.
 # Локально — ветка main; в CI задаётся базовая ветка запроса на слияние.
@@ -144,7 +151,7 @@ ps: ## Состояние сервисов локального окружени
 # --- Кодогенерация -----------------------------------------------------
 
 .PHONY: gen
-gen: gen-api gen-proto gen-wire gen-db gen-mocks ## Вся кодогенерация (повторный запуск не даёт диффа)
+gen: gen-api gen-proto gen-ts gen-wire gen-db gen-mocks ## Вся кодогенерация (повторный запуск не даёт диффа)
 
 .PHONY: gen-api
 gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen)
@@ -154,6 +161,10 @@ gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen)
 gen-proto: ## Go-код gRPC из .proto → gen/ (buf, protoc-gen-go, protoc-gen-go-grpc)
 	rm -rf gen
 	cd $(PROTO_DIR) && $(GO) tool buf generate
+
+.PHONY: gen-ts
+gen-ts: web-install ## TS-типы клиента из OpenAPI → packages/api-client/src/schema.gen.ts (openapi-typescript)
+	$(PNPM) run gen
 
 .PHONY: gen-wire
 gen-wire: ## Граф зависимостей Wire → cmd/alveola/wire_gen.go
@@ -173,7 +184,7 @@ gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ ря
 # Каталоги и файлы, которые порождает make gen; gen-check сверяет их с
 # индексом git. Каталоги моделей Bob ищутся при выполнении (присваивание
 # «=», а не «:=»): к этому моменту gen-db уже создал новые.
-GENERATED = api gen cmd/alveola/wire_gen.go \
+GENERATED = api gen cmd/alveola/wire_gen.go packages/api-client/src/schema.gen.ts \
 	$(shell find internal -type d \( -name models -o -name dberrors -o -name mocks \) -not -path '*/node_modules/*' 2>/dev/null)
 
 .PHONY: gen-check
@@ -319,6 +330,37 @@ sec-image: ## Trivy по образу: уязвимости HIGH и CRITICAL с 
 sec-config: ## Trivy по описаниям инфраструктуры (Dockerfile, далее Helm)
 	$(TRIVY) config --exit-code 1 --severity HIGH,CRITICAL --skip-dirs docs .
 
+# --- Шаг 13. Clients (R0.9.1) -------------------------------------------
+#
+# Монорепозиторий pnpm + Turborepo: apps/web, packages/api-client,
+# packages/domain (13a-technology-stack.md, раздел 9.1). Цели вызывают
+# скрипты корневого package.json; turbo запускает задачу в каждом пакете
+# с учётом зависимостей между ними.
+
+.PHONY: web-install
+web-install: ## Установить зависимости клиента строго по pnpm-lock.yaml
+	$(PNPM) install --frozen-lockfile
+
+.PHONY: web-lint
+web-lint: web-install ## eslint по клиенту и tsc --noEmit в каждом пакете
+	$(PNPM) run lint
+	$(PNPM) run typecheck
+
+.PHONY: web-test
+web-test: web-install ## Тесты клиента (vitest)
+	$(PNPM) run test
+
+.PHONY: web-build
+web-build: web-install ## Сборка веб-клиента → apps/web/dist
+	$(PNPM) run build
+
+.PHONY: web-dev
+web-dev: web-install ## Dev-сервер веб-клиента на :5173, /api проксируется на :8000 (make run)
+	$(PNPM) run dev
+
+.PHONY: clients
+clients: gen-ts web-lint web-test web-build ## Шаг 13: типы клиента из спецификации, проверка типов, тесты, сборка
+
 # --- Журнал изменений и сообщения коммитов (R0.1.7) ----------------------
 
 .PHONY: changelog
@@ -332,8 +374,8 @@ commits-check: ## Сообщения коммитов $(BASE_REF)..HEAD (и PR_T
 # --- Всё сразу ---------------------------------------------------------
 
 .PHONY: ci
-ci: lint secrets test contracts-check migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation ## Локальный прогон шагов CI в порядке конвейера
+ci: lint secrets test contracts-check migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation clients ## Локальный прогон шагов CI в порядке конвейера
 
 .PHONY: clean
 clean: ## Удалить собранные файлы и отчёты
-	rm -rf $(BIN_DIR) $(DIST_DIR)
+	rm -rf $(BIN_DIR) $(DIST_DIR) apps/web/dist

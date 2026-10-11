@@ -1,0 +1,20 @@
+{
+  "name": "@alveola/domain",
+  "private": true,
+  "description": "Доменная логика, общая для веб- и мобильного клиента: категории AQI",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@alveola/api-client": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

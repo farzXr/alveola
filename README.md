@@ -136,6 +136,14 @@ make down              # остановить и удалить данные
 Состав локального окружения, адреса и учётные данные —
 [`deploy/compose/README.md`](deploy/compose/README.md).
 
+Веб-клиент (`apps/web`, `packages/*`) — монорепозиторий pnpm; версия
+pnpm закреплена полем `packageManager` в `package.json`:
+
+```sh
+corepack enable        # Node.js 25+: сначала npm install -g corepack
+make web-dev           # http://localhost:5173, /api проксируется на :8000
+```
+
 ## Условные обозначения в документах
 
 - **BR-n** — бизнес-требование (`02-brd.md`);

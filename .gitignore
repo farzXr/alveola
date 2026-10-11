@@ -25,3 +25,9 @@ docs/diagrams/**/*.png
 
 # Отчёты проверок и перечень состава образа (make vuln, make sbom)
 /dist/
+
+# Клиентская часть (R0.9.1): зависимости, кэш turbo, сборка
+node_modules/
+.turbo/
+/apps/web/dist/
+*.tsbuildinfo

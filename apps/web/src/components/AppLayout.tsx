@@ -1,0 +1,69 @@
+// Макет защищённой части: шапка, боковая навигация, область экрана.
+import { AppShell, Burger, Group, NavLink, Text, Title } from '@mantine/core';
+import { useDisclosure } from '@mantine/hooks';
+import { Link, Outlet, useMatch } from 'react-router';
+import { PATHS } from '../paths.ts';
+import { useCurrentUser } from '../session.ts';
+
+interface NavItem {
+  to: string;
+  label: string;
+  /** Совпадение только с самим адресом, без вложенных: для корня. */
+  end?: boolean;
+}
+
+const NAV: NavItem[] = [
+  { to: PATHS.dashboard, label: 'Дашборд', end: true },
+  { to: PATHS.devices, label: 'Устройства' },
+  { to: PATHS.rules, label: 'Правила' },
+  { to: PATHS.alerts, label: 'Тревоги' },
+  { to: PATHS.members, label: 'Участники' },
+  { to: PATHS.deliveryLog, label: 'Журнал доставки' },
+];
+
+function NavItemLink({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) {
+  const match = useMatch({ path: item.to, end: item.end ?? false });
+  return (
+    <NavLink
+      component={Link}
+      to={item.to}
+      label={item.label}
+      active={match !== null}
+      aria-current={match !== null ? 'page' : undefined}
+      onClick={onNavigate}
+    />
+  );
+}
+
+export function AppLayout() {
+  const [opened, { toggle, close }] = useDisclosure();
+  const user = useCurrentUser();
+
+  return (
+    <AppShell
+      header={{ height: 56 }}
+      navbar={{ width: 240, breakpoint: 'sm', collapsed: { mobile: !opened } }}
+      padding="md"
+    >
+      <AppShell.Header>
+        <Group h="100%" px="md" justify="space-between">
+          <Group gap="sm">
+            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Меню" />
+            <Title order={3}>Alveola</Title>
+          </Group>
+          <Text size="sm" c="dimmed">
+            {user.organizationName ?? user.email}
+          </Text>
+        </Group>
+      </AppShell.Header>
+      <AppShell.Navbar p="xs" component="nav" aria-label="Разделы">
+        {NAV.map((item) => (
+          <NavItemLink key={item.to} item={item} onNavigate={close} />
+        ))}
+      </AppShell.Navbar>
+      <AppShell.Main>
+        <Outlet />
+      </AppShell.Main>
+    </AppShell>
+  );
+}

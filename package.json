@@ -1,0 +1,28 @@
+{
+  "name": "alveola",
+  "private": true,
+  "description": "Монорепозиторий клиентской части Alveola: apps/web, packages/api-client, packages/domain (13a-technology-stack.md, раздел 9.1)",
+  "type": "module",
+  "packageManager": "pnpm@10.34.6",
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "scripts": {
+    "gen": "pnpm --filter @alveola/api-client run gen",
+    "lint": "eslint --max-warnings 0 .",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "build": "turbo run build",
+    "dev": "pnpm --filter @alveola/web run dev"
+  },
+  "devDependencies": {
+    "@eslint/js": "catalog:",
+    "eslint": "catalog:",
+    "eslint-plugin-react-hooks": "catalog:",
+    "eslint-plugin-react-refresh": "catalog:",
+    "globals": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  }
+}

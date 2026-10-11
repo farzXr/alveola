@@ -1,0 +1,35 @@
+// Дерево маршрутов. Экраны следующих задач заменяют заглушки на своих
+// местах, не меняя структуру: всё, что требует входа, — дети RequireAuth
+// и AppLayout.
+import type { RouteObject } from 'react-router';
+import { AppLayout } from './components/AppLayout.tsx';
+import { RequireAuth } from './components/RequireAuth.tsx';
+import { LoginPage } from './pages/LoginPage.tsx';
+import { NotFoundPage } from './pages/NotFoundPage.tsx';
+import { PlaceholderPage } from './pages/PlaceholderPage.tsx';
+import { PATHS } from './paths.ts';
+
+export const routes: RouteObject[] = [
+  // Вход, выход, регистрация, восстановление доступа — R0.9.2.
+  { path: PATHS.login, element: <LoginPage /> },
+  {
+    element: <RequireAuth />,
+    children: [
+      {
+        element: <AppLayout />,
+        children: [
+          // R0.9.3, R0.9.4
+          { index: true, element: <PlaceholderPage title="Дашборд" /> },
+          // R0.9.5
+          { path: PATHS.devices, element: <PlaceholderPage title="Устройства" /> },
+          { path: PATHS.rules, element: <PlaceholderPage title="Правила" /> },
+          { path: PATHS.alerts, element: <PlaceholderPage title="Тревоги" /> },
+          // R0.9.6
+          { path: PATHS.members, element: <PlaceholderPage title="Участники" /> },
+          { path: PATHS.deliveryLog, element: <PlaceholderPage title="Журнал доставки" /> },
+          { path: '*', element: <NotFoundPage /> },
+        ],
+      },
+    ],
+  },
+];
