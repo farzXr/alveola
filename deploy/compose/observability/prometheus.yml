@@ -1,0 +1,21 @@
+# Prometheus стенда dev (R1.7.1; профиль observability в
+# docker-compose.yml, make observability-up). Те же правила, что
+# передаются кластерному стеку наблюдаемости (deploy/monitoring/prometheus),
+# и те же задания опроса приложения и брокера (deploy/monitoring/README.md),
+# только с адресами dev: приложение запущено на хосте (make run, служебный
+# слушатель :9090), брокер — в сети compose.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 1m
+
+rule_files:
+  - /etc/prometheus/rules/*.rules.yaml
+
+scrape_configs:
+  - job_name: alveola
+    static_configs:
+      - targets: ["host.docker.internal:9090"]
+  - job_name: emqx
+    metrics_path: /api/v5/prometheus/data_integration
+    static_configs:
+      - targets: ["emqx:18083"]

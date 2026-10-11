@@ -1,0 +1,209 @@
+# СГЕНЕРИРОВАНО scripts/gen-module-rules.py из путей alveola-api.yaml — не
+# править вручную: make gen-monitoring (входит в make gen; make gen-check
+# сверяет файл с контрактом).
+#
+# Запросы, ответы 5xx и задержка HTTP по модулям ядра (метка module) и по
+# клиентскому API (alveola:api_*, без консоли поддержки и точки входа
+# устройств) — источник панелей дашборда deploy/monitoring/grafana и
+# оповещений AL-GW-* (R1.7.1, US-801; 07-slo-catalog.md, раздел 3).
+# Исходный ряд — гистограмма otelhttp http_server_request_duration_seconds
+# (13a-technology-stack.md, раздел 3.1); модуль — по точному перечню
+# шаблонов маршрута (http_route) путей контракта.
+groups:
+  - name: alveola-modules
+    interval: 1m
+    rules:
+      - record: alveola:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/me"}[5m]))
+        labels:
+          module: identity
+      - record: alveola:http_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/me",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/me"}[5m]))
+        labels:
+          module: identity
+      - record: alveola:http_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/me",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: identity
+      - record: alveola:http_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/me",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: identity
+      - record: alveola:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/usage"}[5m]))
+        labels:
+          module: tenant
+      - record: alveola:http_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/usage",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/usage"}[5m]))
+        labels:
+          module: tenant
+      - record: alveola:http_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/usage",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: tenant
+      - record: alveola:http_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/usage",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: tenant
+      - record: alveola:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status"}[5m]))
+        labels:
+          module: device
+      - record: alveola:http_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status"}[5m]))
+        labels:
+          module: device
+      - record: alveola:http_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: device
+      - record: alveola:http_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: device
+      - record: alveola:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/devices/bootstrap|/api/v1/devices/certificate/rotate|/api/v1/devices/firmware/report|/api/v1/devices/firmware/update|/api/v1/devices/firmware/\\{releaseId\\}/image"}[5m]))
+        labels:
+          module: provisioning
+      - record: alveola:http_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/devices/bootstrap|/api/v1/devices/certificate/rotate|/api/v1/devices/firmware/report|/api/v1/devices/firmware/update|/api/v1/devices/firmware/\\{releaseId\\}/image",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/devices/bootstrap|/api/v1/devices/certificate/rotate|/api/v1/devices/firmware/report|/api/v1/devices/firmware/update|/api/v1/devices/firmware/\\{releaseId\\}/image"}[5m]))
+        labels:
+          module: provisioning
+      - record: alveola:http_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/devices/bootstrap|/api/v1/devices/certificate/rotate|/api/v1/devices/firmware/report|/api/v1/devices/firmware/update|/api/v1/devices/firmware/\\{releaseId\\}/image",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: provisioning
+      - record: alveola:http_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/devices/bootstrap|/api/v1/devices/certificate/rotate|/api/v1/devices/firmware/report|/api/v1/devices/firmware/update|/api/v1/devices/firmware/\\{releaseId\\}/image",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: provisioning
+      - record: alveola:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/telemetry/latest"}[5m]))
+        labels:
+          module: telemetry
+      - record: alveola:http_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/telemetry/latest",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/telemetry/latest"}[5m]))
+        labels:
+          module: telemetry
+      - record: alveola:http_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/telemetry/latest",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: telemetry
+      - record: alveola:http_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/telemetry/latest",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: telemetry
+      - record: alveola:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}"}[5m]))
+        labels:
+          module: monitoring
+      - record: alveola:http_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}"}[5m]))
+        labels:
+          module: monitoring
+      - record: alveola:http_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: monitoring
+      - record: alveola:http_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: monitoring
+      - record: alveola:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config"}[5m]))
+        labels:
+          module: notification
+      - record: alveola:http_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config"}[5m]))
+        labels:
+          module: notification
+      - record: alveola:http_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: notification
+      - record: alveola:http_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: notification
+      - record: alveola:http_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/status|/api/v1/support/audit-log|/api/v1/support/devices|/api/v1/support/devices/\\{deviceId\\}/force-rebind|/api/v1/support/devices/\\{deviceId\\}/reset-claim-code|/api/v1/support/organizations|/api/v1/support/organizations/\\{orgId\\}/block|/api/v1/support/organizations/\\{orgId\\}/limit-override|/api/v1/support/organizations/\\{orgId\\}/unblock"}[5m]))
+        labels:
+          module: admin
+      - record: alveola:http_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/status|/api/v1/support/audit-log|/api/v1/support/devices|/api/v1/support/devices/\\{deviceId\\}/force-rebind|/api/v1/support/devices/\\{deviceId\\}/reset-claim-code|/api/v1/support/organizations|/api/v1/support/organizations/\\{orgId\\}/block|/api/v1/support/organizations/\\{orgId\\}/limit-override|/api/v1/support/organizations/\\{orgId\\}/unblock",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/status|/api/v1/support/audit-log|/api/v1/support/devices|/api/v1/support/devices/\\{deviceId\\}/force-rebind|/api/v1/support/devices/\\{deviceId\\}/reset-claim-code|/api/v1/support/organizations|/api/v1/support/organizations/\\{orgId\\}/block|/api/v1/support/organizations/\\{orgId\\}/limit-override|/api/v1/support/organizations/\\{orgId\\}/unblock"}[5m]))
+        labels:
+          module: admin
+      - record: alveola:http_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/status|/api/v1/support/audit-log|/api/v1/support/devices|/api/v1/support/devices/\\{deviceId\\}/force-rebind|/api/v1/support/devices/\\{deviceId\\}/reset-claim-code|/api/v1/support/organizations|/api/v1/support/organizations/\\{orgId\\}/block|/api/v1/support/organizations/\\{orgId\\}/limit-override|/api/v1/support/organizations/\\{orgId\\}/unblock",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: admin
+      - record: alveola:http_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/status|/api/v1/support/audit-log|/api/v1/support/devices|/api/v1/support/devices/\\{deviceId\\}/force-rebind|/api/v1/support/devices/\\{deviceId\\}/reset-claim-code|/api/v1/support/organizations|/api/v1/support/organizations/\\{orgId\\}/block|/api/v1/support/organizations/\\{orgId\\}/limit-override|/api/v1/support/organizations/\\{orgId\\}/unblock",http_response_status_code!~"5.."}[5m])))
+        labels:
+          module: admin
+      - record: alveola:api_requests:rate5m
+        expr: sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/telemetry/latest|/api/v1/organizations/\\{orgId\\}/usage|/api/v1/status"}[5m]))
+      - record: alveola:api_errors:rate5m
+        expr: |-
+          sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/telemetry/latest|/api/v1/organizations/\\{orgId\\}/usage|/api/v1/status",http_response_status_code=~"5.."}[5m]))
+            or 0 * sum(rate(http_server_request_duration_seconds_count{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/telemetry/latest|/api/v1/organizations/\\{orgId\\}/usage|/api/v1/status"}[5m]))
+      - record: alveola:api_latency_seconds:p95_5m
+        expr: |-
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/telemetry/latest|/api/v1/organizations/\\{orgId\\}/usage|/api/v1/status",http_response_status_code!~"5.."}[5m])))
+      - record: alveola:api_latency_seconds:p99_5m
+        expr: |-
+          histogram_quantile(0.99,
+            sum by (le) (rate(http_server_request_duration_seconds_bucket{http_route=~"/api/v1/auth/callback|/api/v1/auth/login|/api/v1/auth/logout|/api/v1/auth/password-reset|/api/v1/billing/webhooks/\\{provider\\}|/api/v1/invitations/\\{token\\}/accept|/api/v1/me|/api/v1/me/data-requests/\\{requestId\\}|/api/v1/me/export|/api/v1/organizations|/api/v1/organizations/\\{orgId\\}|/api/v1/organizations/\\{orgId\\}/alerts|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/ack|/api/v1/organizations/\\{orgId\\}/alerts/\\{alertId\\}/resolve|/api/v1/organizations/\\{orgId\\}/audit-log|/api/v1/organizations/\\{orgId\\}/data-requests|/api/v1/organizations/\\{orgId\\}/data-requests/\\{requestId\\}|/api/v1/organizations/\\{orgId\\}/devices|/api/v1/organizations/\\{orgId\\}/devices/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/certificate/revoke|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/commands/\\{commandId\\}|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/site|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/status|/api/v1/organizations/\\{orgId\\}/devices/\\{deviceId\\}/telemetry/history|/api/v1/organizations/\\{orgId\\}/invitations|/api/v1/organizations/\\{orgId\\}/invitations/\\{invitationId\\}|/api/v1/organizations/\\{orgId\\}/invoices|/api/v1/organizations/\\{orgId\\}/members|/api/v1/organizations/\\{orgId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}|/api/v1/organizations/\\{orgId\\}/notifications/channels/\\{channelId\\}/verify|/api/v1/organizations/\\{orgId\\}/notifications/log|/api/v1/organizations/\\{orgId\\}/notifications/preferences|/api/v1/organizations/\\{orgId\\}/notifications/push-config|/api/v1/organizations/\\{orgId\\}/rules|/api/v1/organizations/\\{orgId\\}/rules/\\{ruleId\\}|/api/v1/organizations/\\{orgId\\}/sites|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members|/api/v1/organizations/\\{orgId\\}/sites/\\{siteId\\}/members/\\{userId\\}|/api/v1/organizations/\\{orgId\\}/sso|/api/v1/organizations/\\{orgId\\}/subscription|/api/v1/organizations/\\{orgId\\}/subscription/cancel|/api/v1/organizations/\\{orgId\\}/subscription/checkout|/api/v1/organizations/\\{orgId\\}/subscription/resume|/api/v1/organizations/\\{orgId\\}/telemetry/latest|/api/v1/organizations/\\{orgId\\}/usage|/api/v1/status",http_response_status_code!~"5.."}[5m])))
+      - record: alveola:http_errors:ratio_rate5m
+        expr: alveola:http_errors:rate5m / alveola:http_requests:rate5m
+      - record: alveola:api_errors:ratio_rate5m
+        expr: alveola:api_errors:rate5m / alveola:api_requests:rate5m

@@ -249,6 +249,58 @@ services:
       timeout: 3s
       retries: 20
 
+  prometheus:
+    # Стек наблюдаемости dev (R1.7.1): профиль observability, запуск — make
+    # observability-up (make up его не поднимает). Правила
+    # deploy/monitoring/prometheus и опрос приложения на хосте (make run)
+    # и брокера — observability/prometheus.yml. В staging и prod — кластерный
+    # стек пространства имён observability. Порт 9090 на хосте занят
+    # служебным слушателем приложения — 9091.
+    image: prom/prometheus:v3.5.0
+    profiles: [observability]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/prometheus:/etc/prometheus/rules:ro
+    ports:
+      - "127.0.0.1:${DEV_PROMETHEUS_PORT:-9091}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  grafana:
+    # Дашборды deploy/monitoring/grafana (US-801) над Prometheus профиля;
+    # вход без пароля на чтение, администратор — DEV_GRAFANA_ADMIN_PASSWORD.
+    image: grafana/grafana:12.2.0
+    profiles: [observability]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${DEV_GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/alveola-modules.json
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - ./observability/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/alveola.yaml:ro
+      - ./observability/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/alveola.yaml:ro
+      - ../monitoring/grafana:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:${DEV_GRAFANA_PORT:-3000}:3000"
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
 volumes:
   pg-data:
   ch-data:

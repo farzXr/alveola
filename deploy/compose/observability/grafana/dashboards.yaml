@@ -1,0 +1,13 @@
+# Дашборды Grafana стенда dev (R1.7.1): файлы deploy/monitoring/grafana/*.json
+# — те же, что импортируются в кластерную Grafana. Правка в интерфейсе не
+# сохраняется: источник — файл в репозитории (дашборд как код).
+apiVersion: 1
+providers:
+  - name: alveola
+    folder: Alveola
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

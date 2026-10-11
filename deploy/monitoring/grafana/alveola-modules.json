@@ -1,0 +1,811 @@
+{
+  "uid": "alveola-modules",
+  "title": "Alveola — модули ядра",
+  "description": "Задержка и доля ошибок по каждому модулю ядра (US-801, FR-36). Дашборд как код: deploy/monitoring/grafana; проверка — make lint-dashboards.",
+  "tags": ["alveola", "slo"],
+  "timezone": "browser",
+  "editable": false,
+  "graphTooltip": 1,
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "1m",
+  "time": {"from": "now-6h", "to": "now"},
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0,
+        "refresh": 1,
+        "regex": "",
+        "options": []
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {"type": "grafana", "uid": "-- Grafana --"},
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "name": "Выпуски",
+        "datasource": {"type": "prometheus", "uid": "${datasource}"},
+        "enable": true,
+        "hide": false,
+        "iconColor": "purple",
+        "expr": "alveola:release_started:5m",
+        "step": "1m",
+        "titleFormat": "Выпуск {{service_version}}",
+        "textFormat": "{{deployment_environment_name}}",
+        "tagKeys": "deployment_environment_name",
+        "useValueForTime": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Клиентский API (Gateway)",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 0},
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Запросы",
+      "description": "Запросы к клиентскому API в секунду за 5 минут (без консоли поддержки и точки входа устройств).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 6, "x": 0, "y": 1},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:api_requests:rate5m"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Доля ответов 5xx",
+      "description": "Доля ответов 5xx клиентского API за 5 минут. Порог SLA — 1 % в окне 5 минут (04-sla.md, раздел 3); цель каталога SLO — 99,9 % за 30 суток (07-slo-catalog.md, раздел 3).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 6, "x": 6, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color": "green", "value": null},
+              {"color": "yellow", "value": 0.001},
+              {"color": "red", "value": 0.01}
+            ]
+          },
+          "color": {"mode": "thresholds"},
+          "decimals": 2
+        }
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:api_errors:ratio_rate5m"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Задержка P95",
+      "description": "95-й перцентиль задержки успешных (не 5xx) запросов клиентского API за 5 минут; SLO — 200 мс.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.2}]},
+          "color": {"mode": "thresholds"}
+        }
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:api_latency_seconds:p95_5m"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Задержка P99",
+      "description": "99-й перцентиль задержки успешных запросов клиентского API за 5 минут; SLO — 500 мс.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 4, "w": 6, "x": 18, "y": 1},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.5}]},
+          "color": {"mode": "thresholds"}
+        }
+      },
+      "options": {
+        "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": false},
+        "colorMode": "value",
+        "graphMode": "area",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:api_latency_seconds:p99_5m"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "row",
+      "title": "Модули ядра: операции HTTP",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 5},
+      "panels": []
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Текущее состояние модулей",
+      "description": "Значения за последние 5 минут по модулю, обслуживающему операцию (метка module записей alveola:http_*; модуль — по шаблону маршрута, scripts/gen-module-rules.py).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 6},
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {"id": "byName", "options": "Запросы, 1/с"},
+            "properties": [{"id": "unit", "value": "reqps"}]
+          },
+          {
+            "matcher": {"id": "byName", "options": "Доля 5xx"},
+            "properties": [
+              {"id": "unit", "value": "percentunit"},
+              {"id": "decimals", "value": 2},
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {"color": "green", "value": null},
+                    {"color": "yellow", "value": 0.001},
+                    {"color": "red", "value": 0.01}
+                  ]
+                }
+              },
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "P95"},
+            "properties": [
+              {"id": "unit", "value": "s"},
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.2}]
+                }
+              },
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}}
+            ]
+          },
+          {
+            "matcher": {"id": "byName", "options": "P99"},
+            "properties": [
+              {"id": "unit", "value": "s"},
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.5}]
+                }
+              },
+              {"id": "custom.cellOptions", "value": {"type": "color-text"}}
+            ]
+          }
+        ]
+      },
+      "options": {"showHeader": true, "sortBy": [{"displayName": "Модуль", "desc": false}]},
+      "transformations": [
+        {"id": "merge", "options": {}},
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {"Time": true},
+            "indexByName": {"module": 0, "Value #A": 1, "Value #B": 2, "Value #C": 3, "Value #D": 4},
+            "renameByName": {
+              "module": "Модуль",
+              "Value #A": "Запросы, 1/с",
+              "Value #B": "Доля 5xx",
+              "Value #C": "P95",
+              "Value #D": "P99"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:http_requests:rate5m",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:http_errors:ratio_rate5m",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:http_latency_seconds:p95_5m",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:http_latency_seconds:p99_5m",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Задержка P95 по модулям",
+      "description": "95-й перцентиль задержки успешных запросов за 5 минут по модулю ядра.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 14},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.2}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}}
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:http_latency_seconds:p95_5m",
+          "legendFormat": "{{module}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Доля ответов 5xx по модулям",
+      "description": "Доля ответов 5xx за 5 минут по модулю ядра.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 14},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.01}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}},
+          "min": 0
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:http_errors:ratio_rate5m",
+          "legendFormat": "{{module}}"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Запросы по модулям",
+      "description": "Запросы в секунду за 5 минут по модулю ядра.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 22},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:http_requests:rate5m",
+          "legendFormat": "{{module}}"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Ответы по кодам",
+      "description": "Запросы в секунду по коду ответа — все слушатели (клиентский API, консоль поддержки, точка входа устройств, раздача веб-клиента).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 22},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "sum by (http_response_status_code) (rate(http_server_request_duration_seconds_count[5m]))",
+          "legendFormat": "{{http_response_status_code}}"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "row",
+      "title": "Конвейер показаний, тревог и оповещений",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 30},
+      "panels": []
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Приём показаний: обработка P95",
+      "description": "Telemetry Ingestion: от получения сообщения подписчиком до фиксации исхода (alveola_ingestion_process_seconds); SLO — 1 с (07-slo-catalog.md, раздел 10).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 31},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}}
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "histogram_quantile(0.95, sum by (le, result) (rate(alveola_ingestion_process_seconds_bucket[5m])))",
+          "legendFormat": "{{result}}"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Приём показаний: исходы",
+      "description": "Telemetry Ingestion: сообщения в секунду по исходу — validated, rejected (штатный отказ), dead_lettered (очередь неразобранных), suppressed (повтор неизвестного устройства).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 31},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "sum by (result) (rate(alveola_ingestion_messages_total[5m]))",
+          "legendFormat": "{{result}}"
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Запись показаний в ClickHouse: P95",
+      "description": "Telemetry Ingestion: пакетная запись показаний в ClickHouse (alveola_ingestion_store_latency_seconds); SLO — 2 с (07-slo-catalog.md, раздел 11).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 31},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 2}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}}
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(alveola_ingestion_store_latency_seconds_bucket[5m])))",
+          "legendFormat": "P95"
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "Регистрация тревоги: P95 (NFR-PERF-1)",
+      "description": "Monitoring & Rules: от приёма показания до фиксации транзакции тревоги за 10 минут (alveola:alert_latency:p95_10m); внутренний показатель — 4 с, обещание — 5 с. Оповещение AL-ALERT-E2E.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 39},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 4}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}}
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:alert_latency:p95_10m",
+          "legendFormat": "P95"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Доставка оповещения: P95 (NFR-PERF-2)",
+      "description": "Notifications: от приёма показания до приёма оповещения провайдером за 10 минут по уровню тревоги; для критических внутренний показатель — 25 с, обещание — 30 с. Оповещение AL-NOTIF-E2E.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 39},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 25}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}}
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "histogram_quantile(0.95, sum by (le, severity) (rate(alveola_pipeline_notification_latency_seconds_bucket[10m])))",
+          "legendFormat": "{{severity}}"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Очередь оповещений: ожидание P95",
+      "description": "Notifications: ожидание задания доставки в очереди (alveola_notification_queue_wait_seconds) по очереди; для критических — 2 с (07-slo-catalog.md, раздел 14).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 39},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 2}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}}
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "histogram_quantile(0.95, sum by (le, queue) (rate(alveola_notification_queue_wait_seconds_bucket[5m])))",
+          "legendFormat": "{{queue}}"
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "row",
+      "title": "Шина событий и исходящие таблицы",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 47},
+      "panels": []
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Доля неуспешных доставок событий по модулям",
+      "description": "Повторы (retry) и отказы (failed) обработчиков событий модуля среди всех доставок за 5 минут (alveola:bus_failures:ratio_rate5m; модуль — префикс потребителя).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 48},
+      "fieldConfig": {"defaults": {"unit": "percentunit", "min": 0}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:bus_failures:ratio_rate5m",
+          "legendFormat": "{{module}}"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Доставки событий по модулям",
+      "description": "Доставки событий подписчикам модуля в секунду за 5 минут.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 48},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:bus_deliveries:rate5m",
+          "legendFormat": "{{module}}"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Публикация из исходящих таблиц: P95",
+      "description": "От записи события в исходящую таблицу модуля до публикации (alveola_outbox_publish_latency_seconds) по таблице; для отношений движка авторизации — 5 с (07-slo-catalog.md, раздел 5).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 56},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 5}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}}
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "histogram_quantile(0.95, sum by (le, table) (rate(alveola_outbox_publish_latency_seconds_bucket[5m])))",
+          "legendFormat": "{{table}}"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Старейшая неопубликованная запись",
+      "description": "Возраст самой старой неопубликованной записи исходящей таблицы (alveola_outbox_pending_age_seconds): рост — остановленный публикатор.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 56},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "max by (table) (alveola_outbox_pending_age_seconds)",
+          "legendFormat": "{{table}}"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Очередь неразобранных сообщений",
+      "description": "Записи в platform.failed_messages в секунду по потребителю и классу отказа (alveola_dlq_messages_total).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 56},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "sum by (consumer, failure_class) (rate(alveola_dlq_messages_total[5m]))",
+          "legendFormat": "{{consumer}} {{failure_class}}"
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "Движок авторизации и планировщик",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 64},
+      "panels": []
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Движок авторизации: P95 по операциям",
+      "description": "Обращения адаптера Permify по операции (alveola_authz_request_duration_seconds); Check — 20 мс, перечень площадок — 80 мс (07-slo-catalog.md, раздел 5). Пусто при authz.engine=embedded.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 0, "y": 65},
+      "fieldConfig": {"defaults": {"unit": "s"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "histogram_quantile(0.95, sum by (le, op) (rate(alveola_authz_request_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{op}}"
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Движок авторизации: доля отказов",
+      "description": "Доля обращений к Permify с исходом unavailable за 5 минут (alveola:authz_unavailable:ratio_5m); выше 5 % две минуты — AL-AUTHZ-AVAIL.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 8, "y": 65},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 0.05}]},
+          "custom": {"thresholdsStyle": {"mode": "dashed"}},
+          "min": 0
+        }
+      },
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "alveola:authz_unavailable:ratio_5m",
+          "legendFormat": "unavailable"
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Планировщик: неуспешные прогоны",
+      "description": "Scheduling & Data Lifecycle: неуспешные прогоны заданий за час (alveola_scheduler_runs_total{outcome=\"FAILED\"}); доля успешных — не ниже 99 % (07-slo-catalog.md, раздел 16).",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 8, "x": 16, "y": 65},
+      "fieldConfig": {"defaults": {"unit": "short"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "sum by (task) (increase(alveola_scheduler_runs_total{outcome=\"FAILED\"}[1h]))",
+          "legendFormat": "{{task}}"
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "type": "row",
+      "title": "Ограничение частоты клиентского API",
+      "collapsed": false,
+      "gridPos": {"h": 1, "w": 24, "x": 0, "y": 73},
+      "panels": []
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Отказы 429 по уровню предела",
+      "description": "Запросы в секунду, отклонённые ограничением частоты (alveola_gateway_ratelimit_rejected_total, R1.3.11), по уровню исчерпанного предела: organization — организация по тарифу, user — субъект без организации в маршруте (/me, R1.3.11), expensive — суточный предел дорогих операций, anonymous — анонимные пути по адресу и подсети.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 74},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "sum by (level) (rate(alveola_gateway_ratelimit_rejected_total[5m]))",
+          "legendFormat": "{{level}}"
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "Ограничение без Redis",
+      "description": "Проверки ограничения частоты по процессному пределу реплики при отказе Redis в секунду (alveola_gateway_ratelimit_fallback_total): рост — Redis недоступен, см. AL-REDIS-DOWN.",
+      "datasource": {"type": "prometheus", "uid": "${datasource}"},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 74},
+      "fieldConfig": {"defaults": {"unit": "reqps"}},
+      "options": {
+        "legend": {"displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"]},
+        "tooltip": {"mode": "multi", "sort": "desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type": "prometheus", "uid": "${datasource}"},
+          "expr": "sum(rate(alveola_gateway_ratelimit_fallback_total[5m]))",
+          "legendFormat": "без Redis"
+        }
+      ]
+    }
+  ]
+}

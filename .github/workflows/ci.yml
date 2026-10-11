@@ -63,7 +63,7 @@ jobs:
       - name: Инструменты
         run: make tool-golangci-lint tool-actionlint tool-helm tool-kubeconform tool-promtool
       # kubectl (kubectl kustomize в lint-helm) на раннерах ubuntu уже есть.
-      - name: golangci-lint, depguard, buf lint, spectral, скрипты комплекта, диаграммы, actionlint, helm, правила Prometheus
+      - name: golangci-lint, depguard, buf lint, spectral, скрипты комплекта, диаграммы, actionlint, helm, правила Prometheus, дашборды Grafana
         run: make lint
 
   secrets:

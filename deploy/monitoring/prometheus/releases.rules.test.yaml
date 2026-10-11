@@ -1,0 +1,44 @@
+# Модульные тесты отметок выпусков (promtool test rules, make
+# lint-alerts): новая версия отмечается 5 минут с момента появления, в
+# каждом окружении отдельно; перезапуск реплики той же версии отметки не
+# даёт.
+rule_files:
+  - releases.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # staging: версия a1 до 19-й минуты на двух репликах, с 20-й — b2;
+      # вторая реплика a1 перезапущена на 10-й минуте (новый instance).
+      - series: 'target_info{job="alveola",instance="a1-0",deployment_environment_name="staging",service_version="a1"}'
+        values: '1x19'
+      - series: 'target_info{job="alveola",instance="a1-1",deployment_environment_name="staging",service_version="a1"}'
+        values: '1x9'
+      - series: 'target_info{job="alveola",instance="a1-2",deployment_environment_name="staging",service_version="a1"}'
+        values: '_x10 1x9'
+      - series: 'target_info{job="alveola",instance="b2-0",deployment_environment_name="staging",service_version="b2"}'
+        values: '_x20 1x20'
+      # prod: та же версия a1, но своё окружение.
+      - series: 'target_info{job="alveola",instance="p-0",deployment_environment_name="prod",service_version="a1"}'
+        values: '_x30 1x10'
+    promql_expr_test:
+      # Перезапуск реплики a1 на 10-й минуте — не выпуск.
+      - expr: alveola:release_started:5m
+        eval_time: 12m
+        exp_samples: []
+      - expr: alveola:release_started:5m
+        eval_time: 22m
+        exp_samples:
+          - labels: 'alveola:release_started:5m{deployment_environment_name="staging",service_version="b2"}'
+            value: 1
+      # Через 5 минут отметка снимается.
+      - expr: alveola:release_started:5m
+        eval_time: 26m
+        exp_samples: []
+      - expr: alveola:release_started:5m
+        eval_time: 31m
+        exp_samples:
+          - labels: 'alveola:release_started:5m{deployment_environment_name="prod",service_version="a1"}'
+            value: 1

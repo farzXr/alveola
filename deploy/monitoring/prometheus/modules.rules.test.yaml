@@ -1,0 +1,85 @@
+# Модульные тесты записей HTTP по модулям (promtool test rules, make
+# lint-alerts; файл правил порождён scripts/gen-module-rules.py): запрос
+# относится к модулю по шаблону маршрута; ответы 5xx — ошибки, задержка —
+# только по успешным; без ошибок доля — ноль; консоль поддержки и точка
+# входа устройств — модули admin и provisioning, но не клиентский API.
+rule_files:
+  - modules.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # monitoring: правило — 1 запрос в секунду успешно, тревога — 0,25 с
+      # ответом 503. Корзины: 95 % успешных быстрее 0,1 с.
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/organizations/{orgId}/rules/{ruleId}",http_request_method="GET",http_response_status_code="200"}'
+        values: '0+60x10'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/organizations/{orgId}/alerts",http_request_method="GET",http_response_status_code="503"}'
+        values: '0+15x10'
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/v1/organizations/{orgId}/rules/{ruleId}",http_request_method="GET",http_response_status_code="200",le="0.1"}'
+        values: '0+57x10'
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/v1/organizations/{orgId}/rules/{ruleId}",http_request_method="GET",http_response_status_code="200",le="0.25"}'
+        values: '0+60x10'
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/v1/organizations/{orgId}/rules/{ruleId}",http_request_method="GET",http_response_status_code="200",le="+Inf"}'
+        values: '0+60x10'
+      # Медленные ответы 503 в задержку успешных не входят.
+      - series: 'http_server_request_duration_seconds_bucket{http_route="/api/v1/organizations/{orgId}/alerts",http_request_method="GET",http_response_status_code="503",le="+Inf"}'
+        values: '0+15x10'
+      # История показаний лежит под путём устройства, но это telemetry.
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/organizations/{orgId}/devices/{deviceId}/telemetry/history",http_request_method="GET",http_response_status_code="200"}'
+        values: '0+30x10'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/organizations/{orgId}/devices/{deviceId}",http_request_method="DELETE",http_response_status_code="204"}'
+        values: '0+15x10'
+      # Консоль поддержки и точка входа устройств.
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/support/organizations",http_request_method="GET",http_response_status_code="500"}'
+        values: '0+30x10'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/devices/bootstrap",http_request_method="POST",http_response_status_code="201"}'
+        values: '0+12x10'
+      # Раздача веб-клиента — не операция контракта, ни в один модуль.
+      - series: 'http_server_request_duration_seconds_count{http_route="/",http_request_method="GET",http_response_status_code="200"}'
+        values: '0+600x10'
+    promql_expr_test:
+      - expr: alveola:http_requests:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alveola:http_requests:rate5m{module="monitoring"}'
+            value: 1.25
+          - labels: 'alveola:http_requests:rate5m{module="telemetry"}'
+            value: 0.5
+          - labels: 'alveola:http_requests:rate5m{module="device"}'
+            value: 0.25
+          - labels: 'alveola:http_requests:rate5m{module="admin"}'
+            value: 0.5
+          - labels: 'alveola:http_requests:rate5m{module="provisioning"}'
+            value: 0.2
+      - expr: alveola:http_errors:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alveola:http_errors:ratio_rate5m{module="monitoring"}'
+            value: 0.2
+          - labels: 'alveola:http_errors:ratio_rate5m{module="telemetry"}'
+            value: 0
+          - labels: 'alveola:http_errors:ratio_rate5m{module="device"}'
+            value: 0
+          - labels: 'alveola:http_errors:ratio_rate5m{module="admin"}'
+            value: 1
+          - labels: 'alveola:http_errors:ratio_rate5m{module="provisioning"}'
+            value: 0
+      - expr: alveola:http_latency_seconds:p95_5m{module="monitoring"}
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alveola:http_latency_seconds:p95_5m{module="monitoring"}'
+            value: 0.1
+      # Клиентский API: monitoring, telemetry, device — без консоли, точки
+      # входа устройств и раздачи файлов.
+      - expr: alveola:api_requests:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alveola:api_requests:rate5m'
+            value: 2
+      - expr: alveola:api_errors:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alveola:api_errors:ratio_rate5m'
+            value: 0.125

@@ -1,0 +1,39 @@
+# Модульные тесты записей шины событий (promtool test rules, make
+# lint-alerts): модуль — префикс потребителя; retry и failed — неуспешные
+# доставки, duplicate — нет; без неуспешных доставок доля — ноль, а не
+# пропуск.
+rule_files:
+  - bus.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      # monitoring: 2 доставки в секунду, из них 0,5 — повтор и отказ.
+      - series: 'alveola_msgbus_deliveries_total{consumer="monitoring.readings",outcome="processed"}'
+        values: '0+90x10'
+      - series: 'alveola_msgbus_deliveries_total{consumer="monitoring.readings",outcome="retry"}'
+        values: '0+18x10'
+      - series: 'alveola_msgbus_deliveries_total{consumer="monitoring.statuses",outcome="failed"}'
+        values: '0+12x10'
+      # notification: только успешные и отсечённые повторы — доля ноль.
+      - series: 'alveola_msgbus_deliveries_total{consumer="notification.alerts",outcome="processed"}'
+        values: '0+54x10'
+      - series: 'alveola_msgbus_deliveries_total{consumer="notification.alerts",outcome="duplicate"}'
+        values: '0+6x10'
+    promql_expr_test:
+      - expr: alveola:bus_deliveries:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alveola:bus_deliveries:rate5m{module="monitoring"}'
+            value: 2
+          - labels: 'alveola:bus_deliveries:rate5m{module="notification"}'
+            value: 1
+      - expr: alveola:bus_failures:ratio_rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: 'alveola:bus_failures:ratio_rate5m{module="monitoring"}'
+            value: 0.25
+          - labels: 'alveola:bus_failures:ratio_rate5m{module="notification"}'
+            value: 0

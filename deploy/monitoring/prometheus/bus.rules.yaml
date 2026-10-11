@@ -1,0 +1,35 @@
+# Правила Prometheus внутрипроцессной шины событий (R1.7.1).
+#
+# Доставки событий подписчикам по модулям — источник панели «Шина событий»
+# дашборда deploy/monitoring/grafana (US-801: доля ошибок по каждому модулю
+# ядра, в том числе по тем, у которых нет HTTP-операций). Счётчик
+# alveola_msgbus_deliveries_total (internal/platform/msgbus/inproc, R0.2.9)
+# размечен потребителем и исходом: processed, retry (временный отказ,
+# повтор с отсрочкой), failed (запись в очередь неразобранных), duplicate
+# (повтор доставки отсечён). Модуль — префикс имени потребителя до точки
+# (monitoring.readings → monitoring, notification.alerts → notification):
+# имена потребителей задаёт код модуля, перечень закрыт.
+#
+# Неуспешная доставка — retry и failed: обе означают, что обработчик
+# модуля вернул ошибку; duplicate — штатное поведение «не менее одного
+# раза», а не ошибка.
+groups:
+  - name: alveola-bus
+    interval: 1m
+    rules:
+      - record: alveola:bus_deliveries:rate5m
+        expr: |
+          sum by (module) (
+            label_replace(rate(alveola_msgbus_deliveries_total[5m]), "module", "$1", "consumer", "([^.]+)\\..*"))
+
+      # Без неуспешных доставок ряда нет вовсе — «or 0 * доставки», чтобы
+      # доля на панели была нулём, а не пропадала.
+      - record: alveola:bus_failures:rate5m
+        expr: |
+          sum by (module) (
+            label_replace(rate(alveola_msgbus_deliveries_total{outcome=~"retry|failed"}[5m]),
+              "module", "$1", "consumer", "([^.]+)\\..*"))
+            or 0 * alveola:bus_deliveries:rate5m
+
+      - record: alveola:bus_failures:ratio_rate5m
+        expr: alveola:bus_failures:rate5m / alveola:bus_deliveries:rate5m

@@ -1,0 +1,12 @@
+# Источник данных Grafana стенда dev (R1.7.1): Prometheus профиля
+# observability. Дашборды deploy/monitoring/grafana выбирают источник
+# переменной datasource, по умолчанию — этот.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false

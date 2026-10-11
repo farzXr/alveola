@@ -1,10 +1,12 @@
 # deploy/monitoring
 
-Правила Prometheus платформы и их модульные тесты (R0.6.4). Сам
-Prometheus и Alertmanager в этом репозитории не разворачиваются: на
-R0–R1 их предоставляет кластерный стек наблюдаемости (пространство имён
-`observability`, `12-deployment-plan.md`), которому передаются файлы
-правил и задания опроса ниже.
+Правила Prometheus платформы и их модульные тесты (R0.6.4), дашборды
+Grafana (R1.7.1). Сами Prometheus, Alertmanager и Grafana в этом
+репозитории не разворачиваются: на R0–R1 их предоставляет кластерный стек
+наблюдаемости (пространство имён `observability`, `12-deployment-plan.md`),
+которому передаются файлы правил, дашборды и задания опроса ниже. Для
+стенда dev — профиль `observability` в `deploy/compose` (`make
+observability-up`, раздел «Стенд dev»).
 
 | Файл | Назначение |
 |---|---|
@@ -14,12 +16,74 @@ R0–R1 их предоставляет кластерный стек наблю
 | `prometheus/backup.rules.test.yaml` | Модульные тесты правил резервного копирования |
 | `prometheus/scheduler.rules.yaml` | Пропуск периодического задания планировщика `AL-SCHED-MISS` по времени последнего успешного прогона (10k/09; R1.5.1); просрочка заявки на выгрузку или удаление данных `AL-SCHED-FR47` (10k/08; R1.5.2) |
 | `prometheus/scheduler.rules.test.yaml` | Модульные тесты правил планировщика |
+| `prometheus/modules.rules.yaml` | **Порождён** `scripts/gen-module-rules.py` из путей OpenAPI (`make gen-monitoring`): запросы, доля ответов 5xx и задержка P95/P99 HTTP по модулям ядра (`alveola:http_*{module}`) и по клиентскому API (`alveola:api_*`) — R1.7.1 |
+| `prometheus/modules.rules.test.yaml` | Модульные тесты записей по модулям |
+| `prometheus/bus.rules.yaml` | Доставки событий шины и доля неуспешных по модулям (`alveola:bus_*{module}`) — R1.7.1 |
+| `prometheus/bus.rules.test.yaml` | Модульные тесты записей шины |
+| `prometheus/releases.rules.yaml` | Отметки выпусков: новая версия приложения в `target_info` (`alveola:release_started:5m`) — R1.7.1 |
+| `prometheus/releases.rules.test.yaml` | Модульные тесты отметок выпусков |
+| `grafana/alveola-modules.json` | Дашборд «Alveola — модули ядра»: задержка и доля ошибок по каждому модулю ядра, конвейер показаний и тревог, шина и исходящие таблицы, движок авторизации и планировщик, отметки выпусков (US-801, FR-36; R1.7.1) |
 
 Проверка — `make lint-alerts` (входит в `make lint`, шаг 1 CI):
 `promtool check rules`, `promtool test rules` и `scripts/check-alerts.py`
 — каждое оповещение есть в реестре (`07-slo-catalog.md`, раздел 2.3), ему
 сопоставлен плейбук (`13-runbook.md`, раздел 3.1), и аннотация `runbook`
 называет его номер. promtool — `make tool-promtool`.
+
+Дашборды проверяет `make lint-dashboards` (входит в `make lint`):
+`scripts/check-dashboards.py` сверяет устройство дашборда (переменная
+источника `datasource`, сетка, уникальные панели, аннотация выпусков),
+синтаксис каждого запроса (`promtool check rules`) и то, что каждый ряд
+запроса существует — как инструмент OpenTelemetry в коде Go, ряд otelhttp,
+`target_info` или запись правил — и несёт метки, по которым отбирается.
+
+## Дашборды Grafana
+
+Файлы `grafana/*.json` — модель дашборда Grafana 12 (`schemaVersion` 41)
+без `id`: их не правят в интерфейсе, а меняют в репозитории. Источник
+данных выбирается переменной `datasource` (тип Prometheus). Запросы
+построены на записях правил этого каталога и на рядах, которые
+приложение отдаёт на `/metrics` служебного слушателя, — поэтому правила
+`prometheus/*.rules.yaml` должны быть загружены в тот же Prometheus.
+
+Модуль операции HTTP определяется по шаблону маршрута (`http_route`) из
+путей контракта: `scripts/gen-module-rules.py` относит каждый путь к
+модулю и отказывает, если путь не подошёл ни под одно правило. Новая
+операция контракта требует только `make gen` (входит `gen-monitoring`).
+
+Передача в кластерную Grafana (`observability`): через загрузчик
+дашбордов из ConfigMap (метка `grafana_dashboard: "1"`, принятая в
+kube-prometheus-stack) —
+
+```sh
+kubectl -n observability create configmap alveola-dashboards \
+  --from-file=deploy/monitoring/grafana/ --dry-run=client -o yaml \
+  | kubectl label --local -f - grafana_dashboard=1 -o yaml \
+  | kubectl apply -f -
+```
+
+либо импортом файла в интерфейсе Grafana (Dashboards → New → Import).
+
+**Отметки выпусков** (`11-cicd-and-environments.md`, раздел 6) — аннотация
+«Выпуски» дашборда по записи `alveola:release_started:5m`: новая версия
+приложения (`service_version` ряда `target_info`) в окружении отмечается в
+момент появления. Отметку не публикует конвейер: Grafana недоступна
+раннерам GitHub, а учётная запись `ci-deployer` ограничена пространством
+имён `alveola` (`prometheus/releases.rules.yaml`).
+
+## Стенд dev
+
+```sh
+make up && make migrate
+make run                 # приложение на хосте: служебный слушатель :9090
+make observability-up    # Prometheus :9091 и Grafana :3000 (профиль observability)
+```
+
+Grafana (`http://localhost:3000`, вход без пароля на чтение) открывает
+дашборд «Alveola — модули ядра»; Prometheus (`http://localhost:9091`)
+загружает все правила этого каталога и опрашивает приложение и брокер
+(`deploy/compose/observability/prometheus.yml`). `make down` останавливает и
+их.
 
 ## Задания опроса
 

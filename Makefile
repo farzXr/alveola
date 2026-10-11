@@ -190,16 +190,26 @@ dev-pki: ## PKI устройств dev для deploy/compose (deploy/pki/pki.sh 
 
 .PHONY: down
 down: ## Остановить локальное окружение и удалить его данные
-	$(COMPOSE) down --volumes --remove-orphans
+	@# Профиль observability — чтобы остановить и Prometheus с Grafana, если
+	@# их поднимал make observability-up.
+	$(COMPOSE) --profile observability down --volumes --remove-orphans
 
 .PHONY: ps
 ps: ## Состояние сервисов локального окружения
 	$(COMPOSE) ps
 
+# Стек наблюдаемости dev (R1.7.1): Prometheus с правилами
+# deploy/monitoring/prometheus и Grafana с дашбордами deploy/monitoring/grafana
+# (профиль observability в docker-compose.yml). Приложение — make run на
+# хосте: Prometheus опрашивает его служебный слушатель :9090.
+.PHONY: observability-up
+observability-up: ## Prometheus (:9091) и Grafana (:3000) с правилами и дашбордами deploy/monitoring; приложение — make run
+	$(COMPOSE) --profile observability up -d --wait --wait-timeout 120 prometheus grafana
+
 # --- Кодогенерация -----------------------------------------------------
 
 .PHONY: gen
-gen: gen-api gen-proto gen-ts gen-wire gen-db gen-mocks ## Вся кодогенерация (повторный запуск не даёт диффа)
+gen: gen-api gen-proto gen-ts gen-wire gen-db gen-mocks gen-monitoring ## Вся кодогенерация (повторный запуск не даёт диффа)
 
 .PHONY: gen-api
 gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen) и заглушки нереализованных операций Gateway
@@ -223,6 +233,10 @@ gen-wire: ## Граф зависимостей Wire → cmd/alveola/wire_gen.go
 gen-db: ## Модели Bob из схемы после миграций во временном PostgreSQL (нужен Docker)
 	bash scripts/gen-db.sh
 
+.PHONY: gen-monitoring
+gen-monitoring: ## Записи Prometheus HTTP по модулям ядра из путей OpenAPI → deploy/monitoring/prometheus/modules.rules.yaml
+	python3 scripts/gen-module-rules.py
+
 .PHONY: gen-mocks
 gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ рядом с интерфейсом
 	@# Каталоги mocks удаляются перед генерацией: мок удалённого порта
@@ -234,7 +248,7 @@ gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ ря
 # индексом git. Каталоги моделей Bob ищутся при выполнении (присваивание
 # «=», а не «:=»): к этому моменту gen-db уже создал новые.
 GENERATED = api gen cmd/alveola/wire_gen.go packages/api-client/src/schema.gen.ts \
-	internal/gateway/adapter/httpin/unimplemented.gen.go \
+	internal/gateway/adapter/httpin/unimplemented.gen.go deploy/monitoring/prometheus/modules.rules.yaml \
 	$(shell find internal -type d \( -name models -o -name dberrors -o -name mocks \) -not -path '*/node_modules/*' 2>/dev/null)
 
 .PHONY: gen-check
@@ -253,7 +267,7 @@ gen-check: gen ## Сгенерированный код совпадает с к
 # --- Шаг 1. Lint -------------------------------------------------------
 
 .PHONY: lint
-lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts ## Шаг 1: все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts lint-dashboards ## Шаг 1: все статические проверки
 
 .PHONY: lint-go
 lint-go: ## golangci-lint, включая depguard (границы модулей)
@@ -317,6 +331,10 @@ lint-alerts: ## Правила Prometheus: синтаксис и модульн�
 	$(PROMTOOL) check rules $(PROMETHEUS_RULES)/*.rules.yaml
 	cd $(PROMETHEUS_RULES) && $(PROMTOOL) test rules *.rules.test.yaml
 	python3 scripts/check-alerts.py
+
+.PHONY: lint-dashboards
+lint-dashboards: ## Дашборды Grafana deploy/monitoring/grafana: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил
+	PROMTOOL=$(PROMTOOL) python3 scripts/check-dashboards.py
 
 # --- Шаг 2. Secrets ----------------------------------------------------
 
