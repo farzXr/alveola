@@ -369,3 +369,49 @@ jobs:
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
       - name: helm upgrade --install
         run: make deploy-staging
+
+  e2e-staging:
+    name: E2E в staging
+    # Сквозной набор (R0.10.2; 10-test-strategy.md, раздел 2: «перед
+    # релизом в prod») — после каждого выката в staging: устройство →
+    # показание → тревога → письмо против только что выкаченного образа.
+    # Выпуск в prod (R0.10.5) допускается только при зелёном задании.
+    if: github.event_name == 'push'
+    needs: [deploy-staging]
+    runs-on: ubuntu-24.04
+    environment: staging
+    concurrency:
+      group: e2e-staging
+      cancel-in-progress: false
+    env:
+      # API и Keycloak — внешние имена staging (Ingress); Mailpit и
+      # слушатель устройств наружу для раннера не открыты (у слушателя
+      # 1883 — loadBalancerSourceRanges тестовых устройств) и пробрасываются
+      # kubectl port-forward. Служебные подкоманды — в поде приложения.
+      E2E_BASE_URL: https://api.staging.alveola.ru
+      E2E_KEYCLOAK_URL: https://auth.staging.alveola.ru
+      E2E_MAILPIT_URL: http://127.0.0.1:18025
+      E2E_MQTT_URL: mqtt://127.0.0.1:11883
+      E2E_CLI: kubectl -n alveola exec -i deploy/alveola -c alveola -- /alveola
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: kubeconfig staging
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/kube"
+          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
+          chmod 600 "$RUNNER_TEMP/kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
+      - name: port-forward Mailpit и EMQX
+        run: |
+          kubectl -n alveola port-forward svc/mailpit 18025:8025 >"$RUNNER_TEMP/pf-mailpit.log" 2>&1 &
+          kubectl -n alveola port-forward svc/emqx 11883:1883 >"$RUNNER_TEMP/pf-emqx.log" 2>&1 &
+          for port in 18025 11883; do
+            timeout 30 bash -c "until (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 1; done"
+          done
+      - name: make test-e2e
+        run: make test-e2e

@@ -349,6 +349,27 @@ test-isolation: ## Шаг 12: обязательный набор изоляци
 mutate-isolation: ## Шаг 12: мутации четырёх точек (RLS, SQL-предикат, Gateway, движок авторизации) обязаны ронять набор изоляции
 	GO=$(GO) bash scripts/mutate-isolation.sh
 
+# --- E2E (R0.10.2) ------------------------------------------------------
+#
+# Сквозной набор против развёрнутого стенда (10-test-strategy.md, раздел
+# 2): устройство → показание → тревога → письмо. Стенд набор не поднимает.
+# Адреса — переменные E2E_*; по умолчанию — локальное окружение:
+# make up и приложение на :8000 (make run с
+# ALVEOLA_HTTP__PUBLIC_BASE_URL=http://localhost:8000 и
+# ALVEOLA_OIDC__REDIRECT_URL=http://localhost:8000/api/v1/auth/callback).
+# Служебные подкоманды — собранный bin/alveola с переменными .env; для
+# staging — kubectl exec (R0.10.2, раздел 3).
+
+.PHONY: test-e2e
+test-e2e: bin ## E2E: устройство → показание → тревога → письмо против стенда из E2E_* (по умолчанию — make up + make run)
+	set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+	export E2E_BASE_URL="$${E2E_BASE_URL:-http://localhost:8000}"; \
+	export E2E_KEYCLOAK_URL="$${E2E_KEYCLOAK_URL:-http://localhost:$${DEV_KC_PORT:-8180}}"; \
+	export E2E_MAILPIT_URL="$${E2E_MAILPIT_URL:-http://localhost:$${DEV_MAILPIT_UI_PORT:-8025}}"; \
+	export E2E_MQTT_URL="$${E2E_MQTT_URL:-mqtt://localhost:$${DEV_MQTT_PORT:-1883}}"; \
+	export E2E_CLI="$${E2E_CLI:-$(CURDIR)/$(BIN_DIR)/alveola}"; \
+	$(GO) test -count=1 -tags=e2e -v ./test/e2e/...
+
 # --- Шаг 4. Contract tests ---------------------------------------------
 
 .PHONY: contracts-check
