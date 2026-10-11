@@ -378,3 +378,101 @@ func TestChannels_RevokeUser(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n, "повтор события ничего не меняет")
 }
+
+// addVerified добавляет пользователю канал push с адресом address и
+// подтверждает его кодом из сообщения.
+func (e *env) addVerified(t *testing.T, address string) port.ContactChannel {
+	t.Helper()
+	resp, err := e.m.AddContactChannel(t.Context(), port.AddContactChannelRequest{TenantID: e.tenant, UserID: e.user,
+		Channel: port.ChannelPush, PushProvider: port.PushWebPush, ConsentVersion: port.CrossBorderNoticeVersion, Address: address})
+	require.NoError(t, err)
+	v, err := e.m.VerifyContactChannel(t.Context(), port.VerifyContactChannelRequest{ChannelID: resp.Channel.ChannelID,
+		TenantID: e.tenant, UserID: e.user, VerificationCode: e.push.last(resp.Channel.ChannelID)})
+	require.NoError(t, err)
+	return v.Channel
+}
+
+// US-610, FR-28b: «Given у меня два канала, When я удаляю один, Then
+// операция выполнена; When я удаляю последний подтверждённый канал
+// доставки критических оповещений, Then операция отклонена». Адрес
+// учётной записи — гарантированный канал (Р-6), поэтому подтверждённый
+// push рядом с ним удаляется всегда. Последним каналом критических
+// оповещений push становится, когда адреса учётной записи среди
+// действующих нет (здесь он отозван напрямую): удаление второго из двух
+// push разрешено, последнего — 409 с пояснением, канал не тронут;
+// неподтверждённый удаляется и тогда.
+func TestChannels_US610_LastCriticalChannelGuarded(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	email, err := e.m.SyncAccountEmail(t.Context(), e.tenant, e.user, e.email)
+	require.NoError(t, err)
+	first := e.addVerified(t, "push:endpoint-1#k")
+	_, err = e.m.RemoveContactChannel(t.Context(), port.RemoveContactChannelRequest{ChannelID: first.ChannelID,
+		TenantID: e.tenant, UserID: e.user})
+	require.NoError(t, err, "два канала — один удаляется")
+	_, err = e.m.RemoveContactChannel(t.Context(), port.RemoveContactChannelRequest{ChannelID: email.ID,
+		TenantID: e.tenant, UserID: e.user})
+	require.True(t, apperr.Is(err, apperr.Conflict), "%v", err)
+	assert.Contains(t, apperr.DetailOf(err), "гарантированный канал")
+
+	var revoked int
+	require.NoError(t, e.adminSQL(`
+		UPDATE notifications.contact_channels SET verification_status = 'REVOKED', revoked_at = now(), address_ciphertext = ''
+		WHERE channel_id = $1 RETURNING 1`, email.ID).Scan(&revoked))
+	second := e.addVerified(t, "push:endpoint-2#k")
+	third := e.addVerified(t, "push:endpoint-3#k")
+	pendingResp, err := e.m.AddContactChannel(t.Context(), port.AddContactChannelRequest{TenantID: e.tenant, UserID: e.user,
+		Channel: port.ChannelPush, PushProvider: port.PushWebPush, ConsentVersion: port.CrossBorderNoticeVersion,
+		Address: "push:endpoint-4#k"})
+	require.NoError(t, err)
+	_, err = e.m.RemoveContactChannel(t.Context(), port.RemoveContactChannelRequest{ChannelID: second.ChannelID,
+		TenantID: e.tenant, UserID: e.user})
+	require.NoError(t, err, "остаётся подтверждённый третий")
+	_, err = e.m.RemoveContactChannel(t.Context(), port.RemoveContactChannelRequest{ChannelID: third.ChannelID,
+		TenantID: e.tenant, UserID: e.user})
+	require.True(t, apperr.Is(err, apperr.Conflict), "последний подтверждённый канал критических оповещений: %v", err)
+	assert.Contains(t, apperr.DetailOf(err), "последний подтверждённый канал")
+	assert.Equal(t, "VERIFIED", e.raw(t, third.ChannelID).status, "канал не тронут")
+	_, err = e.m.RemoveContactChannel(t.Context(), port.RemoveContactChannelRequest{ChannelID: pendingResp.Channel.ChannelID,
+		TenantID: e.tenant, UserID: e.user})
+	require.NoError(t, err, "неподтверждённый удаляется всегда")
+}
+
+// FR-28b под конкуренцией: два одновременных удаления двух последних
+// подтверждённых каналов — ровно одно выполняется, второе отклоняется:
+// решение принимается над набором каналов под блокировкой.
+func TestChannels_LastCriticalChannelConcurrentRemoval(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	a := e.addVerified(t, "push:endpoint-a#k")
+	b := e.addVerified(t, "push:endpoint-b#k")
+	var none int
+	require.NoError(t, e.adminSQL(`SELECT count(*) FROM notifications.contact_channels WHERE user_id = $1 AND channel = 'EMAIL'`,
+		e.user).Scan(&none))
+	require.Zero(t, none, "адреса учётной записи нет: перечень не запрашивался")
+
+	errs := make([]error, 2)
+	var wg sync.WaitGroup
+	for i, id := range []uuid.UUID{a.ChannelID, b.ChannelID} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = e.m.RemoveContactChannel(t.Context(), port.RemoveContactChannelRequest{ChannelID: id,
+				TenantID: e.tenant, UserID: e.user})
+		}()
+	}
+	wg.Wait()
+	ok, conflict := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case apperr.Is(err, apperr.Conflict):
+			conflict++
+		default:
+			t.Fatalf("неожиданная ошибка: %v", err)
+		}
+	}
+	assert.Equal(t, 1, ok)
+	assert.Equal(t, 1, conflict)
+}

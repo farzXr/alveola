@@ -112,6 +112,21 @@ func (Channels) Lock(ctx context.Context, tx pgx.Tx, channelID, userID uuid.UUID
 	return channelOf(r), nil
 }
 
+// LockActiveOfUser — действующие каналы пользователя под блокировкой
+// строк до конца транзакции, по порядку идентификаторов (R1.6.3): решение
+// «последний ли это канал доставки критических оповещений» принимается
+// над набором, который параллельное удаление другого канала уже не
+// изменит; единый порядок блокировки исключает взаимную блокировку двух
+// удалений.
+func (Channels) LockActiveOfUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) ([]domain.ContactChannel, error) {
+	return queryChannels(ctx, tx,
+		models.SelectWhere.ContactChannels.UserID.EQ(userID),
+		active,
+		sm.OrderBy(models.ContactChannels.Columns.ChannelID),
+		sm.ForUpdate(),
+	)
+}
+
 // Insert сохраняет новый канал. Организация строки — из контекста
 // транзакции (политика WITH CHECK сверяет её с тем же значением).
 func (Channels) Insert(ctx context.Context, tx pgx.Tx, c domain.ContactChannel) error {

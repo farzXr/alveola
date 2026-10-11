@@ -40,7 +40,12 @@ export function channelTitle(channel: ContactChannel): string {
   return CHANNELS[channel.channel];
 }
 
-/** Удалить можно любой канал, кроме адреса учётной записи (409, BR-12). */
+/**
+ * Удалить можно любой канал, кроме адреса учётной записи (409, BR-12).
+ * Последний подтверждённый канал доставки критических оповещений сервер
+ * тоже не удаляет (409, FR-28b): правило зависит от всех каналов
+ * пользователя, поэтому решает сервер, а экран показывает его detail.
+ */
 export function canRemoveChannel(channel: ContactChannel): boolean {
   return channel.channel !== 'email';
 }

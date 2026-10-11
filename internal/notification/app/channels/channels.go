@@ -61,6 +61,9 @@ type Repo interface {
 	// Lock — действующий канал channelID пользователя userID под
 	// блокировкой строки; domain.ErrChannelNotFound — его нет.
 	Lock(ctx context.Context, tx pgx.Tx, channelID, userID uuid.UUID) (domain.ContactChannel, error)
+	// LockActiveOfUser — все действующие каналы пользователя под
+	// блокировкой строк в порядке идентификаторов (удаление, R1.6.3).
+	LockActiveOfUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) ([]domain.ContactChannel, error)
 	// Insert сохраняет новый канал; domain.ErrChannelExists — у
 	// пользователя уже есть действующий канал с той же имитовставкой.
 	Insert(ctx context.Context, tx pgx.Tx, c domain.ContactChannel) error
@@ -191,7 +194,6 @@ func New(d Deps) *Manager {
 var (
 	errEmailNotAdded   = errors.New("notification: адрес учётной записи через API не добавляется")
 	errNoProvider      = errors.New("notification: способ доставки канала не подключён")
-	errAccountEmail    = errors.New("notification: адрес учётной записи не удаляется")
 	errTooManyAttempts = errors.New("notification: исчерпаны попытки ввода кода")
 	errTooManyCodes    = errors.New("notification: исчерпан предел отправки кодов")
 	errSendCode        = errors.New("notification: код подтверждения не отправлен")
@@ -339,19 +341,37 @@ func (m *Manager) ListContactChannels(ctx context.Context, req port.ListContactC
 	return out, nil
 }
 
-// RemoveContactChannel — port.Notifications.
+// RemoveContactChannel — port.Notifications (FR-28a, FR-28b; US-610).
+// Все действующие каналы пользователя блокируются, и решение принимается
+// над этим набором (domain.CheckRemoval): адрес учётной записи и последний
+// подтверждённый канал доставки критических оповещений не удаляются —
+// apperr.Conflict с пояснением. Блокировка всего набора нужна потому, что
+// два одновременных удаления двух последних каналов иначе прошли бы оба:
+// каждое видело бы второй канал ещё действующим.
 func (m *Manager) RemoveContactChannel(ctx context.Context, req port.RemoveContactChannelRequest) (port.RemoveContactChannelResponse, error) {
 	err := m.d.Pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
-		c, err := m.d.Repo.Lock(ctx, tx, req.ChannelID, req.UserID)
+		all, err := m.d.Repo.LockActiveOfUser(ctx, tx, req.UserID)
 		if err != nil {
 			return err
 		}
-		if c.AccountEmail() {
-			return apperr.Explained(apperr.Conflict, errAccountEmail,
+		switch err := domain.CheckRemoval(all, req.ChannelID); {
+		case errors.Is(err, domain.ErrAccountEmailChannel):
+			return apperr.Explained(apperr.Conflict, err,
 				"Адрес электронной почты учётной записи — гарантированный канал оповещений; удалить его нельзя.")
+		case errors.Is(err, domain.ErrLastCriticalChannel):
+			return apperr.Explained(apperr.Conflict, err,
+				"Это последний подтверждённый канал доставки критических оповещений: без него критические тревоги "+
+					"не дойдут. Сначала добавьте и подтвердите другой канал.")
+		case err != nil:
+			return err
 		}
-		c.Revoke(m.d.Clock.Now())
-		return m.d.Repo.Save(ctx, tx, c)
+		for _, c := range all {
+			if c.ID == req.ChannelID {
+				c.Revoke(m.d.Clock.Now())
+				return m.d.Repo.Save(ctx, tx, c)
+			}
+		}
+		return domain.ErrChannelNotFound
 	})
 	if err != nil {
 		return port.RemoveContactChannelResponse{}, notFound(err)

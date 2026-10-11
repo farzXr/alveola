@@ -41,8 +41,9 @@ type Notifications interface {
 	ListContactChannels(ctx context.Context, req ListContactChannelsRequest) (ListContactChannelsResponse, error)
 	// RemoveContactChannel отзывает канал пользователя (FR-28a):
 	// доставка по нему прекращается, шифротекст адреса стирается. Канала
-	// нет — apperr.NotFound; адрес учётной записи — apperr.Conflict
-	// (гарантированный канал, решение Р-6, BR-12).
+	// нет — apperr.NotFound; адрес учётной записи и последний
+	// подтверждённый канал доставки критических оповещений —
+	// apperr.Conflict (гарантированный канал: решение Р-6, BR-12, FR-28b).
 	RemoveContactChannel(ctx context.Context, req RemoveContactChannelRequest) (RemoveContactChannelResponse, error)
 	// GetNotificationLog — журнал доставки организации (FR-31, US-608):
 	// записи об оповещениях о тревогах и системных уведомлениях, новые
