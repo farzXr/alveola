@@ -28,7 +28,24 @@ export interface AlertMessage {
 export type PushMessage = VerificationMessage | AlertMessage;
 
 /** Сообщения воркера странице (postMessage окнам приложения). */
-export type ClientMessage = VerificationMessage | { type: 'navigate'; url: string };
+export type ClientMessage =
+  | VerificationMessage
+  | { type: 'navigate'; url: string }
+  // Браузер сменил подписку push (pushsubscriptionchange, R1.6.6):
+  // открытое окно перерегистрирует канал сразу, не дожидаясь перезагрузки.
+  | { type: 'push_subscription_changed' };
+
+/**
+ * Отметка о смене подписки браузером (R1.6.6): воркер, у которого нет ни
+ * сессии, ни CSRF-токена, сам канал на сервере перерегистрировать не
+ * может; он оформляет новую подписку и оставляет отметку в Cache Storage
+ * — общем для воркера и страницы хранилище источника. Страница, открытая
+ * сейчас или позже, по отметке перерегистрирует канал своей сессией.
+ * Кэш отметки не начинается с CACHE_PREFIX: обновление версии его не
+ * удаляет (staleCaches).
+ */
+export const PUSH_STATE_CACHE = 'alveola-push-state';
+export const PUSH_CHANGE_PATH = '/__alveola/push-subscription-change';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;

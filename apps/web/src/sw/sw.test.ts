@@ -27,6 +27,10 @@ const fakeCaches = {
       },
       // Ответы статики приходят с Vary: Origin (vite preview): запрос с
       // Origin находит файл, только если Vary не учитывается.
+      put: (request: Request | string, response: Response) => {
+        cache.set(pathOf(request), response);
+        return Promise.resolve();
+      },
       match: (request: Request | string, options?: CacheQueryOptions) => {
         const origin = typeof request === 'string' ? null : request.headers.get('Origin');
         if (origin !== null && options?.ignoreVary !== true) return Promise.resolve(undefined);
@@ -56,7 +60,10 @@ const fakeSelf = {
     claim: vi.fn(() => Promise.resolve()),
     openWindow: vi.fn(() => Promise.resolve(null)),
   },
-  registration: { showNotification: vi.fn(() => Promise.resolve()) },
+  registration: {
+    showNotification: vi.fn(() => Promise.resolve()),
+    pushManager: { subscribe: vi.fn(() => Promise.resolve({ endpoint: 'https://push.example/new' })) },
+  },
 };
 const fetchMock = vi.fn<(request: unknown) => Promise<Response>>();
 
@@ -203,5 +210,37 @@ describe('notificationclick', () => {
   it('окон нет — новое окно на карточке тревоги', async () => {
     await dispatch('notificationclick', { notification: { data: { url: '/alerts/a1' }, close: vi.fn() } }).done;
     expect(fakeSelf.clients.openWindow).toHaveBeenCalledWith('/alerts/a1');
+  });
+});
+
+describe('pushsubscriptionchange (R1.6.6)', () => {
+  it('прежняя подписка без новой — новая с тем же ключом, отметка для страницы, сообщение окнам', async () => {
+    storage.delete('alveola-push-state');
+    const win = client('hidden');
+    windows = [win];
+    const key = new Uint8Array([4, 1, 2, 3]).buffer;
+    await dispatch('pushsubscriptionchange', { oldSubscription: { options: { applicationServerKey: key } }, newSubscription: null })
+      .done;
+    expect(fakeSelf.registration.pushManager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: key });
+    const mark = storage.get('alveola-push-state')?.get('/__alveola/push-subscription-change');
+    expect(await mark?.clone().json()).toMatchObject({ resubscribed: true });
+    expect(win.postMessage).toHaveBeenCalledWith({ type: 'push_subscription_changed' });
+  });
+
+  it('новая подписка в событии — без повторного оформления; отметка остаётся и после смены версии', async () => {
+    storage.delete('alveola-push-state');
+    await dispatch('pushsubscriptionchange', { oldSubscription: null, newSubscription: { endpoint: 'https://push.example/ff' } })
+      .done;
+    expect(fakeSelf.registration.pushManager.subscribe).not.toHaveBeenCalled();
+    storage.set('alveola-shell-v1', new Map());
+    await dispatch('activate', {}).done;
+    expect(storage.has('alveola-push-state')).toBe(true);
+  });
+
+  it('оформить не удалось (ключа нет) — отметка всё равно: страница оформит подписку сама', async () => {
+    storage.delete('alveola-push-state');
+    await dispatch('pushsubscriptionchange', { oldSubscription: null, newSubscription: null }).done;
+    const mark = storage.get('alveola-push-state')?.get('/__alveola/push-subscription-change');
+    expect(await mark?.clone().json()).toMatchObject({ resubscribed: false });
   });
 });

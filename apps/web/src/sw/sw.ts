@@ -18,8 +18,12 @@
 //     без сети — index.html из кэша; файлы сборки — из кэша;
 //   - push: тревога — оповещение; код подтверждения подписки — окнам
 //     приложения (страница вызывает verifyContactChannel);
+//   - pushsubscriptionchange: браузер сменил подписку — новая подписка с
+//     тем же ключом сервера и отметка для страницы (R1.6.6);
 //   - notificationclick: окно приложения на карточке тревоги.
 import {
+  PUSH_CHANGE_PATH,
+  PUSH_STATE_CACHE,
   alertNotification,
   cacheName,
   clickTarget,
@@ -127,4 +131,41 @@ async function openTarget(url: string): Promise<void> {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil(openTarget(clickTarget(event.notification.data)));
+});
+
+/**
+ * Смена подписки браузером (R1.6.6; US-903, FR-27a): прежняя подписка
+ * больше не доставляется. Новая — из события (Firefox) или оформляется
+ * заново с ключом сервера прежней (Chromium присылает только прежнюю).
+ * Канал на сервере воркер перерегистрировать не может — у него нет сессии
+ * и CSRF-токена (createContactChannel их требует); поэтому он оставляет
+ * отметку в Cache Storage и сообщает открытым окнам: страница
+ * перерегистрирует канал своей сессией сейчас или при следующем открытии
+ * (pwa/resubscribe.ts). Оформить подписку не удалось (ключа нет,
+ * разрешение снято) — отметка всё равно остаётся: страница оформит её
+ * сама с ключом из getPushConfig.
+ */
+async function handleSubscriptionChange(event: PushSubscriptionChangeEvent): Promise<void> {
+  let subscription = event.newSubscription;
+  const key = event.oldSubscription?.options.applicationServerKey ?? null;
+  if (subscription === null && key !== null) {
+    try {
+      subscription = await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    } catch {
+      subscription = null;
+    }
+  }
+  const cache = await caches.open(PUSH_STATE_CACHE);
+  await cache.put(
+    PUSH_CHANGE_PATH,
+    new Response(JSON.stringify({ changedAt: Date.now(), resubscribed: subscription !== null }), {
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+  const out: ClientMessage = { type: 'push_subscription_changed' };
+  for (const client of await windows()) client.postMessage(out);
+}
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(handleSubscriptionChange(event));
 });

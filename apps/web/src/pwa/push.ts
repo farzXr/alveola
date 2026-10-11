@@ -26,6 +26,37 @@ import { channelsQueryKey, type ContactChannel } from '../channels.ts';
 
 export type PushConfig = Schema<'PushConfig'>;
 
+/** Ключ localStorage: версия предупреждения, принятая при включении push. */
+export const CONSENT_KEY = 'alveola.push.consent';
+
+/** Версия принятого в этом браузере предупреждения; null — не включали. */
+export function readConsent(): string | null {
+  try {
+    return localStorage.getItem(CONSENT_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Запомнить версию принятого предупреждения (включение push). */
+export function rememberConsent(version: string): void {
+  try {
+    localStorage.setItem(CONSENT_KEY, version);
+  } catch {
+    // Хранилище недоступно (приватный режим): перерегистрация после смены
+    // подписки не выполнится, push включают заново вручную.
+  }
+}
+
+/** Забыть согласие (отключение push в этом браузере). */
+export function forgetConsent(): void {
+  try {
+    localStorage.removeItem(CONSENT_KEY);
+  } catch {
+    // См. rememberConsent.
+  }
+}
+
 /** Ключ VAPID (base64url без дополнения) — байты applicationServerKey. */
 export function urlBase64ToUint8Array(value: string): Uint8Array<ArrayBuffer> {
   const base64 = value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
@@ -174,7 +205,7 @@ export async function enablePush(orgId: string, input: EnableInput): Promise<Con
   const created = subscription === null;
   subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   try {
-    return await unwrap(
+    const channel = await unwrap(
       api.POST('/organizations/{orgId}/notifications/channels', {
         params: { path: { orgId } },
         body: {
@@ -185,6 +216,10 @@ export async function enablePush(orgId: string, input: EnableInput): Promise<Con
         },
       }),
     );
+    // Принятая версия предупреждения — для перерегистрации подписки,
+    // которую браузер сменит сам (R1.6.6, resubscribe.ts).
+    rememberConsent(input.consentVersion);
+    return channel;
   } catch (error) {
     if (created) await subscription.unsubscribe();
     throw error;
@@ -210,6 +245,7 @@ export async function disablePush(orgId: string, push: BrowserPush, channel: Con
     }
   }
   await push.subscription?.unsubscribe();
+  forgetConsent();
 }
 
 export function useEnablePush(orgId: string) {

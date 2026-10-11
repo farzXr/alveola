@@ -14,6 +14,7 @@ import { canSomewhere, useAccess, type Action } from '../permissions.ts';
 import { ROLES, SITE_ROLE_LABELS } from '../roles.ts';
 import { useInstallPrompt } from '../pwa/install.ts';
 import { useServiceWorkerMessages } from '../pwa/messages.ts';
+import { usePushResubscription } from '../pwa/resubscribe.ts';
 import { useCurrentUser, useOrganizationId } from '../session.ts';
 import { EmailVerificationBanner } from './EmailVerificationBanner.tsx';
 import { LogoutButton } from './LogoutButton.tsx';
@@ -81,8 +82,12 @@ export function AppLayout() {
   const user = useCurrentUser();
   const access = useAccess();
   // Сообщения сервис-воркера (R0.9.7): код подтверждения push и переход
-  // по щелчку на оповещении — на любом экране организации.
-  useServiceWorkerMessages(useOrganizationId());
+  // по щелчку на оповещении — на любом экране организации; подписка,
+  // сменённая браузером, перерегистрируется при открытии и по сообщению
+  // воркера (R1.6.6).
+  const orgId = useOrganizationId();
+  const recheckPush = usePushResubscription(orgId);
+  useServiceWorkerMessages(orgId, recheckPush);
   const install = useInstallPrompt();
 
   return (
