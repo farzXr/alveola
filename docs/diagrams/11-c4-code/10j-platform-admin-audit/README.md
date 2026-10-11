@@ -33,6 +33,7 @@
 | 02, 10 | Access Guard, Automated Actor Rejector | `staff.Middleware` (область `alveola-platform`, второй фактор, роль `platform:support`) и тип `support.Operator` — без субъекта-сотрудника операция невыразима |
 | 03 | Data Minimization Filter | тип `support.OrganizationSummary` — полей данных организации в нём нет |
 | 04, 05 | Tenant и Device Operations Proxy | методы `support.Console` (`internal/gateway/app/support`) над портами владельцев данных |
+| 06–08 | Audit Writer, Audit Query API, Audit Repository | модуль `internal/admin` за портом `adminport.PlatformAdmin` (RPC `admin.proto`: `RecordAdminAction`, `BeginAdminAction`, `CompleteAdminAction`, `QueryAdminLog`; R1.4.2): `app/audit` (`Writer`, `QueryService`), `adapter/repo` (`AuditRepo` — запись ролью `alveola_audit_writer`, `AuditReader` — чтение ролью `alveola_audit_reader`). Чтение клиентских данных — запись `CLIENT_DATA_VIEWED` до выдачи; отклонённая попытка сотрудника — запись `FAILED` (`staff.WithRefusals`) |
 
 ## Три компонента, существующих как ограничения
 

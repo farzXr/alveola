@@ -98,7 +98,7 @@ var operationsWithoutOrg = []string{"GetCurrentUser", "CreateOrganization", "Acc
 // слушатель консоли, сотрудник платформы действует поперёк организаций
 // по назначению. Периметр консоли (второй фактор, роль, область Keycloak)
 // и фиксация чтений проверяет support_test.go.
-var supportOperations = []string{"SupportListOrganizations"}
+var supportOperations = []string{"SupportListOrganizations", "SupportListAuditLog"}
 
 // target — путь и тело операции op для ресурсов организации t в маршруте
 // организации org.

@@ -22,6 +22,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	adminrepo "alveola/internal/admin/adapter/repo"
+	adminapp "alveola/internal/admin/app"
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/binding"
@@ -212,9 +214,13 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	t.Cleanup(srv.Close)
 
 	// Консоль поддержки (R1.4.1): свой слушатель, как newSupportServer.
+	// Журнал операторов — настоящий модуль admin (R1.4.2).
+	audit := adminapp.New(adminapp.Deps{Repo: adminrepo.NewAuditRepo(e.pool), Reader: adminrepo.NewAuditReader(e.pool),
+		Keys: keys, Tenants: tenants, Clock: clk, Logger: logger})
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: logger})
 	supportMux := http.NewServeMux()
-	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: support.New(support.Deps{Tenants: tenants})}), pw, logger,
-		httpin.Options{Auth: staff.Middleware(a, clk, pw), Include: httpin.IsConsole})
+	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,
+		httpin.Options{Auth: staff.Middleware(a, clk, pw, staff.WithRefusals(console.RecordRefusal)), Include: httpin.IsConsole})
 	supportSrv := httptest.NewServer(supportMux)
 	t.Cleanup(supportSrv.Close)
 	return &stack{env: e, srv: srv, support: supportSrv, idp: idp, ch: chConn, authz: decider, devices: registry,

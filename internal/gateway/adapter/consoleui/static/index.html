@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/console.css">
   <script src="/console.js" defer></script>
   <script src="/orgs.js" defer></script>
+  <script src="/audit.js" defer></script>
 </head>
 <body>
   <header>
@@ -24,6 +25,7 @@
 
   <nav id="tabs" hidden>
     <button type="button" data-tab="orgs" aria-pressed="true">Организации</button>
+    <button type="button" data-tab="audit" aria-pressed="false">Журнал аудита</button>
   </nav>
 
   <main>
@@ -54,6 +56,27 @@
         <tbody></tbody>
       </table>
       <button type="button" id="orgs-more" hidden>Показать ещё</button>
+    </section>
+
+    <section id="tab-audit" data-panel="audit" hidden>
+      <p>Каждое чтение данных организаций и каждое действие сотрудника записываются в журнал; просмотр журнала — тоже.</p>
+      <form id="audit-filter">
+        <label>Организация (идентификатор) <input name="orgId" autocomplete="off"></label>
+        <label>Сотрудник (идентификатор) <input name="operatorId" autocomplete="off"></label>
+        <label>С <input name="from" type="datetime-local"></label>
+        <label>По <input name="to" type="datetime-local"></label>
+        <button type="submit">Показать</button>
+      </form>
+      <table id="audit-table">
+        <thead>
+          <tr>
+            <th>Время</th><th>Сотрудник</th><th>Действие</th><th>Фаза</th><th>Исход</th>
+            <th>Организация</th><th>Объект</th><th>Основание</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <button type="button" id="audit-more" hidden>Показать ещё</button>
     </section>
   </main>
 </body>

@@ -161,6 +161,15 @@ message RecordAdminActionRequest {
   string reason_code = 6;
   ActionOutcome outcome = 7;
   string idempotency_key = 8;
+  // Состояние объекта после действия, JSON. Хранится зашифрованным
+  // ключом организации (after_state_ciphertext): может содержать
+  // персональные данные, которые иначе нельзя было бы обезличить в
+  // неизменяемой записи. Пусто у записи уровня платформы — ключа нет.
+  string after_state = 9;
+  // Уточнение основания свободным текстом (причина, введённая
+  // сотрудником). Хранится только зашифрованным вместе с after_state:
+  // reason_code остаётся кодом из закрытого перечня.
+  string reason_detail = 10;
 }
 
 message RecordAdminActionResponse {
@@ -174,6 +183,11 @@ message BeginAdminActionRequest {
   string target_type = 4;
   string target_id = 5;
   string reason_code = 6;
+  // Состояние объекта до действия, JSON (before_state_ciphertext).
+  string before_state = 7;
+  // Уточнение основания свободным текстом — зашифрованным, как у
+  // RecordAdminActionRequest.reason_detail.
+  string reason_detail = 8;
 }
 
 message BeginAdminActionResponse {
@@ -183,7 +197,11 @@ message BeginAdminActionResponse {
 message CompleteAdminActionRequest {
   string correlation_id = 1;
   ActionOutcome outcome = 2;
+  // Хранится зашифрованным вместе с after_state: текст отказа может
+  // содержать сведения об объекте.
   string failure_reason = 3;
+  // Состояние объекта после действия, JSON (after_state_ciphertext).
+  string after_state = 4;
 }
 
 message CompleteAdminActionResponse {

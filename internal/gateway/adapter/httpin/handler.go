@@ -2,6 +2,7 @@ package httpin
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -119,7 +120,7 @@ func Register(mux *http.ServeMux, si api.StrictServerInterface, pw httpx.Problem
 	})
 	api.HandlerWithOptions(strict, api.StdHTTPServerOptions{
 		BaseURL:    BaseURL,
-		BaseRouter: authMux{mux: mux, opts: opts},
+		BaseRouter: authMux{mux: mux, opts: opts, pw: pw},
 		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			pw.Write(w, r, paramError(err))
 		},
@@ -158,6 +159,7 @@ func methodNotAllowed(allow string) http.Handler {
 type authMux struct {
 	mux  *http.ServeMux
 	opts Options
+	pw   httpx.ProblemWriter
 }
 
 func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
@@ -165,7 +167,7 @@ func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 		return
 	}
 	if public, ok := m.opts.Public[pattern]; ok {
-		h := dropEmptyQuery(public)
+		h := dropEmptyQuery(public, m.pw)
 		if m.opts.RateLimit != nil {
 			h = m.opts.RateLimit(h)
 		}
@@ -176,7 +178,7 @@ func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 	if custom, ok := m.opts.Custom[pattern]; ok {
 		next = custom
 	}
-	next = dropEmptyQuery(next)
+	next = dropEmptyQuery(next, m.pw)
 	if m.opts.Idempotency != nil {
 		next = m.opts.Idempotency(next)
 	}
@@ -196,6 +198,12 @@ func (m authMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 // form (explode: false): siteIds, deviceIds и перечни состояний.
 var arrayQuery = map[string]bool{"deviceIds": true, "siteIds": true, "status": true, "state": true}
 
+// timeQuery — параметры запроса контракта с форматом date-time.
+var timeQuery = map[string]bool{"from": true, "to": true}
+
+// errEmptyTime — пустое значение параметра date-time.
+var errEmptyTime = errors.New("httpin: пустое значение параметра даты и времени")
+
 // dropEmptyQuery убирает из запроса параметры-массивы с пустым значением
 // («?deviceIds=»): для массива в стиле form пустое значение — массив без
 // элементов, то есть «фильтра нет» (контракт прямо говорит это о
@@ -209,11 +217,20 @@ var arrayQuery = map[string]bool{"deviceIds": true, "siteIds": true, "status": t
 // (Schemathesis, негативный проход: «limit=» обязан отвергаться); для
 // строки пустое значение допустимо схемой и обработчик трактует его как
 // отсутствие (cursor, returnTo).
-func dropEmptyQuery(next http.Handler) http.Handler {
+//
+// Пустое значение параметра с форматом date-time (timeQuery) — 400
+// (R1.4.2): пустая строка — не момент времени, а разборщик oapi-codegen
+// принимал её как отсутствие параметра и отвечал 200 на неверный по схеме
+// запрос (Schemathesis, негативный проход supportListAuditLog: «to=»).
+func dropEmptyQuery(next http.Handler, pw httpx.ProblemWriter) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		changed := false
 		for k, vs := range q {
+			if timeQuery[k] && slices.Contains(vs, "") {
+				pw.Write(w, r, apperr.Wrap(apperr.BadRequest, fmt.Errorf("%w: %s", errEmptyTime, k)))
+				return
+			}
 			if arrayQuery[k] && !slices.ContainsFunc(vs, func(v string) bool { return v != "" }) {
 				q.Del(k)
 				changed = true

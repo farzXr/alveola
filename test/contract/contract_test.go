@@ -38,6 +38,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
+	adminport "alveola/internal/admin/port"
+	adminmocks "alveola/internal/admin/port/mocks"
 	deviceport "alveola/internal/device/identity/port"
 	devicemocks "alveola/internal/device/identity/port/mocks"
 	runtimeport "alveola/internal/device/runtime/port"
@@ -97,7 +99,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 // (сервер support контракта) с токеном сотрудника со вторым фактором.
 // Задача, реализующая операцию консоли, дописывает её сюда и в
 // schemathesis.toml.
-var supportOperations = []string{"supportListOrganizations"}
+var supportOperations = []string{"supportListOrganizations", "supportListAuditLog"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -663,8 +665,31 @@ func TestSchemathesis(t *testing.T) {
 	supportAddr, ok := supportLn.Addr().(*net.TCPAddr)
 	require.True(t, ok)
 	supportPort := supportAddr.Port
+	// Журнал операторов (R1.4.2): запись чтений — успех; журнал — начало
+	// и завершение одной операции и чтение уровня платформы.
+	audit := adminmocks.NewPlatformAdmin(t)
+	audit.EXPECT().RecordAdminAction(mock.Anything, mock.Anything).
+		Return(adminport.RecordAdminActionResponse{AuditID: uuid.New()}, nil).Maybe()
+	corr, at := uuid.New(), time.Now().UTC().Truncate(time.Second)
+	audit.EXPECT().QueryAdminLog(mock.Anything, mock.Anything).Return(adminport.QueryAdminLogResponse{
+		Entries: []adminport.AdminLogEntry{
+			{AuditID: uuid.New(), TenantID: tenant, TenantName: "Школа", Actor: adminport.Actor{
+				Type: adminport.ActorPlatformOperator, ID: "op-1"}, Action: adminport.ActionTenantBlocked,
+				TargetType: "organization", TargetID: tenant.String(), ReasonCode: adminport.ReasonTermsViolation,
+				Phase: adminport.PhaseComplete, CorrelationID: corr, Outcome: adminport.OutcomeSucceeded, OccurredAt: at},
+			{AuditID: uuid.New(), TenantID: tenant, TenantName: "Школа", Actor: adminport.Actor{
+				Type: adminport.ActorPlatformOperator, ID: "op-1"}, Action: adminport.ActionTenantBlocked,
+				TargetType: "organization", TargetID: tenant.String(), ReasonCode: adminport.ReasonTermsViolation,
+				Phase: adminport.PhaseBegin, CorrelationID: corr, OccurredAt: at.Add(-time.Second)},
+			{AuditID: uuid.New(), Actor: adminport.Actor{Type: adminport.ActorPlatformOperator, ID: "op-2"},
+				Action: adminport.ActionClientDataViewed, TargetType: "audit_log", TargetID: "*",
+				ReasonCode: adminport.ReasonSupportRequest, Phase: adminport.PhaseSingle,
+				Outcome: adminport.OutcomeSucceeded, OccurredAt: at.Add(-time.Minute)},
+		}, Page: adminport.PageResponse{NextCursor: "next"},
+	}, nil).Maybe()
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: logger})
 	supportMux := http.NewServeMux()
-	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: support.New(support.Deps{Tenants: tenants})}), pw, logger,
+	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,
 		httpin.Options{
 			Auth:        staff.Middleware(a, clock.System{}, pw),
 			Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -87,4 +88,135 @@ func nullUUID(id uuid.UUID) *sql.Null[uuid.UUID] {
 
 func nullJSON(raw json.RawMessage) *sql.Null[types.JSON[json.RawMessage]] {
 	return &sql.Null[types.JSON[json.RawMessage]]{V: types.NewJSON(raw), Valid: len(raw) > 0}
+}
+
+// AuditReader — чтение журнала ролью alveola_audit_reader (строка И-9
+// реестра служебных доступов): выборка поперёк организаций, включая
+// записи уровня платформы. Права записи у роли нет, у роли записи нет
+// права чтения — роли разделены (10j/08, auditRole).
+type AuditReader struct {
+	pool *pg.Pool
+}
+
+var _ audit.Reader = (*AuditReader)(nil)
+
+// NewAuditReader возвращает чтение журнала.
+func NewAuditReader(pool *pg.Pool) *AuditReader { return &AuditReader{pool: pool} }
+
+// auditColumns — колонки записи в порядке scanEntry.
+const auditColumns = `audit_id, tenant_id, tenant_name_ciphertext, actor_type, actor_id, action, target_type,
+	target_id, reason_code, before_state_ciphertext, after_state_ciphertext, phase, correlation_id, outcome, occurred_at`
+
+// Query — audit.Reader: записи по отбору, новые первыми (индексы
+// audit_log_tenant_occurred_idx и audit_log_actor_occurred_idx).
+func (r *AuditReader) Query(ctx context.Context, f audit.Filter) ([]audit.Entry, error) {
+	var (
+		tenant       *uuid.UUID
+		actor        *string
+		from, to     *time.Time
+		afterAt      *time.Time
+		afterID      *uuid.UUID
+		actionFilter = f.Actions
+	)
+	if f.TenantID != uuid.Nil {
+		tenant = &f.TenantID
+	}
+	if f.ActorID != "" {
+		actor = &f.ActorID
+	}
+	if !f.From.IsZero() {
+		v := f.From.UTC()
+		from = &v
+	}
+	if !f.To.IsZero() {
+		v := f.To.UTC()
+		to = &v
+	}
+	if f.After != nil {
+		at := f.After.OccurredAt.UTC()
+		afterAt, afterID = &at, &f.After.AuditID
+	}
+	if actionFilter == nil {
+		actionFilter = []string{}
+	}
+	var out []audit.Entry
+	// И-9 tenant-isolation.md: чтение журнала операторов поперёк организаций.
+	err := r.pool.InSystemTx(ctx, pg.RoleAuditReader, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+auditColumns+` FROM audit.audit_log
+			WHERE ($1::uuid IS NULL OR tenant_id = $1)
+			  AND (cardinality($2::text[]) = 0 OR action = ANY ($2))
+			  AND ($3::text IS NULL OR actor_id = $3)
+			  AND ($4::timestamptz IS NULL OR occurred_at >= $4)
+			  AND ($5::timestamptz IS NULL OR occurred_at < $5)
+			  AND ($6::timestamptz IS NULL OR (occurred_at, audit_id) < ($6, $7::uuid))
+			ORDER BY occurred_at DESC, audit_id DESC
+			LIMIT $8`, tenant, actionFilter, actor, from, to, afterAt, afterID, f.Limit)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, scanEntry)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("журнал аудита: чтение: %w", err)
+	}
+	return out, nil
+}
+
+// ByCorrelation — audit.Reader: запись фазы phase операции corr.
+func (r *AuditReader) ByCorrelation(ctx context.Context, corr uuid.UUID, phase audit.Phase) (audit.Entry, bool, error) {
+	var (
+		e     audit.Entry
+		found bool
+	)
+	// И-9 tenant-isolation.md: запись начала операции для её завершения.
+	err := r.pool.InSystemTx(ctx, pg.RoleAuditReader, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+auditColumns+` FROM audit.audit_log
+			WHERE correlation_id = $1 AND phase = $2
+			ORDER BY occurred_at, audit_id
+			LIMIT 1`, corr, string(phase))
+		if err != nil {
+			return err
+		}
+		all, err := pgx.CollectRows(rows, scanEntry)
+		if err != nil {
+			return err
+		}
+		if len(all) > 0 {
+			e, found = all[0], true
+		}
+		return nil
+	})
+	if err != nil {
+		return audit.Entry{}, false, fmt.Errorf("журнал аудита: чтение операции: %w", err)
+	}
+	return e, found, nil
+}
+
+// scanEntry — строка audit.audit_log в записи журнала.
+func scanEntry(row pgx.CollectableRow) (audit.Entry, error) {
+	var (
+		e                audit.Entry
+		tenant, corr     *uuid.UUID
+		actorType, phase string
+		outcome          *string
+		before, after    []byte
+		tenantName       []byte
+	)
+	if err := row.Scan(&e.AuditID, &tenant, &tenantName, &actorType, &e.Actor.ID, &e.Action, &e.TargetType,
+		&e.TargetID, &e.ReasonCode, &before, &after, &phase, &corr, &outcome, &e.OccurredAt); err != nil {
+		return audit.Entry{}, err
+	}
+	if tenant != nil {
+		e.TenantID = *tenant
+	}
+	if corr != nil {
+		e.CorrelationID = *corr
+	}
+	if outcome != nil {
+		e.Outcome = audit.Outcome(*outcome)
+	}
+	e.Actor.Type, e.Phase, e.OccurredAt = audit.ActorType(actorType), audit.Phase(phase), e.OccurredAt.UTC()
+	e.TenantNameCiphertext, e.BeforeStateCiphertext, e.AfterStateCiphertext = tenantName, before, after
+	return e, nil
 }

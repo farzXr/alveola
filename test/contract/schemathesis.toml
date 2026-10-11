@@ -374,3 +374,23 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "supportListOrganizations"
 checks.ignored_auth.enabled = true
+
+# GET /support/audit-log (R1.4.2): журнал операторов из мока порта admin —
+# начало и завершение одной операции (phase, correlationId) и запись уровня
+# платформы без организации. orgId — организация теста: со случайной
+# строкой ответ — 400 (не идентификатор), и схема ответа 200 не
+# проверялась бы. Фильтры, страницы и расшифровку названий проверяют
+# интеграционные тесты модуля admin.
+#
+# «Неверные данные отвергаются» (negative_data_rejection) выключена: из
+# негативных примеров операции у неё остаётся только неизвестный параметр
+# запроса (x-schemathesis-unknown-property), а Gateway, как у всех
+# операций, неизвестные параметры запроса игнорирует — контракт их не
+# запрещает. Неверные значения объявленных параметров (orgId не
+# идентификатор, пустой и неверный from/to, limit вне 1–200) отвергаются
+# 400 — это проверяет модульный тест TestSupportListAuditLog; код и схема
+# ответа негативного прохода проверяются как обычно.
+[[operations]]
+include-operation-id = "supportListAuditLog"
+parameters = { "query.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.negative_data_rejection.enabled = false

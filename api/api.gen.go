@@ -241,6 +241,27 @@ func (e AuditLogEntryOutcome) Valid() bool {
 	}
 }
 
+// Defines values for AuditLogEntryPhase.
+const (
+	AuditLogEntryPhaseBegin    AuditLogEntryPhase = "begin"
+	AuditLogEntryPhaseComplete AuditLogEntryPhase = "complete"
+	AuditLogEntryPhaseSingle   AuditLogEntryPhase = "single"
+)
+
+// Valid indicates whether the value is a known member of the AuditLogEntryPhase enum.
+func (e AuditLogEntryPhase) Valid() bool {
+	switch e {
+	case AuditLogEntryPhaseBegin:
+		return true
+	case AuditLogEntryPhaseComplete:
+		return true
+	case AuditLogEntryPhaseSingle:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ContactChannelChannel.
 const (
 	ContactChannelChannelEmail ContactChannelChannel = "email"
@@ -2274,30 +2295,44 @@ type AlertList struct {
 
 // AuditLogEntry defines model for AuditLogEntry.
 type AuditLogEntry struct {
+	// Action Значение alveola.admin.v1.AdminAction без префикса: TENANT_BLOCKED, TENANT_UNBLOCKED, LIMIT_OVERRIDE_SET, DEVICE_FORCE_REBOUND, CLAIM_CODE_RESET, CERTIFICATE_REVOKED, CLIENT_DATA_VIEWED (чтение клиентских данных сотрудником, FR-35).
 	Action  string  `json:"action"`
 	ActorId *string `json:"actorId,omitempty"`
 
 	// ActorType В административном журнале актором всегда является сотрудник платформы. Действия участников организации и автоматики — в отдельном журнале /organizations/{orgId}/audit-log: совмещение их в одной таблице несовместимо одновременно с требованием неизменяемости и с требованием обезличивания при удалении данных организации.
-	ActorType  AuditLogEntryActorType `json:"actorType"`
-	Id         string                 `json:"id"`
-	OccurredAt time.Time              `json:"occurredAt"`
-	OrgId      *string                `json:"orgId,omitempty"`
+	ActorType AuditLogEntryActorType `json:"actorType"`
+
+	// CorrelationId Связывает записи begin и complete одной операции.
+	CorrelationId *string   `json:"correlationId,omitempty"`
+	Id            string    `json:"id"`
+	OccurredAt    time.Time `json:"occurredAt"`
+	OrgId         *string   `json:"orgId,omitempty"`
 
 	// OrgName Название организации на момент действия. Журнал переживает удаление организации, поэтому ссылки на неё нет (06-data-contracts.md, раздел 4.1). После удаления данных организации значение становится недоступным: оно хранится зашифрованным её ключом, а ключ при удалении уничтожается — обезличивание неизменяемой записи достижимо только так.
-	OrgName *string               `json:"orgName,omitempty"`
+	OrgName *string `json:"orgName,omitempty"`
+
+	// Outcome Отсутствует у записи начала операции (phase = begin).
 	Outcome *AuditLogEntryOutcome `json:"outcome,omitempty"`
 
-	// ReasonCode Код основания из закрытого перечня вместо свободного текста: произвольная строка позволяла внести в неизменяемую запись персональные данные, которые затем невозможно обезличить.
+	// Phase Двухфазная запись длительной операции: begin пишется до действия, complete — после, обе с одним correlationId. Запись begin без complete — операция начата, исход неизвестен.
+	Phase *AuditLogEntryPhase `json:"phase,omitempty"`
+
+	// ReasonCode Код основания из закрытого перечня вместо свободного текста: произвольная строка позволяла внести в неизменяемую запись персональные данные, которые затем невозможно обезличить. Значения: SUPPORT_REQUEST, TERMS_VIOLATION, VIOLATION_RESOLVED, OWNERSHIP_TRANSFER; у отклонённой попытки — причина отказа MFA_REQUIRED либо PERMISSION_DENIED. Причина, введённая сотрудником, хранится только зашифрованной ключом организации и в журнале не показывается.
 	ReasonCode *string `json:"reasonCode,omitempty"`
 	TargetId   *string `json:"targetId,omitempty"`
-	TargetType string  `json:"targetType"`
+
+	// TargetType organization, device, audit_log либо platform.
+	TargetType string `json:"targetType"`
 }
 
 // AuditLogEntryActorType В административном журнале актором всегда является сотрудник платформы. Действия участников организации и автоматики — в отдельном журнале /organizations/{orgId}/audit-log: совмещение их в одной таблице несовместимо одновременно с требованием неизменяемости и с требованием обезличивания при удалении данных организации.
 type AuditLogEntryActorType string
 
-// AuditLogEntryOutcome defines model for AuditLogEntry.Outcome.
+// AuditLogEntryOutcome Отсутствует у записи начала операции (phase = begin).
 type AuditLogEntryOutcome string
+
+// AuditLogEntryPhase Двухфазная запись длительной операции: begin пишется до действия, complete — после, обе с одним correlationId. Запись begin без complete — операция начата, исход неизвестен.
+type AuditLogEntryPhase string
 
 // AuditLogPage defines model for AuditLogPage.
 type AuditLogPage struct {
@@ -2381,9 +2416,11 @@ type CustomLimitOverride struct {
 	DeviceLimit          *int       `json:"deviceLimit,omitempty"`
 	ExpiresAt            *time.Time `json:"expiresAt,omitempty"`
 	HistoryRetentionDays *int       `json:"historyRetentionDays,omitempty"`
-	Reason               string     `json:"reason"`
-	RulesPerDeviceLimit  *int       `json:"rulesPerDeviceLimit,omitempty"`
-	UserLimit            *int       `json:"userLimit,omitempty"`
+
+	// Reason Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается).
+	Reason              SupportReason `json:"reason"`
+	RulesPerDeviceLimit *int          `json:"rulesPerDeviceLimit,omitempty"`
+	UserLimit           *int          `json:"userLimit,omitempty"`
 }
 
 // DataRequest defines model for DataRequest.
@@ -3181,6 +3218,9 @@ type SupportOrganizationList struct {
 	NextCursor *string               `json:"nextCursor,omitempty"`
 }
 
+// SupportReason Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается).
+type SupportReason = string
+
 // TelemetryHistory defines model for TelemetryHistory.
 type TelemetryHistory struct {
 	// AqiFormulaVersions Версии методики расчёта, встреченные в запрошенном окне. Массив, а не скаляр: окно может охватывать смену методики, и тогда одно значение его не описывает. Версия указывается также на каждой точке (06-data-contracts.md, раздел 5.4). Пустое окно — пустой массив: версий в нём нет.
@@ -3963,7 +4003,9 @@ type SupportFindDeviceParams struct {
 // SupportForceRebindDeviceJSONBody defines parameters for SupportForceRebindDevice.
 type SupportForceRebindDeviceJSONBody struct {
 	NewOrgId string `json:"newOrgId"`
-	Reason   string `json:"reason"`
+
+	// Reason Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается).
+	Reason SupportReason `json:"reason"`
 }
 
 // SupportForceRebindDeviceParams defines parameters for SupportForceRebindDevice.
@@ -3974,7 +4016,8 @@ type SupportForceRebindDeviceParams struct {
 
 // SupportResetClaimCodeJSONBody defines parameters for SupportResetClaimCode.
 type SupportResetClaimCodeJSONBody struct {
-	Reason string `json:"reason"`
+	// Reason Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается).
+	Reason SupportReason `json:"reason"`
 }
 
 // SupportResetClaimCodeParams defines parameters for SupportResetClaimCode.
@@ -3993,7 +4036,8 @@ type SupportListOrganizationsParams struct {
 
 // SupportBlockOrganizationJSONBody defines parameters for SupportBlockOrganization.
 type SupportBlockOrganizationJSONBody struct {
-	Reason string `json:"reason"`
+	// Reason Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается).
+	Reason SupportReason `json:"reason"`
 }
 
 // SupportBlockOrganizationParams defines parameters for SupportBlockOrganization.
@@ -4010,7 +4054,8 @@ type SupportSetLimitOverrideParams struct {
 
 // SupportUnblockOrganizationJSONBody defines parameters for SupportUnblockOrganization.
 type SupportUnblockOrganizationJSONBody struct {
-	Reason string `json:"reason"`
+	// Reason Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается).
+	Reason SupportReason `json:"reason"`
 }
 
 // SupportUnblockOrganizationParams defines parameters for SupportUnblockOrganization.

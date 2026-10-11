@@ -276,7 +276,8 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	az := authz.NewEmbedded(tenants.RoleSource(), authz.Locators{Site: tenants.SiteLocator()})
 	_, err = newNotifications(pool, bus, notificationJobs, email, webPush, contacts, newTenants(tenants), az, newClock(), tel)
 	require.NoError(t, err)
-	support, err := newSupportServer(cfg, tel, pw, authenticator, newClock(), ConsoleSessions{}, rdb, newTenants(tenants))
+	support, err := newSupportServer(cfg, tel, pw, authenticator, newClock(), ConsoleSessions{}, rdb, newTenants(tenants),
+		newAdmin(pool, keys, newTenants(tenants), newClock(), tel.Logger))
 	require.NoError(t, err)
 	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
 	require.NoError(t, err)

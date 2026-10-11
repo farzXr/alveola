@@ -14,12 +14,15 @@ package support
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
+	adminport "alveola/internal/admin/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
 	tenantport "alveola/internal/tenant/port"
@@ -94,16 +97,63 @@ type Deps struct {
 	// Tenants — реестр организаций: перечень (ListTenants) и отчёт об
 	// использовании (GetUsageReport) для счётчиков.
 	Tenants tenantport.Tenant
+	// Audit — журнал операторов модуля admin (R1.4.2): каждое чтение
+	// клиентских данных и каждое действие сотрудника записываются ДО
+	// выдачи данных и до выполнения действия.
+	Audit adminport.PlatformAdmin
+	// Logger — журнал процесса: отказ записи отклонённой попытки
+	// (RecordRefusal) ответ не меняет.
+	Logger *slog.Logger
 }
 
 // Console — операции консоли поддержки.
 type Console struct {
 	tenants tenantport.Tenant
+	audit   adminport.PlatformAdmin
+	logger  *slog.Logger
 }
 
 // New собирает консоль.
 func New(d Deps) *Console {
-	return &Console{tenants: d.Tenants}
+	logger := d.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Console{tenants: d.Tenants, audit: d.Audit, logger: logger}
+}
+
+// actor — субъект записи журнала: сотрудник платформы.
+func (o Operator) actor() adminport.Actor {
+	return adminport.Actor{Type: adminport.ActorPlatformOperator, ID: o.id}
+}
+
+// Объекты записей журнала (target_type).
+const (
+	TargetOrganization = "organization"
+	TargetDevice       = "device"
+	TargetAuditLog     = "audit_log"
+	TargetPlatform     = "platform"
+)
+
+// viewed записывает чтение клиентских данных (CLIENT_DATA_VIEWED, FR-35,
+// US-706) по каждой организации tenants: запись — на организацию, чьи
+// данные показаны, с её названием на момент чтения (шифротекстом её
+// ключа). Записи — параллельно, не больше countWorkers сразу; отказ любой
+// записи — отказ чтения: данные без свидетельства не выдаются.
+func (c *Console) viewed(ctx context.Context, op Operator, targetType string, ids []uuid.UUID) error {
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(countWorkers)
+	for _, id := range ids {
+		g.Go(func() error {
+			_, err := c.audit.RecordAdminAction(gctx, adminport.RecordAdminActionRequest{
+				TenantID: id, Actor: op.actor(), Action: adminport.ActionClientDataViewed,
+				TargetType: targetType, TargetID: id.String(), ReasonCode: adminport.ReasonSupportRequest,
+				Outcome: adminport.OutcomeSucceeded,
+			})
+			return err
+		})
+	}
+	return g.Wait()
 }
 
 // ListOrganizations — перечень организаций со статусом, тарифом и
@@ -112,7 +162,8 @@ func New(d Deps) *Console {
 // Management; решение Р-11); запросы по организациям страницы идут
 // параллельно, но не больше countWorkers сразу. Отказ отчёта любой
 // организации — отказ перечня: перечень с пропущенными счётчиками выглядел
-// бы как организация без устройств.
+// бы как организация без устройств. Перед выдачей каждая организация
+// страницы получает запись чтения в журнале аудита (R1.4.2, viewed).
 func (c *Console) ListOrganizations(ctx context.Context, op Operator, f OrganizationFilter) ([]OrganizationSummary, string, error) {
 	resp, err := c.tenants.ListTenants(ctx, tenantport.ListTenantsRequest{
 		SupportOperatorID: op.ID(), Statuses: f.Statuses, Query: f.Query, Cursor: f.Cursor, Limit: f.Limit,
@@ -139,5 +190,113 @@ func (c *Console) ListOrganizations(ctx context.Context, op Operator, f Organiza
 	if err := g.Wait(); err != nil {
 		return nil, "", err
 	}
+	ids := make([]uuid.UUID, 0, len(out))
+	for _, o := range out {
+		ids = append(ids, o.ID)
+	}
+	if err := c.viewed(ctx, op, TargetOrganization, ids); err != nil {
+		return nil, "", err
+	}
 	return out, resp.Result.NextCursor, nil
+}
+
+// AuditFilter — отбор журнала операторов в консоли.
+type AuditFilter struct {
+	// TenantID — организация; uuid.Nil — все.
+	TenantID uuid.UUID
+	// OperatorID — сотрудник; пусто — все.
+	OperatorID string
+	From, To   time.Time
+	Cursor     string
+	Limit      int32
+}
+
+// ListAuditLog — журнал административных действий (FR-35, NFR-AUD-1;
+// QueryAdminLog ролью alveola_audit_reader, И-9): новые записи первыми,
+// название организации — расшифрованное. Само чтение журнала — тоже
+// чтение клиентских данных (в записях — названия организаций): оно
+// записывается в журнал до выдачи как действие уровня платформы с
+// объектом audit_log и организацией отбора в target_id — организация
+// отбора могла быть удалена (журнал её переживает), и снимка её названия
+// уже не сделать.
+func (c *Console) ListAuditLog(ctx context.Context, op Operator, f AuditFilter) ([]adminport.AdminLogEntry, string, error) {
+	resp, err := c.audit.QueryAdminLog(ctx, adminport.QueryAdminLogRequest{
+		TenantID: f.TenantID, ActorID: f.OperatorID,
+		Range: adminport.TimeRange{From: f.From, To: f.To},
+		Page:  adminport.PageRequest{Cursor: f.Cursor, Limit: f.Limit},
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	target := "*"
+	if f.TenantID != uuid.Nil {
+		target = f.TenantID.String()
+	}
+	if _, err := c.audit.RecordAdminAction(ctx, adminport.RecordAdminActionRequest{
+		Actor: op.actor(), Action: adminport.ActionClientDataViewed, TargetType: TargetAuditLog, TargetID: target,
+		ReasonCode: adminport.ReasonSupportRequest, Outcome: adminport.OutcomeSucceeded,
+	}); err != nil {
+		return nil, "", err
+	}
+	return resp.Entries, resp.Page.NextCursor, nil
+}
+
+// refusalActions — действие журнала по маршруту операции консоли:
+// отклонённая попытка записывается тем действием, которое сотрудник
+// пытался выполнить.
+var refusalActions = map[string]adminport.AdminAction{
+	"GET /api/v1/support/organizations":                        adminport.ActionClientDataViewed,
+	"POST /api/v1/support/organizations/{orgId}/block":         adminport.ActionTenantBlocked,
+	"POST /api/v1/support/organizations/{orgId}/unblock":       adminport.ActionTenantUnblocked,
+	"PUT /api/v1/support/organizations/{orgId}/limit-override": adminport.ActionLimitOverrideSet,
+	"GET /api/v1/support/devices":                              adminport.ActionClientDataViewed,
+	"POST /api/v1/support/devices/{deviceId}/force-rebind":     adminport.ActionDeviceForceRebound,
+	"POST /api/v1/support/devices/{deviceId}/reset-claim-code": adminport.ActionClaimCodeReset,
+	"GET /api/v1/support/audit-log":                            adminport.ActionClientDataViewed,
+}
+
+// refusalTimeout — срок записи отклонённой попытки: ответ уже отправлен,
+// и запись не должна держать горутину запроса дольше.
+const refusalTimeout = 5 * time.Second
+
+// RecordRefusal — запись отклонённой попытки сотрудника (10j/02, checks:
+// «каждая проверка при отказе пишет в журнал аудита с указанием
+// причины»; 10j/06, rejectedRule): сотрудник области alveola-platform без
+// второго фактора (401 — MFA_REQUIRED) либо без роли platform:support
+// (403 — PERMISSION_DENIED). Вызывает staff.Middleware (WithRefusals)
+// после ответа; запрос без субъекта (нет токена, токен области клиентов)
+// не записывается — «кто» неизвестен, а журнал запросов без токена
+// превращался бы в журнал сканирования портов. Запись — уровня платформы:
+// объект попытки — идентификатор из пути (организация, устройство), но
+// снимок названия организации ради отказа не делается. Отказ записи — в
+// журнал процесса: ответ уже отправлен.
+func (c *Console) RecordRefusal(r *http.Request, status int) {
+	action, ok := refusalActions[r.Pattern]
+	if !ok {
+		return
+	}
+	p, ok := authn.FromContext(r.Context())
+	if !ok || p.Realm != authn.RealmPlatform || strings.TrimSpace(p.Subject) == "" {
+		return
+	}
+	reason := adminport.ReasonMFARequired
+	if status == http.StatusForbidden {
+		reason = adminport.ReasonPermissionDenied
+	}
+	targetType, targetID := TargetPlatform, "*"
+	if id := r.PathValue("orgId"); id != "" {
+		targetType, targetID = TargetOrganization, id
+	} else if id := r.PathValue("deviceId"); id != "" {
+		targetType, targetID = TargetDevice, id
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), refusalTimeout)
+	defer cancel()
+	_, err := c.audit.RecordAdminAction(ctx, adminport.RecordAdminActionRequest{
+		Actor: adminport.Actor{Type: adminport.ActorPlatformOperator, ID: p.Subject}, Action: action,
+		TargetType: targetType, TargetID: targetID, ReasonCode: reason, Outcome: adminport.OutcomeFailed,
+	})
+	if err != nil {
+		c.logger.ErrorContext(ctx, "support: отклонённая попытка не записана в журнал аудита",
+			"operation", r.Pattern, "status", status, "err", err)
+	}
 }

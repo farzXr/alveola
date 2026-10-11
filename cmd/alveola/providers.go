@@ -12,6 +12,9 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/redis/go-redis/v9"
 
+	adminrepo "alveola/internal/admin/adapter/repo"
+	adminapp "alveola/internal/admin/app"
+	adminport "alveola/internal/admin/port"
 	devicebus "alveola/internal/device/identity/adapter/bus"
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
@@ -468,6 +471,15 @@ func newConsoleSessions(cfg config.Config, c redis.UniversalClient, cipher *cryp
 		session.WithRealm(authn.RealmPlatform))}, nil
 }
 
+// newAdmin — журнал операторов (модуль admin, R1.4.2): запись ролью
+// alveola_audit_writer (только INSERT), чтение — alveola_audit_reader
+// (И-9), персональные данные — шифротекстом ключа организации.
+func newAdmin(pool *pg.Pool, keys *crypto.TenantKeys, tenants tenantport.Tenant, clk clock.Clock,
+	logger *slog.Logger) adminport.PlatformAdmin {
+	return adminapp.New(adminapp.Deps{Repo: adminrepo.NewAuditRepo(pool), Reader: adminrepo.NewAuditReader(pool),
+		Keys: keys, Tenants: tenants, Clock: clk, Logger: logger})
+}
+
 // newBinder — контекст организации запроса с кэшем её состояния
 // (tenantctx, R0.4.2) и подтверждением адреса владельца (R0.4.3).
 func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) *tenantctx.Binder {
@@ -548,17 +560,21 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 // консоли после входа через BFF (R1.4.1; кука __Host-support-sid, вход и
 // выход — /api/v1/auth/* этого же слушателя). Страница консоли — «GET /»
 // (consoleui). Изменяющие операции — с Idempotency-Key (idem.Guard,
-// ключ — сотрудник и ключ клиента). Перечень организаций — R1.4.1;
-// остальные операции консоли отвечают 404, пока их не реализуют задачи
-// R1.4.x.
+// ключ — сотрудник и ключ клиента). Чтения и действия сотрудников, в том
+// числе отклонённые попытки, — в журнал аудита (R1.4.2). Операции консоли,
+// которые ещё не реализованы задачами R1.4.x, отвечают 404.
 func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
-	clk clock.Clock, sessions ConsoleSessions, rdb redis.UniversalClient, tenants tenantport.Tenant) (SupportServer, error) {
+	clk clock.Clock, sessions ConsoleSessions, rdb redis.UniversalClient, tenants tenantport.Tenant,
+	audit adminport.PlatformAdmin) (SupportServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewConsoleCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions.Manager, cookies, pw)
-	console := support.New(support.Deps{Tenants: tenants})
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: tel.Logger})
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: console}), pw, tel.Logger, httpin.Options{
-		Auth: staff.Middleware(a, clk, pw, staff.WithSessions(sessions.Manager, cookies, session.ConsoleOrigins(cfg))),
+		// Отклонённые попытки сотрудников (нет второго фактора или роли)
+		// записываются в журнал аудита (R1.4.2).
+		Auth: staff.Middleware(a, clk, pw, staff.WithSessions(sessions.Manager, cookies, session.ConsoleOrigins(cfg)),
+			staff.WithRefusals(console.RecordRefusal)),
 		// Ключ идемпотентности сотрудника — без организации (у оператора
 		// её нет): сотрудник и ключ клиента.
 		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),

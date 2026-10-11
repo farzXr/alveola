@@ -3,11 +3,14 @@ package httpin_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,10 +20,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"alveola/api"
+	adminport "alveola/internal/admin/port"
+	adminmocks "alveola/internal/admin/port/mocks"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/app/staff"
 	"alveola/internal/gateway/app/support"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/testkit"
@@ -35,6 +41,8 @@ type supportEnv struct {
 	srv     *httptest.Server
 	idp     *testkit.OIDCProvider
 	tenants *tenantmocks.Tenant
+	// audit — журнал операторов модуля admin (R1.4.2).
+	audit *adminmocks.PlatformAdmin
 }
 
 func newSupportEnv(t *testing.T) *supportEnv {
@@ -45,12 +53,36 @@ func newSupportEnv(t *testing.T) *supportEnv {
 	logger := slog.New(slog.DiscardHandler)
 	pw := problem.New(logger)
 	tenants := tenantmocks.NewTenant(t)
+	audit := adminmocks.NewPlatformAdmin(t)
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: logger})
 	mux := http.NewServeMux()
-	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: support.New(support.Deps{Tenants: tenants})}), pw, logger,
-		httpin.Options{Auth: staff.Middleware(a, clock.System{}, pw), Include: httpin.IsConsole})
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,
+		httpin.Options{Auth: staff.Middleware(a, clock.System{}, pw, staff.WithRefusals(console.RecordRefusal)),
+			Include: httpin.IsConsole})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &supportEnv{srv: srv, idp: idp, tenants: tenants}
+	return &supportEnv{srv: srv, idp: idp, tenants: tenants, audit: audit}
+}
+
+// recorded — записи журнала операторов теста (RecordAdminAction).
+func (e *supportEnv) recorded(t *testing.T) func() []adminport.RecordAdminActionRequest {
+	t.Helper()
+	var (
+		mu  sync.Mutex
+		got []adminport.RecordAdminActionRequest
+	)
+	e.audit.EXPECT().RecordAdminAction(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.RecordAdminActionRequest) (adminport.RecordAdminActionResponse, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, req)
+			return adminport.RecordAdminActionResponse{AuditID: uuid.New()}, nil
+		}).Maybe()
+	return func() []adminport.RecordAdminActionRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
 }
 
 // staff — токен сотрудника поддержки sub со вторым фактором.
@@ -109,6 +141,7 @@ func TestSupportListOrganizations_US701(t *testing.T) {
 			return tenantport.GetUsageReportResponse{Usage: u}, nil
 		}).Times(2)
 
+	records := e.recorded(t)
 	status, body := e.do(t, http.MethodGet, "/api/v1/support/organizations?status=trial&status=blockedAdmin&query=+школа+&limit=2",
 		e.staff(t, operator), "")
 	require.Equal(t, http.StatusOK, status, string(body))
@@ -128,6 +161,102 @@ func TestSupportListOrganizations_US701(t *testing.T) {
 	require.NotNil(t, list.NextCursor)
 	assert.Equal(t, office.String(), *list.NextCursor)
 	assert.NotContains(t, string(body), "email", "в ответе нет полей участников")
+
+	// US-706 (R1.4.2): чтение каждой показанной организации записано —
+	// сотрудник, объект, основание.
+	got := records()
+	require.Len(t, got, 2)
+	orgs := map[uuid.UUID]bool{}
+	for _, r := range got {
+		orgs[r.TenantID] = true
+		assert.Equal(t, adminport.Actor{Type: adminport.ActorPlatformOperator, ID: operator}, r.Actor)
+		assert.Equal(t, adminport.ActionClientDataViewed, r.Action)
+		assert.Equal(t, support.TargetOrganization, r.TargetType)
+		assert.Equal(t, r.TenantID.String(), r.TargetID)
+		assert.Equal(t, adminport.ReasonSupportRequest, r.ReasonCode)
+		assert.Equal(t, adminport.OutcomeSucceeded, r.Outcome)
+	}
+	assert.Equal(t, map[uuid.UUID]bool{school: true, office: true}, orgs)
+}
+
+// Чтение без свидетельства не выдаётся: отказ записи в журнал — отказ
+// перечня (503 при недоступном журнале), данных в ответе нет.
+func TestSupportListOrganizations_AuditFailureHidesData(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	org := uuid.New()
+	e.tenants.EXPECT().ListTenants(mock.Anything, mock.Anything).Return(tenantport.ListTenantsResponse{
+		Result: tenantport.TenantPage{Tenants: []tenantport.TenantInfo{{TenantID: org, Name: "Тайная школа"}}},
+	}, nil)
+	e.tenants.EXPECT().GetUsageReport(mock.Anything, mock.Anything).Return(tenantport.GetUsageReportResponse{}, nil)
+	e.audit.EXPECT().RecordAdminAction(mock.Anything, mock.Anything).
+		Return(adminport.RecordAdminActionResponse{}, apperr.Wrap(apperr.Unavailable, errors.New("журнал недоступен")))
+	status, body := e.do(t, http.MethodGet, "/api/v1/support/organizations", e.staff(t, uuid.NewString()), "")
+	assert.Equal(t, http.StatusServiceUnavailable, status)
+	assert.NotContains(t, string(body), "Тайная школа")
+}
+
+// Журнал аудита (FR-35): отбор передаётся модулю admin, записи — в типе
+// контракта (фаза, исход, связь начала и завершения, название
+// организации); само чтение журнала записано как действие уровня
+// платформы с организацией отбора в target_id. Неверный orgId — 400.
+func TestSupportListAuditLog(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	operator, org, corr := uuid.NewString(), uuid.New(), uuid.New()
+	from := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	at := time.Date(2026, 10, 2, 9, 30, 0, 0, time.UTC)
+	e.audit.EXPECT().QueryAdminLog(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.QueryAdminLogRequest) (adminport.QueryAdminLogResponse, error) {
+			assert.Equal(t, org, req.TenantID)
+			assert.Equal(t, "op-9", req.ActorID)
+			assert.Equal(t, from, req.Range.From)
+			assert.True(t, req.Range.To.IsZero())
+			assert.Equal(t, int32(10), req.Page.Limit)
+			return adminport.QueryAdminLogResponse{Entries: []adminport.AdminLogEntry{
+				{AuditID: uuid.New(), TenantID: org, TenantName: "Школа № 42", Actor: adminport.Actor{
+					Type: adminport.ActorPlatformOperator, ID: "op-9"}, Action: adminport.ActionTenantBlocked,
+					TargetType: support.TargetOrganization, TargetID: org.String(), ReasonCode: adminport.ReasonTermsViolation,
+					Phase: adminport.PhaseBegin, CorrelationID: corr, OccurredAt: at},
+				{AuditID: uuid.New(), Actor: adminport.Actor{Type: adminport.ActorPlatformOperator, ID: "op-9"},
+					Action: adminport.ActionClientDataViewed, TargetType: support.TargetAuditLog, TargetID: "*",
+					ReasonCode: adminport.ReasonSupportRequest, Phase: adminport.PhaseSingle,
+					Outcome: adminport.OutcomeSucceeded, OccurredAt: at},
+			}, Page: adminport.PageResponse{NextCursor: "c2"}}, nil
+		})
+	records := e.recorded(t)
+	status, body := e.do(t, http.MethodGet, "/api/v1/support/audit-log?orgId="+org.String()+
+		"&operatorId=op-9&from=2026-10-01T00:00:00Z&limit=10", e.staff(t, operator), "")
+	require.Equal(t, http.StatusOK, status, string(body))
+	var page api.AuditLogPage
+	require.NoError(t, json.Unmarshal(body, &page))
+	require.Len(t, page.Items, 2)
+	begin := page.Items[0]
+	assert.Equal(t, "TENANT_BLOCKED", begin.Action)
+	assert.Equal(t, api.AuditLogEntryActorTypePlatformOperator, begin.ActorType)
+	assert.Equal(t, "Школа № 42", *begin.OrgName)
+	assert.Equal(t, org.String(), *begin.OrgId)
+	assert.Equal(t, api.AuditLogEntryPhaseBegin, *begin.Phase)
+	assert.Nil(t, begin.Outcome, "у записи начала исхода нет")
+	assert.Equal(t, corr.String(), *begin.CorrelationId)
+	assert.Equal(t, at, begin.OccurredAt)
+	platform := page.Items[1]
+	assert.Nil(t, platform.OrgId)
+	assert.Nil(t, platform.OrgName)
+	assert.Equal(t, api.AuditLogEntryOutcomeSucceeded, *platform.Outcome)
+	assert.Equal(t, "c2", *page.NextCursor)
+
+	got := records()
+	require.Len(t, got, 1, "чтение журнала — тоже запись")
+	assert.Equal(t, uuid.Nil, got[0].TenantID)
+	assert.Equal(t, support.TargetAuditLog, got[0].TargetType)
+	assert.Equal(t, org.String(), got[0].TargetID)
+	assert.Equal(t, operator, got[0].Actor.ID)
+
+	status, _ = e.do(t, http.MethodGet, "/api/v1/support/audit-log?orgId=школа", e.staff(t, operator), "")
+	assert.Equal(t, http.StatusBadRequest, status)
+	status, _ = e.do(t, http.MethodGet, "/api/v1/support/audit-log?to=", e.staff(t, operator), "")
+	assert.Equal(t, http.StatusBadRequest, status, "пустая строка — не момент времени")
 }
 
 // Перечень недоступен без второго фактора (401 с требованием
@@ -136,6 +265,7 @@ func TestSupportListOrganizations_US701(t *testing.T) {
 func TestSupportListOrganizations_Refusals(t *testing.T) {
 	t.Parallel()
 	e := newSupportEnv(t)
+	e.recorded(t) // отказы сотрудников записываются (TestSupport_RefusalsAreRecorded)
 	now := time.Now()
 	noMFA := e.idp.Sign(t, map[string]any{
 		"iss": e.idp.Issuer(testkit.OIDCPlatformRealm), "sub": uuid.NewString(), "aud": testkit.OIDCPlatformID,
@@ -156,6 +286,51 @@ func TestSupportListOrganizations_Refusals(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, status, "без роли platform:support")
 	status, body := e.do(t, http.MethodGet, "/api/v1/support/organizations?status=frozen", e.staff(t, uuid.NewString()), "")
 	assert.Equal(t, http.StatusBadRequest, status, string(body))
+}
+
+// Отклонённые попытки сотрудников записываются (R1.4.2; 10j/02): без
+// второго фактора — MFA_REQUIRED, без роли — PERMISSION_DENIED, с
+// действием операции и объектом из пути; запрос без токена и с токеном
+// области клиентов не записывается — субъект неизвестен.
+func TestSupport_RefusalsAreRecorded(t *testing.T) {
+	t.Parallel()
+	e := newSupportEnv(t)
+	records := e.recorded(t)
+	now := time.Now()
+	staffNoMFA, staffNoRole := uuid.NewString(), uuid.NewString()
+	noMFA := e.idp.Sign(t, map[string]any{
+		"iss": e.idp.Issuer(testkit.OIDCPlatformRealm), "sub": staffNoMFA, "aud": testkit.OIDCPlatformID,
+		"exp": now.Add(5 * time.Minute).Unix(), "auth_time": now.Unix(), "acr": "1",
+		"realm_access": map[string]any{"roles": []string{authn.PlatformSupport}},
+	})
+	noRole := e.idp.Sign(t, map[string]any{
+		"iss": e.idp.Issuer(testkit.OIDCPlatformRealm), "sub": staffNoRole, "aud": testkit.OIDCPlatformID,
+		"exp": now.Add(5 * time.Minute).Unix(), "auth_time": now.Unix(), "acr": authn.ACRMFA,
+	})
+	org := uuid.NewString()
+	status, _ := e.do(t, http.MethodPost, "/api/v1/support/organizations/"+org+"/block", noMFA, `{"reason":"нарушение условий"}`)
+	require.Equal(t, http.StatusUnauthorized, status)
+	status, _ = e.do(t, http.MethodGet, "/api/v1/support/organizations", noRole, "")
+	require.Equal(t, http.StatusForbidden, status)
+	status, _ = e.do(t, http.MethodGet, "/api/v1/support/organizations", "", "")
+	require.Equal(t, http.StatusUnauthorized, status)
+	status, _ = e.do(t, http.MethodGet, "/api/v1/support/organizations", e.idp.Token(t, uuid.New(), uuid.New()), "")
+	require.Equal(t, http.StatusUnauthorized, status)
+
+	got := records()
+	require.Len(t, got, 2, "записаны только попытки сотрудников с проверенным токеном")
+	byActor := map[string]adminport.RecordAdminActionRequest{}
+	for _, r := range got {
+		byActor[r.Actor.ID] = r
+		assert.Equal(t, adminport.OutcomeFailed, r.Outcome)
+		assert.Equal(t, uuid.Nil, r.TenantID, "отказ — запись уровня платформы")
+	}
+	assert.Equal(t, adminport.ActionTenantBlocked, byActor[staffNoMFA].Action)
+	assert.Equal(t, adminport.ReasonMFARequired, byActor[staffNoMFA].ReasonCode)
+	assert.Equal(t, support.TargetOrganization, byActor[staffNoMFA].TargetType)
+	assert.Equal(t, org, byActor[staffNoMFA].TargetID)
+	assert.Equal(t, adminport.ActionClientDataViewed, byActor[staffNoRole].Action)
+	assert.Equal(t, adminport.ReasonPermissionDenied, byActor[staffNoRole].ReasonCode)
 }
 
 // Сервер без консоли (клиентский слушатель собирает Server без

@@ -39,7 +39,8 @@ func getWith(t *testing.T, url, token string) (int, http.Header, string) {
 // только на http.support_addr и только сотруднику с подтверждённым вторым
 // фактором; клиентский слушатель их не обслуживает (T-71). US-701
 // (R1.4.1): сотрудник со вторым фактором видит перечень организаций со
-// статусом и тарифом; страница консоли — на её слушателе.
+// статусом и тарифом; страница консоли — на её слушателе. US-706
+// (R1.4.2): чтение записано в журнал аудита.
 func TestServe_SupportListener(t *testing.T) {
 	a := setEnv(t)
 	var out bytes.Buffer
@@ -84,6 +85,23 @@ func TestServe_SupportListener(t *testing.T) {
 	assert.Equal(t, api.SupportOrganizationPlanBasic, list.Items[0].Plan)
 	assert.Equal(t, api.TenantStatusActive, list.Items[0].Status)
 	assert.Equal(t, 0, *list.Items[0].DeviceCount)
+
+	// US-706 (R1.4.2): чтение организации сотрудником — в журнале аудита
+	// с субъектом, объектом и временем; журнал читается на том же
+	// слушателе.
+	status, _, body = getWith(t, "http://"+a.support+"/api/v1/support/audit-log?orgId="+tenantID, staff("mfa"))
+	require.Equal(t, http.StatusOK, status, body)
+	var log api.AuditLogPage
+	require.NoError(t, json.Unmarshal([]byte(body), &log))
+	require.Len(t, log.Items, 1)
+	viewed := log.Items[0]
+	assert.Equal(t, "CLIENT_DATA_VIEWED", viewed.Action)
+	assert.Equal(t, api.AuditLogEntryActorTypePlatformOperator, viewed.ActorType)
+	assert.NotEmpty(t, *viewed.ActorId)
+	assert.Equal(t, "organization", viewed.TargetType)
+	assert.Equal(t, tenantID, *viewed.TargetId)
+	assert.Equal(t, "Школа консоли", *viewed.OrgName)
+	assert.WithinDuration(t, time.Now(), viewed.OccurredAt, time.Minute)
 
 	status, h, body = getWith(t, "http://"+a.support+"/", "")
 	assert.Equal(t, http.StatusOK, status)

@@ -61,6 +61,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newIdentityMembers,
 		newSessions,
 		newConsoleSessions,
+		newAdmin,
 		newGatewayMembers,
 		newGatewayBindings,
 		newBinder,

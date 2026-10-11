@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	adminport "alveola/internal/admin/port"
+	adminmocks "alveola/internal/admin/port/mocks"
 	"alveola/internal/gateway/adapter/consoleui"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
@@ -71,10 +73,16 @@ func newConsoleEnv(t *testing.T) *consoleEnv {
 		session.WithRealm(authn.RealmPlatform))
 	cookies := session.NewConsoleCookies(config.Session{CookieName: "__Host-sid", TTL: time.Hour, Secure: true})
 	tenants := tenantmocks.NewTenant(t)
+	// Журнал операторов (R1.4.2) — мок: запись чтений и отказов проверяют
+	// модульные тесты Gateway и интеграционные тесты модуля admin.
+	audit := adminmocks.NewPlatformAdmin(t)
+	audit.EXPECT().RecordAdminAction(mock.Anything, mock.Anything).Return(adminport.RecordAdminActionResponse{}, nil).Maybe()
+	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Logger: logger})
 	bff := httpin.NewBFF(m, cookies, pw)
-	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: support.New(support.Deps{Tenants: tenants})}), pw, logger,
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: console}), pw, logger,
 		httpin.Options{
-			Auth:    staff.Middleware(a, clock.System{}, pw, staff.WithSessions(m, cookies, session.ConsoleOrigins(config.Config{OIDC: cfg}))),
+			Auth: staff.Middleware(a, clock.System{}, pw, staff.WithSessions(m, cookies, session.ConsoleOrigins(config.Config{OIDC: cfg})),
+				staff.WithRefusals(console.RecordRefusal)),
 			Public:  bff.Public(),
 			Custom:  bff.Custom(),
 			Include: httpin.IsConsole,

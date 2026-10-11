@@ -2117,12 +2117,14 @@ export interface components {
             /** Format: date-time */
             completedAt?: string | null;
         };
+        /** @description Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается). */
+        SupportReason: string;
         CustomLimitOverride: {
             deviceLimit?: number;
             rulesPerDeviceLimit?: number;
             userLimit?: number;
             historyRetentionDays?: number;
-            reason: string;
+            reason: components["schemas"]["SupportReason"];
             /** Format: date-time */
             expiresAt?: string;
         };
@@ -2154,15 +2156,27 @@ export interface components {
              */
             actorType: "platformOperator";
             actorId?: string;
+            /** @description Значение alveola.admin.v1.AdminAction без префикса: TENANT_BLOCKED, TENANT_UNBLOCKED, LIMIT_OVERRIDE_SET, DEVICE_FORCE_REBOUND, CLAIM_CODE_RESET, CERTIFICATE_REVOKED, CLIENT_DATA_VIEWED (чтение клиентских данных сотрудником, FR-35). */
             action: string;
+            /** @description organization, device, audit_log либо platform. */
             targetType: string;
             targetId?: string;
-            /** @description Код основания из закрытого перечня вместо свободного текста: произвольная строка позволяла внести в неизменяемую запись персональные данные, которые затем невозможно обезличить. */
+            /** @description Код основания из закрытого перечня вместо свободного текста: произвольная строка позволяла внести в неизменяемую запись персональные данные, которые затем невозможно обезличить. Значения: SUPPORT_REQUEST, TERMS_VIOLATION, VIOLATION_RESOLVED, OWNERSHIP_TRANSFER; у отклонённой попытки — причина отказа MFA_REQUIRED либо PERMISSION_DENIED. Причина, введённая сотрудником, хранится только зашифрованной ключом организации и в журнале не показывается. */
             reasonCode?: string;
             /** Format: date-time */
             occurredAt: string;
-            /** @enum {string} */
+            /**
+             * @description Отсутствует у записи начала операции (phase = begin).
+             * @enum {string}
+             */
             outcome?: "succeeded" | "failed";
+            /**
+             * @description Двухфазная запись длительной операции: begin пишется до действия, complete — после, обе с одним correlationId. Запись begin без complete — операция начата, исход неизвестен.
+             * @enum {string}
+             */
+            phase?: "single" | "begin" | "complete";
+            /** @description Связывает записи begin и complete одной операции. */
+            correlationId?: string | null;
         };
         AuditLogPage: {
             items: components["schemas"]["AuditLogEntry"][];
@@ -4395,7 +4409,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    reason: string;
+                    reason: components["schemas"]["SupportReason"];
                 };
             };
         };
@@ -4473,7 +4487,7 @@ export interface operations {
             content: {
                 "application/json": {
                     newOrgId: string;
-                    reason: string;
+                    reason: components["schemas"]["SupportReason"];
                 };
             };
         };
@@ -4512,7 +4526,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    reason: string;
+                    reason: components["schemas"]["SupportReason"];
                 };
             };
         };
@@ -5404,7 +5418,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    reason: string;
+                    reason: components["schemas"]["SupportReason"];
                 };
             };
         };

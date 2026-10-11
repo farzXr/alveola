@@ -4,6 +4,7 @@
 package staff
 
 import (
+	"context"
 	"net/http"
 
 	"alveola/internal/gateway/app/session"
@@ -19,6 +20,7 @@ type options struct {
 	sessions *session.Manager
 	cookies  session.Cookies
 	origins  []string
+	refusals func(r *http.Request, status int)
 }
 
 // WithSessions включает вход в консоль через BFF (R1.4.1): кроме токена
@@ -29,6 +31,38 @@ type options struct {
 // (session.Middleware). m == nil — только токен в заголовке.
 func WithSessions(m *session.Manager, cookies session.Cookies, origins []string) Option {
 	return func(o *options) { o.sessions, o.cookies, o.origins = m, cookies, origins }
+}
+
+// WithRefusals — запись отклонённых попыток (R1.4.2): после ответа 401
+// (второй фактор не подтверждён либо устарел) или 403 (нет роли) на
+// запрос с проверенным токеном области сотрудников вызывается record с
+// запросом, в контексте которого — субъект (authn.FromContext). Запрос без
+// токена до record не доходит: «кто» неизвестен.
+func WithRefusals(record func(r *http.Request, status int)) Option {
+	return func(o *options) { o.refusals = record }
+}
+
+// passedKey — ключ контекста отметки «проверки пройдены».
+type passedKey struct{}
+
+// statusRecorder запоминает код ответа обработчика.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusRecorder) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
 }
 
 // Middleware — цепочка проверки сотрудника для операций консоли поддержки:
@@ -63,7 +97,27 @@ func Middleware(a *authn.Authenticator, clk clock.Clock, pw httpx.ProblemWriter,
 	stepUp := authn.RequireStepUp(authn.StaffPolicy, clk, pw)
 	role := authn.RequirePlatformRole(authn.PlatformSupport, pw)
 	return func(next http.Handler) http.Handler {
-		full, onlyToken := token(stepUp(role(next))), token(next)
+		checks := stepUp(role(next))
+		if o.refusals != nil {
+			// Обработчик операции отмечает, что проверки пройдены: отказ
+			// самой операции (403 модуля) — не отказ проверок, его
+			// записывает операция.
+			inner := stepUp(role(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if passed, ok := r.Context().Value(passedKey{}).(*bool); ok {
+					*passed = true
+				}
+				next.ServeHTTP(w, r)
+			})))
+			checks = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				passed := false
+				rec := &statusRecorder{ResponseWriter: w}
+				inner.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), passedKey{}, &passed)))
+				if !passed && (rec.status == http.StatusUnauthorized || rec.status == http.StatusForbidden) {
+					o.refusals(r, rec.status)
+				}
+			})
+		}
+		full, onlyToken := token(checks), token(next)
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Выход из консоли — только по сессии: сотрудник, чьё
 			// подтверждение второго фактора устарело, должен иметь

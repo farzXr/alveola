@@ -233,11 +233,14 @@ note bottom of Writer
   числе у владельца, плюс триггеры-
   запреты на строку и на TRUNCATE (08).
 
-  На R0 (R0.2.7) есть запись Entry и
-  порт audit.Repository.Append; Writer
-  с Begin, Complete и Rejected, снимком
+  На R0 (R0.2.7) — запись Entry и порт
+  audit.Repository.Append. Writer с Begin,
+  Complete, Record и Rejected, снимком
   названия и шифрованием ключом
-  организации — задача R1.4.2.
+  организации — R1.4.2. Complete читает
+  запись начала ролью чтения
+  (alveola_audit_reader, И-9): у роли
+  записи права SELECT нет.
 end note
 
 @enduml

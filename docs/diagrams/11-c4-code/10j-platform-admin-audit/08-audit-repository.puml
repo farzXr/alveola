@@ -34,8 +34,10 @@ package "internal/admin/adapter/repo" #E8F5E9 {
         Завершение двухфазной операции —
         вторая запись (phase = COMPLETE,
         correlation_id), а не отдельный метод.
-        Чтение журнала (Query) добавляется
-        с Audit Query API консоли (R1.4.2)
+        Чтение журнала — отдельный порт
+        audit.Reader (repo.AuditReader, роль
+        alveola_audit_reader, R1.4.2): Query
+        и ByCorrelation
         --
         Методов Update и Delete НЕТ
         и не будет: интерфейс не

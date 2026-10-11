@@ -22,6 +22,11 @@ packages:
   alveola/internal/tenant/port:
     interfaces:
       Tenant:
+  # Журнал операторов (R1.4.2): операции консоли поддержки в Gateway
+  # проверяются без базы.
+  alveola/internal/admin/port:
+    interfaces:
+      PlatformAdmin:
   alveola/internal/identity/port:
     interfaces:
       Identity:

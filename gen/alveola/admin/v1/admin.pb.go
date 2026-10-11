@@ -497,8 +497,17 @@ type RecordAdminActionRequest struct {
 	ReasonCode     string                 `protobuf:"bytes,6,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
 	Outcome        ActionOutcome          `protobuf:"varint,7,opt,name=outcome,proto3,enum=alveola.admin.v1.ActionOutcome" json:"outcome,omitempty"`
 	IdempotencyKey string                 `protobuf:"bytes,8,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Состояние объекта после действия, JSON. Хранится зашифрованным
+	// ключом организации (after_state_ciphertext): может содержать
+	// персональные данные, которые иначе нельзя было бы обезличить в
+	// неизменяемой записи. Пусто у записи уровня платформы — ключа нет.
+	AfterState string `protobuf:"bytes,9,opt,name=after_state,json=afterState,proto3" json:"after_state,omitempty"`
+	// Уточнение основания свободным текстом (причина, введённая
+	// сотрудником). Хранится только зашифрованным вместе с after_state:
+	// reason_code остаётся кодом из закрытого перечня.
+	ReasonDetail  string `protobuf:"bytes,10,opt,name=reason_detail,json=reasonDetail,proto3" json:"reason_detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RecordAdminActionRequest) Reset() {
@@ -587,6 +596,20 @@ func (x *RecordAdminActionRequest) GetIdempotencyKey() string {
 	return ""
 }
 
+func (x *RecordAdminActionRequest) GetAfterState() string {
+	if x != nil {
+		return x.AfterState
+	}
+	return ""
+}
+
+func (x *RecordAdminActionRequest) GetReasonDetail() string {
+	if x != nil {
+		return x.ReasonDetail
+	}
+	return ""
+}
+
 type RecordAdminActionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AuditId       string                 `protobuf:"bytes,1,opt,name=audit_id,json=auditId,proto3" json:"audit_id,omitempty"`
@@ -632,13 +655,18 @@ func (x *RecordAdminActionResponse) GetAuditId() string {
 }
 
 type BeginAdminActionRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	Actor         *v1.Actor              `protobuf:"bytes,2,opt,name=actor,proto3" json:"actor,omitempty"`
-	Action        AdminAction            `protobuf:"varint,3,opt,name=action,proto3,enum=alveola.admin.v1.AdminAction" json:"action,omitempty"`
-	TargetType    string                 `protobuf:"bytes,4,opt,name=target_type,json=targetType,proto3" json:"target_type,omitempty"`
-	TargetId      string                 `protobuf:"bytes,5,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
-	ReasonCode    string                 `protobuf:"bytes,6,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	TenantId   string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	Actor      *v1.Actor              `protobuf:"bytes,2,opt,name=actor,proto3" json:"actor,omitempty"`
+	Action     AdminAction            `protobuf:"varint,3,opt,name=action,proto3,enum=alveola.admin.v1.AdminAction" json:"action,omitempty"`
+	TargetType string                 `protobuf:"bytes,4,opt,name=target_type,json=targetType,proto3" json:"target_type,omitempty"`
+	TargetId   string                 `protobuf:"bytes,5,opt,name=target_id,json=targetId,proto3" json:"target_id,omitempty"`
+	ReasonCode string                 `protobuf:"bytes,6,opt,name=reason_code,json=reasonCode,proto3" json:"reason_code,omitempty"`
+	// Состояние объекта до действия, JSON (before_state_ciphertext).
+	BeforeState string `protobuf:"bytes,7,opt,name=before_state,json=beforeState,proto3" json:"before_state,omitempty"`
+	// Уточнение основания свободным текстом — зашифрованным, как у
+	// RecordAdminActionRequest.reason_detail.
+	ReasonDetail  string `protobuf:"bytes,8,opt,name=reason_detail,json=reasonDetail,proto3" json:"reason_detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -715,6 +743,20 @@ func (x *BeginAdminActionRequest) GetReasonCode() string {
 	return ""
 }
 
+func (x *BeginAdminActionRequest) GetBeforeState() string {
+	if x != nil {
+		return x.BeforeState
+	}
+	return ""
+}
+
+func (x *BeginAdminActionRequest) GetReasonDetail() string {
+	if x != nil {
+		return x.ReasonDetail
+	}
+	return ""
+}
+
 type BeginAdminActionResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CorrelationId string                 `protobuf:"bytes,1,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
@@ -763,7 +805,11 @@ type CompleteAdminActionRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CorrelationId string                 `protobuf:"bytes,1,opt,name=correlation_id,json=correlationId,proto3" json:"correlation_id,omitempty"`
 	Outcome       ActionOutcome          `protobuf:"varint,2,opt,name=outcome,proto3,enum=alveola.admin.v1.ActionOutcome" json:"outcome,omitempty"`
-	FailureReason string                 `protobuf:"bytes,3,opt,name=failure_reason,json=failureReason,proto3" json:"failure_reason,omitempty"`
+	// Хранится зашифрованным вместе с after_state: текст отказа может
+	// содержать сведения об объекте.
+	FailureReason string `protobuf:"bytes,3,opt,name=failure_reason,json=failureReason,proto3" json:"failure_reason,omitempty"`
+	// Состояние объекта после действия, JSON (after_state_ciphertext).
+	AfterState    string `protobuf:"bytes,4,opt,name=after_state,json=afterState,proto3" json:"after_state,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -815,6 +861,13 @@ func (x *CompleteAdminActionRequest) GetOutcome() ActionOutcome {
 func (x *CompleteAdminActionRequest) GetFailureReason() string {
 	if x != nil {
 		return x.FailureReason
+	}
+	return ""
+}
+
+func (x *CompleteAdminActionRequest) GetAfterState() string {
+	if x != nil {
+		return x.AfterState
 	}
 	return ""
 }
@@ -1895,7 +1948,7 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	" \x01(\tR\rcorrelationId\x129\n" +
 	"\aoutcome\x18\v \x01(\x0e2\x1f.alveola.admin.v1.ActionOutcomeR\aoutcome\x12;\n" +
 	"\voccurred_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"occurredAt\"\xe1\x02\n" +
+	"occurredAt\"\xa7\x03\n" +
 	"\x18RecordAdminActionRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12.\n" +
 	"\x05actor\x18\x02 \x01(\v2\x18.alveola.common.v1.ActorR\x05actor\x125\n" +
@@ -1906,9 +1959,13 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	"\vreason_code\x18\x06 \x01(\tR\n" +
 	"reasonCode\x129\n" +
 	"\aoutcome\x18\a \x01(\x0e2\x1f.alveola.admin.v1.ActionOutcomeR\aoutcome\x12'\n" +
-	"\x0fidempotency_key\x18\b \x01(\tR\x0eidempotencyKey\"6\n" +
+	"\x0fidempotency_key\x18\b \x01(\tR\x0eidempotencyKey\x12\x1f\n" +
+	"\vafter_state\x18\t \x01(\tR\n" +
+	"afterState\x12#\n" +
+	"\rreason_detail\x18\n" +
+	" \x01(\tR\freasonDetail\"6\n" +
 	"\x19RecordAdminActionResponse\x12\x19\n" +
-	"\baudit_id\x18\x01 \x01(\tR\aauditId\"\xfc\x01\n" +
+	"\baudit_id\x18\x01 \x01(\tR\aauditId\"\xc4\x02\n" +
 	"\x17BeginAdminActionRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12.\n" +
 	"\x05actor\x18\x02 \x01(\v2\x18.alveola.common.v1.ActorR\x05actor\x125\n" +
@@ -1917,13 +1974,17 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	"targetType\x12\x1b\n" +
 	"\ttarget_id\x18\x05 \x01(\tR\btargetId\x12\x1f\n" +
 	"\vreason_code\x18\x06 \x01(\tR\n" +
-	"reasonCode\"A\n" +
+	"reasonCode\x12!\n" +
+	"\fbefore_state\x18\a \x01(\tR\vbeforeState\x12#\n" +
+	"\rreason_detail\x18\b \x01(\tR\freasonDetail\"A\n" +
 	"\x18BeginAdminActionResponse\x12%\n" +
-	"\x0ecorrelation_id\x18\x01 \x01(\tR\rcorrelationId\"\xa5\x01\n" +
+	"\x0ecorrelation_id\x18\x01 \x01(\tR\rcorrelationId\"\xc6\x01\n" +
 	"\x1aCompleteAdminActionRequest\x12%\n" +
 	"\x0ecorrelation_id\x18\x01 \x01(\tR\rcorrelationId\x129\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2\x1f.alveola.admin.v1.ActionOutcomeR\aoutcome\x12%\n" +
-	"\x0efailure_reason\x18\x03 \x01(\tR\rfailureReason\"8\n" +
+	"\x0efailure_reason\x18\x03 \x01(\tR\rfailureReason\x12\x1f\n" +
+	"\vafter_state\x18\x04 \x01(\tR\n" +
+	"afterState\"8\n" +
 	"\x1bCompleteAdminActionResponse\x12\x19\n" +
 	"\baudit_id\x18\x01 \x01(\tR\aauditId\"\xef\x01\n" +
 	"\x14QueryAdminLogRequest\x12\x1b\n" +
