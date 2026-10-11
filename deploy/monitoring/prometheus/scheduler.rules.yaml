@@ -1,0 +1,45 @@
+# Правила Prometheus планировщика (R1.5.1).
+#
+# AL-SCHED-MISS — пропуск периодического задания (07-slo-catalog.md,
+# раздел 16: оповещение при отсутствии успешного запуска дольше
+# 2,5 × период; реестр — раздел 2.3; плейбук — 13-runbook.md, 4.33).
+# Отсутствие прогона — такой же отказ, как его провал (C4 L4 10k/09,
+# absenceIsAlert): счётчик отказов молчаливо пропущенного задания
+# остаётся нулём, и обнаружить пропуск можно только по времени с
+# последнего успеха.
+#
+# Источник — показатели отчёта о прогонах (internal/scheduler/app/report):
+# alveola_scheduler_last_success_timestamp_seconds{task} — Unix-время
+# последнего успешного прогона по таблице scheduler.scheduler_runs (у
+# задания без успеха — первого прогона, без прогонов — запуска процесса) и
+# alveola_scheduler_job_period_seconds{task} — период расписания. Обе
+# реплики отдают одно значение (оно из базы), поэтому max by (task).
+# Задание с периодом, но без времени успеха (сводка из базы не читается),
+# — тоже пропуск. Множитель 2,5, а не 1,5: при 1,5 оповещение срабатывало
+# бы после первого же пропуска, а один пропуск допустим (07, раздел 16).
+groups:
+  - name: alveola-scheduler
+    interval: 1m
+    rules:
+      - record: alveola:scheduler_since_success_seconds:max
+        expr: time() - max by (task) (alveola_scheduler_last_success_timestamp_seconds)
+
+      - alert: AL-SCHED-MISS
+        expr: |
+          alveola:scheduler_since_success_seconds:max
+            > on (task) 2.5 * max by (task) (alveola_scheduler_job_period_seconds)
+          or
+          (max by (task) (alveola_scheduler_job_period_seconds) * 0 - 1)
+            unless on (task) max by (task) (alveola_scheduler_last_success_timestamp_seconds)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Пропуск задания планировщика: {{ $labels.task }}'
+          # Значение -1 — время последнего успеха не наблюдается.
+          description: >-
+            {{ if lt $value 0.0 }}Время последнего успешного прогона задания
+            {{ $labels.task }} не наблюдается: сводка прогонов не читается.{{ else }}Задание
+            {{ $labels.task }} не выполнялось успешно {{ $value | humanizeDuration }}
+            (порог — 2,5 периода).{{ end }}
+          runbook: 13-runbook.md, 4.33 «Пропуск планового задания»

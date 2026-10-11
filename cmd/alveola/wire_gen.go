@@ -291,6 +291,14 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	schedulerJobs, err := newSchedulerJobs(cfg, pool, clock, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	redisStatusStore := newRuntimeStore(universalClient)
 	commandsService, err := newRuntimeCommands(cfg, pool, bus, redisStatusStore, universalClient, deviceRegistry, clock, logger)
 	if err != nil {
@@ -373,6 +381,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		TenantJobs:          tenantJobs,
 		MonitoringJobs:      monitoringJobs,
 		NotificationJobs:    notificationJobs,
+		SchedulerJobs:       schedulerJobs,
 		Recovery:            recoveryService,
 		Runtime:             deviceRuntime,
 		Public:              publicServer,

@@ -289,6 +289,10 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	runtime, err := newDeviceRuntime(cfg, pool, bus, store, cmds, newClock(), tel.Logger)
 	require.NoError(t, err)
+	// Очередь планировщика (R1.5.1): App.Run запускает её наравне с
+	// остальными очередями.
+	schedulerJobs, err := newSchedulerJobs(cfg, pool, newClock(), tel)
+	require.NoError(t, err)
 	app := &App{
 		Logger:         tel.Logger,
 		Health:         health,
@@ -301,6 +305,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 		// Очередь доставки (R0.8.2): App.Run запускает её наравне с
 		// остальными очередями.
 		NotificationJobs: notificationJobs,
+		SchedulerJobs:    schedulerJobs,
 		Recovery:         newRecovery(cfg, kc, tel.Logger),
 		Runtime:          runtime,
 		Public:           PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},

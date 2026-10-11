@@ -43,7 +43,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-11.
+// registry — все строки реестра в порядке И-1…И-12.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -73,6 +73,10 @@ var registry = []registryRow{
 	// platform.failed_messages — классы отказов обработки показаний
 	// устройства в консоли поддержки (R1.4.4).
 	{ID: "И-11", Role: pg.RoleDLQReader, Tables: []string{"platform.failed_messages"}, Check: checkDLQReader},
+	// Исходящие таблицы модулей и образец testkit.outbox (R1.5.1): очистка
+	// опубликованных записей заданием планировщика.
+	{ID: "И-12", Role: pg.RoleOutboxCleaner, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox",
+		"runtime.outbox", "testkit.outbox"}, Check: checkOutboxCleaner},
 }
 
 // devicesFunctionsPresent — И-2 работает через функции SECURITY DEFINER
@@ -310,7 +314,7 @@ func checkOutboxPublisher(t *testing.T, e *env) {
 
 	// Таблицы модулей защищены тем же шаблоном, что образец.
 	reference := policiesOf(t, e, "testkit.outbox")
-	require.Len(t, reference, 3, "политики образца: tenant_isolation, publisher_read, publisher_lease")
+	require.Len(t, reference, 5, "политики образца: tenant_isolation, publisher_read, publisher_lease и очистки (И-12)")
 	for _, table := range []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox"} {
 		var exists bool
 		require.NoError(t, e.admin.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists))
@@ -318,6 +322,73 @@ func checkOutboxPublisher(t *testing.T, e *env) {
 			continue
 		}
 		assert.Equal(t, reference, policiesOf(t, e, table), "%s: политики отличаются от шаблона", table)
+	}
+}
+
+// checkOutboxCleaner — И-12 (R1.5.1): роль очистки удаляет опубликованные
+// записи ВСЕХ организаций и не видит неопубликованных; тело записи ей
+// недоступно, изменить или добавить запись она не может, чужих таблиц не
+// читает.
+func checkOutboxCleaner(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	// Запись A — опубликована давно, запись B — не опубликована.
+	_, err := e.admin.Exec(ctx, `UPDATE testkit.outbox SET published_at = now() - interval '8 days' WHERE id = $1`,
+		e.tenants.A.OutboxIDs[0])
+	require.NoError(t, err)
+	_, err = e.admin.Exec(ctx, `UPDATE testkit.outbox SET published_at = NULL WHERE id = $1`, e.tenants.B.OutboxIDs[0])
+	require.NoError(t, err)
+	// Ещё одна давно опубликованная запись B: роль удаляет поперёк
+	// организаций.
+	extra := uuid.New()
+	_, err = e.admin.Exec(ctx, `
+		INSERT INTO testkit.outbox (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at, published_at)
+		VALUES ($1, $2, 'k', 'DOMAIN_EVENT', 't', 'e', '{}', now() - interval '9 days', now() - interval '8 days')`,
+		extra, e.tenants.B.ID)
+	require.NoError(t, err)
+
+	// И-12 tenant-isolation.md: удаление опубликованных записей по сроку.
+	var deleted []uuid.UUID
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleOutboxCleaner, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id FROM testkit.outbox`)
+		if err != nil {
+			return err
+		}
+		visible, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		assert.NotContains(t, visible, e.tenants.B.OutboxIDs[0], "неопубликованная запись роли не видна")
+		rows, err = tx.Query(ctx, `DELETE FROM testkit.outbox WHERE published_at < now() - interval '7 days' RETURNING id`)
+		if err != nil {
+			return err
+		}
+		deleted, err = pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		return err
+	}))
+	assert.ElementsMatch(t, []uuid.UUID{e.tenants.A.OutboxIDs[0], extra}, deleted, "удалены опубликованные записи обеих организаций")
+
+	// Неопубликованная запись не удаляется и без условия срока.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleOutboxCleaner, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM testkit.outbox WHERE id = $1`, e.tenants.B.OutboxIDs[0])
+		if err == nil {
+			assert.Zero(t, tag.RowsAffected(), "неопубликованная запись удалена")
+		}
+		return err
+	}))
+
+	for _, stmt := range []string{
+		`SELECT payload FROM testkit.outbox`,
+		`UPDATE testkit.outbox SET published_at = NULL`,
+		`INSERT INTO testkit.outbox (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
+		 VALUES (gen_random_uuid(), gen_random_uuid(), 'k', 'DOMAIN_EVENT', 't', 'e', '{}', now())`,
+		`SELECT 1 FROM tenants.users`,
+		`DELETE FROM tenants.tenants`,
+	} {
+		// И-12 tenant-isolation.md: операция за пределами прав очистки.
+		err := e.pool.InSystemTx(ctx, pg.RoleOutboxCleaner, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "очистка: %s", stmt)
 	}
 }
 

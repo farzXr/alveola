@@ -36,6 +36,10 @@ type (
 	UniqueOpts = river.UniqueOpts
 	// PeriodicJob — периодическое задание.
 	PeriodicJob = river.PeriodicJob
+	// PeriodicSchedule — расписание периодического задания: момент
+	// следующего запуска после текущего (R1.5.1: «раз в сутки в 05:00 по
+	// Москве» — internal/scheduler/domain.Daily).
+	PeriodicSchedule = river.PeriodicSchedule
 )
 
 // Очереди. Имя очереди задаёт пул воркеров, а не порядок выборки:
@@ -158,6 +162,20 @@ func Every(interval time.Duration, id string, args func() JobArgs) *PeriodicJob 
 			return args(), &InsertOpts{UniqueOpts: UniqueOpts{ByPeriod: interval}}
 		},
 		&river.PeriodicJobOpts{ID: id, RunOnStart: true})
+}
+
+// Scheduled — периодическое задание по расписанию schedule (R1.5.1). id
+// — устойчивый идентификатор, как у Every; unique — окно уникальности
+// (период расписания): второе задание того же окна при смене лидера не
+// ставится. Первый запуск — по расписанию, а не при старте лидера:
+// суточное задание окна обслуживания не должно выполняться при каждом
+// выкате.
+func Scheduled(schedule PeriodicSchedule, unique time.Duration, id string, args func() JobArgs) *PeriodicJob {
+	return river.NewPeriodicJob(schedule,
+		func() (JobArgs, *InsertOpts) {
+			return args(), &InsertOpts{UniqueOpts: UniqueOpts{ByPeriod: unique}}
+		},
+		&river.PeriodicJobOpts{ID: id})
 }
 
 // Enqueue ставит задание в транзакции tx. opts == nil — очередь default.

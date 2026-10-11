@@ -119,3 +119,15 @@ packages:
   alveola/internal/scheduler/adapter/bus:
     interfaces:
       RetentionApplier:
+  # Планировщик (R1.5.1): ограждение прогонов, отчёт о прогонах и очистка
+  # outbox проверяются без базы.
+  alveola/internal/scheduler/app/lease:
+    interfaces:
+      RunRepository:
+      Observer:
+  alveola/internal/scheduler/app/report:
+    interfaces:
+      RunReader:
+  alveola/internal/scheduler/app/cleanup:
+    interfaces:
+      Purger:

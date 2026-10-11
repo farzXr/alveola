@@ -12,6 +12,8 @@ R0–R1 их предоставляет кластерный стек наблю
 | `prometheus/ingestion.rules.test.yaml` | Модульные тесты правил (`promtool test rules`) |
 | `prometheus/backup.rules.yaml` | Возраст последней резервной копии PostgreSQL и ClickHouse, оповещение `AL-BACKUP-AGE` (T-75, M-74; R0.10.4) |
 | `prometheus/backup.rules.test.yaml` | Модульные тесты правил резервного копирования |
+| `prometheus/scheduler.rules.yaml` | Пропуск периодического задания планировщика `AL-SCHED-MISS` по времени последнего успешного прогона (10k/09; R1.5.1) |
+| `prometheus/scheduler.rules.test.yaml` | Модульные тесты правил планировщика |
 
 Проверка — `make lint-alerts` (входит в `make lint`, шаг 1 CI):
 `promtool check rules`, `promtool test rules` и `scripts/check-alerts.py`

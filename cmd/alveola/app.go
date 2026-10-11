@@ -122,6 +122,9 @@ type App struct {
 	MonitoringJobs *MonitoringJobs
 	// NotificationJobs — задания доставки оповещений (R0.8.2).
 	NotificationJobs *NotificationJobs
+	// SchedulerJobs — задания модуля Scheduler (R1.5.1): периодические
+	// задания лидера river и задания заявок на выгрузку и удаление данных.
+	SchedulerJobs *SchedulerJobs
 	// Recovery — очередь восстановления доступа модуля identity (R0.4.5).
 	Recovery *recovery.Service
 	// Runtime — состояние связи устройств (R0.5.5).
@@ -181,6 +184,10 @@ func (a *App) Run(ctx context.Context) error {
 	// пулами. Выполняемая доставка при остановке завершается (не дольше
 	// 10 с); прерванная повторится — с тем же Message-ID.
 	g.Go(func() error { return a.NotificationJobs.Run(gctx) })
+
+	// Задания планировщика (R1.5.1). Прерванный при остановке прогон
+	// возобновляется повтором river: эффекты заданий идемпотентны.
+	g.Go(func() error { return a.SchedulerJobs.Run(gctx) })
 
 	// Восстановление доступа: письма Keycloak по запросам из очереди.
 	g.Go(func() error { return a.Recovery.Run(gctx) })

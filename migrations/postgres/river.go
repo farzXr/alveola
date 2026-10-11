@@ -75,6 +75,11 @@ var goMigrations = []goMigration{
 	// истёкших. Схема и GRANT USAGE для alveola_app — из
 	// 0030201_devices_schema.sql.
 	riverMigration(1010603, "1010603_devices_river.go", "devices", 0, riverSchemaVersion),
+	// R1.5.1: очередь модуля Scheduler в схеме scheduler (06-data-contracts.md,
+	// раздел 4.2) — периодические задания, которые ставит лидер river, и
+	// задания заявок на выгрузку и удаление данных (R1.5.2–R1.5.5). Схема
+	// и GRANT USAGE для alveola_app — из 1050101_scheduler_schema.sql.
+	riverMigration(1050102, "1050102_scheduler_river.go", "scheduler", 0, riverSchemaVersion),
 }
 
 // riverMigration — Go-миграция, переводящая таблицы river в схеме schema

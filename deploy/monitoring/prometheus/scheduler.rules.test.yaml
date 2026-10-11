@@ -1,0 +1,75 @@
+# Модульные тесты правил (promtool test rules, make lint-alerts):
+# AL-SCHED-MISS срабатывает, когда задание не выполнялось успешно дольше
+# 2,5 периода или время успеха не наблюдается, и только тогда.
+rule_files:
+  - scheduler.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Норма: суточное задание выполнено час назад (значение — Unix-время
+  # успеха; время теста отсчитывается от 0) — оповещения нет. Две реплики
+  # отдают одно значение.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_scheduler_last_success_timestamp_seconds{task="outbox-cleanup",pod="a"}'
+        values: '0x300'
+      - series: 'alveola_scheduler_last_success_timestamp_seconds{task="outbox-cleanup",pod="b"}'
+        values: '0x300'
+      - series: 'alveola_scheduler_job_period_seconds{task="outbox-cleanup",pod="a"}'
+        values: '86400x300'
+      - series: 'alveola_scheduler_job_period_seconds{task="outbox-cleanup",pod="b"}'
+        values: '86400x300'
+    alert_rule_test:
+      - eval_time: 4h
+        alertname: AL-SCHED-MISS
+        exp_alerts: []
+
+  # Часовое задание: успех в момент 0, дальше пропуски. 2,5 часа — порог,
+  # плюс 5 минут for: в 2 ч 40 мин оповещения ещё нет, в 2 ч 50 мин — есть.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_scheduler_last_success_timestamp_seconds{task="data-request-scan",pod="a"}'
+        values: '0x200'
+      - series: 'alveola_scheduler_job_period_seconds{task="data-request-scan",pod="a"}'
+        values: '3600x200'
+    alert_rule_test:
+      - eval_time: 2h30m
+        alertname: AL-SCHED-MISS
+        exp_alerts: []
+      - eval_time: 2h50m
+        alertname: AL-SCHED-MISS
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              task: data-request-scan
+            exp_annotations:
+              summary: 'Пропуск задания планировщика: data-request-scan'
+              description: >-
+                Задание
+                data-request-scan не выполнялось успешно 2h 50m 0s
+                (порог — 2,5 периода).
+              runbook: 13-runbook.md, 4.33 «Пропуск планового задания»
+
+  # Сводка прогонов не читается: период есть, времени успеха нет —
+  # оповещение через 5 минут.
+  - interval: 1m
+    input_series:
+      - series: 'alveola_scheduler_job_period_seconds{task="outbox-cleanup",pod="a"}'
+        values: '86400x30'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AL-SCHED-MISS
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: AL-SCHED-MISS
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              task: outbox-cleanup
+            exp_annotations:
+              summary: 'Пропуск задания планировщика: outbox-cleanup'
+              description: >-
+                Время последнего успешного прогона задания
+                outbox-cleanup не наблюдается: сводка прогонов не читается.
+              runbook: 13-runbook.md, 4.33 «Пропуск планового задания»

@@ -2,7 +2,9 @@ package pg
 
 // SystemRole — служебная роль реестра служебных доступов
 // (tenant-isolation.md, раздел 5). Роли создаёт миграция
-// 0020401_platform_roles.sql (И-10 — 1010301_devices_certificates.sql);
+// 0020401_platform_roles.sql (И-10 — 1010301_devices_certificates.sql,
+// И-11 — 1040402_platform_dlq_reader.sql, И-12 —
+// 1050103_platform_outbox_cleaner.sql);
 // пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
 // SET TRUE).
 type SystemRole string
@@ -36,9 +38,13 @@ const (
 	// устройства консолью поддержки (FR-34a, R1.4.4); роль создаёт
 	// 1040402_platform_dlq_reader.sql.
 	RoleDLQReader SystemRole = "alveola_dlq_reader"
+	// RoleOutboxCleaner — И-12: удаление опубликованных записей outbox
+	// заданием планировщика (R1.5.1); роль создаёт
+	// 1050103_platform_outbox_cleaner.sql.
+	RoleOutboxCleaner SystemRole = "alveola_outbox_cleaner"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-11.
+// SystemRoles — все роли реестра в порядке строк И-1…И-12.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -51,6 +57,7 @@ var SystemRoles = []SystemRole{
 	RoleAuditReader,
 	RoleProvisioner,
 	RoleDLQReader,
+	RoleOutboxCleaner,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики
