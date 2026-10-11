@@ -98,12 +98,16 @@ services:
       - ../emqx/emqx.conf:/opt/emqx/etc/emqx.conf:ro
       - ../emqx/acl.conf:/opt/emqx/etc/acl.conf:ro
       - ../emqx/auth-bootstrap.csv:/opt/emqx/etc/auth-bootstrap.csv:ro
+      # Ключ HTTP API для отзыва сертификатов (R1.1.5).
+      - ../emqx/api-keys.bootstrap:/opt/emqx/etc/api-keys.bootstrap:ro
       - ./pki/device-ca.pem:/opt/emqx/etc/certs/device-ca.pem:ro
       - ./pki/server.crt:/opt/emqx/etc/certs/server.crt:ro
       - ./pki/server.key:/opt/emqx/etc/certs/server.key:ro
-    # Авторизационный hook (R0.6.1): брокер спрашивает приложение,
-    # запущенное на машине разработчика (make run, служебный слушатель
-    # :9090), по имени host.docker.internal. В Docker Desktop имя есть
+    # Авторизационный hook (R0.6.1) и список отзыва (R1.1.5,
+    # /pki/device.crl): брокер обращается к приложению, запущенному на
+    # машине разработчика (make run, служебный слушатель :9090), по имени
+    # host.docker.internal. Без запущенного приложения брокер отклоняет
+    # подключения устройств: списка отзыва нет. В Docker Desktop имя есть
     # всегда, в Docker на Linux — только с этой записью.
     extra_hosts:
       - "host.docker.internal:host-gateway"

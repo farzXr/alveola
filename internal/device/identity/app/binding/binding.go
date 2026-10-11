@@ -283,13 +283,20 @@ var errNoSites = errors.New("device: площадок до R1.3.5 нет")
 //     площадку и помещение, увеличивает номер привязки и записывает
 //     имитовставку НОВОГО кода — прежний код недействителен;
 //  2. роль возвращается к рабочей, и в devices.outbox записывается
-//     device.binding.changed (UNBOUND) от имени прежней организации.
+//     device.binding.changed (UNBOUND) от имени прежней организации с
+//     признаком certificate_revoked = true.
 //
 // Новый код возвращается вызывающему (10f/08, newClaimCodeRule): код на
 // корпусе после отвязки недействителен, и без нового устройство нельзя
-// было бы привязать заново. Отзыв сертификата (10f/08,
-// outboxForRevocationRule) — с сертификатами, R1.1.5: на R0 их нет, и
-// certificate_revoked события — false.
+// было бы привязать заново.
+//
+// Отвязка отзывает сертификаты устройства (FR-17a; 10f/08,
+// outboxForRevocationRule; R1.1.5) — через исходящую таблицу: событие с
+// certificate_revoked = true фиксируется вместе с отвязкой, а отзыв
+// (список отзыва, запрет идентификатора клиента, разрыв сессии) выполняет
+// модуль device/provisioning, получив событие (adapter/bus.Revocations).
+// Вызов отзыва здесь, после фиксации, — двойная запись: отказ процесса
+// между фиксацией и вызовом оставил бы отвязанное устройство подключённым.
 func (m *Manager) Unbind(ctx context.Context, req port.UnbindDeviceRequest) (domain.Device, domain.ClaimCode, error) {
 	if req.TenantID == uuid.Nil || req.DeviceID == uuid.Nil {
 		return domain.Device{}, "", apperr.Wrap(apperr.NotFound, domain.ErrDeviceNotFound)
@@ -317,7 +324,10 @@ func (m *Manager) Unbind(ctx context.Context, req port.UnbindDeviceRequest) (dom
 			ChangeKind:        port.BindingUnbound,
 			PreviousTenantID:  &old.TenantID,
 			BindingGeneration: d.BindingGeneration,
-			ChangedAt:         msgbus.At(now),
+			// Отвязка отзывает сертификаты: событие — команда отзыва
+			// для device/provisioning (FR-17a, R1.1.5).
+			CertificateRevoked: true,
+			ChangedAt:          msgbus.At(now),
 		}
 		if old.SiteID != uuid.Nil {
 			ev.PreviousSiteID = &old.SiteID

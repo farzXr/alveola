@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"alveola/internal/device/provisioning/adapter/crl"
 	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
 	"alveola/internal/device/provisioning/adapter/stepca"
 	"alveola/internal/device/provisioning/app"
@@ -46,6 +47,11 @@ type env struct {
 	svc   *app.Service
 	admin *pgx.Conn
 	ca    testkit.StepCAServer
+	// Отзыв (R1.1.5): точка публикации списка — настоящая (step-ca
+	// теста), брокер — запись вызовов (fakeBroker).
+	crl     *crl.Publisher
+	broker  *fakeBroker
+	revoker *pki.Revoker
 }
 
 func newEnv(t *testing.T) *env {
@@ -75,7 +81,13 @@ func newEnvWithCA(t *testing.T, caURL string) *env {
 		Timeout: 3 * time.Second})
 	require.NoError(t, err)
 	issuer := pki.NewIssuer(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), 2160*time.Hour, clock.System{}, nil)
-	return &env{svc: app.New(issuer, "mqtts://mqtt.example:8883"), admin: admin, ca: ca}
+	publisher, err := crl.NewPublisher(pool, client, provisioningrepo.CRLs{}, clock.System{}, 0, nil, nil)
+	require.NoError(t, err)
+	broker := &fakeBroker{}
+	revoker := pki.NewRevoker(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), publisher, broker,
+		pki.MinBanTTL, clock.System{}, nil)
+	return &env{svc: app.New(issuer, revoker, "mqtts://mqtt.example:8883"), admin: admin, ca: ca, crl: publisher, broker: broker,
+		revoker: revoker}
 }
 
 // device заносит устройство в реестр в обход модуля: непривязанное

@@ -16,6 +16,10 @@ import (
 	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/registry"
 	deviceport "alveola/internal/device/identity/port"
+	"alveola/internal/device/provisioning/adapter/crl"
+	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
+	"alveola/internal/device/provisioning/adapter/stepca"
+	"alveola/internal/device/provisioning/app/pki"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
@@ -33,7 +37,8 @@ const deviceUsage = `использование:
   alveola device import --file <партия.csv> [--out <коды.csv>]
   alveola device reset-claim-code --id <device_id>
   alveola device register --tenant <tenant_id> --serial <серийный номер> [--id <device_id>]
-  alveola device resolve --id <device_id>`
+  alveola device resolve --id <device_id>
+  alveola device replay-revocations --since <RFC 3339>`
 
 // deviceCLI — модуль device/identity для служебных команд.
 type deviceCLI struct {
@@ -43,6 +48,9 @@ type deviceCLI struct {
 	// (R0.5.4); nil, если crypto.hmac_key не задан.
 	batch   *batch.Service
 	binding *binding.Manager
+	// revoker — повтор отзывов в центре (R1.1.5); nil, если
+	// provisioning.ca_url не задан.
+	revoker *pki.Revoker
 }
 
 // deviceCmd — служебные операции над реестром устройств (R0.3.2).
@@ -66,6 +74,12 @@ type deviceCLI struct {
 //
 // resolve вызывает порт port.DeviceRegistry.ResolveDevice тем же путём,
 // что конвейер приёма, — для ручной проверки строки И-4.
+//
+// replay-revocations повторяет в step-ca отзыв сертификатов, отозванных в
+// реестре не раньше --since, и сохраняет новый список отзыва
+// (devices.device_crl): после восстановления базы центра из резервной
+// копии отзывы, сделанные позже копии, центру неизвестны
+// (13-runbook.md, плейбук 4.43, шаг 2; R1.1.5). --since — момент копии.
 //
 // Подкоманды token (токен устройства тестового контура, R0.3.3) больше
 // нет: с R1.1.4 брокер принимает устройства только по сертификату, а
@@ -117,6 +131,21 @@ func newDeviceCLI(pool *pg.Pool, cfg config.Config, clk clock.Clock) (deviceCLI,
 		// Перевыпуск кода не проверяет организаций и попыток: порт модуля
 		// tenant и ограничитель ему не нужны.
 		cli.binding = binding.New(pool, repo, nil, events, mac, nil, clk)
+	}
+	if cfg.Provisioning.CAURL != "" {
+		// Повтору отзывов брокер не нужен: запрет и разрыв сессии
+		// выполнены при исходном отзыве, а список отзыва точка публикации
+		// serve перечитывает из базы.
+		client, err := newStepCA(cfg.Provisioning, clk)
+		if err != nil {
+			return deviceCLI{}, err
+		}
+		publisher, err := crl.NewPublisher(pool, client, provisioningrepo.CRLs{}, clk, 0, nil, nil)
+		if err != nil {
+			return deviceCLI{}, err
+		}
+		cli.revoker = pki.NewRevoker(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), publisher, nil,
+			0, clk, nil)
 	}
 	return cli, nil
 }
@@ -194,6 +223,26 @@ func runDeviceCmd(ctx context.Context, cli deviceCLI, args []string, stdout io.W
 		_, err = fmt.Fprintf(stdout, "valid: %t\ntenant_id: %s\nsite_id: %s\nretention_days: %d\n"+
 			"binding_generation: %d\nfailure: %s\ncache_ttl_seconds: %d\n",
 			r.Valid, r.TenantID, r.SiteID, r.RetentionDays, r.BindingGeneration, r.Failure, r.CacheTTLSeconds)
+		return err
+	case "replay-revocations":
+		fs := flag.NewFlagSet("device replay-revocations", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		since := fs.String("since", "", "момент резервной копии базы step-ca (RFC 3339)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return fmt.Errorf("device replay-revocations: %w\n%s", err, deviceUsage)
+		}
+		at, err := time.Parse(time.RFC3339, *since)
+		if err != nil {
+			return fmt.Errorf("device replay-revocations: --since: %w", err)
+		}
+		if cli.revoker == nil {
+			return errors.New("device replay-revocations: provisioning.ca_url не задан: повторять отзыв негде")
+		}
+		n, err := cli.revoker.Replay(ctx, at)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(stdout, "replayed: %d\nsince: %s\n", n, at.UTC().Format(time.RFC3339))
 		return err
 	default:
 		return fmt.Errorf("device: неизвестная операция %q\n%s", args[0], deviceUsage)

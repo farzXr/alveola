@@ -19,6 +19,7 @@ import (
 	"alveola/internal/device/identity/app/claim"
 	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
+	"alveola/internal/device/provisioning/adapter/crl"
 	runtimebus "alveola/internal/device/runtime/adapter/bus"
 	runtimecache "alveola/internal/device/runtime/adapter/cache"
 	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
@@ -466,20 +467,27 @@ func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWr
 	return SupportServer{httpx.NewServer("support", cfg.HTTP.SupportAddr, h, cfg.HTTP, tel.Logger)}, nil
 }
 
-// newOpsServer — зонды Kubernetes, метрики Prometheus и авторизационный
-// hook брокера MQTT (R0.6.1). Без трассировки и журнала запросов: зонды
+// newOpsServer — зонды Kubernetes, метрики Prometheus, авторизационный
+// hook брокера MQTT (R0.6.1) и список отзыва сертификатов устройств
+// (R1.1.5). Без трассировки и журнала запросов: зонды
 // приходят каждые несколько секунд, а hook — на каждую публикацию
 // устройства, и заполнили бы ими Tempo и Loki.
 //
 // Hook — на служебном слушателе, а не на клиентском: его спрашивает
 // только брокер изнутри кластера, и наружу он не публикуется.
 func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, pw httpx.ProblemWriter,
-	hook *brokerauthz.Handler) OpsServer {
+	hook *brokerauthz.Handler, provisioning Provisioning) OpsServer {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", health.Liveness())
 	mux.Handle("GET /readyz", health.Readiness())
 	mux.Handle("GET /metrics", tel.MetricsHandler())
 	mux.Handle("POST "+brokerauthz.Path, hook)
+	if provisioning.CRL != nil {
+		// Список отзыва сертификатов устройств (R1.1.5): его забирает брокер
+		// по адресу crlDistributionPoints сертификата — с того же
+		// служебного слушателя, что hook, и тем же путём сети.
+		mux.Handle("GET "+crl.Path, provisioning.CRL)
+	}
 	h := httpx.Chain(mux, httpx.Recoverer(pw, tel.Logger))
 	return OpsServer{httpx.NewServer("ops", cfg.HTTP.OpsAddr, h, cfg.HTTP, tel.Logger)}
 }

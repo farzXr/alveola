@@ -100,6 +100,9 @@ spec:
             # с паролем staging — Secret, а не deploy/emqx/auth-bootstrap.csv
             # с паролем dev.
             - {name: auth, mountPath: /opt/emqx/etc/auth-bootstrap.csv, subPath: auth-bootstrap.csv, readOnly: true}
+            # Ключ HTTP API приложения (R1.1.5: запрет и разрыв сессии при
+            # отзыве сертификата) — Secret emqx, ключ api-keys.
+            - {name: auth, mountPath: /opt/emqx/etc/api-keys.bootstrap, subPath: api-keys.bootstrap, readOnly: true}
             - {name: data, mountPath: /opt/emqx/data}
             # mTLS слушателя устройств (R1.1.4): пути — переменные
             # EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__* выше.
@@ -113,7 +116,11 @@ spec:
         - name: config
           configMap: {name: emqx-config}
         - name: auth
-          secret: {secretName: emqx, items: [{key: auth-bootstrap.csv, path: auth-bootstrap.csv}]}
+          secret:
+            secretName: emqx
+            items:
+              - {key: auth-bootstrap.csv, path: auth-bootstrap.csv}
+              - {key: api-keys, path: api-keys.bootstrap}
         - name: certs
           configMap: {name: device-pki, items: [{key: device-ca.pem, path: device-ca.pem}]}
         - name: tls

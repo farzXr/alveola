@@ -10,7 +10,15 @@
   порождается на устройстве при каждом выпуске, R1.0.3) либо
   ECDSA P-256/P-384; иной центр отвергает: приложение проверяет запрос
   раньше (domain.ParseCSR), шаблон — вторая линия.
+
+  Точка распределения списка отзыва (R1.1.5; FR-17b) — адрес, по которому
+  брокер забирает список при проверке подключения: служебный слушатель
+  приложения (http://alveola:9090/pki/device.crl в кластере). Задаётся
+  templateData провизионера (crlURL в ca.json, подстановка @CRL_URL@); без
+  него брокер (enable_crl_check) отклонил бы сертификат, поэтому выпуск
+  без адреса — отказ.
 */ -}}
+{{- if not .crlURL }}{{ fail "не задан адрес списка отзыва (templateData.crlURL)" }}{{ end }}
 {{- $key := .Insecure.CR.PublicKey }}
 {{- if typeIs "*rsa.PublicKey" $key }}
   {{- if lt $key.Size 384 }}{{ fail "ключ RSA короче 3072 бит" }}{{ end }}
@@ -26,5 +34,6 @@
 {{- else }}
   "keyUsage": ["digitalSignature"],
 {{- end }}
-  "extKeyUsage": ["clientAuth"]
+  "extKeyUsage": ["clientAuth"],
+  "crlDistributionPoints": [{{ toJson .crlURL }}]
 }

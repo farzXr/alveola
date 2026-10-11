@@ -1,8 +1,8 @@
 // Package pki — выпуск операционных сертификатов устройств (10f/02,
 // Certificate Issuer; R1.1.3): проверка запроса на сертификат, правила
 // повторного выпуска (10f/01, rebootstrapRule), выпуск удостоверяющим
-// центром (step-ca) и запись в реестр сертификатов devices.device_certificates.
-// Ротацию (10f/03) и отзыв (10f/04) добавят R1.1.6 и R1.1.5.
+// центром (step-ca) и запись в реестр сертификатов devices.device_certificates;
+// отзыв (10f/04, Revoker; R1.1.5). Ротацию (10f/03) добавит R1.1.6.
 package pki
 
 import (
@@ -80,6 +80,9 @@ type Repository interface {
 	Insert(ctx context.Context, tx pgx.Tx, c domain.Certificate) error
 	// Revoke отмечает сертификаты отозванными с причиной reason в момент at.
 	Revoke(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, reason domain.RevocationReason, at time.Time) error
+	// RevokedSince — отозванные не раньше since и не истёкшие в момент now
+	// (повтор отзывов после восстановления центра, R1.1.5).
+	RevokedSince(ctx context.Context, tx pgx.Tx, since, now time.Time) ([]domain.Certificate, error)
 }
 
 // IssueInput — запрос выпуска: запрос на сертификат и идентичность из

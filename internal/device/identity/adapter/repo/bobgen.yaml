@@ -7,7 +7,8 @@
 # код погашается в транзакции привязки и перевыпускается в транзакции
 # отвязки, а транзакция через границу модулей невыразима. Таблицу
 # DEVICE_CERTIFICATES пишет модуль device/provisioning и порождает её
-# модели в своём adapter/repo (R1.1.3), поэтому здесь она исключена.
+# модели в своём adapter/repo (R1.1.3), поэтому здесь она исключена; так
+# же — список отзыва DEVICE_CRL того же модуля (R1.1.5, SQL-строкой).
 
 psql:
   driver: github.com/jackc/pgx/v5/stdlib
@@ -19,6 +20,7 @@ psql:
   except:
     devices.outbox:
     devices.device_certificates:
+    devices.device_crl:
 
 aliases:
   devices.devices:

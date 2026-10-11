@@ -12,8 +12,8 @@ import (
 // раздел 2.2). На R0–R1 его реализует internal/device/provisioning/app.
 // Service внутри процесса, на R2 — gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы: ротацию (RotateCertificate) и
-// отзыв (RevokeCertificate) добавят R1.1.6 и R1.1.5.
+// Объявлены только реализованные методы: ротацию (RotateCertificate)
+// добавит R1.1.6.
 type DeviceProvisioning interface {
 	// IssueCertificate — первичный выпуск операционного сертификата по
 	// запросу устройства, предъявившего заводской сертификат (FR-13).
@@ -23,6 +23,42 @@ type DeviceProvisioning interface {
 	// повторный выпуск для привязанного устройства — Conflict;
 	// удостоверяющий центр недоступен — Unavailable.
 	IssueCertificate(ctx context.Context, req IssueCertificateRequest) (IssueCertificateResponse, error)
+	// RevokeCertificate — отзыв (FR-17a, NFR-SEC-5; 10f/04): запись в
+	// список отзыва, публикация списка брокеру, запрет идентификатора
+	// клиента и разрыв сессии — для всех причин, кроме SUPERSEDED. Повтор
+	// безопасен: уже отозванные сертификаты не меняются, а шаги брокера
+	// идемпотентны. Отказы: причина неизвестна либо устройство не указано —
+	// Invalid; сертификата с этим серийным номером у устройства нет —
+	// NotFound; центр или брокер недоступны — Unavailable (повторить).
+	RevokeCertificate(ctx context.Context, req RevokeCertificateRequest) (RevokeCertificateResponse, error)
+}
+
+// RevokeCertificateRequest — alveola.deviceidentity.v1.RevokeCertificateRequest.
+// Инициатор (requested_by) пока не передаётся: на R1.1.5 отзыв вызывает
+// только отвязка (событие device.binding.changed несёт организацию, а
+// журнал аудита отвязки ведёт Gateway); поле добавит консоль поддержки
+// (R1.4.5).
+type RevokeCertificateRequest struct {
+	DeviceID uuid.UUID
+	// CertificateSerialHex — один сертификат; пусто — все действующие.
+	CertificateSerialHex string
+	// Reason — RevocationReason без префикса (UNBOUND, REBOUND, …).
+	Reason string
+}
+
+// RevokeCertificateResponse — alveola.deviceidentity.v1.RevokeCertificateResponse.
+type RevokeCertificateResponse struct {
+	RevokedSerialsHex       []string
+	RevokedAt               time.Time
+	ActiveSessionTerminated bool
+	ClientIDBanned          bool
+	// EffectiveAt — с какого момента повторное подключение отклоняется
+	// (целевое окно — 60 с, NFR-SEC-5).
+	EffectiveAt time.Time
+	// FactoryCertDenylisted — отпечаток заводского сертификата в перечне
+	// запрещённых (reason = COMPROMISED): перечень — это сами строки
+	// реестра, отозванные как COMPROMISED (06, раздел 4.1.1).
+	FactoryCertDenylisted bool
 }
 
 // IssueCertificateRequest — alveola.deviceidentity.v1.IssueCertificateRequest.

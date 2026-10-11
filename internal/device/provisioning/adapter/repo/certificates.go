@@ -88,6 +88,26 @@ func (Certificates) Certificates(ctx context.Context, tx pgx.Tx, deviceID uuid.U
 	if err != nil {
 		return nil, fmt.Errorf("devices.device_certificates: сертификаты устройства: %w", err)
 	}
+	return toDomain(rows), nil
+}
+
+// RevokedSince — сертификаты, отозванные в реестре не раньше since и ещё не
+// истёкшие в момент now: их отзыв повторяется в центре после его
+// восстановления из резервной копии (13-runbook.md, плейбук 4.43, шаг 2).
+func (Certificates) RevokedSince(ctx context.Context, tx pgx.Tx, since, now time.Time) ([]domain.Certificate, error) {
+	rows, err := models.DeviceCertificates.Query(
+		models.SelectWhere.DeviceCertificates.Status.EQ(string(domain.StateRevoked)),
+		sm.Where(psql.Quote("revoked_at").GTE(psql.Arg(since.UTC()))),
+		sm.Where(psql.Quote("expires_at").GT(psql.Arg(now.UTC()))),
+		sm.OrderBy(psql.Quote("revoked_at")),
+	).All(ctx, pg.Bob(tx))
+	if err != nil {
+		return nil, fmt.Errorf("devices.device_certificates: отозванные с %s: %w", since.Format(time.RFC3339), err)
+	}
+	return toDomain(rows), nil
+}
+
+func toDomain(rows models.DeviceCertificateSlice) []domain.Certificate {
 	out := make([]domain.Certificate, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, domain.Certificate{
@@ -104,7 +124,7 @@ func (Certificates) Certificates(ctx context.Context, tx pgx.Tx, deviceID uuid.U
 			RevokedAt:          r.RevokedAt.V.UTC(),
 		})
 	}
-	return out, nil
+	return out
 }
 
 // Insert записывает выпущенный сертификат.

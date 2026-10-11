@@ -199,6 +199,39 @@ func (c *Client) Revoke(ctx context.Context, serial *big.Int, reasonCode int, re
 	return c.post(ctx, "/1.0/revoke", body, nil)
 }
 
+// CRL — текущий список отзыва центра в DER (GET /1.0/crl): центр
+// перевыпускает его при каждом отзыве (crl.generateOnRevoke в ca.json) и
+// по расписанию (renewPeriod). Токен не нужен: список — открытые данные.
+// Брокер забирает список не у центра, а у приложения (адрес
+// crlDistributionPoints в шаблоне device.tpl, R1.1.5): у центра одна
+// реплика, а без списка брокер отказывает всем подключениям устройств.
+func (c *Client) CRL(ctx context.Context) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/1.0/crl", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("stepca: /1.0/crl: %w", err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // тело прочитано
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxCRL+1))
+	if err != nil {
+		return nil, fmt.Errorf("stepca: /1.0/crl: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("stepca: /1.0/crl: %d", resp.StatusCode)
+	}
+	if len(raw) > maxCRL {
+		return nil, fmt.Errorf("stepca: /1.0/crl: список больше %d байт", maxCRL)
+	}
+	return raw, nil
+}
+
+// maxCRL — предел размера списка отзыва: запись — около 40 байт, 8 МБ —
+// сотни тысяч отозванных сертификатов.
+const maxCRL = 8 << 20
+
 // token — одноразовый токен провизионера: издатель — имя провизионера,
 // аудитория — адрес операции, jti — случайный (центр отвергает
 // повторное использование токена).

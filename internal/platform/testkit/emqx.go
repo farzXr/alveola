@@ -25,16 +25,23 @@ const (
 	emqxServiceUsername = "alveola-ingestion"
 	// #nosec G101 -- учётная запись dev из deploy/emqx/auth-bootstrap.csv.
 	emqxServicePassword = "alveola-dev" //nolint:gosec // учётная запись dev из deploy/emqx/auth-bootstrap.csv
+	// Ключ HTTP API — из deploy/emqx/api-keys.bootstrap (R1.1.5).
+	// #nosec G101 -- имя ключа API dev из deploy/emqx/api-keys.bootstrap.
+	emqxAPIKey = "alveola-revoker" //nolint:gosec // имя ключа API dev
+	// #nosec G101 -- ключ API dev из deploy/emqx/api-keys.bootstrap.
+	emqxAPISecret = "alveola-dev-api-secret" //nolint:gosec // ключ API dev из deploy/emqx/api-keys.bootstrap
 )
 
 // EMQXBroker — брокер MQTT, общий для всех тестов пакета. Логического
 // разделения у брокера нет: тесты разделяются уникальными идентификаторами
 // клиентов и топиками.
 //
-// Брокер запущен с конфигурацией deploy/emqx (R0.3.3, R1.1.4): слушатель
-// устройств принимает только сертификат клиента под корнем устройств PKI
-// теста (идентификатор клиента — CN) и ограничивает частоту публикации;
-// слушатель сервисов принимает учётные записи встроенной базы.
+// Брокер запущен с конфигурацией deploy/emqx (R0.3.3, R1.1.4, R1.1.5):
+// слушатель устройств принимает только сертификат клиента под корнем
+// устройств PKI теста (идентификатор клиента — CN), не отозванный по
+// списку отзыва (сервер TestPKI.CRLURL на машине теста), и ограничивает
+// частоту публикации; слушатель сервисов принимает учётные записи
+// встроенной базы.
 type EMQXBroker struct {
 	// BrokerURL — слушатель устройств с mTLS, mqtts://localhost:port:
 	// сертификат сервера брокера выпущен на localhost (PKI теста).
@@ -52,6 +59,11 @@ type EMQXBroker struct {
 	// конвейера приёма на слушателе сервисов (mqtt.username, mqtt.password).
 	ServiceUsername string
 	ServicePassword string
+	// APIKey, APISecret — ключ HTTP API брокера (DashboardURL + /api/v5):
+	// запрет идентификатора клиента и разрыв сессии при отзыве сертификата
+	// (provisioning.broker_api_key, broker_api_secret; R1.1.5).
+	APIKey    string
+	APISecret string
 
 	hook *authzHook
 	pki  *TestPKI
@@ -202,7 +214,7 @@ func startEMQX() (EMQXBroker, error) {
 		testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) {
 			hc.ExtraHosts = append(hc.ExtraHosts, "host.docker.internal:host-gateway")
 		}),
-		testcontainers.WithFiles(file("emqx.conf"), file("acl.conf"), file("auth-bootstrap.csv")),
+		testcontainers.WithFiles(file("emqx.conf"), file("acl.conf"), file("auth-bootstrap.csv"), file("api-keys.bootstrap")),
 		// PKI теста (R1.1.4): доверие к сертификатам устройств и
 		// сертификат сервера localhost — те же имена, что у make dev-pki.
 		testcontainers.WithFiles(cert(PKIFileDeviceCA), cert(PKIFileServerCert), cert(PKIFileServerKey)),
@@ -255,6 +267,8 @@ func startEMQX() (EMQXBroker, error) {
 		DashboardURL:    "http://" + api,
 		ServiceUsername: emqxServiceUsername,
 		ServicePassword: emqxServicePassword,
+		APIKey:          emqxAPIKey,
+		APISecret:       emqxAPISecret,
 		hook:            hook,
 		pki:             p,
 	}, nil

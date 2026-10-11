@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
+
 	"alveola/internal/device/provisioning/app/pki"
 	"alveola/internal/device/provisioning/domain"
 	"alveola/internal/device/provisioning/port"
@@ -19,16 +21,18 @@ const HeartbeatIntervalSec = 30
 // (R0–R1; go-module-structure.md, раздел 2.1). На R2 тот же порт
 // реализует gRPC-клиент.
 type Service struct {
-	issuer *pki.Issuer
-	mqtt   string
+	issuer  *pki.Issuer
+	revoker *pki.Revoker
+	mqtt    string
 }
 
 var _ port.DeviceProvisioning = (*Service)(nil)
 
-// New — выпуск issuer; mqttEndpoint — слушатель устройств брокера,
-// который получает устройство в ответе (provisioning.mqtt_url).
-func New(issuer *pki.Issuer, mqttEndpoint string) *Service {
-	return &Service{issuer: issuer, mqtt: mqttEndpoint}
+// New — выпуск issuer и отзыв revoker; mqttEndpoint — слушатель
+// устройств брокера, который получает устройство в ответе
+// (provisioning.mqtt_url).
+func New(issuer *pki.Issuer, revoker *pki.Revoker, mqttEndpoint string) *Service {
+	return &Service{issuer: issuer, revoker: revoker, mqtt: mqttEndpoint}
 }
 
 // Пояснения отказов для человека (apperr.Explained): различает их клиент по
@@ -66,6 +70,39 @@ func (s *Service) IssueCertificate(ctx context.Context, req port.IssueCertificat
 		CommandAckTopic:           "devices/" + id + "/commands/ack",
 		HeartbeatIntervalSec:      HeartbeatIntervalSec,
 		CertificateSerialHex:      c.SerialHex,
+	}, nil
+}
+
+// RevokeCertificate — port.DeviceProvisioning.
+func (s *Service) RevokeCertificate(ctx context.Context, req port.RevokeCertificateRequest) (port.RevokeCertificateResponse, error) {
+	reason := domain.RevocationReason(req.Reason)
+	if !reason.Valid() {
+		return port.RevokeCertificateResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/reason", Detail: "неизвестная причина отзыва", Code: "invalid-value"})
+	}
+	if req.DeviceID == uuid.Nil {
+		return port.RevokeCertificateResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/deviceId", Detail: "устройство обязательно", Code: "required"})
+	}
+	res, err := s.revoker.Revoke(ctx, pki.RevokeInput{DeviceID: req.DeviceID, SerialHex: req.CertificateSerialHex, Reason: reason})
+	if errors.Is(err, domain.ErrUnknownCertificate) {
+		return port.RevokeCertificateResponse{}, apperr.Wrap(apperr.NotFound, err)
+	}
+	if err != nil {
+		var ae *apperr.Error
+		if errors.As(err, &ae) {
+			return port.RevokeCertificateResponse{}, err
+		}
+		// Центр, брокер или база недоступны: отзыв повторяется целиком.
+		return port.RevokeCertificateResponse{}, apperr.Wrap(apperr.Unavailable, err)
+	}
+	return port.RevokeCertificateResponse{
+		RevokedSerialsHex:       res.RevokedSerials,
+		RevokedAt:               res.RevokedAt,
+		ActiveSessionTerminated: res.SessionTerminated,
+		ClientIDBanned:          res.ClientIDBanned,
+		EffectiveAt:             res.EffectiveAt,
+		FactoryCertDenylisted:   reason == domain.ReasonCompromised && len(res.RevokedSerials) > 0,
 	}, nil
 }
 

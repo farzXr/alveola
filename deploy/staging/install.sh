@@ -181,6 +181,10 @@ if ! secret_exists emqx; then
         --from-literal=dashboard-password="$(rand)" \
         --from-file=auth-bootstrap.csv="$tmp"
 fi
+# Ключ HTTP API брокера для приложения (R1.1.5): запрет идентификатора
+# клиента и разрыв сессии при отзыве сертификата. Формат bootstrap-файла
+# EMQX — «ключ:секрет:роль»; брокер читает его при запуске.
+ensure_key emqx api-keys "alveola-revoker:$(rand):administrator"
 
 # Keycloak (R0.4.1): владелец базы keycloak, администратор области master
 # (только первый запуск) и секреты клиентов областей (подстановки
@@ -240,6 +244,11 @@ ensure_key alveola-app ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET "$(secret_value key
 # Ключ имитовставки кодов привязки устройств (R0.5.1). Создаётся один раз:
 # смена ключа делает недействительными все выпущенные коды.
 ensure_key alveola-app ALVEOLA_CRYPTO__HMAC_KEY "$(openssl rand -base64 32)"
+# Отзыв сертификатов устройств (R1.1.5): ключ HTTP API брокера — тот же,
+# что в bootstrap-файле emqx (секрет emqx, ключ api-keys).
+api_key_line="$(secret_value emqx api-keys)"
+ensure_key alveola-app ALVEOLA_PROVISIONING__BROKER_API_KEY "$(cut -d: -f1 <<<"$api_key_line")"
+ensure_key alveola-app ALVEOLA_PROVISIONING__BROKER_API_SECRET "$(cut -d: -f2 <<<"$api_key_line")"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"
@@ -424,6 +433,10 @@ ca_json="$(cat "$ROOT/deploy/step-ca/ca.json")"
 ca_json="${ca_json//\"@DNS_NAMES@\"/$step_ca_names}"
 ca_json="${ca_json//\"@DB@\"/$step_ca_db}"
 ca_json="${ca_json//\"@PROVISIONER_KEY@\"/$step_ca_key}"
+# Адрес списка отзыва в сертификатах устройств (R1.1.5): служебный слушатель
+# приложения (Service alveola, порт ops) — брокер в том же пространстве
+# имён забирает список у приложения, а не у центра (одна реплика).
+ca_json="${ca_json//@CRL_URL@/http://alveola:9090/pki/device.crl}"
 log "секрет step-ca-config"
 kubectl -n "$NS" create secret generic step-ca-config --from-literal=ca.json="$ca_json" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null

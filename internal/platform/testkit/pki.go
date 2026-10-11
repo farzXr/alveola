@@ -12,10 +12,14 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -60,6 +64,15 @@ type TestPKI struct {
 	// ProvisionerPub — его открытая часть (в ca.json).
 	ProvisionerKey string
 	ProvisionerPub string
+	// CRLURL — точка распределения списка отзыва в сертификатах устройств
+	// теста (crlDistributionPoints: TestPKI.DeviceCert и шаблон step-ca
+	// теста): сервер на машине теста, которого брокер в контейнере
+	// достигает по host.docker.internal (R1.1.5). По умолчанию он отдаёт
+	// пустой список, подписанный промежуточным центром устройств; тест
+	// подменяет обработчик (ServeCRL).
+	CRLURL string
+
+	crl *crlServer
 }
 
 // TestCA — удостоверяющий центр теста: сертификат и закрытый ключ.
@@ -129,6 +142,9 @@ func newTestPKI() (*TestPKI, error) {
 	if err := p.provisioner(); err != nil {
 		return nil, err
 	}
+	if err := p.startCRL(); err != nil {
+		return nil, err
+	}
 	if err := p.writeFiles(); err != nil {
 		return nil, err
 	}
@@ -190,8 +206,8 @@ func (c *TestCA) Issue(tmpl *x509.Certificate, pub crypto.PublicKey) (*x509.Cert
 
 // DeviceCert — операционный сертификат устройства deviceID, выпущенный
 // напрямую промежуточным центром устройств по профилю шаблона step-ca
-// (deploy/step-ca/device.tpl: CN = device_id, назначение clientAuth), с
-// ключом ECDSA P-256. Для тестов брокера, которым выпуск через step-ca
+// (deploy/step-ca/device.tpl: CN = device_id, назначение clientAuth, точка
+// распределения списка отзыва CRLURL), с ключом ECDSA P-256. Для тестов брокера, которым выпуск через step-ca
 // не нужен.
 func (p *TestPKI) DeviceCert(t testing.TB, deviceID string) tls.Certificate {
 	t.Helper()
@@ -206,6 +222,9 @@ func (p *TestPKI) DeviceCert(t testing.TB, deviceID string) tls.Certificate {
 		NotAfter:    now.Add(24 * time.Hour),
 		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		// Брокер проверяет сертификат по списку отзыва (R1.1.5) и без
+		// точки распределения отклоняет его.
+		CRLDistributionPoints: []string{p.CRLURL},
 	}, key.Public())
 	if err != nil {
 		t.Fatalf("testkit: сертификат устройства: %v", err)
@@ -330,4 +349,86 @@ func (p *TestPKI) ServerTLS(t testing.TB) tls.Certificate {
 		t.Fatalf("testkit: сертификат сервера: %v", err)
 	}
 	return c
+}
+
+// crlServer — HTTP-сервер списка отзыва на машине теста: один на процесс
+// (его адрес записан в сертификаты), обработчик подменяется.
+type crlServer struct {
+	mu sync.Mutex
+	h  http.Handler
+}
+
+func (c *crlServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	c.mu.Lock()
+	h := c.h
+	c.mu.Unlock()
+	h.ServeHTTP(w, r)
+}
+
+// startCRL поднимает сервер списка отзыва на всех интерфейсах: брокер
+// приходит из сети Docker (через host-gateway), а не с петлевого адреса.
+func (p *TestPKI) startCRL() error {
+	p.crl = &crlServer{h: p.CRLHandler()}
+	// #nosec G102 -- тестовый сервер: брокер в контейнере достигает машину теста через шлюз сети Docker.
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "0.0.0.0:0") //nolint:gosec // см. комментарий выше
+	if err != nil {
+		return fmt.Errorf("сервер списка отзыва: %w", err)
+	}
+	srv := &http.Server{Handler: p.crl, ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fmt.Printf("testkit: сервер списка отзыва остановлен: %v\n", err) //nolint:forbidigo // журнал тестового процесса
+		}
+	}()
+	registerStop(srv.Shutdown)
+	addr, ok := l.Addr().(*net.TCPAddr)
+	if !ok {
+		return errors.New("сервер списка отзыва: адрес слушателя не TCP")
+	}
+	p.CRLURL = "http://host.docker.internal:" + strconv.Itoa(addr.Port) + "/crl"
+	return nil
+}
+
+// ServeCRL направляет запросы брокера за списком отзыва обработчику h до
+// конца теста: например, обратному прокси на точку публикации приложения
+// (/pki/device.crl, R1.1.5) либо CRLHandler с отозванными сертификатами.
+// Сервер один на процесс, поэтому тесты, вызывающие ServeCRL, не должны
+// выполняться параллельно с другими такими же.
+func (p *TestPKI) ServeCRL(t testing.TB, h http.Handler) {
+	t.Helper()
+	p.crl.mu.Lock()
+	prev := p.crl.h
+	p.crl.h = h
+	p.crl.mu.Unlock()
+	t.Cleanup(func() {
+		p.crl.mu.Lock()
+		p.crl.h = prev
+		p.crl.mu.Unlock()
+	})
+}
+
+// CRLHandler — обработчик, отдающий список отзыва промежуточного центра
+// устройств с отозванными серийными номерами revoked (пусто — пустой
+// список). Список подписывается при каждом запросе с новым номером: так
+// же step-ca перевыпускает список при отзыве.
+func (p *TestPKI) CRLHandler(revoked ...*big.Int) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		now := time.Now()
+		entries := make([]x509.RevocationListEntry, 0, len(revoked))
+		for _, s := range revoked {
+			entries = append(entries, x509.RevocationListEntry{SerialNumber: s, RevocationTime: now.Add(-time.Minute)})
+		}
+		der, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+			Number:                    big.NewInt(now.UnixNano()),
+			ThisUpdate:                now.Add(-time.Minute),
+			NextUpdate:                now.Add(24 * time.Hour),
+			RevokedCertificateEntries: entries,
+		}, p.DeviceIssuing.Cert, p.DeviceIssuing.Key)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/pkix-crl")
+		_, _ = w.Write(der) //nolint:errcheck // ответ брокеру
+	})
 }

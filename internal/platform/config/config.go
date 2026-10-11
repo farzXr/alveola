@@ -322,6 +322,18 @@ type Provisioning struct {
 	// MQTTURL — слушатель устройств брокера, который получает устройство в
 	// ответе bootstrap (mqttEndpoint): mqtts://mqtt.alveola.ru:8883.
 	MQTTURL string `koanf:"mqtt_url" validate:"required_with=Addr,omitempty,url"`
+	// BrokerAPIURL — HTTP API брокера EMQX (http://emqx:18083): отзыв
+	// сертификата запрещает идентификатор клиента и разрывает сессию
+	// устройства (R1.1.5, FR-17a). BrokerAPIKey, BrokerAPISecret — ключ API
+	// из bootstrap-файла брокера (deploy/emqx/api-keys.bootstrap в dev).
+	BrokerAPIURL    string `koanf:"broker_api_url" validate:"required_with=Addr,omitempty,url"`
+	BrokerAPIKey    string `koanf:"broker_api_key" validate:"required_with=Addr"`
+	BrokerAPISecret Secret `koanf:"broker_api_secret" validate:"required_with=Addr"`
+	// RevocationBanTTL — срок запрета идентификатора клиента при отзыве:
+	// больше времени, за которое новый список отзыва доходит до брокера
+	// (обновление кэша EMQX — не чаще раза в минуту, получение списка
+	// приложением — 10 с), — не меньше 90 с (R1.1.5, NFR-SEC-5).
+	RevocationBanTTL time.Duration `koanf:"revocation_ban_ttl" validate:"gte=90s"`
 }
 
 // CH — ClickHouse, хранилище телеметрии (13a-technology-stack.md, раздел
@@ -418,6 +430,9 @@ func defaults() map[string]any {
 		// срок сертификата — верхняя граница FR-17c.
 		"provisioning.ca_provisioner":  "alveola-provisioning",
 		"provisioning.certificate_ttl": "2160h",
+		// Запрет идентификатора клиента при отзыве (R1.1.5): с запасом к
+		// нижней границе 90 с.
+		"provisioning.revocation_ban_ttl": "5m",
 	}
 }
 

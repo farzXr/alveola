@@ -10,7 +10,8 @@
     "enabled": true,
     "generateOnRevoke": true,
     "cacheDuration": "24h0m0s",
-    "renewPeriod": "16h0m0s"
+    "renewPeriod": "16h0m0s",
+    "idpURL": "@CRL_URL@"
   },
   "authority": {
     "claims": {
@@ -33,7 +34,10 @@
           "allowRenewalAfterExpiry": false
         },
         "options": {
-          "x509": {"templateFile": "/home/step/templates/device.tpl"}
+          "x509": {
+            "templateFile": "/home/step/templates/device.tpl",
+            "templateData": {"crlURL": "@CRL_URL@"}
+          }
         }
       }
     ]

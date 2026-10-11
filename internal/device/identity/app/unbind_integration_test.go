@@ -79,7 +79,7 @@ func TestUS306_UnbindIssuesNewCode(t *testing.T) {
 	assert.Equal(t, site.String(), body["previous_site_id"])
 	assert.Nil(t, body["current_tenant_id"])
 	assert.Equal(t, float64(2), body["binding_generation"])
-	assert.Equal(t, false, body["certificate_revoked"], "сертификатов на R0 нет")
+	assert.Equal(t, true, body["certificate_revoked"], "отвязка отзывает сертификаты (FR-17a, R1.1.5): событие — команда отзыва для device/provisioning")
 
 	r, err := e.devices.ResolveDevice(ctx, port.ResolveDeviceRequest{DeviceID: dev.DeviceID})
 	require.NoError(t, err)

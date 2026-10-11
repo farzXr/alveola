@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
+	provisioningbus "alveola/internal/device/provisioning/adapter/bus"
+	"alveola/internal/device/provisioning/adapter/crl"
+	"alveola/internal/device/provisioning/adapter/emqx"
 	provisioninghttp "alveola/internal/device/provisioning/adapter/httpin"
 	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
 	"alveola/internal/device/provisioning/adapter/stepca"
@@ -16,6 +19,7 @@ import (
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/ratelimit"
@@ -52,7 +56,7 @@ func (d DeviceServer) Addr() string {
 // запуске: в загрузке конфигурации их нет (задача миграций файлов PKI не
 // монтирует).
 func newDeviceServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter,
-	limiter *ratelimit.Limiter, provisioning provisioningport.DeviceProvisioning) (DeviceServer, error) {
+	limiter *ratelimit.Limiter, provisioning Provisioning) (DeviceServer, error) {
 	p := cfg.Provisioning
 	if p.Addr == "" {
 		tel.Logger.Info("точка входа устройств выключена: provisioning.addr не задан")
@@ -88,7 +92,7 @@ func newDeviceServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	}
 	mux := http.NewServeMux()
 	mux.Handle(provisioninghttp.BaseURL+"/", provisioninghttp.Handler(provisioninghttp.Options{
-		Provisioning: provisioning, Trust: trust, Limiter: limiter, Problems: pw, Logger: tel.Logger,
+		Provisioning: provisioning.Port, Trust: trust, Limiter: limiter, Problems: pw, Logger: tel.Logger,
 	}))
 	// Адрес клиента — адрес соединения (после протокола PROXY):
 	// X-Forwarded-For здесь не ставит никто, и доверять ему нельзя.
@@ -102,18 +106,65 @@ func newDeviceServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	return DeviceServer{httpx.NewServer("device", p.Addr, h, cfg.HTTP, tel.Logger, opts...)}, nil
 }
 
-// newProvisioning — модуль device/provisioning (R1.1.3): выпуск
-// операционных сертификатов удостоверяющим центром step-ca от имени
-// провизионера JWK, реестр devices.device_certificates (строка И-10).
-// Без точки входа устройств (provisioning.addr пуст) модуль не нужен —
-// nil. Корень и ключ провизионера читаются здесь: ошибка — отказ запуска,
-// а не отказ первого выпуска.
-func newProvisioning(cfg config.Config, pool *pg.Pool, clk clock.Clock,
-	tel *otel.Telemetry) (provisioningport.DeviceProvisioning, error) {
+// Provisioning — модуль device/provisioning: порт выпуска и отзыва
+// (R1.1.3, R1.1.5) и точка публикации списка отзыва (служебный слушатель,
+// /pki/device.crl) со своим циклом. Без точки входа устройств
+// (provisioning.addr пуст) модуль не собирается: поля nil.
+type Provisioning struct {
+	Port provisioningport.DeviceProvisioning
+	CRL  *crl.Publisher
+}
+
+// Run обновляет список отзыва до отмены ctx; выключенный модуль ждёт
+// отмены.
+func (p Provisioning) Run(ctx context.Context) error {
+	if p.CRL == nil {
+		<-ctx.Done()
+		return nil
+	}
+	return p.CRL.Run(ctx)
+}
+
+// newProvisioning — модуль device/provisioning: выпуск операционных
+// сертификатов удостоверяющим центром step-ca от имени провизионера JWK,
+// реестр devices.device_certificates (строка И-10; R1.1.3) и отзыв
+// (R1.1.5): подписка provisioning.revocations на device.binding.changed,
+// публикация списка отзыва брокеру, запрет и разрыв сессии через HTTP API
+// брокера. Корень и ключ провизионера читаются здесь: ошибка — отказ
+// запуска, а не отказ первого выпуска.
+func newProvisioning(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk clock.Clock,
+	tel *otel.Telemetry) (Provisioning, error) {
 	p := cfg.Provisioning
 	if p.Addr == "" {
-		return nil, nil
+		return Provisioning{}, nil
 	}
+	client, err := newStepCA(p, clk)
+	if err != nil {
+		return Provisioning{}, err
+	}
+	publisher, err := crl.NewPublisher(pool, client, provisioningrepo.CRLs{}, clk, crl.DefaultInterval,
+		tel.MeterProvider, tel.Logger)
+	if err != nil {
+		return Provisioning{}, err
+	}
+	broker, err := emqx.New(emqx.Config{URL: p.BrokerAPIURL, Key: p.BrokerAPIKey, Secret: p.BrokerAPISecret.Reveal()})
+	if err != nil {
+		return Provisioning{}, err
+	}
+	authority := stepca.NewAuthority(client)
+	repo := provisioningrepo.Certificates{}
+	issuer := pki.NewIssuer(pool, repo, authority, p.CertificateTTL, clk, tel.Logger)
+	revoker := pki.NewRevoker(pool, repo, authority, publisher, broker, p.RevocationBanTTL, clk, tel.Logger)
+	svc := provisioningapp.New(issuer, revoker, p.MQTTURL)
+	if err := bus.Subscribe(provisioningbus.NewRevocations(svc).Subscription()); err != nil {
+		return Provisioning{}, err
+	}
+	return Provisioning{Port: svc, CRL: publisher}, nil
+}
+
+// newStepCA — клиент step-ca из provisioning.ca_*: корень устройств и ключ
+// провизионера — файлы.
+func newStepCA(p config.Provisioning, clk clock.Clock) (*stepca.Client, error) {
 	root, err := os.ReadFile(filepath.Clean(p.CARootFile))
 	if err != nil {
 		return nil, fmt.Errorf("provisioning.ca_root_file: %w", err)
@@ -122,10 +173,5 @@ func newProvisioning(cfg config.Config, pool *pg.Pool, clk clock.Clock,
 	if err != nil {
 		return nil, fmt.Errorf("provisioning.ca_provisioner_key_file: %w", err)
 	}
-	client, err := stepca.New(stepca.Config{URL: p.CAURL, RootPEM: root, Provisioner: p.CAProvisioner, Key: string(key), Clock: clk})
-	if err != nil {
-		return nil, err
-	}
-	issuer := pki.NewIssuer(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), p.CertificateTTL, clk, tel.Logger)
-	return provisioningapp.New(issuer, p.MQTTURL), nil
+	return stepca.New(stepca.Config{URL: p.CAURL, RootPEM: root, Provisioner: p.CAProvisioner, Key: string(key), Clock: clk})
 }

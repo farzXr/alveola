@@ -59,15 +59,16 @@ func StepCA(t testing.TB) StepCAServer {
 }
 
 // StepCAConfig — ca.json для PKI p из шаблона deploy/step-ca/ca.json:
-// имена центра dnsNames, база db и открытый ключ провизионера. Тот же
-// шаблон заполняет deploy/staging/install.sh.
+// имена центра dnsNames, база db, открытый ключ провизионера и адрес
+// списка отзыва p.CRLURL (R1.1.5). Тот же шаблон заполняет
+// deploy/staging/install.sh.
 func StepCAConfig(root string, p *TestPKI, dnsNames []string, db string) (string, error) {
 	tmpl, err := os.ReadFile(filepath.Clean(filepath.Join(root, "deploy", "step-ca", "ca.json")))
 	if err != nil {
 		return "", err
 	}
 	names := `["` + strings.Join(dnsNames, `", "`) + `"]`
-	r := strings.NewReplacer(`"@DNS_NAMES@"`, names, `"@DB@"`, db, `"@PROVISIONER_KEY@"`, p.ProvisionerPub)
+	r := strings.NewReplacer(`"@DNS_NAMES@"`, names, `"@DB@"`, db, `"@PROVISIONER_KEY@"`, p.ProvisionerPub, `@CRL_URL@`, p.CRLURL)
 	return r.Replace(string(tmpl)), nil
 }
 

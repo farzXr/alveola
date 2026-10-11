@@ -288,7 +288,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	deviceProvisioning, err := newProvisioning(cfg, pool, clock, telemetry)
+	provisioning, err := newProvisioning(cfg, pool, bus, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -296,7 +296,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	deviceServer, err := newDeviceServer(cfg, telemetry, problemWriter, limiter, deviceProvisioning)
+	deviceServer, err := newDeviceServer(cfg, telemetry, problemWriter, limiter, provisioning)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -312,7 +312,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler)
+	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning)
 	app := &App{
 		Logger:              logger,
 		Health:              health,
@@ -335,6 +335,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Public:              publicServer,
 		Support:             supportServer,
 		Device:              deviceServer,
+		Provisioning:        provisioning,
 		Ops:                 opsServer,
 	}
 	return app, func() {

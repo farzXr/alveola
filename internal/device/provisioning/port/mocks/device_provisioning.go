@@ -79,6 +79,63 @@ func (_c *DeviceProvisioning_IssueCertificate_Call) RunAndReturn(run func(contex
 	return _c
 }
 
+// RevokeCertificate provides a mock function with given fields: ctx, req
+func (_m *DeviceProvisioning) RevokeCertificate(ctx context.Context, req port.RevokeCertificateRequest) (port.RevokeCertificateResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RevokeCertificate")
+	}
+
+	var r0 port.RevokeCertificateResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RevokeCertificateRequest) (port.RevokeCertificateResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RevokeCertificateRequest) port.RevokeCertificateResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RevokeCertificateResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RevokeCertificateRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceProvisioning_RevokeCertificate_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RevokeCertificate'
+type DeviceProvisioning_RevokeCertificate_Call struct {
+	*mock.Call
+}
+
+// RevokeCertificate is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RevokeCertificateRequest
+func (_e *DeviceProvisioning_Expecter) RevokeCertificate(ctx interface{}, req interface{}) *DeviceProvisioning_RevokeCertificate_Call {
+	return &DeviceProvisioning_RevokeCertificate_Call{Call: _e.mock.On("RevokeCertificate", ctx, req)}
+}
+
+func (_c *DeviceProvisioning_RevokeCertificate_Call) Run(run func(ctx context.Context, req port.RevokeCertificateRequest)) *DeviceProvisioning_RevokeCertificate_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RevokeCertificateRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceProvisioning_RevokeCertificate_Call) Return(_a0 port.RevokeCertificateResponse, _a1 error) *DeviceProvisioning_RevokeCertificate_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceProvisioning_RevokeCertificate_Call) RunAndReturn(run func(context.Context, port.RevokeCertificateRequest) (port.RevokeCertificateResponse, error)) *DeviceProvisioning_RevokeCertificate_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // NewDeviceProvisioning creates a new instance of DeviceProvisioning. It also registers a testing interface on the mock and a cleanup function to assert the mocks expectations.
 // The first argument is typically a *testing.T value.
 func NewDeviceProvisioning(t interface {

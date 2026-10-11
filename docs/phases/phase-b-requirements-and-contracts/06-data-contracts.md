@@ -615,7 +615,7 @@ AQI интерполируется ровно до них (раздел 5.2), п
     { "name": "previous_site_id", "type": ["null", "string"], "default": null },
     { "name": "current_site_id", "type": ["null", "string"], "default": null },
     { "name": "binding_generation", "type": "long", "doc": "Монотонный счётчик привязок устройства. Кэш валидации принимает запись только с generation не меньше текущей; инвалидация оставляет маркер с номером из события — без этого потерянное или задержанное событие оставляет в кэше чужую организацию, см. 10b/04" },
-    { "name": "certificate_revoked", "type": "boolean", "default": false },
+    { "name": "certificate_revoked", "type": "boolean", "default": false, "doc": "Смена привязки отзывает сертификаты устройства: отвязка (UNBOUND) и принудительная перепривязка (FORCE_REBOUND) — true. Отзыв выполняет Device Provisioning, получив событие (потребитель provisioning.revocations): событие фиксируется в одной транзакции с отвязкой и доставляется хотя бы раз, поэтому true означает «отзыв обязательно выполнится», а не «уже выполнен» (10f/08, outboxForRevocationRule; R1.1.5)" },
     { "name": "changed_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
   ]
 }
@@ -1426,7 +1426,7 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 |---|---|---|
 | `profiles` | PROFILES (`idp_subject_id`, адрес шифротекстом `email_ciphertext`, отображаемое имя, признак подтверждения адреса) | Identity & Access |
 | `tenants` | TENANTS, USERS, INVITATIONS, SUBSCRIPTIONS, DATA_REQUESTS, SITES, USER_SITE_ROLES, OUTBOX, таблицы river (периодическое задание истечения пробного периода) | Tenant Management |
-| `devices` | DEVICES, DEVICE_CLAIMS, DEVICE_CERTIFICATES, **OUTBOX** | Device Identity (модуль Provisioning пишет только DEVICE_CERTIFICATES). Коды привязки DEVICE_CLAIMS пишет Device Identity: погашение кода входит в транзакцию привязки, перевыпуск — в транзакцию отвязки (10f/08), а транзакция через границу модулей невыразима |
+| `devices` | DEVICES, DEVICE_CLAIMS, DEVICE_CERTIFICATES, DEVICE_CRL, **OUTBOX** | Device Identity (модуль Provisioning пишет только DEVICE_CERTIFICATES и DEVICE_CRL — последний список отзыва, который приложение отдаёт брокеру, R1.1.5). Коды привязки DEVICE_CLAIMS пишет Device Identity: погашение кода входит в транзакцию привязки, перевыпуск — в транзакцию отвязки (10f/08), а транзакция через границу модулей невыразима |
 | `rules` | RULES, ALERTS, RULE_EVAL_STATE, **OUTBOX**, таблицы river | Monitoring & Rules |
 | `notifications` | CONTACT_CHANNELS, NOTIFICATION_PREFERENCES, NOTIFICATION_DELIVERIES, ALERT_PROGRESS, таблицы river (R0–R1) | Notifications |
 | `audit` | AUDIT_LOG (административный, append-only, NFR-AUD-1), ACTIVITY_LOG (действия пользователей и автоматики) | Platform Admin & Audit |

@@ -112,7 +112,11 @@ type App struct {
 	// Device — точка входа устройств (R1.1.2); выключена без
 	// provisioning.addr.
 	Device DeviceServer
-	Ops    OpsServer
+	// Provisioning — выпуск и отзыв сертификатов устройств (R1.1.3,
+	// R1.1.5): цикл обновления списка отзыва; выключен без
+	// provisioning.addr.
+	Provisioning Provisioning
+	Ops          OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа
@@ -169,6 +173,10 @@ func (a *App) Run(ctx context.Context) error {
 
 	// Device Runtime: признаки живости и обход индекса присутствия.
 	g.Go(func() error { return a.Runtime.Run(gctx) })
+
+	// Список отзыва сертификатов устройств (R1.1.5): получение у центра раз
+	// в 10 с; брокер забирает его со служебного слушателя.
+	g.Go(func() error { return a.Provisioning.Run(gctx) })
 
 	business, bctx := errgroup.WithContext(gctx)
 	business.Go(func() error { return a.Public.Serve(bctx) })

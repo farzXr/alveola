@@ -226,7 +226,8 @@ dev() {
         --bundle --no-password --insecure
     bundle
     # ca.json центра dev (deploy/compose, сервис step-ca): шаблон
-    # deploy/step-ca/ca.json с именами localhost и step-ca и встроенной базой.
+    # deploy/step-ca/ca.json с именами localhost и step-ca, встроенной базой
+    # и адресом списка отзыва.
     shopt -u patsub_replacement 2>/dev/null || true
     local cfg names db key
     names='["localhost", "127.0.0.1", "step-ca"]'
@@ -236,6 +237,9 @@ dev() {
     cfg="${cfg//\"@DNS_NAMES@\"/$names}"
     cfg="${cfg//\"@DB@\"/$db}"
     cfg="${cfg//\"@PROVISIONER_KEY@\"/$key}"
+    # Список отзыва (R1.1.5): брокер в контейнере забирает его у приложения
+    # на машине разработчика (make run, служебный слушатель :9090).
+    cfg="${cfg//@CRL_URL@/http://host.docker.internal:9090/pki/device.crl}"
     printf '%s\n' "$cfg" > "$WORK/step-ca.json"
     # Контейнеры step-ca и EMQX работают от uid 1000, а не от пользователя
     # машины разработчика: материал dev читается всеми (он учебный).

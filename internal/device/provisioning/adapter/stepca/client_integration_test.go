@@ -79,6 +79,9 @@ func TestSign_RSA3072DeviceProfile(t *testing.T) {
 	assert.Equal(t, x509.KeyUsageDigitalSignature|x509.KeyUsageKeyEncipherment, cert.KeyUsage)
 	assert.Equal(t, s.PKI.DeviceIssuing.Cert.Subject.String(), cert.Issuer.String())
 	assert.InDelta(t, (2160 * time.Hour).Seconds(), cert.NotAfter.Sub(cert.NotBefore).Seconds(), 120)
+	// Точка распределения списка отзыва (R1.1.5): без неё брокер с
+	// enable_crl_check сертификат отклоняет.
+	assert.Equal(t, []string{s.PKI.CRLURL}, cert.CRLDistributionPoints)
 	require.Len(t, iss.Chain, 1, "промежуточный центр в цепочке")
 	verifyClient(t, s, iss)
 }
@@ -182,4 +185,38 @@ func fetchCRL(t *testing.T, s testkit.StepCAServer) *x509.RevocationList {
 	crl, err := x509.ParseRevocationList(der)
 	require.NoError(t, err)
 	return crl
+}
+
+// Список отзыва через клиент (R1.1.5): DER центра с отозванным
+// сертификатом; IssuingDistributionPoint (OID 2.5.29.28) указывает тот же
+// адрес, что crlDistributionPoints сертификатов, — иначе OTP ssl брокера
+// счёл бы список неприменимым к сертификату.
+func TestCRL(t *testing.T) {
+	s := testkit.StepCA(t)
+	c := newClient(t, s)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	device := uuid.NewString()
+	iss, err := c.Sign(t.Context(), csr(t, key, device), device, time.Hour)
+	require.NoError(t, err)
+	require.NoError(t, c.Revoke(t.Context(), iss.Certificate.SerialNumber, 3, "unbound"))
+
+	der, err := c.CRL(t.Context())
+	require.NoError(t, err)
+	crl, err := x509.ParseRevocationList(der)
+	require.NoError(t, err)
+	require.NoError(t, crl.CheckSignatureFrom(s.PKI.DeviceIssuing.Cert))
+	var found bool
+	for _, e := range crl.RevokedCertificateEntries {
+		found = found || e.SerialNumber.Cmp(iss.Certificate.SerialNumber) == 0
+	}
+	assert.True(t, found, "отзыв в списке сразу (generateOnRevoke)")
+	var idp []byte
+	for _, ext := range crl.Extensions {
+		if ext.Id.String() == "2.5.29.28" {
+			idp = ext.Value
+		}
+	}
+	require.NotNil(t, idp, "IssuingDistributionPoint")
+	assert.Contains(t, string(idp), s.PKI.CRLURL)
 }

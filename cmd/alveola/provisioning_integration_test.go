@@ -30,9 +30,9 @@ import (
 	"alveola/internal/platform/testkit"
 )
 
-// setDeviceEnv включает точку входа устройств (R1.1.2) с PKI теста и
-// выпуск сертификатов step-ca теста (R1.1.3) и возвращает адрес точки
-// входа.
+// setDeviceEnv включает точку входа устройств (R1.1.2) с PKI теста,
+// выпуск сертификатов step-ca теста (R1.1.3) и отзыв через HTTP API
+// брокера теста (R1.1.5) и возвращает адрес точки входа.
 func setDeviceEnv(t *testing.T) string {
 	t.Helper()
 	p := testkit.PKI(t)
@@ -47,6 +47,11 @@ func setDeviceEnv(t *testing.T) string {
 	t.Setenv("ALVEOLA_PROVISIONING__CA_ROOT_FILE", ca.RootFile)
 	t.Setenv("ALVEOLA_PROVISIONING__CA_PROVISIONER_KEY_FILE", p.File(testkit.PKIFileProvisionerKey))
 	t.Setenv("ALVEOLA_PROVISIONING__MQTT_URL", "mqtts://localhost:8883")
+	// Отзыв (R1.1.5): HTTP API брокера теста.
+	broker := testkit.EMQX(t)
+	t.Setenv("ALVEOLA_PROVISIONING__BROKER_API_URL", broker.DashboardURL)
+	t.Setenv("ALVEOLA_PROVISIONING__BROKER_API_KEY", broker.APIKey)
+	t.Setenv("ALVEOLA_PROVISIONING__BROKER_API_SECRET", broker.APISecret)
 	return addr
 }
 

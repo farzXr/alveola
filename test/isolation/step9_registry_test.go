@@ -63,7 +63,8 @@ var registry = []registryRow{
 	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
 	// devices.device_certificates — реестр операционных сертификатов
 	// (R1.1.3): выпуск без контекста организации.
-	{ID: "И-10", Role: pg.RoleProvisioner, Tables: []string{"devices.devices", "devices.device_certificates"}, Check: checkProvisioner},
+	{ID: "И-10", Role: pg.RoleProvisioner, Tables: []string{"devices.devices", "devices.device_certificates", "devices.device_crl"},
+		Check: checkProvisioner},
 }
 
 // devicesFunctionsPresent — И-2 работает через функции SECURITY DEFINER
@@ -409,6 +410,7 @@ func checkValidator(t *testing.T, e *env) {
 		`INSERT INTO devices.devices (device_id, serial_number, status) VALUES (gen_random_uuid(), 'x', 'PROVISIONED')`,
 		`DELETE FROM devices.devices`,
 		`SELECT count(*) FROM devices.outbox`,
+		`DELETE FROM devices.device_crl`,
 	} {
 		// И-4 tenant-isolation.md: операция за пределами прав роли разрешения.
 		err := e.pool.InSystemTx(ctx, pg.RoleValidator, func(tx pgx.Tx) error {
@@ -666,6 +668,7 @@ func checkBinder(t *testing.T, e *env) {
 		`UPDATE devices.device_claims SET device_id = gen_random_uuid()`,
 		`DELETE FROM devices.device_claims`,
 		`SELECT count(*) FROM devices.outbox`,
+		`DELETE FROM devices.device_crl`,
 	} {
 		// И-1 tenant-isolation.md: операция за пределами прав роли привязки.
 		err := e.pool.InSystemTx(ctx, pg.RoleBinder, func(tx pgx.Tx) error {
@@ -765,6 +768,7 @@ func checkPlatformAdmin(t *testing.T, e *env) {
 		`UPDATE devices.devices SET tenant_id = NULL`,
 		`SELECT claim_code_hmac FROM devices.device_claims`,
 		`SELECT count(*) FROM devices.outbox`,
+		`DELETE FROM devices.device_crl`,
 	} {
 		// И-2 tenant-isolation.md: операция за пределами прав роли поддержки.
 		err := e.pool.InSystemTx(ctx, pg.RolePlatformAdmin, func(tx pgx.Tx) error {
@@ -848,10 +852,11 @@ func checkLivenessSeeder(t *testing.T, e *env) {
 	assert.ElementsMatch(t, []string{"device_id", "tenant_id", "site_id", "status"}, columns, "И-8: колоночные права роли засева")
 }
 
-// checkProvisioner — И-10 (R1.1.3): роль выпуска сертификатов читает
-// четыре колонки реестра устройств любой организации (выпуск идёт без
-// контекста: устройство может быть ещё не привязано) и пишет только реестр
-// сертификатов — вставка выпущенного и отметка отзыва. Метаданные
+// checkProvisioner — И-10 (R1.1.3, R1.1.5): роль выпуска сертификатов
+// читает четыре колонки реестра устройств любой организации (выпуск идёт
+// без контекста: устройство может быть ещё не привязано) и пишет только
+// реестр сертификатов — вставка выпущенного и отметка отзыва — и список
+// отзыва devices.device_crl. Метаданные
 // устройства, его изменение, коды привязки, исходящая таблица и прочие
 // колонки сертификата ей недоступны; рабочей роли реестр сертификатов
 // недоступен вовсе.
@@ -879,6 +884,14 @@ func checkProvisioner(t *testing.T, e *env) {
 			UPDATE devices.device_certificates SET status = 'REVOKED', revocation_reason = 'SUPERSEDED', revoked_at = now()
 			WHERE certificate_id = $1`, certID)
 		require.NoError(t, err)
+		// Точка публикации списка отзыва (R1.1.5): запись и чтение списка.
+		_, err = tx.Exec(ctx, `
+			INSERT INTO devices.device_crl (id, crl_der, crl_number, this_update, next_update, fetched_at)
+			VALUES (1, '\x30', 1, now(), now() + interval '1 day', now())
+			ON CONFLICT (id) DO UPDATE SET fetched_at = now()`)
+		require.NoError(t, err)
+		var n int
+		require.NoError(t, tx.QueryRow(ctx, `SELECT count(*) FROM devices.device_crl`).Scan(&n))
 		return nil
 	}))
 
@@ -892,6 +905,7 @@ func checkProvisioner(t *testing.T, e *env) {
 		`DELETE FROM devices.device_certificates`,
 		`SELECT count(*) FROM devices.device_claims`,
 		`SELECT count(*) FROM devices.outbox`,
+		`DELETE FROM devices.device_crl`,
 	} {
 		// И-10 tenant-isolation.md: операция за пределами прав роли выпуска.
 		err := e.pool.InSystemTx(ctx, pg.RoleProvisioner, func(tx pgx.Tx) error {
@@ -907,6 +921,11 @@ func checkProvisioner(t *testing.T, e *env) {
 		return err
 	})
 	assert.Equal(t, "42501", pgCode(err), "рабочей роли доступен реестр сертификатов")
+	err = e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT count(*) FROM devices.device_crl`)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "рабочей роли доступен список отзыва")
 
 	rows, err := e.admin.Query(ctx, `
 		SELECT column_name FROM information_schema.column_privileges

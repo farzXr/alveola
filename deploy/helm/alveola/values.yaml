@@ -79,7 +79,8 @@ secrets:
   # ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY, ALVEOLA_WEBPUSH__VAPID_PRIVATE_KEY,
   # ALVEOLA_WEBPUSH__SUBJECT (alveola webpush keys): все три — здесь, а не
   # в config, — задача миграций получает config без закрытого ключа, а
-  # половина тройки — отказ загрузки конфигурации.
+  # половина тройки — отказ загрузки конфигурации; ключ HTTP API брокера
+  # ALVEOLA_PROVISIONING__BROKER_API_KEY и _SECRET (R1.1.5).
   app: alveola-app
   # Задача миграций: ALVEOLA_PG__MIGRATE_DSN, ALVEOLA_PG__DSN,
   # ALVEOLA_CH__PASSWORD. Отдельный Secret: DSN владельца схем процессу
@@ -188,3 +189,6 @@ provisioning:
   caURL: https://step-ca:9000
   provisionerSecret: step-ca-provisioner
   mqttURL: ""
+  # Отзыв сертификатов (R1.1.5): HTTP API брокера (сервис emqx, порт
+  # панели) — запрет идентификатора клиента и разрыв сессии.
+  brokerAPIURL: http://emqx:18083
