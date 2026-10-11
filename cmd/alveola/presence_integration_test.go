@@ -44,15 +44,11 @@ func TestServe_US310_DeviceStatusOnline(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	assert.Contains(t, body, `"status":"unknown"`, "до первого признака — «нет сведений», не offline")
 
-	out.Reset()
-	require.NoError(t, run(ctx, []string{"device", "token", "--id", deviceID}, &out))
-	creds, err := sim.ParseTokenOutput(strings.NewReader(out.String()))
-	require.NoError(t, err)
 	simCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	go func() {
 		_, _ = sim.Run(simCtx, sim.Config{ //nolint:errcheck // симулятор останавливается отменой
-			BrokerURL: testkit.EMQX(t).BrokerURL, DeviceID: creds.DeviceID, Token: creds.Token,
+			BrokerURL: testkit.EMQX(t).BrokerURL, DeviceID: uuid.MustParse(deviceID), TLS: testkit.EMQX(t).DeviceTLS(t, deviceID),
 			Interval: 300 * time.Second, HeartbeatInterval: 2 * time.Second, Logger: slog.New(slog.DiscardHandler),
 		})
 	}()

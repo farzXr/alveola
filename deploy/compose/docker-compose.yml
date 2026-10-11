@@ -80,19 +80,17 @@ services:
   emqx:
     # Версия закреплена: 5.8.x — последняя ветка с кластеризацией под
     # Apache 2.0 (решение ОВ-8, 01-decisions.md). Конфигурация брокера —
-    # deploy/emqx/ (R0.3.3): слушатель устройств 1883 (токен JWT, ACL,
-    # ограничение частоты) и слушатель сервисов 1884 (учётные записи
-    # встроенной базы). TLS-слушатель выключен до R1.1.4.
+    # deploy/emqx/: слушатель устройств 8883 — только по сертификату
+    # (R1.1.4: ACL, ограничение частоты) и слушатель сервисов 1884
+    # (учётные записи встроенной базы, R0.3.3). Сертификат сервера
+    # localhost и доверие к сертификатам устройств — PKI dev
+    # (deploy/compose/pki, make dev-pki).
     image: emqx/emqx:5.8.6
     environment:
       EMQX_NODE__NAME: emqx@127.0.0.1
       EMQX_DASHBOARD__DEFAULT_USERNAME: admin
       EMQX_DASHBOARD__DEFAULT_PASSWORD: ${DEV_EMQX_DASHBOARD_PASSWORD:-alveola-dev}
-      # Секрет HMAC токенов устройств; тот же, что ALVEOLA_MQTT__DEVICE_TOKEN_SECRET
-      # приложения. В файле конфигурации его нет намеренно (deploy/emqx/emqx.conf).
-      EMQX_LISTENERS__TCP__DEFAULT__AUTHENTICATION__1__SECRET: ${DEV_MQTT_DEVICE_TOKEN_SECRET:-alveola-dev-device-token-secret-0001}
     ports:
-      - "127.0.0.1:${DEV_MQTT_PORT:-1883}:1883"
       - "127.0.0.1:${DEV_MQTT_INTERNAL_PORT:-1884}:1884"
       - "127.0.0.1:${DEV_MQTT_TLS_PORT:-8883}:8883"
       - "127.0.0.1:${DEV_EMQX_DASHBOARD_PORT:-18083}:18083"
@@ -100,6 +98,9 @@ services:
       - ../emqx/emqx.conf:/opt/emqx/etc/emqx.conf:ro
       - ../emqx/acl.conf:/opt/emqx/etc/acl.conf:ro
       - ../emqx/auth-bootstrap.csv:/opt/emqx/etc/auth-bootstrap.csv:ro
+      - ./pki/device-ca.pem:/opt/emqx/etc/certs/device-ca.pem:ro
+      - ./pki/server.crt:/opt/emqx/etc/certs/server.crt:ro
+      - ./pki/server.key:/opt/emqx/etc/certs/server.key:ro
     # Авторизационный hook (R0.6.1): брокер спрашивает приложение,
     # запущенное на машине разработчика (make run, служебный слушатель
     # :9090), по имени host.docker.internal. В Docker Desktop имя есть

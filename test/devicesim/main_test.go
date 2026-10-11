@@ -14,7 +14,7 @@ import (
 func TestRun_IntervalWithinFR18(t *testing.T) {
 	t.Parallel()
 	for _, interval := range []string{"9s", "1h0m1s"} {
-		err := run([]string{"-device", uuid.NewString(), "-token", "x", "-interval", interval})
+		err := run([]string{"-device", uuid.NewString(), "-serial", "ALV-0001", "-interval", interval})
 		require.Error(t, err, interval)
 		assert.Contains(t, err.Error(), "FR-18", interval)
 	}

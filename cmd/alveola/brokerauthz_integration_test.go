@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"net"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -24,17 +23,13 @@ import (
 )
 
 // deviceClient подключает устройство к слушателю устройств брокера с
-// токеном alveola device token и возвращает публикацию показания,
-// отдающую код причины PUBACK (0 — принято, 0x87 — отклонено
-// авторизацией брокера).
-func deviceClient(t *testing.T, deviceID, password string) func(body string) byte {
+// операционным сертификатом PKI теста (mTLS, R1.1.4) и возвращает
+// публикацию показания, отдающую код причины PUBACK (0 — принято, 0x87 —
+// отклонено авторизацией брокера).
+func deviceClient(t *testing.T, deviceID string) func(body string) byte {
 	t.Helper()
-	broker := testkit.EMQX(t)
-	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", broker.Addr)
-	require.NoError(t, err)
-	client := paho.NewClient(paho.ClientConfig{Conn: conn})
-	ack, err := client.Connect(t.Context(), &paho.Connect{ClientID: deviceID, CleanStart: true, KeepAlive: 30,
-		UsernameFlag: true, Username: deviceID, PasswordFlag: true, Password: []byte(password)})
+	client := paho.NewClient(paho.ClientConfig{Conn: testkit.EMQX(t).DialDevice(t, deviceID)})
+	ack, err := client.Connect(t.Context(), &paho.Connect{ClientID: deviceID, CleanStart: true, KeepAlive: 30})
 	require.NoError(t, err)
 	require.Equal(t, byte(0), ack.ReasonCode)
 	t.Cleanup(func() { assert.NoError(t, client.Disconnect(&paho.Disconnect{})) })
@@ -66,8 +61,6 @@ func TestServe_BrokerRejectsSuspendedTenantDevice(t *testing.T) {
 	require.NoError(t, run(ctx, []string{"device", "register", "--tenant", tenantID, "--serial", "ALV-HOOK-1"}, &out))
 	deviceID := field(t, out.String(), "device_id")
 	out.Reset()
-	require.NoError(t, run(ctx, []string{"device", "token", "--id", deviceID}, &out))
-	password := field(t, out.String(), "password")
 
 	done := startRun(t, a)
 	defer func() {
@@ -86,7 +79,7 @@ func TestServe_BrokerRejectsSuspendedTenantDevice(t *testing.T) {
 	require.NoError(t, err)
 	testkit.EMQX(t).Authorize(t, httputil.NewSingleHostReverseProxy(ops))
 
-	publish := deviceClient(t, deviceID, password)
+	publish := deviceClient(t, deviceID)
 	assert.Equal(t, byte(0), publish(`{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`),
 		"организация принимает показания — публикация принята")
 

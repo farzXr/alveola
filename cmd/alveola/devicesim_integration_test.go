@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -19,13 +20,15 @@ import (
 	"alveola/test/devicesim/sim"
 )
 
-// Результат задачи R0.3.10 без железа: симулятор устройства с токеном из
-// вывода alveola device token публикует показания и признак живости
-// (FR-18, FR-18a); показания проходят весь путь — строки в ClickHouse,
-// тревога по превышению правила, созданного через клиентский API
-// (R0.7.1), и письмо в SMTP-заглушке.
+// Результат задачи R0.3.10 без железа (с R1.1.4 — по сертификату):
+// симулятор устройства получает операционный сертификат первичным
+// выпуском по заводскому (точка входа устройств, R1.1.3) и публикует по
+// mTLS показания и признак живости (FR-18, FR-18a); показания проходят
+// весь путь — строки в ClickHouse, тревога по превышению правила,
+// созданного через клиентский API (R0.7.1), и письмо в SMTP-заглушке.
 func TestServe_DeviceSimulatorEndToEnd(t *testing.T) {
 	a := setEnv(t)
+	provisioning := setDeviceEnv(t)
 	ctx := context.Background()
 	var out strings.Builder
 	require.NoError(t, run(ctx, []string{"migrate", "clickhouse", "up"}, &out))
@@ -35,10 +38,6 @@ func TestServe_DeviceSimulatorEndToEnd(t *testing.T) {
 	out.Reset()
 	require.NoError(t, run(ctx, []string{"device", "register", "--tenant", tenantID, "--serial", "ALV-SIM-1"}, &out))
 	deviceID := field(t, out.String(), "device_id")
-	out.Reset()
-	require.NoError(t, run(ctx, []string{"device", "token", "--id", deviceID}, &out))
-	creds, err := sim.ParseTokenOutput(strings.NewReader(out.String()))
-	require.NoError(t, err, "вывод alveola device token разбирается симулятором")
 
 	done := startRun(t, a)
 	defer func() {
@@ -53,10 +52,20 @@ func TestServe_DeviceSimulatorEndToEnd(t *testing.T) {
 	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
 	adminWithCO2Rule(t, a, tenantID, deviceID)
 
+	// Заводской сертификат — заводским центром стенда, как станцией
+	// производства; операционный — первичным выпуском (R1.1.3).
+	p := testkit.PKI(t)
+	factory, err := sim.NewFactoryIdentity(p.FactoryIssuing.Cert, p.FactoryIssuing.Key, uuid.MustParse(deviceID), "ALV-SIM-1")
+	require.NoError(t, err)
+	op, err := sim.Bootstrap(t.Context(), sim.BootstrapConfig{URL: "https://" + provisioning, ServerName: "localhost",
+		Roots: p.ServerPool(), Factory: factory})
+	require.NoError(t, err)
+	require.Equal(t, deviceID, op.DeviceID.String())
+
 	simCtx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	stats, err := sim.Run(simCtx, sim.Config{
-		BrokerURL: testkit.EMQX(t).BrokerURL, DeviceID: creds.DeviceID, Token: creds.Token,
+		BrokerURL: testkit.EMQX(t).BrokerURL, DeviceID: op.DeviceID, TLS: op.TLS,
 		Interval: 2 * time.Second, HeartbeatInterval: 2 * time.Second,
 		Scenario: sim.ScenarioExceed, Count: 3, Logger: slog.New(slog.DiscardHandler),
 	})

@@ -115,3 +115,15 @@ patches:
       - op: replace
         path: /spec/dnsNames/0
         value: device.alveola.ru
+  # Сертификат брокера (R1.1.4) — имя prod.
+  - target:
+      group: cert-manager.io
+      kind: Certificate
+      name: emqx-tls
+    patch: |-
+      - op: replace
+        path: /spec/commonName
+        value: mqtt.alveola.ru
+      - op: replace
+        path: /spec/dnsNames/0
+        value: mqtt.alveola.ru

@@ -31,14 +31,14 @@ func TestServe_US601_AlertEmailToMembers(t *testing.T) {
 	orgID, token := createOrgWithToken(t, a, base, owner)
 	operator, _ := joinWithToken(t, a, base, orgID, token, "operator")
 	org := base + "/api/v1/organizations/" + orgID
-	deviceID, password := registerDevice(t, orgID, "US601-1")
+	deviceID := registerDevice(t, orgID, "US601-1")
 	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
 	status, _, body := apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,
 		  "forDurationSec":0,"severity":"critical"}`, "")
 	require.Equal(t, http.StatusCreated, status, body)
 
-	publish := deviceClient(t, deviceID, password)
+	publish := deviceClient(t, deviceID)
 	require.Equal(t, byte(0), publish(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
 
 	for _, user := range []uuid.UUID{owner, operator} {

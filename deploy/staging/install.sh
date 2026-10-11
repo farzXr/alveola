@@ -21,8 +21,8 @@
 # Переменные:
 #   NAMESPACE             пространство имён приложения (alveola, R0.0.4)
 #   STAGING_DEVICE_CIDRS  сети тестовых устройств через запятую: только
-#                         им открыт слушатель устройств 1883 (на R0 —
-#                         без TLS); пусто — балансировщик без ограничения
+#                         им открыт слушатель устройств 8883 (mTLS, R1.1.4);
+#                         пусто — балансировщик без ограничения
 #                         источников, с предупреждением
 #   SKIP_OPERATORS=1      не ставить операторы и Traefik (уже стоят)
 #   MANIFESTS             каталог kustomize хранилищ окружения
@@ -144,6 +144,14 @@ ensure_key() {
     fi
 }
 rand() { openssl rand -hex 24; }
+# drop_key удаляет ключ из существующего секрета, если он там есть.
+drop_key() {
+    local secret="$1" key="$2"
+    if secret_exists "$secret" && [[ -n "$(kubectl -n "$NS" get secret "$secret" -o "jsonpath={.data.${key//./\\.}}")" ]]; then
+        log "секрет $secret: удаление ключа $key"
+        kubectl -n "$NS" patch secret "$secret" --type json -p "[{\"op\":\"remove\",\"path\":\"/data/${key}\"}]"
+    fi
+}
 
 if ! secret_exists alveola-pg-owner; then
     log "секрет alveola-pg-owner"
@@ -171,7 +179,6 @@ if ! secret_exists emqx; then
     kubectl -n "$NS" create secret generic emqx \
         --from-literal=node-cookie="$(rand)" \
         --from-literal=dashboard-password="$(rand)" \
-        --from-literal=device-token-secret="$(rand)" \
         --from-file=auth-bootstrap.csv="$tmp"
 fi
 
@@ -207,21 +214,23 @@ owner_pw="$(secret_value alveola-pg-owner password)"
 app_pw="$(secret_value alveola-pg-app password)"
 ch_pw="$(secret_value alveola-ch password)"
 mqtt_pw="$(secret_value emqx auth-bootstrap\\.csv | awk -F, '$1 == "alveola-ingestion" {print $2}')"
-token_secret="$(secret_value emqx device-token-secret)"
 pg_host="alveola-pg-rw.${NS}.svc"
 
 if ! secret_exists alveola-app; then
     log "секрет alveola-app"
-    # ALVEOLA_MQTT__DEVICE_TOKEN_SECRET — для выпуска токенов тестовых
-    # устройств подкомандой alveola device token (kubectl exec); с
-    # R1.1.4 устройства получают сертификаты, и ключ удаляется.
     kubectl -n "$NS" create secret generic alveola-app \
         --from-literal=ALVEOLA_PG__DSN="postgres://alveola:${app_pw}@${pg_host}:5432/alveola?sslmode=require" \
         --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw" \
         --from-literal=ALVEOLA_MQTT__PASSWORD="$mqtt_pw" \
-        --from-literal=ALVEOLA_MQTT__DEVICE_TOKEN_SECRET="$token_secret" \
         --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(openssl rand -base64 32)"
 fi
+# Секрет токенов устройств (R0.3.3) удалён задачей R1.1.4: устройства
+# аутентифицируются только сертификатом. Ключ удаляется из секретов,
+# созданных раньше: неизвестный ALVEOLA_MQTT__DEVICE_TOKEN_SECRET —
+# отказ запуска приложения (00-conventions.md, раздел 5). Запускать до
+# выката образа R1.1.4.
+drop_key alveola-app ALVEOLA_MQTT__DEVICE_TOKEN_SECRET
+drop_key emqx device-token-secret
 # Вход через BFF (R0.4.2): секрет клиента alveola-bff и пароль Redis
 # (хранилище сессий).
 ensure_key alveola-app ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-clients bff)"
@@ -250,19 +259,9 @@ ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-
 ensure_key alveola-migrate ALVEOLA_CRYPTO__MASTER_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)"
 ensure_key alveola-migrate ALVEOLA_CRYPTO__HMAC_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)"
 
-# Ключи подготовки нагрузочного стенда (R0.10.3) для задания load-staging
-# конвейера (R0.10.5) — только в staging, где данные синтетические:
-# учётная запись конвейера ci-deployer читает из Secret только этот
-# (R0.0.4, шаг 7) — без мастер-ключа, ключей S3 копий и паролей
-# хранилищ. В prod секрета нет, и конвейер Secret не читает вовсе.
-if [[ "$BACKUP_ENV" == "staging" ]]; then
-    log "секрет load-staging"
-    kubectl -n "$NS" create secret generic load-staging \
-        --from-literal=ALVEOLA_PG__DSN="$(secret_value alveola-app ALVEOLA_PG__DSN)" \
-        --from-literal=ALVEOLA_CRYPTO__HMAC_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)" \
-        --from-literal=ALVEOLA_MQTT__DEVICE_TOKEN_SECRET="$(secret_value alveola-app ALVEOLA_MQTT__DEVICE_TOKEN_SECRET)" \
-        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-fi
+# С R1.1.4 подготовка выпускает операционные сертификаты устройств
+# модулем выпуска (провизионер step-ca, port-forward к step-ca) вместо
+# токенов. Секрет создаётся после step-ca-provisioner (раздел 3б).
 
 # --- 2а. Резервное копирование (R0.10.4) ----------------------------------
 # Ключи S3 — только здесь, в Secret кластера (R0.0.4, шаг 8): ни в
@@ -363,7 +362,7 @@ kubectl -n "$NS" create configmap keycloak-realms \
 # шаблона deploy/step-ca/ca.json при каждом запуске (в нём пароль базы —
 # поэтому Secret step-ca-config).
 if [[ -n "${PKI_DIR:-}" ]]; then
-    for f in device-root.crt device-issuing.crt device-ca.pem factory-ca.pem provisioner.pub.json; do
+    for f in device-root.crt device-issuing.crt device-ca.pem factory-ca.pem server-root.crt provisioner.pub.json; do
         [[ -f "$PKI_DIR/$f" ]] || { echo "PKI_DIR: нет $f (deploy/pki/pki.sh)" >&2; exit 2; }
     done
     for f in device-root.key server-root.key factory-root.key; do
@@ -375,6 +374,7 @@ if [[ -n "${PKI_DIR:-}" ]]; then
         --from-file=device-issuing.crt="$PKI_DIR/device-issuing.crt" \
         --from-file=device-ca.pem="$PKI_DIR/device-ca.pem" \
         --from-file=factory-ca.pem="$PKI_DIR/factory-ca.pem" \
+        --from-file=server-root.crt="$PKI_DIR/server-root.crt" \
         --from-file=provisioner.pub.json="$PKI_DIR/provisioner.pub.json" \
         --dry-run=client -o yaml | kubectl apply -f -
 fi
@@ -438,6 +438,22 @@ config_sha="$(cat "$ROOT/deploy/emqx/emqx.conf" "$ROOT/deploy/emqx/acl.conf" | o
 kubectl -n "$NS" patch statefulset emqx --type merge \
     -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${config_sha}\"}}}}}"
 
+# Ключи подготовки нагрузочного стенда (R0.10.3) для задания load-staging
+# конвейера (R0.10.5) — только в staging, где данные синтетические:
+# учётная запись конвейера ci-deployer читает из Secret только этот
+# (R0.0.4, шаг 7) — без мастер-ключа, ключей S3 копий и паролей
+# хранилищ. В prod секрета нет, и конвейер Secret не читает вовсе. С
+# R1.1.4 вместо секрета токенов — ключ провизионера step-ca (выпуск
+# сертификатов устройств подготовки).
+if [[ "$BACKUP_ENV" == "staging" ]]; then
+    log "секрет load-staging"
+    kubectl -n "$NS" create secret generic load-staging \
+        --from-literal=ALVEOLA_PG__DSN="$(secret_value alveola-app ALVEOLA_PG__DSN)" \
+        --from-literal=ALVEOLA_CRYPTO__HMAC_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)" \
+        --from-literal=provisioner.key.json="$(secret_value step-ca-provisioner 'provisioner\.key\.json')" \
+        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+fi
+
 # Перезапуск step-ca при смене конфигурации, шаблона или материала.
 step_ca_sha="$( (printf '%s' "$ca_json"; cat "$ROOT/deploy/step-ca/device.tpl"; \
     kubectl -n "$NS" get configmap device-pki -o yaml) | openssl dgst -sha256 | awk '{print $NF}')"
@@ -449,7 +465,7 @@ if [[ -n "${STAGING_DEVICE_CIDRS:-}" ]]; then
     kubectl -n "$NS" patch service emqx-devices --type merge \
         -p "{\"spec\":{\"loadBalancerSourceRanges\":[${ranges%,}]}}"
 else
-    log "ВНИМАНИЕ: STAGING_DEVICE_CIDRS не задан — слушатель устройств 1883 (без TLS на R0) открыт любому адресу"
+    log "ВНИМАНИЕ: STAGING_DEVICE_CIDRS не задан — слушатель устройств 8883 открыт любому адресу (защищён mTLS)"
 fi
 
 # --- 5. Готовность -------------------------------------------------------

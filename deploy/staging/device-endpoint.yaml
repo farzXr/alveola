@@ -32,3 +32,25 @@ spec:
     size: 256
     rotationPolicy: Always
   usages: [digital signature, server auth]
+---
+# Сертификат сервера брокера mqtt.<домен> (R1.1.4): слушатель устройств
+# 8883 с mTLS. Тот же центр серверов и тот же якорь доверия прошивки
+# (корень серверов), что у точки входа устройств.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: emqx-tls
+spec:
+  secretName: emqx-tls
+  issuerRef:
+    name: server-ca
+    kind: Issuer
+  commonName: mqtt.staging.alveola.ru
+  dnsNames: [mqtt.staging.alveola.ru]
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [digital signature, server auth]

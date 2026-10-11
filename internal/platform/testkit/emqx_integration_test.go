@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/eclipse/paho.golang/paho"
-	"github.com/go-jose/go-jose/v4"
-	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,16 +15,16 @@ import (
 	"alveola/internal/platform/testkit"
 )
 
-// Брокер запущен с конфигурацией deploy/emqx: устройство с токеном
-// публикует в свой топик телеметрии, подписчик сервисного слушателя
-// получает сообщение по общей подписке. Пример служит образцом для
-// тестов конвейера приёма.
+// Брокер запущен с конфигурацией deploy/emqx: устройство с операционным
+// сертификатом PKI теста (R1.1.4) публикует в свой топик телеметрии,
+// подписчик сервисного слушателя получает сообщение по общей подписке.
+// Пример служит образцом для тестов конвейера приёма.
 func TestEMQX_PublishSubscribe(t *testing.T) {
 	t.Parallel()
 	broker := testkit.EMQX(t)
 
 	received := make(chan *paho.Publish, 1)
-	service := connectMQTT(t, broker.InternalAddr, "testkit-subscriber",
+	service := connectMQTT(t, dialTCP(t, broker.InternalAddr), "testkit-subscriber",
 		broker.ServiceUsername, []byte(broker.ServicePassword), func(pr paho.PublishReceived) (bool, error) {
 			received <- pr.Packet
 			return true, nil
@@ -37,7 +35,7 @@ func TestEMQX_PublishSubscribe(t *testing.T) {
 	require.NoError(t, err)
 
 	deviceID := uuid.NewString()
-	device := connectMQTT(t, broker.Addr, deviceID, deviceID, deviceToken(t, broker.DeviceTokenSecret, deviceID), nil)
+	device := connectMQTT(t, broker.DialDevice(t, deviceID), deviceID, "", nil, nil)
 	topic := "devices/" + deviceID + "/telemetry"
 	_, err = device.Publish(t.Context(), &paho.Publish{Topic: topic, QoS: 1, Payload: []byte(`{"co2_ppm":640}`)})
 	require.NoError(t, err)
@@ -51,37 +49,27 @@ func TestEMQX_PublishSubscribe(t *testing.T) {
 	}
 }
 
-// deviceToken — токен устройства тем же алгоритмом и с теми же
-// утверждениями, что выпускает internal/device/provisioning (testkit не
-// импортирует модули домена).
-func deviceToken(t *testing.T, secret, deviceID string) []byte {
+func dialTCP(t *testing.T, addr string) net.Conn {
 	t.Helper()
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.HS256, Key: []byte(secret)},
-		(&jose.SignerOptions{}).WithType("JWT"))
+	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", addr)
 	require.NoError(t, err)
-	tok, err := jwt.Signed(signer).Claims(jwt.Claims{
-		Subject: deviceID,
-		Expiry:  jwt.NewNumericDate(time.Now().Add(time.Hour)),
-	}).Serialize()
-	require.NoError(t, err)
-	return []byte(tok)
+	return conn
 }
 
-func connectMQTT(t *testing.T, addr, clientID, username string, password []byte, onPublish func(paho.PublishReceived) (bool, error)) *paho.Client {
+// connectMQTT — CONNECT поверх conn; username пусто — без имени и пароля
+// (устройство с сертификатом).
+func connectMQTT(t *testing.T, conn net.Conn, clientID, username string, password []byte, onPublish func(paho.PublishReceived) (bool, error)) *paho.Client {
 	t.Helper()
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	conn, err := dialer.DialContext(t.Context(), "tcp", addr)
-	require.NoError(t, err)
-
 	cfg := paho.ClientConfig{Conn: conn}
 	if onPublish != nil {
 		cfg.OnPublishReceived = []func(paho.PublishReceived) (bool, error){onPublish}
 	}
 	c := paho.NewClient(cfg)
-	ack, err := c.Connect(t.Context(), &paho.Connect{
-		ClientID: clientID, CleanStart: true, KeepAlive: 30,
-		UsernameFlag: true, Username: username, PasswordFlag: true, Password: password,
-	})
+	cp := &paho.Connect{ClientID: clientID, CleanStart: true, KeepAlive: 30}
+	if username != "" {
+		cp.UsernameFlag, cp.Username, cp.PasswordFlag, cp.Password = true, username, true, password
+	}
+	ack, err := c.Connect(t.Context(), cp)
 	require.NoError(t, err)
 	require.Equal(t, byte(0), ack.ReasonCode, "CONNACK: подключение принято")
 	t.Cleanup(func() { assert.NoError(t, c.Disconnect(&paho.Disconnect{ReasonCode: 0})) })

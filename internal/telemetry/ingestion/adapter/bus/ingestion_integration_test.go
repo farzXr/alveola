@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -21,8 +20,6 @@ import (
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/eclipse/paho.golang/paho"
-	"github.com/go-jose/go-jose/v4"
-	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/redis/go-redis/v9"
@@ -277,8 +274,8 @@ func (e *env) reject(device uuid.UUID, failure deviceport.FailureClass) {
 }
 
 // publish публикует тело от имени устройства через слушатель устройств
-// брокера (токен JWT, как у тестового устройства R0.3.10) и ждёт, что
-// брокер её принял.
+// брокера (операционный сертификат PKI теста, R1.1.4) и ждёт, что брокер
+// её принял.
 func (e *env) publish(t *testing.T, device uuid.UUID, body string) {
 	t.Helper()
 	require.Equal(t, byte(0), e.publishCode(t, device, body), "брокер доставил публикацию подписчику")
@@ -288,17 +285,8 @@ func (e *env) publish(t *testing.T, device uuid.UUID, body string) {
 // принято, 0x87 — отклонено авторизацией брокера.
 func (e *env) publishCode(t *testing.T, device uuid.UUID, body string) byte {
 	t.Helper()
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.HS256, Key: []byte(e.broker.DeviceTokenSecret)},
-		(&jose.SignerOptions{}).WithType("JWT"))
-	require.NoError(t, err)
-	tok, err := jwt.Signed(signer).Claims(jwt.Claims{Subject: device.String(),
-		Expiry: jwt.NewNumericDate(time.Now().Add(time.Hour))}).Serialize()
-	require.NoError(t, err)
-	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", e.broker.Addr)
-	require.NoError(t, err)
-	c := paho.NewClient(paho.ClientConfig{Conn: conn})
-	ack, err := c.Connect(t.Context(), &paho.Connect{ClientID: device.String(), CleanStart: true, KeepAlive: 30,
-		UsernameFlag: true, Username: device.String(), PasswordFlag: true, Password: []byte(tok)})
+	c := paho.NewClient(paho.ClientConfig{Conn: e.broker.DialDevice(t, device.String())})
+	ack, err := c.Connect(t.Context(), &paho.Connect{ClientID: device.String(), CleanStart: true, KeepAlive: 30})
 	require.NoError(t, err)
 	require.Equal(t, byte(0), ack.ReasonCode)
 	defer func() { assert.NoError(t, c.Disconnect(&paho.Disconnect{})) }()

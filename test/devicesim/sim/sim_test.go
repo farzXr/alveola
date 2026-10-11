@@ -95,25 +95,6 @@ func TestGenerator(t *testing.T) {
 	assert.Equal(t, a.Next(at, "x"), b.Next(at, "x"))
 }
 
-func TestParseTokenOutput(t *testing.T) {
-	t.Parallel()
-	out := `device_id: 01a10167-d884-79c9-9040-94e8d36b1c93
-client_id: 01a10167-d884-79c9-9040-94e8d36b1c93
-username: 01a10167-d884-79c9-9040-94e8d36b1c93
-password: test-token
-expires_at: 2027-01-01T10:55:45Z
-`
-	c, err := sim.ParseTokenOutput(strings.NewReader(out))
-	require.NoError(t, err)
-	assert.Equal(t, uuid.MustParse("01a10167-d884-79c9-9040-94e8d36b1c93"), c.DeviceID)
-	assert.Equal(t, "test-token", c.Token)
-
-	_, err = sim.ParseTokenOutput(strings.NewReader("device_id: не-uuid\npassword: x\n"))
-	require.Error(t, err)
-	_, err = sim.ParseTokenOutput(strings.NewReader("tenant_id: x\n"))
-	require.Error(t, err)
-}
-
 func TestParseScenario(t *testing.T) {
 	t.Parallel()
 	s, err := sim.ParseScenario("exceed")

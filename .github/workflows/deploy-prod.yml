@@ -113,7 +113,10 @@ jobs:
       LOAD_KEYCLOAK_URL: https://auth.staging.alveola.ru
       LOAD_K6_BASE_URL: https://api.staging.alveola.ru
       LOAD_MAILPIT_URL: http://127.0.0.1:18025
-      LOAD_MQTT_URL: mqtt://127.0.0.1:11883
+      # Слушатель устройств — mTLS (R1.1.4): сертификат брокера выпущен на
+      # mqtt.staging.alveola.ru, адрес — port-forward.
+      LOAD_MQTT_URL: mqtts://127.0.0.1:18883
+      LOAD_MQTT_SERVER_NAME: mqtt.staging.alveola.ru
       LOAD_METRICS_URL: http://127.0.0.1:19090/metrics
     steps:
       - uses: actions/checkout@v7
@@ -130,30 +133,38 @@ jobs:
           printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
           chmod 600 "$RUNNER_TEMP/kube/config"
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
-      - name: port-forward PostgreSQL, приложение, Mailpit, EMQX
+      - name: port-forward PostgreSQL, приложение, Mailpit, EMQX, step-ca
         run: |
           kubectl -n alveola port-forward svc/alveola-pg-rw 15432:5432 >"$RUNNER_TEMP/pf-pg.log" 2>&1 &
           kubectl -n alveola port-forward deploy/alveola 19090:9090 >"$RUNNER_TEMP/pf-app.log" 2>&1 &
           kubectl -n alveola port-forward svc/mailpit 18025:8025 >"$RUNNER_TEMP/pf-mailpit.log" 2>&1 &
-          kubectl -n alveola port-forward svc/emqx 11883:1883 >"$RUNNER_TEMP/pf-emqx.log" 2>&1 &
-          for port in 15432 19090 18025 11883; do
+          kubectl -n alveola port-forward svc/emqx 18883:8883 >"$RUNNER_TEMP/pf-emqx.log" 2>&1 &
+          kubectl -n alveola port-forward svc/step-ca 19443:9000 >"$RUNNER_TEMP/pf-step-ca.log" 2>&1 &
+          for port in 15432 19090 18025 18883 19443; do
             timeout 30 bash -c "until (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 1; done"
           done
       # Secret load-staging (deploy/staging/install.sh) — единственный,
       # который ci-deployer staging может прочитать: DSN приложения, ключ
-      # имитовставки и секрет токенов устройств синтетического стенда, без
-      # мастер-ключа и ключей S3.
+      # имитовставки и ключ провизионера step-ca синтетического стенда (R1.1.4:
+      # сертификаты устройств подготовки вместо токенов), без мастер-ключа и
+      # ключей S3. Корни — ConfigMap device-pki (открытые данные).
       - name: Ключи подготовки стенда (синтетические данные staging)
         run: |
           value() { kubectl -n alveola get secret load-staging -o "jsonpath={.data.$1}" | base64 -d; }
           dsn="$(value ALVEOLA_PG__DSN | sed -E 's#@[^/]+/#@127.0.0.1:15432/#')"
           hmac="$(value ALVEOLA_CRYPTO__HMAC_KEY)"
-          token="$(value ALVEOLA_MQTT__DEVICE_TOKEN_SECRET)"
-          for v in "$dsn" "$hmac" "$token"; do echo "::add-mask::$v"; done
+          for v in "$dsn" "$hmac"; do echo "::add-mask::$v"; done
+          install -d -m 700 "$RUNNER_TEMP/pki"
+          value 'provisioner\.key\.json' > "$RUNNER_TEMP/pki/provisioner.key.json"
+          kubectl -n alveola get configmap device-pki -o 'jsonpath={.data.device-root\.crt}' > "$RUNNER_TEMP/pki/device-root.crt"
+          kubectl -n alveola get configmap device-pki -o 'jsonpath={.data.server-root\.crt}' > "$RUNNER_TEMP/pki/server-root.crt"
           {
             echo "ALVEOLA_PG__DSN=$dsn"
             echo "ALVEOLA_CRYPTO__HMAC_KEY=$hmac"
-            echo "ALVEOLA_MQTT__DEVICE_TOKEN_SECRET=$token"
+            echo "ALVEOLA_PROVISIONING__CA_URL=https://127.0.0.1:19443"
+            echo "ALVEOLA_PROVISIONING__CA_ROOT_FILE=$RUNNER_TEMP/pki/device-root.crt"
+            echo "ALVEOLA_PROVISIONING__CA_PROVISIONER_KEY_FILE=$RUNNER_TEMP/pki/provisioner.key.json"
+            echo "LOAD_SERVER_ROOT=$RUNNER_TEMP/pki/server-root.crt"
           } >> "$GITHUB_ENV"
       - name: make load-seed
         run: make load-seed

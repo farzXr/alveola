@@ -10,7 +10,8 @@ import (
 
 // SeedFile — результат подготовки стенда (TestSeed): его читают
 // TestMQTTLoad и сценарий k6 (test/load/k6/api.js). Содержит сессии BFF и
-// токены устройств — файл создаётся с правами 0600 в dist/ (вне git).
+// операционные сертификаты устройств с ключами — файл создаётся с правами
+// 0600 в dist/ (вне git).
 type SeedFile struct {
 	// Origin — внешний адрес API стенда (http.public_base_url): Origin
 	// изменяющих запросов k6.
@@ -31,12 +32,16 @@ type SeedOrganization struct {
 }
 
 // SeedDevice — устройство, привязанное к организации, с правилом
-// «CO₂ > 1000 ppm» и токеном для слушателя устройств.
+// «CO₂ > 1000 ppm» и операционным сертификатом для слушателя устройств
+// (mTLS, R1.1.4).
 type SeedDevice struct {
 	ID     string `json:"id"`
 	Serial string `json:"serial"`
 	RuleID string `json:"ruleId"`
-	Token  string `json:"token"`
+	// CertPEM — операционный сертификат с цепочкой, KeyPEM — его ключ
+	// (PKCS#8): выпущены удостоверяющим центром стенда при подготовке.
+	CertPEM string `json:"certPem"`
+	KeyPEM  string `json:"keyPem"`
 	// Alerting — устройство чередует показание выше порога и два ниже:
 	// каждые три показания тревога создаётся и закрывается (источник
 	// наблюдений NFR-PERF-1).

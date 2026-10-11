@@ -35,9 +35,6 @@ func TestServe_US902_TelemetryHistory(t *testing.T) {
 	out.Reset()
 	require.NoError(t, run(ctx, []string{"device", "register", "--tenant", tenantID, "--serial", "ALV-HIST-1"}, &out))
 	deviceID := field(t, out.String(), "device_id")
-	out.Reset()
-	require.NoError(t, run(ctx, []string{"device", "token", "--id", deviceID}, &out))
-	password := field(t, out.String(), "password")
 
 	done := startRun(t, a)
 	defer func() {
@@ -52,7 +49,7 @@ func TestServe_US902_TelemetryHistory(t *testing.T) {
 	time.Sleep(2 * time.Second)
 
 	start := time.Now().UTC()
-	publish := deviceClient(t, deviceID, password)
+	publish := deviceClient(t, deviceID)
 	require.Equal(t, byte(0), publish(`{"co2_ppm":800,"temperature_c":22,"humidity_pct":45}`))
 	time.Sleep(1100 * time.Millisecond)
 	require.Equal(t, byte(0), publish(`{"co2_ppm":1200,"temperature_c":22,"humidity_pct":45}`))

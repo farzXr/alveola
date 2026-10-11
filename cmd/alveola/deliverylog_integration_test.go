@@ -30,12 +30,12 @@ func TestServe_US608_DeliveryLog(t *testing.T) {
 	orgID, token := createOrgWithToken(t, a, base, owner)
 	viewer, viewerToken := joinWithToken(t, a, base, orgID, token, "viewer")
 	org := base + "/api/v1/organizations/" + orgID
-	deviceID, password := registerDevice(t, orgID, "US608-1")
+	deviceID := registerDevice(t, orgID, "US608-1")
 	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
 	status, _, body := apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`, "")
 	require.Equal(t, http.StatusCreated, status, body)
-	require.Equal(t, byte(0), deviceClient(t, deviceID, password)(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
+	require.Equal(t, byte(0), deviceClient(t, deviceID)(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
 
 	type entry struct {
 		ID            string  `json:"id"`

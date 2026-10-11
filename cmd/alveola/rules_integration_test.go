@@ -40,16 +40,13 @@ func apiCall(t *testing.T, method, rawURL, token, body, ifMatch string) (int, ht
 }
 
 // registerDevice — устройство организации orgID служебной регистрацией
-// (R0.3.2) и пароль MQTT для него (alveola device token).
-func registerDevice(t *testing.T, orgID, serial string) (deviceID, password string) {
+// (R0.3.2); к брокеру оно подключается сертификатом PKI теста
+// (deviceClient).
+func registerDevice(t *testing.T, orgID, serial string) string {
 	t.Helper()
-	ctx := context.Background()
 	var out strings.Builder
-	require.NoError(t, run(ctx, []string{"device", "register", "--tenant", orgID, "--serial", serial}, &out))
-	deviceID = field(t, out.String(), "device_id")
-	out.Reset()
-	require.NoError(t, run(ctx, []string{"device", "token", "--id", deviceID}, &out))
-	return deviceID, field(t, out.String(), "password")
+	require.NoError(t, run(context.Background(), []string{"device", "register", "--tenant", orgID, "--serial", serial}, &out))
+	return field(t, out.String(), "device_id")
 }
 
 // adminWithCO2Rule — участник ADMIN организации служебного создания
@@ -89,7 +86,7 @@ func TestServe_US501_ThresholdRule(t *testing.T) {
 	// организацию в пробный период (R0.4.3).
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
-	deviceID, password := registerDevice(t, orgID, "US501-1")
+	deviceID := registerDevice(t, orgID, "US501-1")
 	// Подписчик MQTT подключается в фоне после старта.
 	time.Sleep(2 * time.Second)
 
@@ -146,7 +143,7 @@ func TestServe_US501_ThresholdRule(t *testing.T) {
 	}
 
 	// Правило применяется к последующей телеметрии.
-	publish := deviceClient(t, deviceID, password)
+	publish := deviceClient(t, deviceID)
 	require.Equal(t, byte(0), publish(`{"co2_ppm":1200,"temperature_c":22,"humidity_pct":45}`))
 	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
 	require.NoError(t, err)

@@ -1,15 +1,19 @@
 # EMQX staging — один узел (решение ОВ-8: 5.8.6), конфигурация — тот же
-# deploy/emqx, что в dev и тестах (R0.3.3): слушатель устройств 1883
-# (токен JWT, ACL, ограничение частоты) и слушатель сервисов 1884.
+# deploy/emqx, что в dev и тестах: слушатель устройств 8883 — только по
+# сертификату (R1.1.4: ACL, ограничение частоты) и слушатель сервисов 1884
+# (R0.3.3).
 #
 # Почему не официальный чарт emqx/emqx: он кладёт переменные emqxConfig в
-# ConfigMap (секрет токенов устройств и пароль панели оказались бы в
-# ConfigMap — дефект по 11-cicd-and-environments.md, раздел 5.1), а его
-# Service не публикует слушатель сервисов 1884. Кластер из трёх узлов
+# ConfigMap (пароль панели оказался бы в ConfigMap — дефект по
+# 11-cicd-and-environments.md, раздел 5.1), а его Service не публикует
+# слушатель сервисов 1884. Кластер из трёх узлов
 # (R2.0.x) — EMQX Operator.
 #
 # ConfigMap emqx-config (emqx.conf, acl.conf) создаёт install.sh из
-# deploy/emqx; Secret emqx — тоже он.
+# deploy/emqx; Secret emqx — тоже он. Сертификаты (R1.1.4): доверие к
+# сертификатам устройств — device-ca.pem из ConfigMap device-pki (R1.1.1),
+# сертификат сервера mqtt.<домен> — Secret emqx-tls (Certificate
+# cert-manager, device-endpoint.yaml).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -51,19 +55,24 @@ spec:
             - name: EMQX_DASHBOARD__DEFAULT_PASSWORD
               valueFrom:
                 secretKeyRef: {name: emqx, key: dashboard-password}
-            # Секрет HMAC токенов устройств — тот же, что
-            # ALVEOLA_MQTT__DEVICE_TOKEN_SECRET (R0.3.3).
-            - name: EMQX_LISTENERS__TCP__DEFAULT__AUTHENTICATION__1__SECRET
-              valueFrom:
-                secretKeyRef: {name: emqx, key: device-token-secret}
             # Авторизационный hook приложения (R0.6.1): служебный слушатель
             # сервиса alveola (чарт deploy/helm/alveola, порт ops). Вход
             # брокера на этот порт разрешает NetworkPolicy чарта
             # (networkPolicy.brokerHookFrom).
             - name: EMQX_AUTHORIZATION__SOURCES__1__URL
               value: http://alveola:9090/broker/authz
+            # Сертификаты слушателя устройств (R1.1.4) — из каталогов томов,
+            # а не файлами через subPath: файл subPath kubelet не обновляет,
+            # и продлённый cert-manager сертификат (или новый набор доверия)
+            # брокер не увидел бы до пересоздания пода.
+            - name: EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CACERTFILE
+              value: /opt/emqx/etc/certs/ca/device-ca.pem
+            - name: EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CERTFILE
+              value: /opt/emqx/etc/certs/server/tls.crt
+            - name: EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__KEYFILE
+              value: /opt/emqx/etc/certs/server/tls.key
           ports:
-            - {name: mqtt, containerPort: 1883}
+            - {name: mqtts, containerPort: 8883}
             - {name: mqtt-internal, containerPort: 1884}
             - {name: dashboard, containerPort: 18083}
           readinessProbe:
@@ -92,6 +101,10 @@ spec:
             # с паролем dev.
             - {name: auth, mountPath: /opt/emqx/etc/auth-bootstrap.csv, subPath: auth-bootstrap.csv, readOnly: true}
             - {name: data, mountPath: /opt/emqx/data}
+            # mTLS слушателя устройств (R1.1.4): пути — переменные
+            # EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__* выше.
+            - {name: certs, mountPath: /opt/emqx/etc/certs/ca, readOnly: true}
+            - {name: tls, mountPath: /opt/emqx/etc/certs/server, readOnly: true}
       volumes:
         - name: log
           emptyDir: {sizeLimit: 256Mi}
@@ -101,6 +114,10 @@ spec:
           configMap: {name: emqx-config}
         - name: auth
           secret: {secretName: emqx, items: [{key: auth-bootstrap.csv, path: auth-bootstrap.csv}]}
+        - name: certs
+          configMap: {name: device-pki, items: [{key: device-ca.pem, path: device-ca.pem}]}
+        - name: tls
+          secret: {secretName: emqx-tls, defaultMode: 0440}
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -123,7 +140,7 @@ spec:
     app.kubernetes.io/name: emqx
   ports:
     - {name: mqtt-internal, port: 1884, targetPort: mqtt-internal}
-    - {name: mqtt, port: 1883, targetPort: mqtt}
+    - {name: mqtts, port: 8883, targetPort: mqtts}
     - {name: dashboard, port: 18083, targetPort: dashboard}
 ---
 apiVersion: v1
@@ -137,14 +154,14 @@ spec:
   selector:
     app.kubernetes.io/name: emqx
   ports:
-    - {name: mqtt, port: 1883}
+    - {name: mqtts, port: 8883}
 ---
-# Слушатель устройств (1883) — наружу, балансировщиком уровня 4
-# (12-deployment-plan.md, раздел 1.2). На R0 — без TLS: токен устройства
-# идёт открытым текстом, поэтому доступ ограничен сетями тестовых
-# устройств (loadBalancerSourceRanges — install.sh, переменная
-# STAGING_DEVICE_CIDRS). С R1.1.4 — слушатель 8883 с mTLS, и 1883
-# закрывается.
+# Слушатель устройств 8883 — наружу, балансировщиком уровня 4 с пропуском
+# TLS без терминации (12-deployment-plan.md, раздел 1.2): сертификат
+# клиента проверяет сам брокер (R1.1.4). Слушателя 1883 без TLS больше нет.
+# Сети площадок (loadBalancerSourceRanges — install.sh, переменная
+# STAGING_DEVICE_CIDRS) — дополнительное ограничение, а не единственная
+# защита.
 apiVersion: v1
 kind: Service
 metadata:
@@ -156,4 +173,4 @@ spec:
   selector:
     app.kubernetes.io/name: emqx
   ports:
-    - {name: mqtt, port: 1883, targetPort: mqtt}
+    - {name: mqtts, port: 8883, targetPort: mqtts}

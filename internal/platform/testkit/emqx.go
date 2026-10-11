@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -17,29 +18,28 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// Учётные данные брокера в тестах. Сервисная учётная запись — из
-// deploy/emqx/auth-bootstrap.csv (тот же файл, что в dev); секрет токенов
-// устройств задаётся контейнеру переменной окружения, как в dev и в
-// кластере (в файле конфигурации его нет).
+// Учётная запись сервиса в тестах — из deploy/emqx/auth-bootstrap.csv
+// (тот же файл, что в dev). Устройства аутентифицируются сертификатом
+// PKI теста (R1.1.4).
 const (
 	emqxServiceUsername = "alveola-ingestion"
 	// #nosec G101 -- учётная запись dev из deploy/emqx/auth-bootstrap.csv.
-	emqxServicePassword   = "alveola-dev"                            //nolint:gosec // учётная запись dev из deploy/emqx/auth-bootstrap.csv
-	emqxDeviceTokenSecret = "testkit-device-token-secret-0000000001" // gitleaks:allow
+	emqxServicePassword = "alveola-dev" //nolint:gosec // учётная запись dev из deploy/emqx/auth-bootstrap.csv
 )
 
 // EMQXBroker — брокер MQTT, общий для всех тестов пакета. Логического
 // разделения у брокера нет: тесты разделяются уникальными идентификаторами
 // клиентов и топиками.
 //
-// Брокер запущен с конфигурацией deploy/emqx (R0.3.3): слушатель
-// устройств принимает только токен JWT с subject, равным идентификатору
-// клиента, и ограничивает частоту публикации; слушатель сервисов
-// принимает учётные записи встроенной базы.
+// Брокер запущен с конфигурацией deploy/emqx (R0.3.3, R1.1.4): слушатель
+// устройств принимает только сертификат клиента под корнем устройств PKI
+// теста (идентификатор клиента — CN) и ограничивает частоту публикации;
+// слушатель сервисов принимает учётные записи встроенной базы.
 type EMQXBroker struct {
-	// BrokerURL — слушатель устройств без TLS, mqtt://host:port.
+	// BrokerURL — слушатель устройств с mTLS, mqtts://localhost:port:
+	// сертификат сервера брокера выпущен на localhost (PKI теста).
 	BrokerURL string
-	// Addr — тот же адрес в виде host:port, для net.Dial.
+	// Addr — тот же адрес в виде host:port, для tls.Dial.
 	Addr string
 	// InternalURL — слушатель сервисов, mqtt://host:port (конфигурация
 	// mqtt.broker_url приложения).
@@ -48,15 +48,41 @@ type EMQXBroker struct {
 	InternalAddr string
 	// DashboardURL — HTTP API и панель управления (порт 18083).
 	DashboardURL string
-	// DeviceTokenSecret — секрет HMAC токенов устройств (конфигурация
-	// mqtt.device_token_secret приложения).
-	DeviceTokenSecret string
 	// ServiceUsername, ServicePassword — учётная запись подписчика
 	// конвейера приёма на слушателе сервисов (mqtt.username, mqtt.password).
 	ServiceUsername string
 	ServicePassword string
 
 	hook *authzHook
+	pki  *TestPKI
+}
+
+// DeviceTLS — конфигурация TLS устройства deviceID для слушателя
+// устройств: операционный сертификат, выпущенный промежуточным центром
+// устройств PKI теста (TestPKI.DeviceCert), и проверка сертификата брокера
+// корнем серверов по имени localhost.
+func (b EMQXBroker) DeviceTLS(t testing.TB, deviceID string) *tls.Config {
+	t.Helper()
+	return b.ClientTLS(b.pki.DeviceCert(t, deviceID))
+}
+
+// ClientTLS — конфигурация TLS клиента слушателя устройств с сертификатом
+// cert (любой иерархии: тесты отказа предъявляют и чужие).
+func (b EMQXBroker) ClientTLS(cert ...tls.Certificate) *tls.Config {
+	return &tls.Config{RootCAs: b.pki.ServerPool(), ServerName: "localhost", Certificates: cert, MinVersion: tls.VersionTLS12}
+}
+
+// DialDevice — соединение TLS устройства deviceID со слушателем устройств
+// (для paho.ClientConfig.Conn).
+func (b EMQXBroker) DialDevice(t testing.TB, deviceID string) net.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, err := (&tls.Dialer{Config: b.DeviceTLS(t, deviceID)}).DialContext(ctx, "tcp", b.Addr)
+	if err != nil {
+		t.Fatalf("testkit: подключение устройства %s к брокеру: %v", deviceID, err)
+	}
+	return c
 }
 
 // Authorize направляет запросы авторизационного hook брокера (источник
@@ -139,6 +165,10 @@ func EMQX(t testing.TB) EMQXBroker {
 func startEMQX() (EMQXBroker, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
+	p, err := pkiOnce()
+	if err != nil {
+		return EMQXBroker{}, err
+	}
 
 	root, err := repoRoot()
 	if err != nil {
@@ -156,11 +186,13 @@ func startEMQX() (EMQXBroker, error) {
 			FileMode:          0o644,
 		}
 	}
+	cert := func(name string) testcontainers.ContainerFile {
+		return testcontainers.ContainerFile{HostFilePath: p.File(name), ContainerFilePath: "/opt/emqx/etc/certs/" + name, FileMode: 0o644}
+	}
 	c, err := testcontainers.Run(ctx, EMQXImage,
-		testcontainers.WithExposedPorts("1883/tcp", "1884/tcp", "18083/tcp"),
+		testcontainers.WithExposedPorts("8883/tcp", "1884/tcp", "18083/tcp"),
 		testcontainers.WithEnv(map[string]string{
 			"EMQX_NODE__NAME": "emqx@127.0.0.1",
-			"EMQX_LISTENERS__TCP__DEFAULT__AUTHENTICATION__1__SECRET": emqxDeviceTokenSecret,
 			// Авторизационный hook (R0.6.1) — сервер теста на машине, где
 			// запущен тест; адрес переопределяет значение dev из emqx.conf.
 			"EMQX_AUTHORIZATION__SOURCES__1__URL": "http://host.docker.internal:" + strconv.Itoa(hookPort) + "/broker/authz",
@@ -171,11 +203,14 @@ func startEMQX() (EMQXBroker, error) {
 			hc.ExtraHosts = append(hc.ExtraHosts, "host.docker.internal:host-gateway")
 		}),
 		testcontainers.WithFiles(file("emqx.conf"), file("acl.conf"), file("auth-bootstrap.csv")),
+		// PKI теста (R1.1.4): доверие к сертификатам устройств и
+		// сертификат сервера localhost — те же имена, что у make dev-pki.
+		testcontainers.WithFiles(cert(PKIFileDeviceCA), cert(PKIFileServerCert), cert(PKIFileServerKey)),
 		// /status отвечает 200, когда узел запущен и принимает
 		// подключения; порты MQTT открываются раньше полной готовности.
 		testcontainers.WithWaitStrategy(
 			wait.ForHTTP("/status").WithPort("18083/tcp"),
-			wait.ForListeningPort("1883/tcp"),
+			wait.ForListeningPort("8883/tcp"),
 			wait.ForListeningPort("1884/tcp"),
 		),
 	)
@@ -189,6 +224,10 @@ func startEMQX() (EMQXBroker, error) {
 	if err != nil {
 		return EMQXBroker{}, err
 	}
+	// Имя localhost — в сертификате сервера брокера (PKI теста).
+	if host == "127.0.0.1" {
+		host = "localhost"
+	}
 	addr := func(port string) (string, error) {
 		p, err := c.MappedPort(ctx, port)
 		if err != nil {
@@ -196,7 +235,7 @@ func startEMQX() (EMQXBroker, error) {
 		}
 		return net.JoinHostPort(host, p.Port()), nil
 	}
-	device, err := addr("1883/tcp")
+	device, err := addr("8883/tcp")
 	if err != nil {
 		return EMQXBroker{}, err
 	}
@@ -209,14 +248,14 @@ func startEMQX() (EMQXBroker, error) {
 		return EMQXBroker{}, err
 	}
 	return EMQXBroker{
-		BrokerURL:         "mqtt://" + device,
-		Addr:              device,
-		InternalURL:       "mqtt://" + internal,
-		InternalAddr:      internal,
-		DashboardURL:      "http://" + api,
-		DeviceTokenSecret: emqxDeviceTokenSecret,
-		ServiceUsername:   emqxServiceUsername,
-		ServicePassword:   emqxServicePassword,
-		hook:              hook,
+		BrokerURL:       "mqtts://" + device,
+		Addr:            device,
+		InternalURL:     "mqtt://" + internal,
+		InternalAddr:    internal,
+		DashboardURL:    "http://" + api,
+		ServiceUsername: emqxServiceUsername,
+		ServicePassword: emqxServicePassword,
+		hook:            hook,
+		pki:             p,
 	}, nil
 }

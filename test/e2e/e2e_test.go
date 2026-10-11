@@ -8,7 +8,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"html"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -40,8 +39,20 @@ type config struct {
 	// MailpitURL — API Mailpit, куда стенд отправляет письма (staging и
 	// dev; в prod Mailpit нет, и набор там не запускается).
 	MailpitURL string
-	// MQTTURL — слушатель устройств EMQX (mqtt://хост:1883).
+	// MQTTURL — слушатель устройств EMQX с mTLS (mqtts://хост:8883, R1.1.4).
 	MQTTURL string
+	// MQTTServerName — имя в сертификате брокера, если адрес — kubectl
+	// port-forward (mqtt.staging.alveola.ru); пусто — хост адреса.
+	MQTTServerName string
+	// DeviceURL — точка входа устройств (https://device.staging.alveola.ru,
+	// R1.1.2); DeviceServerName — имя её сертификата при port-forward.
+	DeviceURL        string
+	DeviceServerName string
+	// PKIDir — материал PKI стенда для устройства теста: server-root.crt
+	// (доверие к серверам), factory-issuing.crt и factory-issuing.key
+	// (заводской центр стенда: заводской сертификат выпускается, как
+	// станцией производства). Локально — deploy/compose/pki (make dev-pki).
+	PKIDir string
 	// CLI — команда запуска служебных подкоманд alveola с доступом к
 	// базе стенда, слова через пробел (без кавычек оболочки): локально —
 	// путь к bin/alveola с переменными .env, в кластере — kubectl exec.
@@ -64,9 +75,13 @@ func loadConfig(t *testing.T) config {
 		KeycloakURL: strings.TrimRight(get("E2E_KEYCLOAK_URL"), "/"),
 		MailpitURL:  strings.TrimRight(get("E2E_MAILPIT_URL"), "/"),
 		MQTTURL:     get("E2E_MQTT_URL"),
+		DeviceURL:   strings.TrimRight(get("E2E_DEVICE_URL"), "/"),
+		PKIDir:      get("E2E_PKI_DIR"),
 		CLI:         strings.Fields(get("E2E_CLI")),
 		Wait:        90 * time.Second,
 	}
+	c.MQTTServerName = os.Getenv("E2E_MQTT_SERVER_NAME")
+	c.DeviceServerName = os.Getenv("E2E_DEVICE_SERVER_NAME")
 	if w := os.Getenv("E2E_WAIT"); w != "" {
 		d, err := time.ParseDuration(w)
 		require.NoError(t, err, "E2E_WAIT")
@@ -200,20 +215,12 @@ func TestE2E_DeviceReadingAlertEmail(t *testing.T) {
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`,
 		http.StatusCreated, nil)
 
-	// 5. Устройство публикует три показания выше порога (около 1400 ppm)
-	// по токену тестового контура.
-	creds, err := sim.ParseTokenOutput(strings.NewReader(cfg.cli(t, "", "device", "token", "--id", deviceID)))
-	require.NoError(t, err)
+	// 5. US-301: устройство при первом включении получает операционный
+	// сертификат по заводскому (R1.1.3) и публикует по mTLS (R1.1.4) три
+	// показания выше порога (около 1400 ppm).
+	op := cfg.bootstrap(t, deviceID, serial)
 	published := time.Now()
-	simCtx, cancel := context.WithTimeout(t.Context(), cfg.Wait)
-	defer cancel()
-	stats, err := sim.Run(simCtx, sim.Config{
-		BrokerURL: cfg.MQTTURL, DeviceID: creds.DeviceID, Token: creds.Token,
-		Interval: 2 * time.Second, HeartbeatInterval: 5 * time.Second, Scenario: sim.ScenarioExceed, Count: 3,
-		Logger: slog.New(slog.DiscardHandler),
-	})
-	require.NoError(t, err)
-	require.Equal(t, 3, stats.Telemetry)
+	cfg.publishAs(t, op, sim.ScenarioExceed, 3)
 
 	// 6. Тревога — в журнале организации; её идентификатор присвоил
 	// Monitoring & Rules (FR-22c).

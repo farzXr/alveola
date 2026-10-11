@@ -3,11 +3,9 @@
 package e2e
 
 import (
-	"context"
 	"encoding/csv"
 	"encoding/json"
 	"html"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -53,6 +51,11 @@ type drillState struct {
 	Password string `json:"password"`
 	OrgID    string `json:"orgId"`
 	DeviceID string `json:"deviceId"`
+	// CertPEM, KeyPEM — операционный сертификат устройства и его ключ:
+	// выпущены до копии и после восстановления действуют (база step-ca и
+	// реестр сертификатов — в той же копии PostgreSQL, R1.1.1).
+	CertPEM string `json:"certPem"`
+	KeyPEM  string `json:"keyPem"`
 	// SeededFrom — время первой публикации до копии; Seeded — число
 	// показаний до копии.
 	SeededFrom time.Time `json:"seededFrom"`
@@ -101,20 +104,11 @@ func login(t *testing.T, cfg config, s drillState) client {
 	return c
 }
 
-// publish — count показаний устройства по токену тестового контура.
-func publish(t *testing.T, cfg config, deviceID string, count int) {
+// publish — count показаний устройства учения по его операционному
+// сертификату (mTLS, R1.1.4).
+func publish(t *testing.T, cfg config, s drillState, count int) {
 	t.Helper()
-	creds, err := sim.ParseTokenOutput(strings.NewReader(cfg.cli(t, "", "device", "token", "--id", deviceID)))
-	require.NoError(t, err)
-	ctx, cancel := context.WithTimeout(t.Context(), cfg.Wait)
-	defer cancel()
-	stats, err := sim.Run(ctx, sim.Config{
-		BrokerURL: cfg.MQTTURL, DeviceID: creds.DeviceID, Token: creds.Token,
-		Interval: 2 * time.Second, HeartbeatInterval: 5 * time.Second, Scenario: sim.ScenarioNormal, Count: count,
-		Logger: slog.New(slog.DiscardHandler),
-	})
-	require.NoError(t, err)
-	require.Equal(t, count, stats.Telemetry)
+	cfg.publishAs(t, cfg.operational(t, s.CertPEM, s.KeyPEM), sim.ScenarioNormal, count)
 }
 
 // rawPoints — моменты показаний устройства с from по текущий момент
@@ -191,10 +185,15 @@ func TestRestoreDrill_Seed(t *testing.T) {
 	owner.json(t, http.MethodPost, "/api/v1/organizations/"+org.ID+"/devices",
 		`{"serialNumber":"`+serial+`","claimCode":"`+rows[1][2]+`"}`, http.StatusCreated, nil)
 
+	// Операционный сертификат — первичным выпуском (US-301); он хранится в
+	// состоянии учения и после восстановления действует.
+	op := cfg.bootstrap(t, s.DeviceID, serial)
+	s.CertPEM, s.KeyPEM = certPEM(op), keyPEM(t, op)
+
 	// Три показания до копии — в ClickHouse.
 	s.SeededFrom = time.Now().Add(-time.Second)
 	s.Seeded = 3
-	publish(t, cfg, s.DeviceID, s.Seeded)
+	publish(t, cfg, s, s.Seeded)
 	require.Eventually(t, func() bool { return len(rawPoints(t, owner, s, s.SeededFrom)) == s.Seeded },
 		cfg.Wait, time.Second, "показания записаны в ClickHouse")
 
@@ -217,7 +216,7 @@ func TestRestoreDrill_Marker(t *testing.T) {
 		http.StatusCreated, &rule)
 	s.MarkerRuleID = rule.ID
 	s.MarkerFrom = time.Now().Add(-time.Second)
-	publish(t, cfg, s.DeviceID, 3)
+	publish(t, cfg, s, 3)
 	require.Eventually(t, func() bool { return len(rawPoints(t, owner, s, s.SeededFrom)) == s.Seeded+3 },
 		cfg.Wait, time.Second, "показания после копии записаны")
 
@@ -286,7 +285,7 @@ func TestRestoreDrill_Verify(t *testing.T) {
 	// Конвейер работает на восстановленных хранилищах: устройство
 	// разрешается из PostgreSQL, показание пишется в ClickHouse.
 	resumed := time.Now().Add(-time.Second)
-	publish(t, cfg, s.DeviceID, 1)
+	publish(t, cfg, s, 1)
 	require.Eventually(t, func() bool { return len(rawPoints(t, owner, s, resumed)) == 1 },
 		cfg.Wait, time.Second, "новое показание после восстановления")
 }

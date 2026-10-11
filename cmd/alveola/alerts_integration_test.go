@@ -33,8 +33,8 @@ func TestServe_US502_US508_AlertFromValidatedReading(t *testing.T) {
 	org := base + "/api/v1/organizations/" + orgID
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
-	deviceID, password := registerDevice(t, orgID, "US502-1")
-	unboundID, unboundPassword := registerDevice(t, orgID, "US502-2")
+	deviceID := registerDevice(t, orgID, "US502-1")
+	unboundID := registerDevice(t, orgID, "US502-2")
 	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
 
 	for _, d := range []string{deviceID, unboundID} {
@@ -49,7 +49,7 @@ func TestServe_US502_US508_AlertFromValidatedReading(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
 
-	publish := deviceClient(t, deviceID, password)
+	publish := deviceClient(t, deviceID)
 	require.Equal(t, byte(0), publish(`{"co2_ppm":600,"temperature_c":22.4,"humidity_pct":45}`))
 	var alertID string
 	require.Eventually(t, func() bool {
@@ -101,7 +101,7 @@ func TestServe_US502_US508_AlertFromValidatedReading(t *testing.T) {
 
 	// Показание отвязанного устройства: валидацию принадлежности не
 	// проходит, в поток telemetry.validated не попадает, тревоги нет.
-	publishUnbound := deviceClient(t, unboundID, unboundPassword)
+	publishUnbound := deviceClient(t, unboundID)
 	require.Equal(t, byte(0), publishUnbound(`{"co2_ppm":600,"temperature_c":30,"humidity_pct":45}`))
 	// Проверка — в цикле этой горутины, а не assert.Never: Never вызывает
 	// условие в своей горутине и может оставить запрос на соединении в
@@ -133,7 +133,7 @@ func TestServe_US602_AcknowledgeAlert(t *testing.T) {
 	org := base + "/api/v1/organizations/" + orgID
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
-	deviceID, password := registerDevice(t, orgID, "US602-1")
+	deviceID := registerDevice(t, orgID, "US602-1")
 	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
 	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0,"repeatIntervalSec":300}`, "")
@@ -142,7 +142,7 @@ func TestServe_US602_AcknowledgeAlert(t *testing.T) {
 	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
-	publish := deviceClient(t, deviceID, password)
+	publish := deviceClient(t, deviceID)
 	require.Equal(t, byte(0), publish(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
 	var alertID, jobState string
 	require.Eventually(t, func() bool {
@@ -203,12 +203,12 @@ func TestServe_DeviceUnbindClosesAlerts(t *testing.T) {
 	org := base + "/api/v1/organizations/" + orgID
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
-	deviceID, password := registerDevice(t, orgID, "R077-1")
+	deviceID := registerDevice(t, orgID, "R077-1")
 	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
 	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`, "")
 	require.Equal(t, http.StatusCreated, status, body)
-	publish := deviceClient(t, deviceID, password)
+	publish := deviceClient(t, deviceID)
 	require.Equal(t, byte(0), publish(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
 
 	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)

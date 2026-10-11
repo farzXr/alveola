@@ -13,32 +13,28 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"alveola/internal/device/provisioning/app/token"
-	"alveola/internal/platform/clock"
 	"alveola/internal/platform/testkit"
 	"alveola/test/devicesim/sim"
 )
 
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 
-// Симулятор с токеном тестового контура подключается к слушателю
-// устройств брокера (deploy/emqx), публикует показания и признак живости
-// в свои топики, и брокер их принимает; с чужим токеном — не
+// Симулятор с операционным сертификатом подключается к слушателю
+// устройств брокера (deploy/emqx, mTLS — R1.1.4), публикует показания и
+// признак живости в свои топики, и брокер их принимает; с сертификатом
+// другого устройства его публикации в топики device_id отклоняются (брокер
+// берёт идентификатор клиента из CN), а без сертификата он не
 // подключается.
 func TestRun_AgainstBroker(t *testing.T) {
 	t.Parallel()
 	b := testkit.EMQX(t)
-	issuer, err := token.New([]byte(b.DeviceTokenSecret), time.Hour, clock.System{})
-	require.NoError(t, err)
 	device := uuid.New()
-	tok, err := issuer.Issue(device)
-	require.NoError(t, err)
 	logger := slog.New(slog.DiscardHandler)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	stats, err := sim.Run(ctx, sim.Config{
-		BrokerURL: b.BrokerURL, DeviceID: device, Token: tok.Value,
+		BrokerURL: b.BrokerURL, DeviceID: device, TLS: b.DeviceTLS(t, device.String()),
 		Interval: time.Second, HeartbeatInterval: time.Second,
 		Scenario: sim.ScenarioExceed, Count: 3, Logger: logger,
 	})
@@ -46,12 +42,13 @@ func TestRun_AgainstBroker(t *testing.T) {
 	assert.Equal(t, 3, stats.Telemetry)
 	assert.GreaterOrEqual(t, stats.Heartbeats, 1)
 
-	other, err := issuer.Issue(uuid.New())
-	require.NoError(t, err)
-	short, cancelShort := context.WithTimeout(t.Context(), 5*time.Second)
+	short, cancelShort := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancelShort()
 	_, err = sim.Run(short, sim.Config{
-		BrokerURL: b.BrokerURL, DeviceID: device, Token: other.Value, Count: 1, Logger: logger,
+		BrokerURL: b.BrokerURL, DeviceID: device, TLS: b.DeviceTLS(t, uuid.NewString()), Count: 1, Logger: logger,
 	})
-	require.Error(t, err, "токен другого устройства (subject ≠ client_id) брокер отвергает")
+	require.ErrorIs(t, err, sim.ErrRejected, "сертификат другого устройства: публикация от имени device_id отклонена")
+
+	_, err = sim.Run(short, sim.Config{BrokerURL: b.BrokerURL, DeviceID: device, Count: 1, Logger: logger})
+	require.Error(t, err, "без сертификата симулятор не запускается")
 }

@@ -86,7 +86,6 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_MQTT__USERNAME", broker.ServiceUsername)
 	t.Setenv("ALVEOLA_MQTT__PASSWORD", broker.ServicePassword)
 	t.Setenv("ALVEOLA_MQTT__CLIENT_ID", "alveola-ingestion-"+uuid.NewString())
-	t.Setenv("ALVEOLA_MQTT__DEVICE_TOKEN_SECRET", broker.DeviceTokenSecret)
 	// Оповещения (R0.3.6): Mailpit общий для пакета; адресаты — участники
 	// организации теста со своими адресами (R0.8.3).
 	a.mail = testkit.Mailpit(t)

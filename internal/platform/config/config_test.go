@@ -44,7 +44,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, int32(10), cfg.PG.MaxConns)
 	assert.Equal(t, 50, cfg.Bus.MaxWorkers, "обработчики шины выдерживают профиль NFR-PERF-4 (R0.10.3)")
 	assert.Empty(t, cfg.PG.MigrateDSN.Reveal(), "процессу serve DSN владельца не нужен")
-	assert.Equal(t, 90*24*time.Hour, cfg.MQTT.DeviceTokenTTL, "токен устройства — 90 суток (FR-17c)")
+	assert.Equal(t, 90*24*time.Hour, cfg.Provisioning.CertificateTTL, "сертификат устройства — 90 суток (FR-17c)")
 	assert.Equal(t, "mqtt://localhost:1884", cfg.MQTT.BrokerURL, "слушатель сервисов брокера")
 	assert.Equal(t, "alveola-ingestion", cfg.MQTT.Username)
 	assert.Empty(t, cfg.MQTT.ClientID, "по умолчанию выводится из app.instance_id")
@@ -148,8 +148,7 @@ func TestLoad_FailFast(t *testing.T) {
 		{"ключ шифрования короче 32 байт", []string{"ALVEOLA_CRYPTO__MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAA=="}, true, "crypto.master_key: ожидается ключ AES-256"},
 		{"ключ имитовставки не base64", []string{"ALVEOLA_CRYPTO__HMAC_KEY=не-ключ"}, true, "crypto.hmac_key: ожидается ключ HMAC-SHA256"},
 		{"ключ имитовставки короче 32 байт", []string{"ALVEOLA_CRYPTO__HMAC_KEY=AAAAAAAAAAAAAAAAAAAAAA=="}, true, "crypto.hmac_key: ожидается ключ HMAC-SHA256"},
-		{"секрет токенов устройств короче 32 байт", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_SECRET=short"}, true, "mqtt.device_token_secret: длина не меньше 32"},
-		{"нулевой срок токена устройства", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_TTL=0s"}, true, "mqtt.device_token_ttl: должно быть больше 0"},
+		{"секрет токенов устройств (удалён в R1.1.4)", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_SECRET=alveola-dev-device-token-secret-0001"}, false, "device_token_secret"},
 		{"адрес брокера не URL", []string{"ALVEOLA_MQTT__BROKER_URL=брокер"}, true, "mqtt.broker_url: ожидается абсолютный URL"},
 		{"адрес ClickHouse без порта", []string{"ALVEOLA_CH__ADDR=clickhouse"}, true, "ch.addr: ожидается адрес вида host:port"},
 		{"имя базы ClickHouse с точкой", []string{"ALVEOLA_CH__DATABASE=tele.metry"}, true, "ch.database: ожидается имя из латинских букв"},
@@ -245,7 +244,7 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.NotEmpty(t, cfg.Crypto.HMACKey.Reveal())
 	assert.NotEmpty(t, cfg.OIDC.IssuerURL)
 	assert.NotEmpty(t, cfg.OIDC.PlatformIssuerURL)
-	assert.NotEmpty(t, cfg.MQTT.DeviceTokenSecret.Reveal())
+	assert.NotEmpty(t, cfg.Provisioning.CAProvisionerKeyFile)
 	assert.NotEmpty(t, cfg.MQTT.Password.Reveal())
 	assert.NotEmpty(t, cfg.CH.Password.Reveal())
 	assert.Equal(t, "localhost:1025", cfg.SMTP.Addr)

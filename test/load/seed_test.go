@@ -3,12 +3,19 @@
 package load
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"html"
 	"math"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -21,12 +28,17 @@ import (
 
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	"alveola/internal/device/identity/app/batch"
-	"alveola/internal/device/provisioning/app/token"
+	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
+	"alveola/internal/device/provisioning/adapter/stepca"
+	provisioningapp "alveola/internal/device/provisioning/app"
+	"alveola/internal/device/provisioning/app/pki"
+	provisioningport "alveola/internal/device/provisioning/port"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
+	"alveola/test/devicesim/sim"
 )
 
 // TestMain не поднимает контейнеров: испытание идёт против развёрнутого
@@ -163,10 +175,14 @@ func register(t *testing.T, base string, kc testkit.KeycloakServer, mail testkit
 //     организации, как его запишет она;
 //   - правило «CO₂ > 1000 ppm» на каждом устройстве без напоминаний; доля
 //     LOAD_ALERTING (0,2) устройств помечается «тревожными»;
-//   - токены устройств — тем же кодом, что alveola device token.
+//   - операционные сертификаты устройств (ключ ECDSA P-256 на устройство)
+//     — модулем выпуска (R1.1.3) в процессе подготовки, а не точкой входа
+//     устройств: её предел 60 выпусков в час на подсеть остановил бы
+//     выпуск 500 сертификатов с одного адреса. Заводской сертификат
+//     заменяет отпечаток-метка подготовки.
 //
-// Конфигурация приложения (база, crypto.hmac_key, секрет токенов
-// устройств) — переменные ALVEOLA_* (.env).
+// Конфигурация приложения (база, crypto.hmac_key, удостоверяющий центр
+// provisioning.ca_*) — переменные ALVEOLA_* (.env).
 func TestSeed(t *testing.T) {
 	base := strings.TrimRight(loadEnv("LOAD_BASE_URL", "http://localhost:8000"), "/")
 	kc := testkit.KeycloakServer{BaseURL: strings.TrimRight(loadEnv("LOAD_KEYCLOAK_URL", "http://localhost:8180"), "/")}
@@ -184,8 +200,7 @@ func TestSeed(t *testing.T) {
 	t.Cleanup(closePool)
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
 	require.NoError(t, err)
-	tokens, err := token.New([]byte(cfg.MQTT.DeviceTokenSecret.Reveal()), cfg.MQTT.DeviceTokenTTL, clock.System{})
-	require.NoError(t, err, "mqtt.device_token_secret")
+	issue := issuer(t, cfg, pool)
 
 	run := strings.ToLower(uuid.NewString()[:6])
 	perOrg := int(math.Ceil(float64(devices) / float64(orgs)))
@@ -235,10 +250,9 @@ func TestSeed(t *testing.T) {
 		o.api(t, http.MethodPost, "/api/v1/organizations/"+out.Organizations[oi].ID+"/rules",
 			`{"scope":"device","deviceId":"`+device.DeviceID+`","metric":"co2Ppm","operator":"gt","value":1000,`+
 				`"forDurationSec":0,"repeatIntervalSec":0}`, http.StatusCreated, &rule)
-		tok, err := tokens.Issue(r.DeviceID)
-		require.NoError(t, err)
+		certPEM, keyPEM := issue(r.DeviceID, r.Serial)
 		out.Organizations[oi].Devices = append(out.Organizations[oi].Devices, SeedDevice{
-			ID: device.DeviceID, Serial: r.Serial, RuleID: rule.ID, Token: tok.Value,
+			ID: device.DeviceID, Serial: r.Serial, RuleID: rule.ID, CertPEM: certPEM, KeyPEM: keyPEM,
 			Alerting: alertEvery > 0 && i%alertEvery == 0,
 		})
 		if (i+1)%100 == 0 {
@@ -251,4 +265,44 @@ func TestSeed(t *testing.T) {
 	}
 	require.NoError(t, out.Write(seedPath()))
 	t.Logf("файл подготовки: %s (%d организаций, %d устройств)", seedPath(), orgs, devices)
+}
+
+// issuer — выпуск операционных сертификатов устройств подготовки модулем
+// device/provisioning (R1.1.3) с удостоверяющим центром стенда
+// (provisioning.ca_url — в staging через kubectl port-forward к step-ca,
+// имя localhost входит в его dnsNames). Возвращает функцию «устройство →
+// сертификат с цепочкой и ключ в PEM».
+func issuer(t *testing.T, cfg config.Config, pool *pg.Pool) func(deviceID uuid.UUID, serial string) (string, string) {
+	t.Helper()
+	p := cfg.Provisioning
+	// Пути .env (deploy/compose/pki/…) — от корня репозитория, а тест
+	// выполняется в каталоге пакета.
+	path := func(f string) string {
+		if filepath.IsAbs(f) {
+			return f
+		}
+		return filepath.Join("..", "..", f)
+	}
+	root, err := os.ReadFile(filepath.Clean(path(p.CARootFile)))
+	require.NoError(t, err, "provisioning.ca_root_file")
+	key, err := os.ReadFile(filepath.Clean(path(p.CAProvisionerKeyFile)))
+	require.NoError(t, err, "provisioning.ca_provisioner_key_file")
+	client, err := stepca.New(stepca.Config{URL: p.CAURL, RootPEM: root, Provisioner: p.CAProvisioner, Key: string(key)})
+	require.NoError(t, err)
+	svc := provisioningapp.New(pki.NewIssuer(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client),
+		p.CertificateTTL, clock.System{}, nil), p.MQTTURL)
+	return func(deviceID uuid.UUID, serial string) (string, string) {
+		devKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		csr, err := sim.CSR(devKey, deviceID)
+		require.NoError(t, err)
+		res, err := svc.IssueCertificate(t.Context(), provisioningport.IssueCertificateRequest{
+			CSR: csr, DeviceID: deviceID, SerialNumber: serial,
+			FactoryCertFingerprintSHA256: sha256.Sum256([]byte("load-seed:" + serial)),
+		})
+		require.NoError(t, err, "выпуск сертификата устройства %s", deviceID)
+		der, err := x509.MarshalPKCS8PrivateKey(devKey)
+		require.NoError(t, err)
+		return res.OperationalCertificatePEM, string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	}
 }

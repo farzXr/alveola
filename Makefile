@@ -375,7 +375,9 @@ mutate-isolation: ## Шаг 12: мутации четырёх точек (RLS, S
 # ALVEOLA_HTTP__PUBLIC_BASE_URL=http://localhost:8000 и
 # ALVEOLA_OIDC__REDIRECT_URL=http://localhost:8000/api/v1/auth/callback).
 # Служебные подкоманды — собранный bin/alveola с переменными .env; для
-# staging — kubectl exec (R0.10.2, раздел 3).
+# staging — kubectl exec (R0.10.2, раздел 3). Устройство теста получает
+# сертификат первичным выпуском на точке входа устройств по заводскому,
+# выпущенному заводским центром стенда (E2E_PKI_DIR, R1.1.4).
 
 .PHONY: test-e2e
 test-e2e: bin ## E2E: устройство → показание → тревога → письмо против стенда из E2E_* (по умолчанию — make up + make run)
@@ -383,7 +385,9 @@ test-e2e: bin ## E2E: устройство → показание → трево
 	export E2E_BASE_URL="$${E2E_BASE_URL:-http://localhost:8000}"; \
 	export E2E_KEYCLOAK_URL="$${E2E_KEYCLOAK_URL:-http://localhost:$${DEV_KC_PORT:-8180}}"; \
 	export E2E_MAILPIT_URL="$${E2E_MAILPIT_URL:-http://localhost:$${DEV_MAILPIT_UI_PORT:-8025}}"; \
-	export E2E_MQTT_URL="$${E2E_MQTT_URL:-mqtt://localhost:$${DEV_MQTT_PORT:-1883}}"; \
+	export E2E_MQTT_URL="$${E2E_MQTT_URL:-mqtts://localhost:$${DEV_MQTT_TLS_PORT:-8883}}"; \
+	export E2E_DEVICE_URL="$${E2E_DEVICE_URL:-https://localhost:8443}"; \
+	export E2E_PKI_DIR="$${E2E_PKI_DIR:-$(CURDIR)/$(DEV_PKI)}"; \
 	export E2E_CLI="$${E2E_CLI:-$(CURDIR)/$(BIN_DIR)/alveola}"; \
 	$(GO) test -count=1 -tags=e2e -v ./test/e2e/...
 
@@ -405,7 +409,8 @@ LOAD_ENV   = set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
 	export LOAD_BASE_URL="$${LOAD_BASE_URL:-http://localhost:8000}"; \
 	export LOAD_KEYCLOAK_URL="$${LOAD_KEYCLOAK_URL:-http://localhost:$${DEV_KC_PORT:-8180}}"; \
 	export LOAD_MAILPIT_URL="$${LOAD_MAILPIT_URL:-http://localhost:$${DEV_MAILPIT_UI_PORT:-8025}}"; \
-	export LOAD_MQTT_URL="$${LOAD_MQTT_URL:-mqtt://localhost:$${DEV_MQTT_PORT:-1883}}"; \
+	export LOAD_MQTT_URL="$${LOAD_MQTT_URL:-mqtts://localhost:$${DEV_MQTT_TLS_PORT:-8883}}"; \
+	export LOAD_SERVER_ROOT="$${LOAD_SERVER_ROOT:-$(CURDIR)/$(DEV_PKI)/server-root.crt}"; \
 	export LOAD_METRICS_URL="$${LOAD_METRICS_URL:-http://localhost:9090/metrics}"
 
 .PHONY: load-seed

@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -25,7 +24,7 @@ import (
 
 // Сквозной путь R0.3.1–R0.3.8 в собранном приложении (InitializeApp):
 // организация и устройство — служебными подкомандами, токен — alveola
-// device token, показание — публикацией устройства в брокер. Результаты:
+// сертификат PKI теста (mTLS, R1.1.4), показание — публикацией устройства в брокер. Результаты:
 // строка в ClickHouse (R0.3.4); правило устройства, созданное через
 // клиентский API (R0.7.1), и тревога с событием AlertTriggered по
 // показанию выше порога (R0.3.5); письмо о тревоге в SMTP-заглушке и запись журнала
@@ -47,9 +46,6 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	out.Reset()
 	require.NoError(t, run(ctx, []string{"device", "register", "--tenant", tenantID, "--serial", "ALV-E2E-1"}, &out))
 	deviceID := field(t, out.String(), "device_id")
-	out.Reset()
-	require.NoError(t, run(ctx, []string{"device", "token", "--id", deviceID}, &out))
-	password := field(t, out.String(), "password")
 
 	done := startRun(t, a)
 	defer func() {
@@ -64,12 +60,8 @@ func TestServe_TelemetryToClickHouseAndAlert(t *testing.T) {
 	// Подписчик MQTT подключается в фоне после старта.
 	time.Sleep(2 * time.Second)
 
-	broker := testkit.EMQX(t)
-	conn, err := (&net.Dialer{Timeout: 5 * time.Second}).DialContext(t.Context(), "tcp", broker.Addr)
-	require.NoError(t, err)
-	client := paho.NewClient(paho.ClientConfig{Conn: conn})
-	ack, err := client.Connect(t.Context(), &paho.Connect{ClientID: deviceID, CleanStart: true, KeepAlive: 30,
-		UsernameFlag: true, Username: deviceID, PasswordFlag: true, Password: []byte(password)})
+	client := paho.NewClient(paho.ClientConfig{Conn: testkit.EMQX(t).DialDevice(t, deviceID)})
+	ack, err := client.Connect(t.Context(), &paho.Connect{ClientID: deviceID, CleanStart: true, KeepAlive: 30})
 	require.NoError(t, err)
 	require.Equal(t, byte(0), ack.ReasonCode)
 	defer func() { assert.NoError(t, client.Disconnect(&paho.Disconnect{})) }()

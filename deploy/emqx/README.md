@@ -1,7 +1,7 @@
 # deploy/emqx
 
-Конфигурация брокера EMQX 5.8.6 (решение ОВ-8) тестового контура R0
-(задача R0.3.3). Одни и те же файлы использует локальное окружение
+Конфигурация брокера EMQX 5.8.6 (решение ОВ-8) (задачи R0.3.3 — слушатели, ACL,
+ограничение частоты — и R1.1.4 — устройства только по сертификату). Одни и те же файлы использует локальное окружение
 (`deploy/compose`), интеграционные тесты (`internal/platform/testkit`,
 `testkit.EMQX`) и `staging` (`deploy/staging/install.sh`: ConfigMap из этих файлов, R0.3.9).
 
@@ -10,18 +10,27 @@
 | `emqx.conf` | `/opt/emqx/etc/emqx.conf` | Слушатели, аутентификация, ограничение частоты, источники авторизации: hook приложения (R0.6.1) и файловый ACL |
 | `acl.conf` | `/opt/emqx/etc/acl.conf` | Устройство — только свои топики; сервис приёма — только общие подписки на телеметрию (R0.3.4) и признаки живости (R0.5.5) |
 | `auth-bootstrap.csv` | `/opt/emqx/etc/auth-bootstrap.csv` | Учётные записи сервисов слушателя 1884 (dev); в кластере — из секрета |
+| — (PKI, R1.1.1) | `/opt/emqx/etc/certs/{device-ca.pem,server.crt,server.key}` | Доверие к сертификатам устройств (корень и центр step-ca) и сертификат сервера: dev — `deploy/compose/pki` (`make dev-pki`), тесты — `testkit.PKI`, staging — ConfigMap `device-pki` и Secret `emqx-tls` (пути — переменными `EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__*`, `deploy/staging/emqx.yaml`) |
 
 ## Слушатели
 
 | Порт | Кто подключается | Аутентификация | Ограничение частоты |
 |---|---|---|---|
-| 1883 | Устройства | JWT HS256 в поле пароля; `sub` = идентификатор клиента = `device_id` | 1 сообщение/с, 2 КБ/с на клиента; 50 подключений/с на слушатель |
+| 8883 (TLS) | Устройства | Сертификат клиента под корнем устройств (`device-ca.pem`); идентификатор клиента и имя пользователя — CN сертификата = `device_id` (`mqtt.peer_cert_as_clientid = cn`) | 1 сообщение/с, 2 КБ/с на клиента; 50 подключений/с на слушатель |
 | 1884 | Сервисы платформы (подписчик конвейера приёма) | Встроенная база (`auth-bootstrap.csv`) | Нет |
 
-Секрет токенов устройств задаётся только переменной окружения
-`EMQX_LISTENERS__TCP__DEFAULT__AUTHENTICATION__1__SECRET` (не короче 32
-байт) и совпадает с `mqtt.device_token_secret` приложения. Без неё брокер
-не стартует.
+Слушателя 1883 без TLS и аутентификации по токену JWT (R0.3.3) нет с
+R1.1.4. Под корнем устройств — только центр step-ca: брокер (OTP ssl)
+назначение ключа клиента не проверяет и принял бы любой сертификат с
+цепочкой до корня из `device-ca.pem`, поэтому заводские и серверные
+сертификаты выпущены под своими корнями (`deploy/pki/README.md`).
+Заводской сертификат к брокеру не допускается — проверено тестом
+`deploy/emqx/emqx_integration_test.go`.
+
+Продлённый сертификат сервера брокер подхватывает без перезапуска: файлы
+читаются заново при новых рукопожатиях после очистки кэша PEM OTP (не
+дольше 2 минут; проверено на 5.8.6). В кластере файлы обновляет kubelet —
+поэтому тома смонтированы каталогами, а не через `subPath`.
 
 ## Авторизационный hook приложения (R0.6.1)
 
@@ -50,15 +59,14 @@
 ## Подключение тестового устройства вручную
 
 ```sh
-make up && make migrate
-go run ./cmd/alveola tenant create --name "Тестовая организация"      # → tenant_id
-go run ./cmd/alveola device register --tenant <tenant_id> --serial ALV-0001  # → device_id
-go run ./cmd/alveola device token --id <device_id>                    # → client_id, password
-mosquitto_pub -h localhost -p 1883 -V mqttv5 -q 1 \
-  -i <device_id> -u <device_id> -P <password> \
-  -t devices/<device_id>/telemetry -m '{"co2_ppm":640,"temperature_c":22.5,"humidity_pct":45}'
+make up && make migrate && make run          # make up выпускает PKI dev (make dev-pki)
+go run ./cmd/alveola device import --file batch.csv                  # → device_id
+go run ./test/devicesim -device <device_id> -serial ALV-0001 -count 3
 ```
 
+Симулятор выпускает заводской сертификат заводским центром стенда,
+получает операционный первичным выпуском (`POST /devices/bootstrap`,
+`https://localhost:8443`) и публикует показания в `mqtts://localhost:8883`.
 Публикация в чужой топик (`devices/<другой id>/telemetry`) отклоняется
 кодом `0x87` (Not authorized) в PUBACK. Тем же кодом с R0.6.1 отклоняется
 публикация отвязанного устройства и устройства приостановленной

@@ -1,7 +1,9 @@
 // Package sim — симулятор тестового устройства (R0.3.10): публикует
 // показания и признак живости по MQTT 5 в слушатель устройств EMQX с
-// токеном тестового контура (alveola device token, R0.3.3) — так же, как
-// прошивка ESP32-S3 (firmware/alveola-device).
+// операционным сертификатом (взаимная аутентификация TLS, R1.1.4) —
+// так же, как прошивка ESP32-S3 (firmware/alveola-device, перевод на
+// сертификат — R1.1.7). Сертификат устройство получает первичным выпуском
+// по заводскому (Bootstrap, R1.1.3).
 //
 // Используется вручную (test/devicesim, команда devicesim), в
 // интеграционных тестах приложения и в наборах R0.10.2 (E2E в staging) и
@@ -9,17 +11,15 @@
 package sim
 
 import (
-	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"math/rand/v2"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/eclipse/paho.golang/autopaho"
@@ -57,13 +57,15 @@ const (
 
 // Config — параметры симулятора.
 type Config struct {
-	// BrokerURL — слушатель устройств: mqtt://host:1883.
+	// BrokerURL — слушатель устройств: mqtts://host:8883.
 	BrokerURL string
-	// DeviceID — идентификатор устройства: идентификатор клиента MQTT,
-	// имя пользователя и subject токена.
+	// DeviceID — идентификатор устройства: CN операционного сертификата,
+	// идентификатор клиента MQTT (брокер берёт его из сертификата).
 	DeviceID uuid.UUID
-	// Token — пароль из вывода alveola device token.
-	Token string
+	// TLS — операционный сертификат устройства и доверие к сертификату
+	// брокера (корень устройств, имя сервера): Credentials.TLS после
+	// Bootstrap либо собранный вызывающим.
+	TLS *tls.Config
 	// Interval — интервал показаний; 0 — DefaultInterval (FR-18: 10…3600 с;
 	// меньшие значения допустимы только в тестах).
 	Interval time.Duration
@@ -148,44 +150,6 @@ func ParseScenario(s string) (Scenario, error) {
 	}
 }
 
-// Credentials — устройство и токен из вывода alveola device token.
-type Credentials struct {
-	DeviceID uuid.UUID
-	Token    string
-}
-
-// ParseTokenOutput разбирает вывод alveola device token (строки «ключ:
-// значение»): device_id и password.
-func ParseTokenOutput(r io.Reader) (Credentials, error) {
-	var c Credentials
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 4096), 64*1024)
-	for sc.Scan() {
-		key, value, ok := strings.Cut(sc.Text(), ":")
-		if !ok {
-			continue
-		}
-		value = strings.TrimSpace(value)
-		switch strings.TrimSpace(key) {
-		case "device_id":
-			id, err := uuid.Parse(value)
-			if err != nil {
-				return Credentials{}, fmt.Errorf("device_id: %w", err)
-			}
-			c.DeviceID = id
-		case "password":
-			c.Token = value
-		}
-	}
-	if err := sc.Err(); err != nil {
-		return Credentials{}, err
-	}
-	if c.DeviceID == uuid.Nil || c.Token == "" {
-		return Credentials{}, errors.New("в выводе alveola device token нет device_id или password")
-	}
-	return c, nil
-}
-
 // Stats — итог работы симулятора.
 type Stats struct {
 	Telemetry  int
@@ -200,8 +164,8 @@ type Stats struct {
 // и в Stats не учитываются.
 func Run(ctx context.Context, cfg Config) (Stats, error) {
 	cfg = withDefaults(cfg)
-	if cfg.DeviceID == uuid.Nil || cfg.Token == "" {
-		return Stats{}, errors.New("sim: нужны device_id и токен")
+	if cfg.DeviceID == uuid.Nil || cfg.TLS == nil || len(cfg.TLS.Certificates) == 0 {
+		return Stats{}, errors.New("sim: нужны device_id и операционный сертификат")
 	}
 	broker, err := url.Parse(cfg.BrokerURL)
 	if err != nil {
@@ -218,8 +182,9 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 		CleanStartOnInitialConnection: true,
 		ReconnectBackoff:              autopaho.NewConstantBackoff(2 * time.Second),
 		ConnectTimeout:                10 * time.Second,
-		ConnectUsername:               id,
-		ConnectPassword:               []byte(cfg.Token),
+		// Пароля нет: устройство аутентифицирует сертификат, идентификатор
+		// клиента брокер берёт из его CN (deploy/emqx/emqx.conf).
+		TlsCfg: cfg.TLS,
 		OnConnectionUp: func(*autopaho.ConnectionManager, *paho.Connack) {
 			log.Info("подключено к брокеру", "broker", broker.Redacted())
 		},

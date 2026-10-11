@@ -265,8 +265,10 @@ type Session struct {
 
 // MQTT — брокер EMQX (13a-technology-stack.md, раздел 4.3). Подписчик
 // конвейера приёма подключается к слушателю сервисов брокера
-// (deploy/emqx/emqx.conf, порт 1884, R0.3.4); токены устройств
-// тестового контура — R0.3.3.
+// (deploy/emqx/emqx.conf, порт 1884, R0.3.4). Токенов устройств (R0.3.3)
+// нет с R1.1.4: устройства аутентифицируются сертификатом, и ключи
+// mqtt.device_token_secret, mqtt.device_token_ttl отвергаются как
+// неизвестные.
 type MQTT struct {
 	// BrokerURL — слушатель сервисов: mqtt://emqx:1884 (tls:// — с TLS).
 	BrokerURL string `koanf:"broker_url" validate:"required,url"`
@@ -279,16 +281,6 @@ type MQTT struct {
 	// брокера (deploy/emqx/auth-bootstrap.csv в dev).
 	Username string `koanf:"username" validate:"required"`
 	Password Secret `koanf:"password"`
-	// DeviceTokenSecret — секрет HMAC (HS256) токенов устройств
-	// тестового контура: им подкоманда alveola device token подписывает
-	// токен, а брокер проверяет его тем же секретом (deploy/emqx). Не
-	// короче 32 байт — меньший ключ HS256 не принимает и библиотека JOSE.
-	// Нужен только подкоманде; с R1.1.4 устройства аутентифицируются
-	// сертификатом.
-	DeviceTokenSecret Secret `koanf:"device_token_secret" validate:"omitempty,min=32"`
-	// DeviceTokenTTL — срок действия токена устройства: 90 суток, как у
-	// сертификата устройства (FR-17c).
-	DeviceTokenTTL time.Duration `koanf:"device_token_ttl" validate:"gt=0"`
 }
 
 // Provisioning — точка входа устройств device.<домен> (решение Р-9;
@@ -408,7 +400,6 @@ func defaults() map[string]any {
 		"bus.max_workers":          50,
 		"mqtt.broker_url":          "mqtt://localhost:1884",
 		"mqtt.username":            "alveola-ingestion",
-		"mqtt.device_token_ttl":    "2160h",
 		"ch.addr":                  "localhost:9000",
 		"ch.database":              "telemetry",
 		"ch.user":                  "alveola",

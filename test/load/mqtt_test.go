@@ -4,6 +4,8 @@ package load
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -68,13 +70,14 @@ type schedule struct {
 // выше порога (около 1400 ppm) и два ниже (около 600): превышение создаёт
 // тревогу, два возвращения подряд её закрывают (возврат подтверждается со
 // следующего показания, R0.7.6), и через 30 с — новая тревога.
-func runDevice(ctx context.Context, broker *url.URL, d loadDevice, interval time.Duration, sch *schedule,
+func runDevice(ctx context.Context, broker *url.URL, d loadDevice, tlsCfg *tls.Config, interval time.Duration, sch *schedule,
 	rec *recorder, connected *sync.WaitGroup) {
 	var once sync.Once
 	cm, err := autopaho.NewConnection(ctx, autopaho.ClientConfig{
 		ServerUrls: []*url.URL{broker}, KeepAlive: 60, CleanStartOnInitialConnection: true,
 		ReconnectBackoff: autopaho.NewConstantBackoff(2 * time.Second), ConnectTimeout: 15 * time.Second,
-		ConnectUsername: d.ID, ConnectPassword: []byte(d.Token),
+		// Устройство аутентифицирует сертификат (mTLS, R1.1.4).
+		TlsCfg: tlsCfg,
 		OnConnectionUp: func(*autopaho.ConnectionManager, *paho.Connack) {
 			once.Do(func() { rec.connected.Add(1); connected.Done() })
 		},
@@ -235,8 +238,15 @@ func TestMQTTLoad(t *testing.T) {
 	seed, err := ReadSeedFile(seedPath())
 	require.NoError(t, err)
 	base := strings.TrimRight(loadEnv("LOAD_BASE_URL", seed.Origin), "/")
-	broker, err := url.Parse(loadEnv("LOAD_MQTT_URL", "mqtt://localhost:1883"))
+	broker, err := url.Parse(loadEnv("LOAD_MQTT_URL", "mqtts://localhost:8883"))
 	require.NoError(t, err)
+	// Доверие к сертификату брокера — корень серверов стенда (R1.1.1);
+	// имя — mqtt.<домен>, если адрес — kubectl port-forward.
+	roots := x509.NewCertPool()
+	rootPEM, err := os.ReadFile(filepath.Clean(loadEnv("LOAD_SERVER_ROOT", "../../deploy/compose/pki/server-root.crt")))
+	require.NoError(t, err, "LOAD_SERVER_ROOT")
+	require.True(t, roots.AppendCertsFromPEM(rootPEM))
+	serverName := os.Getenv("LOAD_MQTT_SERVER_NAME")
 	metricsURL := loadEnv("LOAD_METRICS_URL", "http://localhost:9090/metrics")
 	interval := loadDuration(t, "LOAD_INTERVAL", 10*time.Second)
 	duration := loadDuration(t, "LOAD_DURATION", 6*time.Minute)
@@ -289,9 +299,10 @@ func TestMQTTLoad(t *testing.T) {
 		if d.silent {
 			dctx = silenceCtx
 		}
+		tlsCfg := deviceTLS(t, d.SeedDevice, roots, serverName)
 		go func() {
 			defer done.Done()
-			runDevice(dctx, broker, d, interval, sch, rec, &connected)
+			runDevice(dctx, broker, d, tlsCfg, interval, sch, rec, &connected)
 		}()
 	}
 	connected.Wait()
@@ -390,4 +401,13 @@ func TestMQTTLoad(t *testing.T) {
 	assert.LessOrEqual(t, alert.Quantile(0.95), 5.0, "NFR-PERF-1: P95 приём → тревога")
 	assert.Zero(t, missing, "у каждого замолкшего устройства — тревога о потере связи")
 	assert.LessOrEqual(t, Percentile(detections, 1), 93*time.Second, "NFR-PERF-3: худший случай обнаружения")
+}
+
+// deviceTLS — операционный сертификат устройства из файла подготовки и
+// доверие к сертификату брокера.
+func deviceTLS(t *testing.T, d SeedDevice, roots *x509.CertPool, serverName string) *tls.Config {
+	t.Helper()
+	cert, err := tls.X509KeyPair([]byte(d.CertPEM), []byte(d.KeyPEM))
+	require.NoError(t, err, "сертификат устройства %s (make load-seed)", d.ID)
+	return &tls.Config{RootCAs: roots, ServerName: serverName, Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 }
