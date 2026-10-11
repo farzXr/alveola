@@ -7,6 +7,8 @@ import (
 	"net"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/eclipse/paho.golang/paho"
 	"github.com/jackc/pgx/v5"
+	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -93,6 +96,14 @@ func TestServe_BrokerRejectsSuspendedTenantDevice(t *testing.T) {
 	_, err = pgConn.Exec(t.Context(), `UPDATE devices.devices SET tenant_status = 'SUSPENDED_NONPAYMENT' WHERE device_id = $1`,
 		deviceID)
 	require.NoError(t, err)
+	// Статус организации в номер привязки не входит: в кэше разрешения
+	// (R0.6.3) прежняя запись живёт до своего срока, 60 с. Тест сбрасывает
+	// её, как сбросил бы срок.
+	db, err := strconv.Atoi(os.Getenv("ALVEOLA_REDIS__DB"))
+	require.NoError(t, err)
+	rdb := redis.NewClient(&redis.Options{Addr: os.Getenv("ALVEOLA_REDIS__ADDR"), DB: db})
+	defer func() { assert.NoError(t, rdb.Close()) }()
+	require.NoError(t, rdb.Del(t.Context(), "ingestion:resolve:"+deviceID).Err())
 	assert.Equal(t, byte(0x87), publish(`{"co2_ppm":650,"temperature_c":22,"humidity_pct":45}`),
 		"организация приостановлена — публикация отклонена брокером")
 

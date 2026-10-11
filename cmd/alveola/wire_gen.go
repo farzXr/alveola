@@ -64,9 +64,17 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	validator := newIngestionValidator(service)
 	universalClient, cleanup4 := newRedis(cfg, health)
-	rawConsumer, err := newIngestion(cfg, pool, bus, conn, validator, universalClient, failedMessages, clock, telemetry)
+	resolutions := newResolutionCache(universalClient)
+	validator, err := newIngestionValidator(service, resolutions, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	rawConsumer, err := newIngestion(cfg, pool, bus, conn, validator, resolutions, universalClient, failedMessages, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()

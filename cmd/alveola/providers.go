@@ -499,9 +499,18 @@ const ingestionOutbox = outbox.Table("ingestion")
 
 // newIngestionValidator — проверка принадлежности устройства через порт
 // Device Identity (R0.3.4): одна на конвейер приёма и авторизационный
-// hook брокера (R0.6.1), чтобы оба решали по одному разрешению.
-func newIngestionValidator(devices *deviceapp.Service) *validate.Validator {
-	return validate.New(devices)
+// hook брокера (R0.6.1), чтобы оба решали по одному разрешению. Кэш
+// разрешения — Redis с номером привязки (R0.6.3); его инвалидацию по
+// device.binding.changed регистрирует newIngestion.
+func newIngestionValidator(devices *deviceapp.Service, cache *ingestioncache.Resolutions,
+	tel *otel.Telemetry) (*validate.Validator, error) {
+	return validate.New(devices, validate.Options{Cache: cache, Logger: tel.Logger, MeterProvider: tel.MeterProvider})
+}
+
+// newResolutionCache — кэш разрешения устройства конвейера приёма в Redis
+// (R0.6.3; 13a, раздел 11.5).
+func newResolutionCache(rdb redis.UniversalClient) *ingestioncache.Resolutions {
+	return ingestioncache.NewResolutions(rdb)
 }
 
 // newBrokerAuthz — авторизационный hook брокера (R0.6.1): запрет
@@ -516,10 +525,19 @@ func newBrokerAuthz(v *validate.Validator, tel *otel.Telemetry) (*brokerauthz.Ha
 // MQTT → проверка принадлежности (порт Device Identity) → индекс →
 // публикация telemetry.validated через ingestion.outbox. Приёмник
 // ClickHouse подписывается на telemetry.validated отдельным потребителем.
-// Повторы DEVICE_UNKNOWN подавляются окном в Redis (R0.6.1).
+// Повторы DEVICE_UNKNOWN подавляются окном в Redis (R0.6.1); кэш
+// разрешения сбрасывается подписчиком device.binding.changed (R0.6.3).
 func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driver.Conn, v *validate.Validator,
-	rdb redis.UniversalClient, dlq *msgbus.FailedMessages, clk clock.Clock, tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
-	if err := bus.Subscribe(chsink.New(chConn).Subscription()); err != nil {
+	cache *ingestioncache.Resolutions, rdb redis.UniversalClient, dlq *msgbus.FailedMessages, clk clock.Clock,
+	tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
+	sink, err := chsink.New(chConn, clk, tel.MeterProvider)
+	if err != nil {
+		return nil, err
+	}
+	if err := bus.Subscribe(sink.Subscription()); err != nil {
+		return nil, err
+	}
+	if err := bus.Subscribe(ingestionbus.NewBindings(cache).Subscription()); err != nil {
 		return nil, err
 	}
 	events, err := bus.Publisher(ingestionOutbox)

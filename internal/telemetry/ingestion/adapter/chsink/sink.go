@@ -23,8 +23,11 @@ import (
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
+	otelapi "go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
 
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/telemetry/ingestion/port"
 )
@@ -33,13 +36,42 @@ import (
 // своя группа, свой порядок, своя очередь неразобранных.
 const Consumer = "ingestion.clickhouse-sink"
 
+// StoreLatencyMetric — сквозная задержка записи показания
+// (alveola_ingestion_store_latency_seconds): от приёма брокером
+// (observed_at = received_at) до подтверждённой вставки в ClickHouse. Это
+// измерение US-401 «записано … в течение целевой задержки»: обработка
+// конвейером — P95 ≤ 1 с (07-slo-catalog.md, раздел 10), запись — P95 ≤
+// 2 с (раздел 11), сквозная цель — 3 с.
+const StoreLatencyMetric = "alveola_ingestion_store_latency"
+
+// storeBuckets — границы корзин, с: плотнее всего вокруг цели 3 с.
+var storeBuckets = []float64{0.1, 0.25, 0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10, 30, 60}
+
 // Sink записывает проверенные показания в таблицу readings.
 type Sink struct {
-	conn driver.Conn
+	conn    driver.Conn
+	clock   clock.Clock
+	latency metric.Float64Histogram
 }
 
-// New возвращает приёмник поверх соединения с базой телеметрии.
-func New(conn driver.Conn) *Sink { return &Sink{conn: conn} }
+// New возвращает приёмник поверх соединения с базой телеметрии. clk —
+// часы точки фиксации задержки, mp — метрики (nil — глобальные).
+func New(conn driver.Conn, clk clock.Clock, mp metric.MeterProvider) (*Sink, error) {
+	if clk == nil {
+		clk = clock.System{}
+	}
+	if mp == nil {
+		mp = otelapi.GetMeterProvider()
+	}
+	latency, err := mp.Meter("alveola/internal/telemetry/ingestion").Float64Histogram(StoreLatencyMetric,
+		metric.WithUnit("s"),
+		metric.WithDescription("Задержка от приёма показания брокером до подтверждённой записи в ClickHouse"),
+		metric.WithExplicitBucketBoundaries(storeBuckets...))
+	if err != nil {
+		return nil, err
+	}
+	return &Sink{conn: conn, clock: clk, latency: latency}, nil
+}
 
 // Subscription — подписка приёмника на telemetry.validated.
 func (s *Sink) Subscription() msgbus.Subscription {
@@ -98,6 +130,13 @@ func (s *Sink) Handle(ctx context.Context, e msgbus.Event) error {
 	}
 	if err := batch.Send(); err != nil {
 		return unavailable(err)
+	}
+	// Показание из буфера устройства (buffered) пришло с задержкой по
+	// построению — его задержка характеризует потерю связи, а не
+	// конвейер, и в измерение не входит. Запись после повтора (ClickHouse
+	// был недоступен) входит: это и есть задержка, которую видит клиент.
+	if !v.Buffered {
+		s.latency.Record(ctx, s.clock.Now().Sub(v.ObservedAt.Time).Seconds())
 	}
 	return nil
 }

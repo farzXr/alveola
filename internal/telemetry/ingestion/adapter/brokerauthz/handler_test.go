@@ -19,6 +19,13 @@ import (
 	"alveola/internal/telemetry/ingestion/app/validate"
 )
 
+func newValidator(t *testing.T, registry deviceport.DeviceRegistry) *validate.Validator {
+	t.Helper()
+	v, err := validate.New(registry, validate.Options{})
+	require.NoError(t, err)
+	return v
+}
+
 func ask(t *testing.T, h http.Handler, body string) (int, string) {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -49,7 +56,7 @@ func TestDecide_ByResolution(t *testing.T) {
 		registry := devicemocks.NewDeviceRegistry(t)
 		id := uuid.New()
 		registry.EXPECT().ResolveDevice(mock.Anything, deviceport.ResolveDeviceRequest{DeviceID: id}).Return(c.resp, nil).Once()
-		h, err := brokerauthz.New(validate.New(registry), nil, nil)
+		h, err := brokerauthz.New(newValidator(t, registry), nil, nil)
 		require.NoError(t, err)
 		code, body := ask(t, h, publish(id.String()))
 		assert.Equal(t, http.StatusOK, code, name)
@@ -62,7 +69,7 @@ func TestDecide_ByResolution(t *testing.T) {
 func TestDecide_OutOfScope(t *testing.T) {
 	t.Parallel()
 	registry := devicemocks.NewDeviceRegistry(t)
-	h, err := brokerauthz.New(validate.New(registry), nil, nil)
+	h, err := brokerauthz.New(newValidator(t, registry), nil, nil)
 	require.NoError(t, err)
 	id, other := uuid.NewString(), uuid.NewString()
 	for name, body := range map[string]string{
@@ -87,7 +94,7 @@ func TestDecide_RegistryUnavailable(t *testing.T) {
 	registry := devicemocks.NewDeviceRegistry(t)
 	registry.EXPECT().ResolveDevice(mock.Anything, mock.Anything).
 		Return(deviceport.ResolveDeviceResponse{}, errors.New("нет соединения")).Once()
-	h, err := brokerauthz.New(validate.New(registry), nil, nil)
+	h, err := brokerauthz.New(newValidator(t, registry), nil, nil)
 	require.NoError(t, err)
 	code, body := ask(t, h, publish(uuid.NewString()))
 	assert.Equal(t, http.StatusOK, code)
@@ -98,7 +105,7 @@ func TestDecide_RegistryUnavailable(t *testing.T) {
 // ignore и пишет в свой журнал).
 func TestDecide_BadRequest(t *testing.T) {
 	t.Parallel()
-	h, err := brokerauthz.New(validate.New(devicemocks.NewDeviceRegistry(t)), nil, nil)
+	h, err := brokerauthz.New(newValidator(t, devicemocks.NewDeviceRegistry(t)), nil, nil)
 	require.NoError(t, err)
 	for name, body := range map[string]string{
 		"не JSON": "clientid=x",
@@ -118,7 +125,7 @@ func TestDecide_Cancelled(t *testing.T) {
 			<-ctx.Done()
 			return deviceport.ResolveDeviceResponse{}, ctx.Err()
 		}).Once()
-	h, err := brokerauthz.New(validate.New(registry), nil, nil)
+	h, err := brokerauthz.New(newValidator(t, registry), nil, nil)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

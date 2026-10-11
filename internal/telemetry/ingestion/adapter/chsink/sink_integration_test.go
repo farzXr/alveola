@@ -13,7 +13,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
+	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/testkit"
 	"alveola/internal/telemetry/ingestion/adapter/chsink"
@@ -44,13 +47,20 @@ func event(t *testing.T, v port.TelemetryValidated) msgbus.Event {
 	}
 }
 
+func newSink(t *testing.T, conn driver.Conn) *chsink.Sink {
+	t.Helper()
+	sink, err := chsink.New(conn, nil, nil)
+	require.NoError(t, err)
+	return sink
+}
+
 // Показание события записывается строкой readings со всеми колонками;
 // повтор доставки того же события (тот же event_id) второй строки не
 // создаёт — токен дедупликации (06-data-contracts.md, раздел 3.0).
 func TestSink_WritesReadingOnce(t *testing.T) {
 	t.Parallel()
 	conn := newConn(t)
-	sink := chsink.New(conn)
+	sink := newSink(t, conn)
 	observed := time.Date(2026, 10, 1, 9, 0, 0, 123_000_000, time.UTC)
 	site := uuid.New()
 	v := port.TelemetryValidated{
@@ -102,7 +112,7 @@ func TestSink_WritesReadingOnce(t *testing.T) {
 // дефект данных: в очередь неразобранных без повторов.
 func TestSink_DefectsAreNotRetried(t *testing.T) {
 	t.Parallel()
-	sink := chsink.New(newConn(t))
+	sink := newSink(t, newConn(t))
 	bad := event(t, port.TelemetryValidated{TenantID: uuid.New(), DeviceID: uuid.New(), AQI: -1, RetentionDays: 14})
 	err := sink.Handle(t.Context(), bad)
 	require.Error(t, err)
@@ -112,4 +122,43 @@ func TestSink_DefectsAreNotRetried(t *testing.T) {
 	err = sink.Handle(t.Context(), broken)
 	require.Error(t, err)
 	assert.Equal(t, msgbus.FailureSchemaInvalid, msgbus.Classify(err).Class)
+}
+
+// US-401, измерение целевой задержки: подтверждённая вставка
+// записывает задержку от приёма брокером (observed_at) до записи;
+// показание из буфера устройства в измерение не входит — его задержка
+// характеризует потерю связи, а не конвейер.
+func TestSink_StoreLatency(t *testing.T) {
+	t.Parallel()
+	reader := sdkmetric.NewManualReader()
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	now := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	sink, err := chsink.New(newConn(t), clock.NewFake(now), mp)
+	require.NoError(t, err)
+
+	reading := func(observed time.Time, buffered bool) port.TelemetryValidated {
+		return port.TelemetryValidated{TenantID: uuid.New(), DeviceID: uuid.New(), ObservedAt: msgbus.At(observed),
+			CO2PPM: 640, TemperatureC: 22, HumidityPct: 45, AQI: 40, AQIDominantMetric: port.MetricCO2PPM,
+			AQIFormulaVersion: 2, RetentionDays: 14, Buffered: buffered}
+	}
+	require.NoError(t, sink.Handle(t.Context(), event(t, reading(now.Add(-1500*time.Millisecond), false))))
+	require.NoError(t, sink.Handle(t.Context(), event(t, reading(now.Add(-time.Hour), true))))
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, reader.Collect(t.Context(), &rm))
+	var found bool
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			if m.Name != chsink.StoreLatencyMetric {
+				continue
+			}
+			h, ok := m.Data.(metricdata.Histogram[float64])
+			require.True(t, ok)
+			require.Len(t, h.DataPoints, 1)
+			assert.Equal(t, uint64(1), h.DataPoints[0].Count, "показание из буфера не учтено")
+			assert.InDelta(t, 1.5, h.DataPoints[0].Sum, 1e-9)
+			found = true
+		}
+	}
+	assert.True(t, found, "гистограмма задержки записи")
 }
