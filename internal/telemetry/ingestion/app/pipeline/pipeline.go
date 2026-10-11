@@ -63,6 +63,19 @@ type Decoder interface {
 	Decode(m RawMessage) (domain.Reading, error)
 }
 
+// UnknownDevices — подавление повторов DEVICE_UNKNOWN в очереди
+// неразобранных: «DLQ, но с подавлением повторов по device_id (одно
+// сообщение в час)» (06-data-contracts.md, раздел 3.8). Неизвестное
+// устройство — признак ошибки провижининга или постороннего клиента:
+// сведения нужны, но не 120 раз в час на устройство. Реализация —
+// adapter/cache (Redis, общий для реплик).
+type UnknownDevices interface {
+	// First сообщает, первое ли это сообщение устройства в окне
+	// подавления (и открывает окно). Отказ хранилища — true: лишняя
+	// запись в очереди безвредна, пропущенная — потеря сведений.
+	First(ctx context.Context, deviceID uuid.UUID) bool
+}
+
 // Pipeline — обработка одного сообщения.
 type Pipeline struct {
 	decoder   Decoder
@@ -70,13 +83,15 @@ type Pipeline struct {
 	pool      *pg.Pool
 	events    msgbus.Publisher
 	dlq       msgbus.DeadLetterSink
+	unknown   UnknownDevices
 	metrics   metrics
 }
 
 // New собирает конвейер. events — публикатор исходящей таблицы
-// ingestion.outbox, dlq — очередь неразобранных (platform.failed_messages).
+// ingestion.outbox, dlq — очередь неразобранных (platform.failed_messages),
+// unknown — подавление повторов DEVICE_UNKNOWN (nil — без подавления).
 func New(decoder Decoder, validator *validate.Validator, pool *pg.Pool, events msgbus.Publisher,
-	dlq msgbus.DeadLetterSink, mp metric.MeterProvider) (*Pipeline, error) {
+	dlq msgbus.DeadLetterSink, unknown UnknownDevices, mp metric.MeterProvider) (*Pipeline, error) {
 	if mp == nil {
 		mp = otelapi.GetMeterProvider()
 	}
@@ -84,7 +99,8 @@ func New(decoder Decoder, validator *validate.Validator, pool *pg.Pool, events m
 	if err != nil {
 		return nil, err
 	}
-	return &Pipeline{decoder: decoder, validator: validator, pool: pool, events: events, dlq: dlq, metrics: m}, nil
+	return &Pipeline{decoder: decoder, validator: validator, pool: pool, events: events, dlq: dlq,
+		unknown: unknown, metrics: m}, nil
 }
 
 // Результаты обработки — значения метки result метрики сообщений.
@@ -92,6 +108,9 @@ const (
 	resultValidated    = "validated"
 	resultRejected     = "rejected"
 	resultDeadLettered = "dead_lettered"
+	// resultSuppressed — повтор DEVICE_UNKNOWN внутри окна подавления:
+	// сообщение учтено метрикой, но в очередь не записано.
+	resultSuppressed = "suppressed"
 )
 
 // Process обрабатывает сообщение m.
@@ -127,13 +146,17 @@ func (p *Pipeline) process(ctx context.Context, m RawMessage) (string, msgbus.Fa
 	}
 	if !res.Valid {
 		// Неизвестное устройство — признак ошибки провижининга или
-		// постороннего клиента: в очередь неразобранных. Непривязанное
-		// устройство и приостановленная организация — штатные состояния,
-		// а не дефект: на R1 их отсекает брокер (06, раздел 3.8), а до
-		// этого показание отбрасывается с учётом в метрике. Подавление
-		// повторов DEVICE_UNKNOWN (одно сообщение в час на устройство) —
-		// R0.6.1.
+		// постороннего клиента: в очередь неразобранных, но не чаще
+		// одного сообщения в час на устройство (06, раздел 3.8).
+		// Непривязанное устройство и приостановленная организация —
+		// штатные состояния, а не дефект: их отсекает брокер по ответу
+		// adapter/brokerauthz (R0.6.1). Сюда они доходят только в окне
+		// между сменой привязки и решением брокера либо при недоступности
+		// приложения для брокера — и отбрасываются с учётом в метрике.
 		if res.Failure == msgbus.FailureDeviceUnknown {
+			if p.unknown != nil && !p.unknown.First(ctx, reading.DeviceID) {
+				return resultSuppressed, res.Failure, nil
+			}
 			return p.deadLetter(ctx, m, uuid.Nil, res.Failure,
 				fmt.Errorf("устройство %s не найдено в реестре", reading.DeviceID))
 		}
@@ -206,7 +229,7 @@ type metrics struct {
 func newMetrics(mp metric.MeterProvider) (metrics, error) {
 	meter := mp.Meter("alveola/internal/telemetry/ingestion")
 	messages, err := meter.Int64Counter("alveola_ingestion_messages",
-		metric.WithDescription("Сообщения телеметрии по исходу обработки: validated, rejected, dead_lettered"))
+		metric.WithDescription("Сообщения телеметрии по исходу обработки: validated, rejected, dead_lettered, suppressed"))
 	if err != nil {
 		return metrics{}, err
 	}

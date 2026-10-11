@@ -30,6 +30,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newBus,
 		newClickHouse,
 		newDeviceRegistry,
+		newIngestionValidator,
+		newBrokerAuthz,
 		newIngestion,
 		newMonitoring,
 		newEmail,

@@ -69,7 +69,9 @@ import (
 	"alveola/internal/telemetry/aggregation/adapter/chquery"
 	aggregationlatest "alveola/internal/telemetry/aggregation/app/latest"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
+	"alveola/internal/telemetry/ingestion/adapter/brokerauthz"
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
+	ingestioncache "alveola/internal/telemetry/ingestion/adapter/cache"
 	"alveola/internal/telemetry/ingestion/adapter/chsink"
 	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
 	"alveola/internal/telemetry/ingestion/app/pipeline"
@@ -371,14 +373,20 @@ func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWr
 	return SupportServer{httpx.NewServer("support", cfg.HTTP.SupportAddr, h, cfg.HTTP, tel.Logger)}, nil
 }
 
-// newOpsServer — зонды Kubernetes и метрики Prometheus. Без трассировки
-// и журнала запросов: зонды приходят каждые несколько секунд и
-// заполнили бы ими Tempo и Loki.
-func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, pw httpx.ProblemWriter) OpsServer {
+// newOpsServer — зонды Kubernetes, метрики Prometheus и авторизационный
+// hook брокера MQTT (R0.6.1). Без трассировки и журнала запросов: зонды
+// приходят каждые несколько секунд, а hook — на каждую публикацию
+// устройства, и заполнили бы ими Tempo и Loki.
+//
+// Hook — на служебном слушателе, а не на клиентском: его спрашивает
+// только брокер изнутри кластера, и наружу он не публикуется.
+func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, pw httpx.ProblemWriter,
+	hook *brokerauthz.Handler) OpsServer {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", health.Liveness())
 	mux.Handle("GET /readyz", health.Readiness())
 	mux.Handle("GET /metrics", tel.MetricsHandler())
+	mux.Handle("POST "+brokerauthz.Path, hook)
 	h := httpx.Chain(mux, httpx.Recoverer(pw, tel.Logger))
 	return OpsServer{httpx.NewServer("ops", cfg.HTTP.OpsAddr, h, cfg.HTTP, tel.Logger)}
 }
@@ -489,12 +497,28 @@ func newDevices(pool *pg.Pool, b *binding.Manager) deviceport.DeviceRegistry {
 // (0030401_ingestion_outbox.sql).
 const ingestionOutbox = outbox.Table("ingestion")
 
+// newIngestionValidator — проверка принадлежности устройства через порт
+// Device Identity (R0.3.4): одна на конвейер приёма и авторизационный
+// hook брокера (R0.6.1), чтобы оба решали по одному разрешению.
+func newIngestionValidator(devices *deviceapp.Service) *validate.Validator {
+	return validate.New(devices)
+}
+
+// newBrokerAuthz — авторизационный hook брокера (R0.6.1): запрет
+// публикации показаний непривязанным устройствам и устройствам
+// приостановленных организаций на брокере (06-data-contracts.md, раздел
+// 3.8).
+func newBrokerAuthz(v *validate.Validator, tel *otel.Telemetry) (*brokerauthz.Handler, error) {
+	return brokerauthz.New(v, tel.MeterProvider, tel.Logger)
+}
+
 // newIngestion собирает конвейер приёма телеметрии (R0.3.4): подписчик
 // MQTT → проверка принадлежности (порт Device Identity) → индекс →
 // публикация telemetry.validated через ingestion.outbox. Приёмник
 // ClickHouse подписывается на telemetry.validated отдельным потребителем.
-func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driver.Conn,
-	devices *deviceapp.Service, dlq *msgbus.FailedMessages, clk clock.Clock, tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
+// Повторы DEVICE_UNKNOWN подавляются окном в Redis (R0.6.1).
+func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driver.Conn, v *validate.Validator,
+	rdb redis.UniversalClient, dlq *msgbus.FailedMessages, clk clock.Clock, tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
 	if err := bus.Subscribe(chsink.New(chConn).Subscription()); err != nil {
 		return nil, err
 	}
@@ -502,7 +526,8 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driv
 	if err != nil {
 		return nil, err
 	}
-	p, err := pipeline.New(ingestionmqtt.Decoder{}, validate.New(devices), pool, events, dlq, tel.MeterProvider)
+	p, err := pipeline.New(ingestionmqtt.Decoder{}, v, pool, events, dlq,
+		ingestioncache.NewUnknownDevices(rdb, tel.Logger), tel.MeterProvider)
 	if err != nil {
 		return nil, err
 	}

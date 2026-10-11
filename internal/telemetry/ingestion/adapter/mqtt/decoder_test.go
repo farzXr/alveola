@@ -1,6 +1,7 @@
 package mqtt
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -58,11 +59,33 @@ func TestDecode_Defects(t *testing.T) {
 		"нет обязательного поля": raw(id, `{"co2_ppm":640,"temperature_c":22.5}`),
 		"строка вместо числа":    raw(id, `{"co2_ppm":"640","temperature_c":22.5,"humidity_pct":45}`),
 		"мусор после объекта":    raw(id, `{"co2_ppm":640,"temperature_c":22.5,"humidity_pct":45} {}`),
+		// Строгая проверка схемы (R0.6.1): диапазоны, размер, типы.
+		"CO₂ отрицательный":      raw(id, `{"co2_ppm":-640,"temperature_c":22.5,"humidity_pct":45}`),
+		"CO₂ выше 40000":         raw(id, `{"co2_ppm":640640,"temperature_c":22.5,"humidity_pct":45}`),
+		"температура выше 85":    raw(id, `{"co2_ppm":400,"temperature_c":640,"humidity_pct":45}`),
+		"влажность выше 100":     raw(id, `{"co2_ppm":400,"temperature_c":22.5,"humidity_pct":640}`),
+		"число вне float32":      raw(id, `{"co2_ppm":6.4e40,"temperature_c":22.5,"humidity_pct":45}`),
+		"null вместо значения":   raw(id, `{"co2_ppm":null,"temperature_c":22.5,"humidity_pct":45}`),
+		"время устройства 1970":  raw(id, `{"measured_at":-640,"co2_ppm":400,"temperature_c":22.5,"humidity_pct":45}`),
+		"дробное время":          raw(id, `{"measured_at":1.5,"co2_ppm":400,"temperature_c":22.5,"humidity_pct":45}`),
+		"buffered не логическое": raw(id, `{"co2_ppm":400,"temperature_c":22.5,"humidity_pct":45,"buffered":"yes"}`),
+		"тело больше 2 КиБ": raw(id, `{"co2_ppm":640,"temperature_c":22.5,"humidity_pct":45,"pad":"`+
+			strings.Repeat("x", 2048)+`"}`),
 	} {
 		_, err := Decoder{}.Decode(m)
 		require.ErrorIs(t, err, domain.ErrSchemaInvalid, name)
 		assert.NotContains(t, err.Error(), "640", "%s: значение показания в тексте ошибки", name)
 	}
+}
+
+// Тело ровно предельного размера принимается: предел — включительно.
+func TestDecode_PayloadLimit(t *testing.T) {
+	t.Parallel()
+	body := `{"co2_ppm":640,"temperature_c":22.5,"humidity_pct":45,"pad":"`
+	body += strings.Repeat("x", 2048-len(body)-2) + `"}`
+	require.Len(t, body, 2048)
+	_, err := Decoder{}.Decode(raw(uuid.NewString(), body))
+	require.NoError(t, err)
 }
 
 func TestDeviceFromTopic(t *testing.T) {

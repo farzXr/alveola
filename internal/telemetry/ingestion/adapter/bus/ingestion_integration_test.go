@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ import (
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
+	"alveola/internal/telemetry/ingestion/adapter/brokerauthz"
 	"alveola/internal/telemetry/ingestion/adapter/bus"
 	"alveola/internal/telemetry/ingestion/adapter/chsink"
 	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
@@ -44,15 +46,17 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 
-// env — конвейер приёма целиком: брокер EMQX с конфигурацией deploy/emqx,
-// подписчик MQTT, конвейер, шина поверх outbox и river, приёмник
-// ClickHouse. Реестр устройств — мок порта Device Identity: модуль
-// приёма видит устройства только через порт.
+// env — конвейер приёма целиком: брокер EMQX с конфигурацией deploy/emqx
+// и авторизационным hook приложения (R0.6.1), подписчик MQTT, конвейер,
+// шина поверх outbox и river, приёмник ClickHouse. Реестр устройств — мок
+// порта Device Identity: модуль приёма видит устройства только через
+// порт; hook и конвейер спрашивают один и тот же реестр.
 type env struct {
 	db       testkit.PostgresDB
 	broker   testkit.EMQXBroker
 	ch       driver.Conn
 	admin    *pgx.Conn
+	cipher   *crypto.Cipher
 	devices  map[uuid.UUID]deviceport.ResolveDeviceResponse
 	mu       sync.Mutex
 	received []port.TelemetryValidated
@@ -80,10 +84,10 @@ func newEnv(t *testing.T) *env {
 	pool, closePool, err := pg.New(ctx, config.PG{DSN: config.Secret(e.db.AppDSN), MaxConns: 8})
 	require.NoError(t, err)
 	t.Cleanup(closePool)
-	cipher, err := crypto.New(bytes.Repeat([]byte{7}, crypto.KeySize))
+	e.cipher, err = crypto.New(bytes.Repeat([]byte{7}, crypto.KeySize))
 	require.NoError(t, err)
 	clk := clock.System{}
-	dlq, err := msgbus.NewFailedMessages(pool, cipher, clk, nil)
+	dlq, err := msgbus.NewFailedMessages(pool, e.cipher, clk, nil)
 	require.NoError(t, err)
 	b, err := inproc.New(pool, clk, inproc.Options{DeadLetters: dlq, FetchPollInterval: 100 * time.Millisecond,
 		Outbox: outbox.PublisherOptions{Interval: 50 * time.Millisecond}})
@@ -119,8 +123,12 @@ func newEnv(t *testing.T) *env {
 			return deviceport.ResolveDeviceResponse{Failure: deviceport.FailureDeviceUnknown, CacheTTLSeconds: 60}, nil
 		}).Maybe()
 
-	p, err := pipeline.New(ingestionmqtt.Decoder{}, validate.New(registry), pool, events, dlq, nil)
+	validator := validate.New(registry)
+	p, err := pipeline.New(ingestionmqtt.Decoder{}, validator, pool, events, dlq, nil, nil)
 	require.NoError(t, err)
+	hook, err := brokerauthz.New(validator, nil, nil)
+	require.NoError(t, err)
+	e.broker.Authorize(t, hook)
 	src, err := ingestionmqtt.NewSource(config.MQTT{
 		BrokerURL: e.broker.InternalURL,
 		ClientID:  "alveola-ingestion-" + uuid.NewString(),
@@ -158,8 +166,16 @@ func (e *env) reject(device uuid.UUID, failure deviceport.FailureClass) {
 }
 
 // publish публикует тело от имени устройства через слушатель устройств
-// брокера (токен JWT, как у тестового устройства R0.3.10).
+// брокера (токен JWT, как у тестового устройства R0.3.10) и ждёт, что
+// брокер её принял.
 func (e *env) publish(t *testing.T, device uuid.UUID, body string) {
+	t.Helper()
+	require.Equal(t, byte(0), e.publishCode(t, device, body), "брокер доставил публикацию подписчику")
+}
+
+// publishCode публикует тело и возвращает код причины PUBACK: 0 —
+// принято, 0x87 — отклонено авторизацией брокера.
+func (e *env) publishCode(t *testing.T, device uuid.UUID, body string) byte {
 	t.Helper()
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.HS256, Key: []byte(e.broker.DeviceTokenSecret)},
 		(&jose.SignerOptions{}).WithType("JWT"))
@@ -178,8 +194,12 @@ func (e *env) publish(t *testing.T, device uuid.UUID, body string) {
 	resp, err := c.Publish(t.Context(), &paho.Publish{
 		Topic: "devices/" + device.String() + "/telemetry", QoS: 1, Payload: []byte(body),
 	})
-	require.NoError(t, err)
-	require.Equal(t, byte(0), resp.ReasonCode, "брокер доставил публикацию подписчику")
+	if resp == nil {
+		// paho возвращает ошибку вместе с ответом, если код причины —
+		// отказ; без ответа — сбой соединения.
+		require.NoError(t, err)
+	}
+	return resp.ReasonCode
 }
 
 func (e *env) validated(device uuid.UUID) (port.TelemetryValidated, bool) {
@@ -252,19 +272,25 @@ func TestIngestion_MQTTToClickHouseAndEvent(t *testing.T) {
 }
 
 // Дефектное тело — в очередь неразобранных SCHEMA_INVALID; неизвестное
-// устройство — DEVICE_UNKNOWN; непривязанное — отбрасывается без очереди
-// (штатное состояние, 06-data-contracts.md, раздел 3.8). Ни одно из них
-// не попадает ни в ClickHouse, ни в telemetry.validated.
+// устройство — DEVICE_UNKNOWN; непривязанное устройство и устройство
+// приостановленной организации — штатные состояния: их публикацию
+// отклоняет брокер по ответу hook (0x87), и до конвейера и очереди они
+// не доходят (06-data-contracts.md, раздел 3.8; NFR-REL-2). Ни одно из
+// них не попадает ни в ClickHouse, ни в telemetry.validated.
 func TestIngestion_Rejections(t *testing.T) {
 	e := newEnv(t)
-	broken, unknown, unbound, valid := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	broken, unknown, unbound, suspended, valid := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	e.bind(broken, uuid.New())
 	e.reject(unbound, deviceport.FailureDeviceUnbound)
+	e.reject(suspended, deviceport.FailureTenantSuspended)
 	e.bind(valid, uuid.New())
 
 	e.publish(t, broken, `{"co2_ppm":640}`)
 	e.publish(t, unknown, `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`)
-	e.publish(t, unbound, `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`)
+	assert.Equal(t, byte(0x87), e.publishCode(t, unbound, `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`),
+		"непривязанное устройство отклонено брокером")
+	assert.Equal(t, byte(0x87), e.publishCode(t, suspended, `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`),
+		"устройство приостановленной организации отклонено брокером")
 	// Контрольное показание: когда оно записано, предыдущие уже
 	// обработаны (общая подписка у теста своя, обработка — по порядку).
 	e.publish(t, valid, `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`)
@@ -273,7 +299,8 @@ func TestIngestion_Rejections(t *testing.T) {
 	assert.Equal(t, 1, e.deadLetters(t, "SCHEMA_INVALID"), "дефектное тело — в очередь неразобранных")
 	assert.Equal(t, 1, e.deadLetters(t, "DEVICE_UNKNOWN"), "неизвестное устройство — в очередь неразобранных")
 	assert.Zero(t, e.deadLetters(t, "DEVICE_UNBOUND"), "непривязанное устройство — не дефект")
-	for _, d := range []uuid.UUID{broken, unknown, unbound} {
+	assert.Zero(t, e.deadLetters(t, "TENANT_SUSPENDED"), "приостановленная организация — не дефект")
+	for _, d := range []uuid.UUID{broken, unknown, unbound, suspended} {
 		assert.Zero(t, e.readings(t, d))
 		_, ok := e.validated(d)
 		assert.False(t, ok)
@@ -287,4 +314,60 @@ func TestIngestion_Rejections(t *testing.T) {
 	require.NoError(t, json.Unmarshal(headers, &h))
 	assert.Equal(t, "devices/"+broken.String()+"/telemetry", h["mqtt_topic"])
 	assert.NotEmpty(t, h["received_at"])
+}
+
+// TC-NFR-REL2-01 (US-402): намеренно невалидное сообщение телеметрии
+// попадает в очередь неразобранных (на R0 — platform.failed_messages,
+// на R2 — telemetry.raw.dlq.v1) и не теряется: тело сохранено целиком и
+// расшифровывается в исходное, класс отказа — SCHEMA_INVALID, повтор
+// бессмыслен (replayable = false), брокер подтвердил публикацию (приём
+// продолжается, а не встаёт на дефектном сообщении).
+func TestIngestion_TC_NFR_REL2_01_InvalidMessageToDeadLetters(t *testing.T) {
+	e := newEnv(t)
+	tenant := uuid.New()
+	bodies := map[string]string{
+		"нет обязательного поля": `{"co2_ppm":640,"temperature_c":22}`,
+		"CO₂ вне диапазона":      `{"co2_ppm":-5,"temperature_c":22,"humidity_pct":45}`,
+		"температура вне":        `{"co2_ppm":640,"temperature_c":120,"humidity_pct":45}`,
+		"влажность вне":          `{"co2_ppm":640,"temperature_c":22,"humidity_pct":101}`,
+		"не JSON":                `co2=640`,
+		"тип поля":               `{"co2_ppm":"много","temperature_c":22,"humidity_pct":45}`,
+		"больше 2 КиБ":           `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45,"pad":"` + strings.Repeat("x", 2100) + `"}`,
+	}
+	devices := map[string]uuid.UUID{}
+	for name, body := range bodies {
+		d := uuid.New()
+		devices[name] = d
+		e.bind(d, tenant)
+		e.publish(t, d, body)
+	}
+	valid := uuid.New()
+	e.bind(valid, tenant)
+	e.publish(t, valid, `{"co2_ppm":640,"temperature_c":22,"humidity_pct":45}`)
+	require.Eventually(t, func() bool { return e.readings(t, valid) == 1 }, 15*time.Second, 100*time.Millisecond,
+		"приём продолжается после дефектных сообщений")
+
+	for name, d := range devices {
+		var (
+			id         uuid.UUID
+			key        []byte
+			payload    []byte
+			class, msg string
+			replayable bool
+		)
+		require.NoError(t, e.admin.QueryRow(t.Context(), `
+			SELECT id, original_key, original_payload, failure_class, failure_message, replayable
+			FROM platform.failed_messages
+			WHERE original_topic = 'telemetry.raw.v1' AND original_key = $1`, []byte(d.String())).
+			Scan(&id, &key, &payload, &class, &msg, &replayable), name)
+		assert.Equal(t, "SCHEMA_INVALID", class, name)
+		assert.False(t, replayable, "%s: дефект данных не переигрывается", name)
+		plain, err := e.cipher.Open(payload, id[:])
+		require.NoError(t, err, name)
+		assert.Equal(t, bodies[name], string(plain), "%s: тело сохранено без изменений", name)
+		assert.NotContains(t, msg, "640", "%s: значений показаний в тексте отказа нет", name)
+		assert.Zero(t, e.readings(t, d), name)
+		_, ok := e.validated(d)
+		assert.False(t, ok, name)
+	}
 }

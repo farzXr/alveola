@@ -100,6 +100,12 @@ services:
       - ../emqx/emqx.conf:/opt/emqx/etc/emqx.conf:ro
       - ../emqx/acl.conf:/opt/emqx/etc/acl.conf:ro
       - ../emqx/auth-bootstrap.csv:/opt/emqx/etc/auth-bootstrap.csv:ro
+    # Авторизационный hook (R0.6.1): брокер спрашивает приложение,
+    # запущенное на машине разработчика (make run, служебный слушатель
+    # :9090), по имени host.docker.internal. В Docker Desktop имя есть
+    # всегда, в Docker на Linux — только с этой записью.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
       interval: 5s

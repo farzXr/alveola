@@ -30,7 +30,8 @@ const HeaderTopic = "mqtt_topic"
 // measured_at — миллисекунды UTC по часам устройства (timestamp-millis).
 // Неизвестные поля игнорируются: новая прошивка с дополнительным полем
 // не ломает приём старым сервером (совместимость в обе стороны, 06,
-// раздел 6.1). Проверка диапазонов значений — R0.6.1.
+// раздел 6.1). Диапазоны значений проверяет домен (Reading.Validate,
+// R0.6.1).
 type payload struct {
 	MeasuredAt      *int64   `json:"measured_at"`
 	CO2PPM          *float32 `json:"co2_ppm"`
@@ -47,12 +48,20 @@ type Decoder struct{}
 var _ pipeline.Decoder = Decoder{}
 
 // Decode разбирает сообщение. Устройство — из ключа (идентификатор,
-// извлечённый из топика); тело — JSON payload. Любая ошибка оборачивает
-// domain.ErrSchemaInvalid и не содержит значений показаний.
+// извлечённый из топика); тело — JSON payload. Строгая проверка схемы
+// (R0.6.1): размер тела — до разбора, обязательные поля и типы — при
+// разборе, диапазоны значений — Reading.Validate после него. Любая
+// ошибка оборачивает domain.ErrSchemaInvalid и не содержит значений
+// показаний.
 func (Decoder) Decode(m pipeline.RawMessage) (domain.Reading, error) {
 	deviceID, err := uuid.Parse(string(m.Key))
 	if err != nil {
 		return domain.Reading{}, fmt.Errorf("%w: идентификатор устройства в топике не UUID", domain.ErrSchemaInvalid)
+	}
+	if len(m.Value) > domain.MaxPayloadBytes {
+		// Размер — до разбора: тело в мегабайт не должно разбираться
+		// целиком ради того, чтобы быть отвергнутым.
+		return domain.Reading{}, fmt.Errorf("%w: тело больше %d байт", domain.ErrSchemaInvalid, domain.MaxPayloadBytes)
 	}
 	var p payload
 	dec := json.NewDecoder(bytes.NewReader(m.Value))
@@ -92,6 +101,9 @@ func (Decoder) Decode(m pipeline.RawMessage) (domain.Reading, error) {
 	}
 	if p.Buffered != nil {
 		r.Buffered = *p.Buffered
+	}
+	if err := r.Validate(); err != nil {
+		return domain.Reading{}, err
 	}
 	return r, nil
 }

@@ -116,6 +116,13 @@ networkPolicy:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: observability
+  # Источник запросов авторизационного hook (POST /broker/authz на
+  # служебном порту, R0.6.1) — поды брокера EMQX своего пространства
+  # имён (deploy/staging/emqx.yaml).
+  brokerHookFrom:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: emqx
   # Исходящие вне пространства имён (правила NetworkPolicyEgressRule).
   extraEgress: []
 

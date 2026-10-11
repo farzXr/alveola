@@ -56,6 +56,12 @@ spec:
             - name: EMQX_LISTENERS__TCP__DEFAULT__AUTHENTICATION__1__SECRET
               valueFrom:
                 secretKeyRef: {name: emqx, key: device-token-secret}
+            # Авторизационный hook приложения (R0.6.1): служебный слушатель
+            # сервиса alveola (чарт deploy/helm/alveola, порт ops). Вход
+            # брокера на этот порт разрешает NetworkPolicy чарта
+            # (networkPolicy.brokerHookFrom).
+            - name: EMQX_AUTHORIZATION__SOURCES__1__URL
+              value: http://alveola:9090/broker/authz
           ports:
             - {name: mqtt, containerPort: 1883}
             - {name: mqtt-internal, containerPort: 1884}

@@ -64,8 +64,11 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	rawConsumer, err := newIngestion(cfg, pool, bus, conn, service, failedMessages, clock, telemetry)
+	validator := newIngestionValidator(service)
+	universalClient, cleanup4 := newRedis(cfg, health)
+	rawConsumer, err := newIngestion(cfg, pool, bus, conn, validator, universalClient, failedMessages, clock, telemetry)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -73,6 +76,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	consumers, err := newMonitoring(pool, bus, clock, telemetry)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -80,6 +84,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	adapter, err := newEmail(cfg, clock)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -87,6 +92,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	consumer, err := newNotifications(cfg, pool, bus, adapter, clock, logger)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -94,6 +100,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	system, err := newNotificationSystem(pool, bus, adapter, cipher, clock, logger)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -101,6 +108,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	keycloakAdmin, err := newKeycloakAdmin(cfg)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
@@ -108,12 +116,12 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	members, err := newIdentityMembers(cfg, pool, keycloakAdmin, bus, clock, logger)
 	if err != nil {
+		cleanup4()
 		cleanup3()
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	universalClient, cleanup4 := newRedis(cfg, health)
 	authenticator, err := newAuthenticator(cfg)
 	if err != nil {
 		cleanup4()
@@ -205,7 +213,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	opsServer := newOpsServer(cfg, telemetry, health, problemWriter)
+	handler, err := newBrokerAuthz(validator, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler)
 	app := &App{
 		Logger:             logger,
 		Health:             health,

@@ -183,7 +183,12 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	defer closeCH()
 	devices, err := newDeviceRegistry(pool, bus)
 	require.NoError(t, err)
-	ingestion, err := newIngestion(cfg, pool, bus, chConn, devices, dlq, newClock(), tel)
+	rdb, closeRedis := newRedis(cfg, health)
+	defer closeRedis()
+	validator := newIngestionValidator(devices)
+	ingestion, err := newIngestion(cfg, pool, bus, chConn, validator, rdb, dlq, newClock(), tel)
+	require.NoError(t, err)
+	hook, err := newBrokerAuthz(validator, tel)
 	require.NoError(t, err)
 	monitoring, err := newMonitoring(pool, bus, newClock(), tel)
 	require.NoError(t, err)
@@ -193,8 +198,6 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	kc, err := newKeycloakAdmin(cfg)
 	require.NoError(t, err)
-	rdb, closeRedis := newRedis(cfg, health)
-	defer closeRedis()
 	runtime, err := newDeviceRuntime(cfg, pool, bus, newRuntimeStore(rdb), newClock(), tel.Logger)
 	require.NoError(t, err)
 	app := &App{
@@ -209,7 +212,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 		Runtime:    runtime,
 		Public:     PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
 		Support:    support,
-		Ops:        newOpsServer(cfg, tel, health, pw),
+		Ops:        newOpsServer(cfg, tel, health, pw, hook),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)

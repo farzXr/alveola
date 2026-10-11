@@ -3,9 +3,10 @@
 умолчанию запрещено всё, разрешения — явно (12-deployment-plan.md,
 раздел 1.1).
 
-Входящие: клиентский API — только от Ingress-контроллера, метрики —
-только от Prometheus (селекторы — values: networkPolicy.*). Порт консоли
-поддержки (8001) не открыт никому до R1.4.
+Входящие: клиентский API — только от Ingress-контроллера, служебный
+порт — от Prometheus (метрики) и от брокера MQTT (авторизационный hook
+POST /broker/authz, R0.6.1); селекторы — values: networkPolicy.*. Порт
+консоли поддержки (8001) не открыт никому до R1.4.
 Исходящие: DNS; поды своего пространства имён (PostgreSQL, ClickHouse,
 EMQX, Redis, SMTP-релей и Keycloak staging); внешние адреса — перечнем
 networkPolicy.extraEgress (почтовый релей, OTel Collector).
@@ -31,6 +32,12 @@ spec:
         - port: http
     {{- end }}
     {{- with .Values.networkPolicy.metricsFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - port: ops
+    {{- end }}
+    {{- with .Values.networkPolicy.brokerHookFrom }}
     - from:
         {{- toYaml . | nindent 8 }}
       ports:
