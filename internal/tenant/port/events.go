@@ -33,6 +33,14 @@ const (
 	MemberRoleChanged MemberChangeKind = "ROLE_CHANGED"
 	// MemberRemoved — участник исключён (R0.4.8).
 	MemberRemoved MemberChangeKind = "REMOVED"
+	// MemberSiteRolesChanged — роли участника на площадках изменились
+	// (выдача, замена, отзыв, удаление площадки; R1.3.6). Роль уровня
+	// организации не меняется: org_role и previous_org_role равны.
+	// Gateway сбрасывает кэш решений участника, сессии не завершает —
+	// роли в токен не входят (06-data-contracts.md, раздел 3.7a:
+	// перечисление MemberChangeKind расширено значением с умолчанием
+	// UNKNOWN у прежних потребителей).
+	MemberSiteRolesChanged MemberChangeKind = "SITE_ROLES_CHANGED"
 )
 
 // TenantMemberChanged — тело события tenant.member.changed.

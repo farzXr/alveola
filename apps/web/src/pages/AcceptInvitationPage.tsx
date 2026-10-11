@@ -20,7 +20,7 @@ import { AuthLayout } from '../components/AuthLayout.tsx';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { LogoutButton } from '../components/LogoutButton.tsx';
 import { errorMessage } from '../errors.ts';
-import { ROLES, acceptError, useAcceptInvitation } from '../members.ts';
+import { acceptError, roleLabel, useAcceptInvitation } from '../members.ts';
 import { PATHS } from '../paths.ts';
 import { useCurrentUser, useSession } from '../session.ts';
 
@@ -43,7 +43,7 @@ export function AcceptInvitationPage() {
     return (
       <AuthLayout title="Приглашение принято">
         <Text>
-          Вы присоединились к организации с ролью «{ROLES[accepted.role].label}».
+          Вы присоединились к организации с ролью «{roleLabel(accepted.role)}».
         </Text>
         <Group gap="sm">
           <Loader size="sm" aria-label="Ожидание организации" />

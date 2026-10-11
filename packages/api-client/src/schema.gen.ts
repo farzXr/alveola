@@ -181,7 +181,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Роли, выданные на площадку (FR-55) */
+        /**
+         * Роли, выданные на площадку (FR-55)
+         * @description Порядок — по моменту выдачи. Адрес участника — для отображения; исключённые участники в перечень не входят: их роли удаляются вместе с исключением.
+         */
         get: operations["listSiteRoles"];
         put?: never;
         post?: never;
@@ -201,7 +204,7 @@ export interface paths {
         get?: never;
         /**
          * Выдать пользователю роль на площадке (FR-55)
-         * @description Пользователь может иметь разные роли на разных площадках. Роль owner на площадку не назначается: ответственность за биллинг и данные организации неделима по объектам (FR-60).
+         * @description Пользователь может иметь разные роли на разных площадках. Роль owner на площадку не назначается: ответственность за биллинг и данные организации неделима по объектам (FR-60). Повторная выдача заменяет роль на площадке, а не добавляет вторую. Пользователь — активный участник организации; участника или площадки нет — 404.
          */
         put: operations["grantSiteRole"];
         post?: never;
@@ -1480,6 +1483,11 @@ export interface components {
          */
         Role: "owner" | "admin" | "operator" | "viewer";
         /**
+         * @description Назначаемая роль уровня организации (FR-8). none — снять роль уровня организации: область действия участника — только площадки, на которых у него есть роли (FR-55), а нераспределённые устройства ему недоступны (FR-10a). Снять роль Owner может только Owner, и не у последнего (FR-50).
+         * @enum {string}
+         */
+        MemberRoleAssignment: "owner" | "admin" | "operator" | "viewer" | "none";
+        /**
          * @description Роль уровня площадки. owner отсутствует намеренно: ответственность за биллинг и данные организации неделима по объектам (FR-60).
          * @enum {string}
          */
@@ -1514,6 +1522,7 @@ export interface components {
         };
         SiteRoleGrantList: {
             items: components["schemas"]["SiteRoleGrant"][];
+            nextCursor?: string | null;
         };
         SiteDeleteConflict: components["schemas"]["Problem"] & {
             /** @description Что именно удерживает площадку. Возвращается перечень, а не счётчик: иначе Admin не знает, что открепить. */
@@ -1608,7 +1617,8 @@ export interface components {
             /** Format: email */
             email: string;
             displayName?: string;
-            role: components["schemas"]["Role"];
+            /** @description Роль уровня организации. Отсутствует, если её нет: область действия участника — только площадки, на которых у него есть роли (FR-8, FR-55; siteGrants в GET /me, listSiteRoles) */
+            role?: components["schemas"]["Role"];
             /** @enum {string} */
             status: "active" | "invited" | "removed";
             /** Format: date-time */
@@ -2601,7 +2611,7 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    role: components["schemas"]["Role"];
+                    role: components["schemas"]["MemberRoleAssignment"];
                 };
             };
         };

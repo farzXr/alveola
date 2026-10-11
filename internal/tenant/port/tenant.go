@@ -29,9 +29,9 @@ type Tenant interface {
 	// TRIAL, когда адрес владельца подтверждён (FR-5). Не владелец —
 	// apperr.Forbidden; организация в другом статусе не меняется.
 	ConfirmOwnerEmail(ctx context.Context, req ConfirmOwnerEmailRequest) (ConfirmOwnerEmailResponse, error)
-	// GetEffectiveScope — роль пользователя в организации и площадки с
-	// ролями. ТОЛЬКО ДЛЯ ОТОБРАЖЕНИЯ (GET /me): решение о доступе
-	// принимает platform/authz (tenant.proto).
+	// GetEffectiveScope — роль пользователя в организации и его роли на
+	// площадках (R1.3.6). ТОЛЬКО ДЛЯ ОТОБРАЖЕНИЯ (GET /me): решение о
+	// доступе принимает platform/authz (tenant.proto).
 	GetEffectiveScope(ctx context.Context, req GetEffectiveScopeRequest) (GetEffectiveScopeResponse, error)
 	// GetTenant возвращает организацию. Чужая и несуществующая
 	// организация неразличимы: apperr.NotFound (FR-51).
@@ -62,7 +62,9 @@ type Tenant interface {
 	ListMembers(ctx context.Context, req ListMembersRequest) (ListMembersResponse, error)
 	// AssignRole меняет роль активного участника (FR-8, FR-49): событие
 	// tenant.member.changed (ROLE_CHANGED); новая роль действует со
-	// следующего запроса участника. Участника нет — apperr.NotFound; роль
+	// следующего запроса участника. Пустая роль — снять роль уровня
+	// организации: область действия — площадки с ролями (R1.3.6).
+	// Участника нет — apperr.NotFound; роль
 	// OWNER назначает и отзывает только владелец — иначе apperr.Forbidden;
 	// понижение последнего владельца — apperr.Conflict (FR-50).
 	AssignRole(ctx context.Context, req AssignRoleRequest) (AssignRoleResponse, error)
@@ -111,6 +113,21 @@ type Tenant interface {
 	// (apperr.ReferencesOf), нет — строка и все отношения площадки в
 	// движке удаляются.
 	DeleteSite(ctx context.Context, req DeleteSiteRequest) (DeleteSiteResponse, error)
+	// GrantSiteRole выдаёт активному участнику роль на действующей
+	// площадке (FR-55, R1.3.6) либо заменяет прежнюю роль на ней:
+	// строка tenants.user_site_roles, отношение site:S#<роль>@user:U и
+	// tenant.member.changed (SITE_ROLES_CHANGED) — в одной транзакции.
+	// Право выдавать — organization.administer — проверяет вызывающий
+	// (решение Р-5). Роль OWNER — apperr.Invalid (FR-60); участника или
+	// площадки нет — apperr.NotFound.
+	GrantSiteRole(ctx context.Context, req GrantSiteRoleRequest) (GrantSiteRoleResponse, error)
+	// RevokeSiteRole отзывает роль участника на площадке (FR-55) с
+	// приоритетной записью удаления отношения. Роли нет — apperr.NotFound.
+	RevokeSiteRole(ctx context.Context, req RevokeSiteRoleRequest) (RevokeSiteRoleResponse, error)
+	// ListSiteRoles — роли одной площадки постранично в порядке выдачи (с
+	// адресами участников) либо все роли пользователя. Ровно одно из
+	// SiteID и UserID, иначе apperr.Invalid.
+	ListSiteRoles(ctx context.Context, req ListSiteRolesRequest) (ListSiteRolesResponse, error)
 }
 
 // Перечисления контракта. Объявлены в domain (00-conventions.md,
@@ -247,13 +264,16 @@ type GetEffectiveScopeRequest struct {
 	UserID   uuid.UUID
 }
 
-// EffectiveScope — alveola.tenant.v1.EffectiveScope. Роли площадок
-// (site_grants) появятся вместе с площадками (R1.3).
+// EffectiveScope — alveola.tenant.v1.EffectiveScope.
 type EffectiveScope struct {
 	TenantID uuid.UUID
 	UserID   uuid.UUID
-	// OrgRole — роль уровня организации; пустая — не участник.
+	// OrgRole — роль уровня организации; пустая — роли нет (не участник
+	// либо участник только с ролями на площадках, R1.3.6).
 	OrgRole OrgRole
+	// SiteGrants — роли на площадках (R1.3.6); пусто при пустой OrgRole —
+	// доступа нет (10e/04, emptyScopeRule).
+	SiteGrants []SiteRoleGrantInfo
 	// OrgWide — область действия — организация целиком (роль уровня
 	// организации).
 	OrgWide bool

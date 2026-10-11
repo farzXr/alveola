@@ -97,6 +97,14 @@ func (c *Members) Handle(ctx context.Context, e msgbus.Event) error {
 		c.logger.InfoContext(ctx, "сессии участника завершены", "user_id", ev.UserID,
 			"change_kind", string(ev.ChangeKind), "sessions", n)
 		return nil
+	case tenantport.MemberSiteRolesChanged:
+		// Роли на площадках изменились (R1.3.6): прежние положительные
+		// решения участника сбрасываются; сессии не завершаются — роли
+		// площадок в токен не входят и читаются на каждый запрос.
+		if c.decisions == nil {
+			return nil
+		}
+		return c.decisions.InvalidateSubject(ctx, ev.TenantID, ev.UserID)
 	case tenantport.MemberAdded:
 		return nil
 	default:

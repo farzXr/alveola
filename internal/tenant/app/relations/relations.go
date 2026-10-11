@@ -2,7 +2,8 @@
 // авторизации (transactional-outbox.puml, «Реконсиляция»; R1.3.4; риск
 // R-4): роли участников tenants.users — источник истины отношений
 // organization:T#<роль>@user:U, площадки tenants.sites — отношений
-// site:S#organization@organization:T (R1.3.5) в Permify
+// site:S#organization@organization:T (R1.3.5), роли на площадках
+// tenants.user_site_roles — отношений site:S#<роль>@user:U (R1.3.6) в Permify
 // (06-data-contracts.md, раздел 4.1.1: «PostgreSQL → outbox → движок, и
 // никогда обратно»).
 //
@@ -57,21 +58,29 @@ type Sites interface {
 	All(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
 }
 
-// Check — сверка ролей организации и площадок.
+// SiteRoles — роли активных участников на площадках организации
+// контекста (SiteRoleRepo.All, R1.3.6).
+type SiteRoles interface {
+	All(ctx context.Context, tx pgx.Tx) ([]domain.SiteRoleGrant, error)
+}
+
+// Check — сверка ролей организации, площадок и ролей на площадках.
 type Check struct {
-	pool    *pg.Pool
-	tenants Tenants
-	members Members
-	sites   Sites
-	graph   Graph
-	writer  *relation.Writer
-	logger  *slog.Logger
+	pool      *pg.Pool
+	tenants   Tenants
+	members   Members
+	sites     Sites
+	siteRoles SiteRoles
+	graph     Graph
+	writer    *relation.Writer
+	logger    *slog.Logger
 }
 
 // New возвращает сверку; writer — запись отношений в tenants.outbox.
-func New(pool *pg.Pool, tenants Tenants, members Members, sites Sites, graph Graph, writer *relation.Writer,
-	logger *slog.Logger) *Check {
-	return &Check{pool: pool, tenants: tenants, members: members, sites: sites, graph: graph, writer: writer, logger: logger}
+func New(pool *pg.Pool, tenants Tenants, members Members, sites Sites, siteRoles SiteRoles, graph Graph,
+	writer *relation.Writer, logger *slog.Logger) *Check {
+	return &Check{pool: pool, tenants: tenants, members: members, sites: sites, siteRoles: siteRoles, graph: graph,
+		writer: writer, logger: logger}
 }
 
 // Outbox — исходящая таблица модуля tenant.
@@ -92,6 +101,11 @@ const pageSize = 500
 // «лишним» кортежем, и сверка отозвала бы законную роль.
 func (c *Check) Run(ctx context.Context) (int, error) {
 	actual := relation.State{}
+	// owners — организация каждой площадки: исправление роли на площадке
+	// пишется в outbox этой организации, а в кортеже роли её нет. Источник
+	// — таблицы (все площадки, включая архивированные) и, для площадок,
+	// которых в таблицах уже нет, фактический кортеж site:S#organization.
+	owners := map[string]uuid.UUID{}
 	for _, entity := range []authz.ResourceType{authz.ResourceOrganization, authz.ResourceSite} {
 		tuples, err := c.graph.Read(ctx, string(entity))
 		if err != nil {
@@ -99,9 +113,14 @@ func (c *Check) Run(ctx context.Context) (int, error) {
 		}
 		for _, t := range tuples {
 			actual.Add(keyOf(t), t)
+			if t.Entity.Type == string(authz.ResourceSite) && t.Relation == relation.RelOrganization {
+				if org, err := uuid.Parse(t.Subject.ID); err == nil {
+					owners[t.Entity.ID] = org
+				}
+			}
 		}
 	}
-	desired, err := c.desired(ctx)
+	desired, err := c.desired(ctx, owners)
 	if err != nil {
 		return 0, err
 	}
@@ -112,16 +131,17 @@ func (c *Check) Run(ctx context.Context) (int, error) {
 	drifts := relation.Compare(desired, actual, pending)
 	var errs []error
 	for _, d := range drifts {
-		if err := c.correct(ctx, d); err != nil {
+		if err := c.correct(ctx, d, owners); err != nil {
 			errs = append(errs, err)
 		}
 	}
 	return len(drifts), errors.Join(errs...)
 }
 
-// desired — желаемое состояние: роли активных участников и площадки всех
-// организаций.
-func (c *Check) desired(ctx context.Context) (relation.State, error) {
+// desired — желаемое состояние: роли активных участников, площадки и роли
+// на площадках всех организаций. owners дополняется организациями
+// площадок из таблиц.
+func (c *Check) desired(ctx context.Context, owners map[string]uuid.UUID) (relation.State, error) {
 	state := relation.State{}
 	after := uuid.Nil
 	for {
@@ -136,14 +156,18 @@ func (c *Check) desired(ctx context.Context) (relation.State, error) {
 		}
 		for _, tenant := range ids {
 			var (
-				roles map[uuid.UUID]domain.OrgRole
-				sites []uuid.UUID
+				roles  map[uuid.UUID]domain.OrgRole
+				sites  []uuid.UUID
+				grants []domain.SiteRoleGrant
 			)
 			err := c.pool.InTenantTx(ctx, tenant, func(tx pgx.Tx) (err error) {
 				if roles, err = c.members.ActiveRoles(ctx, tx); err != nil {
 					return err
 				}
-				sites, err = c.sites.All(ctx, tx)
+				if sites, err = c.sites.All(ctx, tx); err != nil {
+					return err
+				}
+				grants, err = c.siteRoles.All(ctx, tx)
 				return err
 			})
 			if err != nil {
@@ -153,10 +177,18 @@ func (c *Check) desired(ctx context.Context) (relation.State, error) {
 				state.Add(relation.OrgRoleKey(tenant, user), roleTuple(tenant, user, role))
 			}
 			for _, site := range sites {
+				owners[site.String()] = tenant
 				state.Add(relation.SiteOrganizationKey(site), relation.Tuple{
 					Entity:   relation.Entity{Type: string(authz.ResourceSite), ID: site.String()},
 					Relation: relation.RelOrganization,
 					Subject:  relation.Subject{Type: string(authz.ResourceOrganization), ID: tenant.String()},
+				})
+			}
+			for _, g := range grants {
+				state.Add(relation.SiteRoleKey(g.SiteID, g.UserID), relation.Tuple{
+					Entity:   relation.Entity{Type: string(authz.ResourceSite), ID: g.SiteID.String()},
+					Relation: relation.SiteRelation(authz.SiteRole(g.Role)),
+					Subject:  relation.Subject{Type: relation.TypeUser, ID: g.UserID.String()},
 				})
 			}
 		}
@@ -175,10 +207,10 @@ func roleTuple(tenant, user uuid.UUID, role domain.OrgRole) relation.Tuple {
 	}
 }
 
-// keyOf — ячейка фактического кортежа: роль organization:T#<роль>@user:U
-// либо организация площадки site:S#organization. Кортеж, которого модуль
-// не порождал (в том числе роли на площадках до R1.3.6), получает
-// собственную ячейку и попадает в расхождения как «лишний».
+// keyOf — ячейка фактического кортежа: роль organization:T#<роль>@user:U,
+// организация площадки site:S#organization либо роль на площадке
+// site:S#<роль>@user:U (R1.3.6). Кортеж, которого модуль не порождал,
+// получает собственную ячейку и попадает в расхождения как «лишний».
 func keyOf(t relation.Tuple) string {
 	entity, err1 := uuid.Parse(t.Entity.ID)
 	subject, err2 := uuid.Parse(t.Subject.ID)
@@ -189,6 +221,8 @@ func keyOf(t relation.Tuple) string {
 		return relation.OrgRoleKey(entity, subject)
 	case t.Entity.Type == string(authz.ResourceSite) && t.Relation == relation.RelOrganization:
 		return relation.SiteOrganizationKey(entity)
+	case t.Entity.Type == string(authz.ResourceSite) && t.Subject.Type == relation.TypeUser:
+		return relation.SiteRoleKey(entity, subject)
 	default:
 		return "invalid:" + t.String()
 	}
@@ -197,7 +231,7 @@ func keyOf(t relation.Tuple) string {
 // correct записывает желаемое состояние ячейки d. Лишний кортеж — права
 // шире фактических — удаляется с приоритетом отзыва (сужение прав при
 // расхождении, 13-runbook.md, плейбук 4.16: «устранять немедленно»).
-func (c *Check) correct(ctx context.Context, d relation.Drift) error {
+func (c *Check) correct(ctx context.Context, d relation.Drift, owners map[string]uuid.UUID) error {
 	direction := "уже"
 	if d.Wider() {
 		direction = "шире"
@@ -211,14 +245,22 @@ func (c *Check) correct(ctx context.Context, d relation.Drift) error {
 	case len(d.Actual) > 0:
 		sample = d.Actual[0]
 	}
-	// Организация записи outbox: у роли — сущность кортежа, у площадки —
-	// субъект (организация площадки).
+	// Организация записи outbox: у роли организации — сущность кортежа, у
+	// площадки — субъект (организация площадки), у роли на площадке —
+	// организация этой площадки (owners). Удаление роли — всех отношений
+	// пользователя с сущностью, как у записей модуля.
 	orgID, ch := sample.Entity.ID, relation.Change{Delete: &relation.Filter{EntityType: sample.Entity.Type,
 		EntityIDs: []string{sample.Entity.ID}, SubjectType: sample.Subject.Type, SubjectIDs: []string{sample.Subject.ID}}}
-	if sample.Entity.Type == string(authz.ResourceSite) {
+	switch {
+	case sample.Entity.Type == string(authz.ResourceSite) && sample.Relation == relation.RelOrganization:
 		orgID = sample.Subject.ID
 		ch.Delete = &relation.Filter{EntityType: sample.Entity.Type, EntityIDs: []string{sample.Entity.ID},
 			Relation: sample.Relation}
+	case sample.Entity.Type == string(authz.ResourceSite):
+		orgID = ""
+		if org, ok := owners[sample.Entity.ID]; ok {
+			orgID = org.String()
+		}
 	}
 	tenant, err := uuid.Parse(orgID)
 	if err != nil {

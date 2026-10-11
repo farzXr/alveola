@@ -12,6 +12,7 @@ import (
 	"alveola/internal/tenant/app/billing"
 	"alveola/internal/tenant/app/members"
 	"alveola/internal/tenant/app/quota"
+	"alveola/internal/tenant/app/siteroles"
 	"alveola/internal/tenant/app/sites"
 	"alveola/internal/tenant/app/tenants"
 	"alveola/internal/tenant/app/trial"
@@ -72,8 +73,11 @@ type Deps struct {
 	Rules Rules
 	// Sites — хранилище площадок (R1.3.5). Реализация —
 	// internal/tenant/adapter/repo.SiteRepo.
-	Sites  sites.Repository
-	Events msgbus.Publisher
+	Sites sites.Repository
+	// SiteRoles — хранилище ролей на площадках (R1.3.6). Реализация —
+	// internal/tenant/adapter/repo.SiteRoleRepo.
+	SiteRoles siteroles.Repository
+	Events    msgbus.Publisher
 	// Relations — запись отношений движка авторизации в tenants.outbox
 	// (relation.Writer, R1.3.2): роли участников, с R1.3.5 — площадки.
 	Relations Relations
@@ -93,11 +97,12 @@ type Deps struct {
 	Logger *slog.Logger
 }
 
-// Relations — отношения движка авторизации модуля: роли участников и
-// площадки (relation.Writer).
+// Relations — отношения движка авторизации модуля: роли участников,
+// площадки и роли на площадках (relation.Writer).
 type Relations interface {
 	members.Relations
 	sites.Relations
+	siteroles.Relations
 }
 
 // Service реализует входящий порт port.Tenant внутри процесса (R0–R1;
@@ -111,6 +116,7 @@ type Service struct {
 	trial   *trial.Service
 	billing *billing.Service
 	sites   *sites.Service
+	roles   *siteroles.Service
 }
 
 // New собирает сервис модуля.
@@ -131,17 +137,24 @@ func New(d Deps) *Service {
 		qr, sr = d.Rules, d.Rules
 	}
 	q := quota.New(d.Pool, d.Tenants, d.Members, qd, qr, d.Plans, d.Clock)
+	var emails siteroles.Emails
+	if d.Emails != nil {
+		emails = d.Emails
+	}
+	roles := siteroles.New(siteroles.Deps{Pool: d.Pool, Repo: d.SiteRoles, Members: d.Members, Sites: d.Sites,
+		Relations: d.Relations, Events: d.Events, Emails: emails, Clock: d.Clock})
 	return &Service{
 		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Relations, d.Emails, d.Clock),
 		quota:   q,
 		members: members.New(members.Deps{
 			Pool: d.Pool, Members: d.Members, Invitations: d.Invitations, Tenants: d.Tenants,
-			Events: d.Events, Relations: d.Relations, Quota: q, Sealer: d.Sealer, Emails: d.Emails, Clock: d.Clock, Random: d.Random,
+			Events: d.Events, Relations: d.Relations, SiteRoles: roles, Quota: q, Sealer: d.Sealer, Emails: d.Emails, Clock: d.Clock, Random: d.Random,
 		}),
 		trial:   trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
 		billing: billing.New(d.Pool, d.Tenants),
 		sites: sites.New(sites.Deps{Pool: d.Pool, Repo: d.Sites, Quota: q, Relations: d.Relations,
-			Devices: sd, Rules: sr, Clock: d.Clock}),
+			SiteRoles: roles, Devices: sd, Rules: sr, Clock: d.Clock}),
+		roles: roles,
 	}
 }
 
@@ -252,6 +265,21 @@ func (s *Service) GetSite(ctx context.Context, req port.GetSiteRequest) (port.Ge
 // DeleteSite — port.Tenant.
 func (s *Service) DeleteSite(ctx context.Context, req port.DeleteSiteRequest) (port.DeleteSiteResponse, error) {
 	return s.sites.DeleteSite(ctx, req)
+}
+
+// GrantSiteRole — port.Tenant.
+func (s *Service) GrantSiteRole(ctx context.Context, req port.GrantSiteRoleRequest) (port.GrantSiteRoleResponse, error) {
+	return s.roles.GrantSiteRole(ctx, req)
+}
+
+// RevokeSiteRole — port.Tenant.
+func (s *Service) RevokeSiteRole(ctx context.Context, req port.RevokeSiteRoleRequest) (port.RevokeSiteRoleResponse, error) {
+	return s.roles.RevokeSiteRole(ctx, req)
+}
+
+// ListSiteRoles — port.Tenant.
+func (s *Service) ListSiteRoles(ctx context.Context, req port.ListSiteRolesRequest) (port.ListSiteRolesResponse, error) {
+	return s.roles.ListSiteRoles(ctx, req)
 }
 
 // Проверка на этапе компиляции.

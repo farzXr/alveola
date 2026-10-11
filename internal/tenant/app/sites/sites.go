@@ -59,6 +59,13 @@ type Relations interface {
 	RemoveSite(ctx context.Context, tx pgx.Tx, tenantID, siteID uuid.UUID) error
 }
 
+// SiteRoles — роли на удаляемой площадке (siteroles.Service, R1.3.6):
+// строки, отношения по ключу каждой роли и события — в транзакции
+// удаления.
+type SiteRoles interface {
+	RemoveSite(ctx context.Context, tx pgx.Tx, tenantID, siteID uuid.UUID) error
+}
+
 // Devices — закреплённые устройства: порт Device Identity (число по
 // площадкам — Site.device_count; перечень — ссылки, блокирующие удаление).
 type Devices interface {
@@ -78,6 +85,8 @@ type Deps struct {
 	Repo      Repository
 	Quota     Quota
 	Relations Relations
+	// SiteRoles — роли на площадках (R1.3.6); nil — ролей нет.
+	SiteRoles SiteRoles
 	// Devices, Rules — nil: процесс без них (служебные подкоманды) —
 	// число устройств 0, удаление недоступно.
 	Devices Devices
@@ -91,6 +100,7 @@ type Service struct {
 	repo      Repository
 	quota     Quota
 	relations Relations
+	siteRoles SiteRoles
 	devices   Devices
 	rules     Rules
 	clock     clock.Clock
@@ -98,7 +108,7 @@ type Service struct {
 
 // New возвращает сервис.
 func New(d Deps) *Service {
-	return &Service{pool: d.Pool, repo: d.Repo, quota: d.Quota, relations: d.Relations, devices: d.Devices,
+	return &Service{pool: d.Pool, repo: d.Repo, quota: d.Quota, relations: d.Relations, siteRoles: d.SiteRoles, devices: d.Devices,
 		rules: d.Rules, clock: d.Clock}
 }
 
@@ -289,6 +299,15 @@ func (s *Service) DeleteSite(ctx context.Context, req port.DeleteSiteRequest) (p
 		return port.DeleteSiteResponse{}, apperr.Blocked(refs, domain.ErrSiteNotEmpty, notEmptyDetail)
 	}
 	err = s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+		// Роли на площадке — первыми и по ключу каждой роли (R1.3.6): общее
+		// удаление site:S#* ниже идёт ключом организации площадки, и
+		// ожидающая публикации выдача роли (другой ключ) прошла бы после
+		// него.
+		if s.siteRoles != nil {
+			if err := s.siteRoles.RemoveSite(ctx, tx, req.TenantID, req.SiteID); err != nil {
+				return err
+			}
+		}
 		if err := s.repo.Delete(ctx, tx, req.SiteID); err != nil {
 			return err
 		}

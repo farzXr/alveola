@@ -34,8 +34,9 @@ func (s *Server) ListMembers(ctx context.Context, req api.ListMembersRequestObje
 
 // UpdateMemberRole — PATCH /organizations/{orgId}/members/{userId}: смена
 // роли участника (FR-8, FR-49; US-211; x-required-permission
-// organization.administer — решение Р-5). Роль OWNER назначает и
-// отзывает только владелец (403 модуля tenant). Новая роль действует со
+// organization.administer — решение Р-5). none — снять роль уровня
+// организации: область действия — площадки с ролями (R1.3.6). Роль
+// OWNER назначает и отзывает только владелец (403 модуля tenant). Новая роль действует со
 // следующего запроса участника: решения о доступе читают её из
 // tenants.users на каждый запрос; сессии участника завершает Gateway по
 // событию tenant.member.changed (internal/gateway/adapter/bus).
@@ -51,7 +52,7 @@ func (s *Server) UpdateMemberRole(ctx context.Context, req api.UpdateMemberRoleR
 	if req.Body == nil {
 		return nil, apperr.Wrap(apperr.BadRequest, errNoBody)
 	}
-	role, ok := parseRole(req.Body.Role)
+	role, ok := parseRoleAssignment(req.Body.Role)
 	if !ok {
 		return nil, apperr.InvalidInput(apperr.Violation{Pointer: "/role", Detail: "неизвестная роль", Code: "invalid-enum"})
 	}
@@ -94,4 +95,14 @@ func displayName(name string) *string {
 		return nil
 	}
 	return &name
+}
+
+// parseRoleAssignment — назначаемая роль контракта (MemberRoleAssignment):
+// роль организации либо none — пустая роль порта (роли уровня
+// организации нет).
+func parseRoleAssignment(r api.MemberRoleAssignment) (tenantport.OrgRole, bool) {
+	if r == api.MemberRoleAssignmentNone {
+		return "", true
+	}
+	return parseRole(api.Role(r))
 }

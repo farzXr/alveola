@@ -149,8 +149,12 @@ func member(m tenantport.MembershipInfo) api.Member {
 		UserId:      m.UserID.String(),
 		Email:       openapi_types.Email(m.Email),
 		DisplayName: displayName(m.DisplayName),
-		Role:        orgRole[m.Role],
 		Status:      memberStatus[m.Status],
+	}
+	// Участник без роли уровня организации — поле отсутствует: его
+	// область действия — площадки с ролями (R1.3.6).
+	if role, ok := orgRole[m.Role]; ok {
+		out.Role = &role
 	}
 	if !m.JoinedAt.IsZero() {
 		joined := m.JoinedAt

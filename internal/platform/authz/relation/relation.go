@@ -168,8 +168,18 @@ func SiteOrganizationKey(siteID uuid.UUID) string {
 	return string(authz.ResourceSite) + ":" + siteID.String() + "#" + RelOrganization
 }
 
+// SiteRoleKey — роль пользователя userID на площадке siteID (R1.3.6): одна
+// ячейка на пару, как у роли организации, — роль на площадке у
+// пользователя одна (UNIQUE (tenant_id, user_id, site_id)).
+func SiteRoleKey(siteID, userID uuid.UUID) string {
+	return string(authz.ResourceSite) + ":" + siteID.String() + "#role@" + TypeUser + ":" + userID.String()
+}
+
 // OrgRelation — отношение роли организации в схеме: OWNER → owner.
 func OrgRelation(r authz.OrgRole) string { return strings.ToLower(string(r)) }
+
+// SiteRelation — отношение роли площадки в схеме: ADMIN → admin.
+func SiteRelation(r authz.SiteRole) string { return strings.ToLower(string(r)) }
 
 // Writer — запись отношений в исходящую таблицу одной схемы.
 type Writer struct {
@@ -221,8 +231,9 @@ func (w *Writer) SetOrgRole(ctx context.Context, tx pgx.Tx, tenantID, userID uui
 }
 
 // RemoveOrgMember — пользователь исключён из организации (10e/08,
-// removeFlow, шаг 5): удаляются все его отношения с организацией. Роли на
-// площадках удаляет задача, которая их вводит (R1.3.6), — по своим ключам.
+// removeFlow, шаг 5) либо лишён роли уровня организации (R1.3.6):
+// удаляются все его отношения с организацией. Роли на площадках
+// удаляются по своим ключам (RemoveSiteRole).
 func (w *Writer) RemoveOrgMember(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) error {
 	return w.Enqueue(ctx, tx, tenantID, OrgRoleKey(tenantID, userID), PriorityRevoke, Change{
 		Delete: &Filter{EntityType: string(authz.ResourceOrganization), EntityIDs: []string{tenantID.String()},
@@ -274,6 +285,33 @@ func (w *Writer) AddSite(ctx context.Context, tx pgx.Tx, tenantID, siteID uuid.U
 func (w *Writer) RemoveSite(ctx context.Context, tx pgx.Tx, tenantID, siteID uuid.UUID) error {
 	return w.Enqueue(ctx, tx, tenantID, SiteOrganizationKey(siteID), PriorityRevoke, Change{
 		Delete: &Filter{EntityType: string(authz.ResourceSite), EntityIDs: []string{siteID.String()}},
+	})
+}
+
+// SetSiteRole — роль пользователя userID на площадке siteID стала role
+// (GrantSiteRole, R1.3.6; authorization-model.md, раздел 4): все прежние
+// отношения пользователя с площадкой удаляются и новая роль записывается
+// одной записью ключа SiteRoleKey. Приоритет — как у отзыва: замена роли
+// бывает понижением.
+func (w *Writer) SetSiteRole(ctx context.Context, tx pgx.Tx, tenantID, siteID, userID uuid.UUID, role authz.SiteRole) error {
+	site := siteID.String()
+	return w.Enqueue(ctx, tx, tenantID, SiteRoleKey(siteID, userID), PriorityRevoke, Change{
+		Delete: &Filter{EntityType: string(authz.ResourceSite), EntityIDs: []string{site},
+			SubjectType: TypeUser, SubjectIDs: []string{userID.String()}},
+		Write: &Tuple{Entity: Entity{Type: string(authz.ResourceSite), ID: site},
+			Relation: SiteRelation(role), Subject: Subject{Type: TypeUser, ID: userID.String()}},
+	})
+}
+
+// RemoveSiteRole — роль пользователя userID на площадке siteID отозвана
+// (RevokeSiteRole), пользователь исключён или площадка удалена (R1.3.6):
+// удаляются все отношения пользователя с площадкой — записью того же
+// ключа, что и выдача, поэтому ожидающая публикации выдача не переживёт
+// отзыв.
+func (w *Writer) RemoveSiteRole(ctx context.Context, tx pgx.Tx, tenantID, siteID, userID uuid.UUID) error {
+	return w.Enqueue(ctx, tx, tenantID, SiteRoleKey(siteID, userID), PriorityRevoke, Change{
+		Delete: &Filter{EntityType: string(authz.ResourceSite), EntityIDs: []string{siteID.String()},
+			SubjectType: TypeUser, SubjectIDs: []string{userID.String()}},
 	})
 }
 

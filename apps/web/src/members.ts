@@ -35,6 +35,15 @@ export const ROLES: Record<OrgRole, { label: string; description: string }> = {
   viewer: { label: 'Наблюдатель', description: 'только просмотр' },
 };
 
+/**
+ * Роль участника по-русски. Роли уровня организации может не быть
+ * (контракт 1.3.24, R1.3.6): область действия такого участника — только
+ * площадки, на которых у него есть роли.
+ */
+export function roleLabel(role: OrgRole | undefined): string {
+  return role ? ROLES[role].label : 'Только площадки';
+}
+
 /** Подпись участника: имя из учётной записи, без него — адрес. */
 export function memberName(member: Pick<Member, 'displayName' | 'email'>): string {
   return member.displayName ?? member.email;

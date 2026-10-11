@@ -388,6 +388,9 @@ message MembershipList {
 message AssignRoleRequest {
   string tenant_id = 1;
   string user_id = 2;
+  // ORG_ROLE_UNSPECIFIED — снять роль уровня организации: область
+  // действия участника — только площадки, на которых у него есть роли
+  // (FR-8, FR-55; R1.3.6).
   alveola.common.v1.OrgRole role = 3;
   string changed_by_user_id = 4; // для аудита, BR-19
 }
@@ -479,6 +482,9 @@ message SiteRoleGrant {
   alveola.common.v1.SiteRole role = 5;
   string granted_by_user_id = 6; // FR-55, аудит
   google.protobuf.Timestamp granted_at = 7;
+  // Адрес участника — для отображения (SiteRoleGrant.email контракта
+  // REST); заполняется только ListSiteRoles (R1.3.6).
+  string email = 8;
 }
 
 message GrantSiteRoleRequest {
@@ -506,10 +512,14 @@ message ListSiteRolesRequest {
   // все пользователи одной площадки.
   string user_id = 2;
   string site_id = 3;
+  // Страница перечня (R1.3.6): участников площадки — до предела
+  // пользователей тарифа, и контракт REST объявляет cursor и limit.
+  alveola.common.v1.PageRequest page = 4;
 }
 
 message SiteRoleGrantList {
   repeated SiteRoleGrant grants = 1;
+  alveola.common.v1.PageResponse page = 2;
 }
 
 message CheckSiteQuotaRequest {

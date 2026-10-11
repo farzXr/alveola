@@ -374,7 +374,9 @@ func (s *Service) active(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (doma
 func (s *Service) memberChanged(ctx context.Context, tx pgx.Tx, m domain.Member, kind port.MemberChangeKind,
 	previous *domain.OrgRole, now time.Time) error {
 	var err error
-	if kind == port.MemberRemoved {
+	// Исключение и снятие роли уровня организации (пустая роль, R1.3.6) —
+	// удаление отношений с организацией.
+	if kind == port.MemberRemoved || m.Role == "" {
 		err = s.relations.RemoveOrgMember(ctx, tx, m.TenantID, m.UserID)
 	} else {
 		err = s.relations.SetOrgRole(ctx, tx, m.TenantID, m.UserID, authz.OrgRole(m.Role))

@@ -55,8 +55,9 @@ var errTenantMismatch = errors.New("организация в теле собы�
 // адреса; исключение (REMOVED, R0.4.8) — отключение учётной записи у
 // провайдера и обезличивание профиля (10e/08, idpInTxRule: действие во
 // внешней системе — по событию из исходящей таблицы). Смена роли
-// (ROLE_CHANGED) провайдера не касается: роль организации в токен не
-// выпускается и читается из tenants.users на каждый запрос.
+// (ROLE_CHANGED) и ролей на площадках (SITE_ROLES_CHANGED, R1.3.6)
+// провайдера не касается: роли в токен не выпускаются и читаются из
+// tenants на каждый запрос.
 func (c *Members) Handle(ctx context.Context, e msgbus.Event) error {
 	ev, err := msgbus.Decode[tenantport.TenantMemberChanged](e)
 	if err != nil {
@@ -75,7 +76,7 @@ func (c *Members) Handle(ctx context.Context, e msgbus.Event) error {
 		return err
 	case tenantport.MemberRemoved:
 		return c.offboarding.MemberRemoved(ctx, ev.TenantID, ev.UserID)
-	case tenantport.MemberRoleChanged:
+	case tenantport.MemberRoleChanged, tenantport.MemberSiteRolesChanged:
 		return nil
 	default:
 		// Вид из более новой схемы — не дефект: пропускается.

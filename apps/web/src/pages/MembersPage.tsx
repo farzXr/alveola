@@ -35,6 +35,7 @@ import {
   memberError,
   memberName,
   revokeError,
+  roleLabel,
   useInvitations,
   useInvite,
   useMembers,
@@ -230,7 +231,7 @@ function RemoveDialog({ orgId, opened, member, self, onClose }: RemoveDialogProp
       {member && (
         <Stack>
           <Text>
-            Исключить {memberName(member)} ({member.email}, {ROLES[member.role].label.toLowerCase()}) из организации?
+            Исключить {memberName(member)} ({member.email}, {roleLabel(member.role).toLowerCase()}) из организации?
           </Text>
           <Text size="sm">
             Учётная запись будет отключена, роль отозвана, открытые сеансы завершены. Вернуть участника можно только
@@ -326,7 +327,7 @@ export function MembersPage() {
                       )}
                     </Table.Td>
                     <Table.Td>
-                      {roles.length > 0 ? (
+                      {roles.length > 0 && member.role ? (
                         <NativeSelect
                           aria-label={`Роль ${name}`}
                           data={roleOptions(roles)}
@@ -339,7 +340,7 @@ export function MembersPage() {
                           w={180}
                         />
                       ) : (
-                        ROLES[member.role].label
+                        roleLabel(member.role)
                       )}
                     </Table.Td>
                     <Table.Td>{member.joinedAt ? formatDateTime(member.joinedAt) : '—'}</Table.Td>

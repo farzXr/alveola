@@ -72,8 +72,8 @@ func newDriftStand(t *testing.T) *driftStand {
 	require.NoError(t, err)
 	dw, err := relation.NewWriter(devicerelations.Outbox, clock.System{})
 	require.NoError(t, err)
-	tc := tenantrelations.New(e.pool, tenantrepo.NewTenantRepo(), tenantrepo.NewMemberRepo(), tenantrepo.NewSiteRepo(), g,
-		tw, logger)
+	tc := tenantrelations.New(e.pool, tenantrepo.NewTenantRepo(), tenantrepo.NewMemberRepo(), tenantrepo.NewSiteRepo(),
+		tenantrepo.NewSiteRoleRepo(), g, tw, logger)
 	dc := devicerelations.New(e.pool, devicerepo.NewDeviceRepo(), g, dw, logger)
 	checks = append(checks, outbox.Check{Name: tenantrelations.CheckName, Run: tc.Run},
 		outbox.Check{Name: devicerelations.CheckName, Run: dc.Run})
@@ -125,9 +125,10 @@ func (s *driftStand) access(t *testing.T, tenant, user uuid.UUID, r authz.Resour
 //     предоставляется СРАЗУ (движок отказывает — fail-closed по факту);
 //     сверка восстанавливает отношение.
 //
-// Роли на площадках (tenants.user_site_roles) этим шагом проверяются с
-// их появлением (R1.3.6, R1.3.10); здесь — роли организации и
-// принадлежность устройств, отношения которых пишутся с R1.3.2.
+// Те же два направления — для ролей организации, принадлежности
+// устройств (R1.3.2) и ролей на площадках tenants.user_site_roles
+// (R1.3.6): строка роли удалена, а site:S#<роль>@user:U в движке осталось,
+// и наоборот.
 func TestStep12_DomainEngineDriftNarrowsAccess(t *testing.T) {
 	t.Parallel()
 	s := newDriftStand(t)
@@ -168,8 +169,50 @@ func TestStep12_DomainEngineDriftNarrowsAccess(t *testing.T) {
 	assert.Equal(t, 1, s.reconcile(t))
 	require.NoError(t, s.access(t, b.ID, ownerB, authz.Device(b.DeviceIDs[0])), "сверка восстановила отношение")
 
+	// 3–4. Роль на площадке (R1.3.6) у участника без роли уровня
+	// организации: доступ к площадке — только через неё.
+	engineer, site := uuid.New(), b.SiteIDs[0]
+	_, err = s.admin.Exec(t.Context(), `
+		INSERT INTO tenants.users (user_id, tenant_id, idp_subject_id, email_ciphertext, email_hmac, status)
+		VALUES ($1, $2, $3, '\x00', '\x00', 'ACTIVE')`, engineer, b.ID, engineer.String())
+	require.NoError(t, err)
+	grant := func() {
+		_, err := s.admin.Exec(t.Context(), `
+			INSERT INTO tenants.user_site_roles (grant_id, tenant_id, user_id, site_id, role, granted_by_user_id, granted_at)
+			VALUES ($1, $2, $3, $4, 'ADMIN', $5, now())`, uuid.New(), b.ID, engineer, site, ownerB)
+		require.NoError(t, err)
+	}
+	grant()
+	assert.True(t, apperr.Is(s.access(t, b.ID, engineer, authz.Site(site)), apperr.NotFound),
+		"роли нет в движке — доступ не предоставляется сразу")
+	assert.Equal(t, 1, s.reconcile(t), "сверка дописала site:S#admin@user:U")
+	require.NoError(t, s.access(t, b.ID, engineer, authz.Site(site)))
+	assert.True(t, apperr.Is(s.access(t, b.ID, engineer, authz.Organization(b.ID)), apperr.NotFound),
+		"роль площадки не открывает организацию целиком")
+
+	// 3. Строка роли удалена мимо outbox — до сверки движок ещё разрешает,
+	// после — нет.
+	_, err = s.admin.Exec(t.Context(), `DELETE FROM tenants.user_site_roles WHERE user_id = $1`, engineer)
+	require.NoError(t, err)
+	require.NoError(t, s.access(t, b.ID, engineer, authz.Site(site)), "до сверки движок отвечает по своему отношению")
+	assert.Equal(t, 1, s.reconcile(t))
+	assert.True(t, apperr.Is(s.access(t, b.ID, engineer, authz.Site(site)), apperr.NotFound),
+		"после сверки лишняя роль удалена — права сужены")
+
+	// 4. Отношение роли удалено в движке мимо outbox, строка есть.
+	grant()
+	assert.Equal(t, 1, s.reconcile(t))
+	require.NoError(t, s.access(t, b.ID, engineer, authz.Site(site)))
+	_, err = s.client.Delete(t.Context(), permify.Filter{EntityType: permify.TypeSite, EntityIDs: []string{site.String()},
+		SubjectType: permify.TypeUser, SubjectIDs: []string{engineer.String()}})
+	require.NoError(t, err)
+	assert.True(t, apperr.Is(s.access(t, b.ID, engineer, authz.Site(site)), apperr.NotFound),
+		"без отношения в движке доступ не предоставляется сразу")
+	assert.Equal(t, 1, s.reconcile(t))
+	require.NoError(t, s.access(t, b.ID, engineer, authz.Site(site)), "сверка восстановила роль")
+
 	// Каждое расхождение — в метрике сверки (оповещение AL-AUTHZ-DRIFT).
-	assert.Equal(t, int64(8), driftTotal(t, s.reader))
+	assert.Equal(t, int64(12), driftTotal(t, s.reader))
 }
 
 // driftTotal — сумма счётчика alveola_outbox_drift с check="authz_relation".

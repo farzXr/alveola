@@ -153,7 +153,7 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	emails := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
 	tenants := tenantapp.New(tenantapp.Deps{
 		Pool: e.pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
-		Invitations: tenantrepo.NewInvitationRepo(), Sites: tenantrepo.NewSiteRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
+		Invitations: tenantrepo.NewInvitationRepo(), Sites: tenantrepo.NewSiteRepo(), SiteRoles: tenantrepo.NewSiteRoleRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
 		Devices: registry, Rules: ruleCounter, Events: publisher("tenants"), Relations: relations("tenants"),
 		Sealer: cipher, Emails: emails,
 		Clock: clk, Logger: logger,

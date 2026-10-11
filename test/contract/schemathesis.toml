@@ -280,6 +280,25 @@ checks.positive_data_acceptance.enabled = false
 include-operation-id = "detachDeviceFromSite"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# Роли на площадках (R1.3.6): listSiteRoles, grantSiteRole,
+# revokeSiteRole — организация из токена теста (владелец), порт модуля
+# tenant — мок (выдача — роль запроса, перечень — одна роль и следующая
+# страница, отзыв — 204). siteId и userId пути — строки схемы: всё, что не
+# UUID, — 404. Роль owner (400, FR-60), отказ Admin площадки (Р-5) и
+# правила выдачи проверяют модульные тесты Gateway и модуля tenant и
+# сквозной тест US-207/US-208 (cmd/alveola).
+[[operations]]
+include-operation-id = "listSiteRoles"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "grantSiteRole"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "revokeSiteRole"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
 # Тревоги (R0.7.2): getAlert, listAlerts — организация из токена теста;
 # порт Monitoring & Rules — мок (карточка — тревога по правилу с
 # идентификатором пути, журнал — тревога по правилу и закрытая тревога о

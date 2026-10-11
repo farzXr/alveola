@@ -29,7 +29,7 @@ type User struct {
 	TenantID        uuid.UUID        `db:"tenant_id" `
 	IdpSubjectID    string           `db:"idp_subject_id" `
 	DisplayName     sql.Null[string] `db:"display_name" `
-	OrgRole         string           `db:"org_role" `
+	OrgRole         sql.Null[string] `db:"org_role" `
 	Status          string           `db:"status" `
 	JoinedAt        time.Time        `db:"joined_at" `
 	EmailCiphertext sql.Null[[]byte] `db:"email_ciphertext" `
@@ -50,8 +50,9 @@ type UsersQuery = *psql.ViewQuery[*User, UserSlice]
 
 // userR is where relationships are stored.
 type userR struct {
-	Invitations InvitationSlice // tenants.invitations.invitations_invited_by_fkey
-	Tenant      *Tenant         // tenants.users.users_tenant_id_fkey
+	Invitations   InvitationSlice   // tenants.invitations.invitations_invited_by_fkey
+	UserSiteRoles UserSiteRoleSlice // tenants.user_site_roles.user_site_roles_user_fkey
+	Tenant        *Tenant           // tenants.users.users_tenant_id_fkey
 	// Loaded reports whether each relationship has been loaded.
 	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
 	// and to-one Attach/Insert operations. To-many Attach/Insert operations leave it unchanged.
@@ -60,8 +61,9 @@ type userR struct {
 
 // userRLoaded tracks which relationships on User have been loaded.
 type userRLoaded struct {
-	Invitations bool // tenants.invitations.invitations_invited_by_fkey
-	Tenant      bool // tenants.users.users_tenant_id_fkey
+	Invitations   bool // tenants.invitations.invitations_invited_by_fkey
+	UserSiteRoles bool // tenants.user_site_roles.user_site_roles_user_fkey
+	Tenant        bool // tenants.users.users_tenant_id_fkey
 }
 
 func buildUserColumns(tableName string) userColumns {
@@ -149,7 +151,7 @@ type UserSetter struct {
 	TenantID        *uuid.UUID        `db:"tenant_id" `
 	IdpSubjectID    *string           `db:"idp_subject_id" `
 	DisplayName     *sql.Null[string] `db:"display_name" `
-	OrgRole         *string           `db:"org_role" `
+	OrgRole         *sql.Null[string] `db:"org_role" `
 	Status          *string           `db:"status" `
 	JoinedAt        *time.Time        `db:"joined_at" `
 	EmailCiphertext *sql.Null[[]byte] `db:"email_ciphertext" `
@@ -223,11 +225,12 @@ func (s UserSetter) Overwrite(t *User) {
 		}()
 	}
 	if s.OrgRole != nil {
-		t.OrgRole = func() string {
+		t.OrgRole = func() sql.Null[string] {
 			if s.OrgRole == nil {
-				return *new(string)
+				return *new(sql.Null[string])
 			}
-			return *s.OrgRole
+			v := s.OrgRole
+			return *v
 		}()
 	}
 	if s.Status != nil {
@@ -317,11 +320,12 @@ func (s *UserSetter) Apply(q *dialect.InsertQuery) {
 			if s.OrgRole == nil {
 				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
 			}
-			return psql.Arg(func() string {
+			return psql.Arg(func() sql.Null[string] {
 				if s.OrgRole == nil {
-					return *new(string)
+					return *new(sql.Null[string])
 				}
-				return *s.OrgRole
+				v := s.OrgRole
+				return *v
 			}()).WriteSQL(ctx, w, d, start)
 		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
 			if s.Status == nil {
@@ -773,6 +777,35 @@ func (os UserSlice) Invitations(mods ...bob.Mod[*dialect.SelectQuery]) Invitatio
 	)...)
 }
 
+// UserSiteRoles starts a query for related objects on tenants.user_site_roles
+func (o *User) UserSiteRoles(mods ...bob.Mod[*dialect.SelectQuery]) UserSiteRolesQuery {
+	return UserSiteRoles.Query(append(mods,
+		sm.Where(UserSiteRoles.Columns.TenantID.EQ(psql.Arg(o.TenantID))), sm.Where(UserSiteRoles.Columns.UserID.EQ(psql.Arg(o.UserID))),
+	)...)
+}
+
+func (os UserSlice) UserSiteRoles(mods ...bob.Mod[*dialect.SelectQuery]) UserSiteRolesQuery {
+	pkTenantID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	pkUserID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		pkTenantID = append(pkTenantID, o.TenantID)
+		pkUserID = append(pkUserID, o.UserID)
+	}
+
+	return UserSiteRoles.Query(append(mods,
+		sm.InnerJoin(psql.Select(
+			sm.Distinct(),
+			sm.Columns(psql.Quote("bob_rel_keys_src", "TenantID"), psql.Quote("bob_rel_keys_src", "UserID")),
+			sm.From(psql.F("unnest", psql.Cast(psql.Arg(pkTenantID), "uuid[]"), psql.Cast(psql.Arg(pkUserID), "uuid[]"))).As("bob_rel_keys_src", "TenantID", "UserID"),
+		)).As("bob_rel_keys").On(UserSiteRoles.Columns.TenantID.EQ(psql.Quote("bob_rel_keys", "TenantID")), UserSiteRoles.Columns.UserID.EQ(psql.Quote("bob_rel_keys", "UserID"))),
+	)...)
+}
+
 // Tenant starts a query for related objects on tenants.tenants
 func (o *User) Tenant(mods ...bob.Mod[*dialect.SelectQuery]) TenantsQuery {
 	return Tenants.Query(append(mods,
@@ -875,6 +908,78 @@ func (user0 *User) AttachInvitations(ctx context.Context, exec bob.Executor, rel
 	return nil
 }
 
+func insertUserUserSiteRoles0(ctx context.Context, exec bob.Executor, userSiteRoles1 []*UserSiteRoleSetter, user0 *User) (UserSiteRoleSlice, error) {
+	for i := range userSiteRoles1 {
+		userSiteRoles1[i].TenantID = func() *uuid.UUID { return &user0.TenantID }()
+		userSiteRoles1[i].UserID = func() *uuid.UUID { return &user0.UserID }()
+	}
+
+	ret, err := UserSiteRoles.Insert(bob.ToMods(userSiteRoles1...)).All(ctx, exec)
+	if err != nil {
+		return ret, fmt.Errorf("insertUserUserSiteRoles0: %w", err)
+	}
+
+	return ret, nil
+}
+
+func attachUserUserSiteRoles0(ctx context.Context, exec bob.Executor, count int, userSiteRoles1 UserSiteRoleSlice, user0 *User) (UserSiteRoleSlice, error) {
+	setter := &UserSiteRoleSetter{
+		TenantID: func() *uuid.UUID { return &user0.TenantID }(),
+		UserID:   func() *uuid.UUID { return &user0.UserID }(),
+	}
+
+	err := userSiteRoles1.UpdateAll(ctx, exec, *setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachUserUserSiteRoles0: %w", err)
+	}
+
+	return userSiteRoles1, nil
+}
+
+func (user0 *User) InsertUserSiteRoles(ctx context.Context, exec bob.Executor, related ...*UserSiteRoleSetter) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+
+	userSiteRoles1, err := insertUserUserSiteRoles0(ctx, exec, related, user0)
+	if err != nil {
+		return err
+	}
+
+	user0.R.UserSiteRoles = append(user0.R.UserSiteRoles, userSiteRoles1...)
+
+	for _, rel := range userSiteRoles1 {
+		rel.R.User = user0
+		rel.R.Loaded.User = true
+	}
+	return nil
+}
+
+func (user0 *User) AttachUserSiteRoles(ctx context.Context, exec bob.Executor, related ...*UserSiteRole) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+	userSiteRoles1 := UserSiteRoleSlice(related)
+
+	_, err = attachUserUserSiteRoles0(ctx, exec, len(related), userSiteRoles1, user0)
+	if err != nil {
+		return err
+	}
+
+	user0.R.UserSiteRoles = append(user0.R.UserSiteRoles, userSiteRoles1...)
+
+	for _, rel := range related {
+		rel.R.User = user0
+		rel.R.Loaded.User = true
+	}
+
+	return nil
+}
+
 func attachUserTenant0(ctx context.Context, exec bob.Executor, count int, user0 *User, tenant1 *Tenant) (*User, error) {
 	setter := &UserSetter{
 		TenantID: func() *uuid.UUID { return &tenant1.TenantID }(),
@@ -931,7 +1036,7 @@ type userWhere[Q psql.Filterable] struct {
 	TenantID        psql.WhereMod[Q, uuid.UUID]
 	IdpSubjectID    psql.WhereMod[Q, string]
 	DisplayName     psql.WhereNullMod[Q, string]
-	OrgRole         psql.WhereMod[Q, string]
+	OrgRole         psql.WhereNullMod[Q, string]
 	Status          psql.WhereMod[Q, string]
 	JoinedAt        psql.WhereMod[Q, time.Time]
 	EmailCiphertext psql.WhereNullMod[Q, []byte]
@@ -950,7 +1055,7 @@ func buildUserWhere[Q psql.Filterable](cols userColumns) userWhere[Q] {
 		TenantID:        psql.Where[Q, uuid.UUID](cols.TenantID.Expression),
 		IdpSubjectID:    psql.Where[Q, string](cols.IdpSubjectID.Expression),
 		DisplayName:     psql.WhereNull[Q, string](cols.DisplayName.Expression),
-		OrgRole:         psql.Where[Q, string](cols.OrgRole.Expression),
+		OrgRole:         psql.WhereNull[Q, string](cols.OrgRole.Expression),
 		Status:          psql.Where[Q, string](cols.Status.Expression),
 		JoinedAt:        psql.Where[Q, time.Time](cols.JoinedAt.Expression),
 		EmailCiphertext: psql.WhereNull[Q, []byte](cols.EmailCiphertext.Expression),
@@ -976,6 +1081,21 @@ func (w userWhereR[Q]) HasInvitations(filters ...bob.Mod[*dialect.SelectQuery]) 
 		sm.From(Invitations.NameExpr()),
 		sm.Where(Invitations.Columns.TenantID.EQ(w.cols.TenantID)),
 		sm.Where(Invitations.Columns.InvitedByUserID.EQ(w.cols.UserID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
+}
+
+// HasUserSiteRoles filters parents that have a matching UserSiteRoles using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to UserSiteRoles).
+func (w userWhereR[Q]) HasUserSiteRoles(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(UserSiteRoles.NameExpr()),
+		sm.Where(UserSiteRoles.Columns.TenantID.EQ(w.cols.TenantID)),
+		sm.Where(UserSiteRoles.Columns.UserID.EQ(w.cols.UserID)),
 	)
 	q.Apply(filters...)
 	return mods.Where[Q]{E: psql.Exists(q)}

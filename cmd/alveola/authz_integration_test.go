@@ -58,6 +58,28 @@ func TestServe_PermifyEngineDecides(t *testing.T) {
 	status, body = bearer(t, http.MethodPut, device+"/site", token, `{"siteId":"`+site.SiteID+`"}`)
 	require.Equal(t, http.StatusOK, status, body)
 
+	// Роль на площадке (R1.3.6): участник без роли уровня организации
+	// получает доступ к устройству площадки, когда публикатор перенесёт
+	// site:S#admin@user:U, и теряет его после отзыва — сброс кэша решений
+	// по событию SITE_ROLES_CHANGED.
+	engineer, engineerToken := joinWithToken(t, a, base, orgID, token, "viewer")
+	members := base + "/api/v1/organizations/" + orgID + "/members/" + engineer.String()
+	status, body = bearer(t, http.MethodPatch, members, token, `{"role":"none"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	grant := siteURL + "/members/" + engineer.String()
+	status, body = bearer(t, http.MethodPut, grant, token, `{"role":"admin"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	require.Eventually(t, func() bool {
+		status, _ := bearer(t, http.MethodGet, device, engineerToken, "")
+		return status == http.StatusOK
+	}, 15*time.Second, 100*time.Millisecond, "роль на площадке не дала доступа через движок")
+	status, body = bearer(t, http.MethodDelete, grant, token, "")
+	require.Equal(t, http.StatusNoContent, status, body)
+	require.Eventually(t, func() bool {
+		status, _ := bearer(t, http.MethodGet, device, engineerToken, "")
+		return status == http.StatusNotFound
+	}, 30*time.Second, 200*time.Millisecond, "отзыв роли на площадке не вступил в силу")
+
 	other := uuid.New()
 	otherOrg, otherToken := createOrgWithToken(t, a, base, other)
 	status, body = bearer(t, http.MethodGet, base+"/api/v1/organizations/"+otherOrg+"/devices/"+deviceID, otherToken, "")

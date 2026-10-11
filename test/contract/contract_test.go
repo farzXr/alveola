@@ -87,7 +87,8 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
 	"listNotificationDeliveries", "getPushConfig",
-	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite"}
+	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
+	"listSiteRoles", "grantSiteRole", "revokeSiteRole"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -287,6 +288,29 @@ func TestSchemathesis(t *testing.T) {
 			deletedSites.Store(req.SiteID.String(), true)
 			return tenantport.DeleteSiteResponse{Deleted: true}, nil
 		}).Maybe()
+	// Роли на площадках (R1.3.6): выдача возвращает роль запроса,
+	// перечень — одна роль и следующая страница, отзыв — успех.
+	grantInfo := func(tenantID, userID, siteID, by uuid.UUID, role tenantport.SiteRole) tenantport.SiteRoleGrantInfo {
+		return tenantport.SiteRoleGrantInfo{GrantID: uuid.New(), TenantID: tenantID, UserID: userID, SiteID: siteID,
+			Role: role, GrantedByUserID: by, GrantedAt: time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC),
+			Email: "engineer@example.test"}
+	}
+	tenants.EXPECT().GrantSiteRole(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GrantSiteRoleRequest) (tenantport.GrantSiteRoleResponse, error) {
+			return tenantport.GrantSiteRoleResponse{Grant: grantInfo(req.TenantID, req.UserID, req.SiteID,
+				req.GrantedByUserID, req.Role)}, nil
+		}).Maybe()
+	tenants.EXPECT().ListSiteRoles(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.ListSiteRolesRequest) (tenantport.ListSiteRolesResponse, error) {
+			resp := tenantport.ListSiteRolesResponse{Grants: []tenantport.SiteRoleGrantInfo{
+				grantInfo(req.TenantID, uuid.New(), req.SiteID, uuid.New(), tenantport.SiteRoleViewer)}}
+			if req.Page.Cursor == "" {
+				resp.Page.NextCursor = "next"
+			}
+			return resp, nil
+		}).Maybe()
+	tenants.EXPECT().RevokeSiteRole(mock.Anything, mock.Anything).
+		Return(tenantport.RevokeSiteRoleResponse{Revoked: true}, nil).Maybe()
 	// Пользователь токена — владелец организации теста.
 	roles := authzmocks.NewRoleSource(t)
 	roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).Return(authz.Roles{Org: authz.OrgOwner}, nil).Maybe()

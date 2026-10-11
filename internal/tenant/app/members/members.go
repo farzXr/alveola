@@ -130,6 +130,15 @@ type Relations interface {
 	RemoveOrgMember(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) error
 }
 
+// SiteRoles — роли участника на площадках (siteroles.Service, R1.3.6) в
+// транзакции вызывающего: источник ролей и область действия читают их
+// вместе с ролью организации, исключение удаляет их (10e/08, removeFlow,
+// шаг 4).
+type SiteRoles interface {
+	ForUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) ([]domain.SiteRoleGrant, error)
+	RemoveUser(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) error
+}
+
 // Deps — зависимости сервиса.
 type Deps struct {
 	Pool        *pg.Pool
@@ -140,6 +149,8 @@ type Deps struct {
 	Events msgbus.Publisher
 	// Relations — запись отношений в tenants.outbox (R1.3.2).
 	Relations Relations
+	// SiteRoles — роли на площадках (R1.3.6).
+	SiteRoles SiteRoles
 	// Quota — предел пользователей тарифа (R0.4.11).
 	Quota UserQuota
 	// Sealer — nil: приглашения недоступны (служебные подкоманды
@@ -161,6 +172,7 @@ type Service struct {
 	tenants     TenantReader
 	events      msgbus.Publisher
 	relations   Relations
+	siteRoles   SiteRoles
 	quota       UserQuota
 	sealer      Sealer
 	emails      Emails
@@ -172,7 +184,7 @@ type Service struct {
 func New(d Deps) *Service {
 	return &Service{
 		pool: d.Pool, repo: d.Members, invitations: d.Invitations, tenants: d.Tenants,
-		events: d.Events, relations: d.Relations, quota: d.Quota, sealer: d.Sealer, emails: d.Emails, clock: d.Clock, random: d.Random,
+		events: d.Events, relations: d.Relations, siteRoles: d.SiteRoles, quota: d.Quota, sealer: d.Sealer, emails: d.Emails, clock: d.Clock, random: d.Random,
 	}
 }
 
@@ -182,15 +194,23 @@ func New(d Deps) *Service {
 var _ authz.RoleSource = (*Service)(nil)
 
 // Roles — authz.RoleSource: роль уровня организации пользователя userID
-// из tenants.users — источника истины, на каждый запрос (роль из токена
-// для решений не читается). Не участник, приглашённый и исключённый —
-// ролей нет (Roles{} без ошибки). Ошибка — источник недоступен.
+// из tenants.users и его роли на площадках из tenants.user_site_roles
+// (R1.3.6) — источников истины, на каждый запрос (роль из токена для
+// решений не читается). Не участник, приглашённый и исключённый — ролей
+// нет (Roles{} без ошибки). Ошибка — источник недоступен.
 func (s *Service) Roles(ctx context.Context, tenantID, userID uuid.UUID) (authz.Roles, error) {
-	role, err := s.activeRole(ctx, tenantID, userID)
+	role, grants, err := s.activeRoles(ctx, tenantID, userID)
 	if err != nil {
 		return authz.Roles{}, err
 	}
-	return authz.Roles{Org: authz.OrgRole(role)}, nil
+	out := authz.Roles{Org: authz.OrgRole(role)}
+	if len(grants) > 0 {
+		out.Sites = make(map[uuid.UUID]authz.SiteRole, len(grants))
+		for _, g := range grants {
+			out.Sites[g.SiteID] = authz.SiteRole(g.Role)
+		}
+	}
+	return out, nil
 }
 
 // GetEffectiveScope — port.Tenant: роль для отображения (GET /me).
@@ -200,33 +220,44 @@ func (s *Service) GetEffectiveScope(ctx context.Context, req port.GetEffectiveSc
 			Pointer: "/tenant_id", Detail: "организация и пользователь обязательны", Code: "required",
 		})
 	}
-	role, err := s.activeRole(ctx, req.TenantID, req.UserID)
+	role, grants, err := s.activeRoles(ctx, req.TenantID, req.UserID)
 	if err != nil {
 		return port.GetEffectiveScopeResponse{}, err
 	}
-	return port.GetEffectiveScopeResponse{Scope: port.EffectiveScope{
-		TenantID: req.TenantID, UserID: req.UserID, OrgRole: role, OrgWide: role != "",
-	}}, nil
+	scope := port.EffectiveScope{TenantID: req.TenantID, UserID: req.UserID, OrgRole: role, OrgWide: role != ""}
+	for _, g := range grants {
+		scope.SiteGrants = append(scope.SiteGrants, port.SiteRoleGrantInfo{
+			GrantID: g.ID, TenantID: g.TenantID, UserID: g.UserID, SiteID: g.SiteID, Role: g.Role,
+			GrantedByUserID: g.GrantedBy, GrantedAt: g.GrantedAt,
+		})
+	}
+	return port.GetEffectiveScopeResponse{Scope: scope}, nil
 }
 
-// activeRole — роль активного участника; пусто — ролей нет.
-func (s *Service) activeRole(ctx context.Context, tenantID, userID uuid.UUID) (domain.OrgRole, error) {
-	var role domain.OrgRole
+// activeRoles — роль организации и роли на площадках активного
+// участника, одной транзакцией (один снимок); пусто — ролей нет.
+func (s *Service) activeRoles(ctx context.Context, tenantID, userID uuid.UUID) (domain.OrgRole, []domain.SiteRoleGrant, error) {
+	var (
+		role   domain.OrgRole
+		grants []domain.SiteRoleGrant
+	)
 	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
 		m, err := s.repo.Get(ctx, tx, userID)
 		if errors.Is(err, domain.ErrMemberNotFound) {
 			return nil
 		}
-		if err != nil {
+		if err != nil || m.Status != domain.MemberActive {
 			return err
 		}
-		if m.Status == domain.MemberActive {
-			role = m.Role
+		role = m.Role
+		if s.siteRoles == nil {
+			return nil
 		}
-		return nil
+		grants, err = s.siteRoles.ForUser(ctx, tx, userID)
+		return err
 	})
 	if err != nil {
-		return "", fmt.Errorf("tenant: роль участника: %w", err)
+		return "", nil, fmt.Errorf("tenant: роли участника: %w", err)
 	}
-	return role, nil
+	return role, grants, nil
 }

@@ -89,7 +89,9 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 			Pointer: "/tenant_id", Detail: "организация и меняющий роль обязательны", Code: "required",
 		})
 	}
-	if !req.Role.Valid() {
+	// Пустая роль — снять роль уровня организации (R1.3.6): область
+	// действия участника — площадки с ролями.
+	if req.Role != "" && !req.Role.Valid() {
 		return port.AssignRoleResponse{}, &apperr.Error{Kind: apperr.Invalid, Err: domain.ErrInvalidRole,
 			Violations: []apperr.Violation{{Pointer: "/role", Detail: "неизвестная роль", Code: "invalid-enum"}}}
 	}
@@ -142,8 +144,9 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 // (действия во внешних системах — через исходящую таблицу, а не вызовом
 // после коммита: 10e/08, idpInTxRule). Отношения участника в движке
 // авторизации удаляются записью RELATION в той же транзакции (шаг 5
-// removeFlow, R1.3.2); роли на площадках — с ними же, R1.3.6; запись
-// журнала аудита — R1.4.2.
+// removeFlow, R1.3.2); роли на площадках (шаг 4) — строками и
+// отношениями по ключу каждой роли (R1.3.6); запись журнала аудита —
+// R1.4.2.
 func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
 	if req.TenantID == uuid.Nil || req.RemovedByUserID == uuid.Nil {
 		return port.RemoveMemberResponse{}, apperr.InvalidInput(apperr.Violation{
@@ -172,6 +175,14 @@ func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest
 		}
 		if err := s.repo.Remove(ctx, tx, target.UserID); err != nil {
 			return err
+		}
+		// Шаг 4 removeFlow (сверка R0.10.6, G3-30): роли на площадках
+		// удаляются в той же транзакции — иначе повторно приглашённый
+		// вернулся бы со старыми правами на площадки.
+		if s.siteRoles != nil {
+			if err := s.siteRoles.RemoveUser(ctx, tx, req.TenantID, target.UserID); err != nil {
+				return err
+			}
 		}
 		role := target.Role
 		target.Remove()

@@ -817,6 +817,33 @@ func (e MemberStatus) Valid() bool {
 	}
 }
 
+// Defines values for MemberRoleAssignment.
+const (
+	MemberRoleAssignmentAdmin    MemberRoleAssignment = "admin"
+	MemberRoleAssignmentNone     MemberRoleAssignment = "none"
+	MemberRoleAssignmentOperator MemberRoleAssignment = "operator"
+	MemberRoleAssignmentOwner    MemberRoleAssignment = "owner"
+	MemberRoleAssignmentViewer   MemberRoleAssignment = "viewer"
+)
+
+// Valid indicates whether the value is a known member of the MemberRoleAssignment enum.
+func (e MemberRoleAssignment) Valid() bool {
+	switch e {
+	case MemberRoleAssignmentAdmin:
+		return true
+	case MemberRoleAssignmentNone:
+		return true
+	case MemberRoleAssignmentOperator:
+		return true
+	case MemberRoleAssignmentOwner:
+		return true
+	case MemberRoleAssignmentViewer:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NotificationDeliveryChannel.
 const (
 	NotificationDeliveryChannelEmail NotificationDeliveryChannel = "email"
@@ -2703,8 +2730,8 @@ type Member struct {
 	Email       openapi_types.Email `json:"email"`
 	JoinedAt    *time.Time          `json:"joinedAt,omitempty"`
 
-	// Role Роль уровня организации
-	Role   Role         `json:"role"`
+	// Role Роль уровня организации. Отсутствует, если её нет: область действия участника — только площадки, на которых у него есть роли (FR-8, FR-55; siteGrants в GET /me, listSiteRoles)
+	Role   *Role        `json:"role,omitempty"`
 	Status MemberStatus `json:"status"`
 	UserId string       `json:"userId"`
 }
@@ -2717,6 +2744,9 @@ type MemberList struct {
 	Items      []Member `json:"items"`
 	NextCursor *string  `json:"nextCursor,omitempty"`
 }
+
+// MemberRoleAssignment Назначаемая роль уровня организации (FR-8). none — снять роль уровня организации: область действия участника — только площадки, на которых у него есть роли (FR-55), а нераспределённые устройства ему недоступны (FR-10a). Снять роль Owner может только Owner, и не у последнего (FR-50).
+type MemberRoleAssignment string
 
 // NotificationDelivery defines model for NotificationDelivery.
 type NotificationDelivery struct {
@@ -2983,7 +3013,8 @@ type SiteRoleGrant struct {
 
 // SiteRoleGrantList defines model for SiteRoleGrantList.
 type SiteRoleGrantList struct {
-	Items []SiteRoleGrant `json:"items"`
+	Items      []SiteRoleGrant `json:"items"`
+	NextCursor *string         `json:"nextCursor,omitempty"`
 }
 
 // SiteScopedRule defines model for SiteScopedRule.
@@ -3680,8 +3711,8 @@ type RemoveMemberParams struct {
 
 // UpdateMemberRoleJSONBody defines parameters for UpdateMemberRole.
 type UpdateMemberRoleJSONBody struct {
-	// Role Роль уровня организации
-	Role Role `json:"role"`
+	// Role Назначаемая роль уровня организации (FR-8). none — снять роль уровня организации: область действия участника — только площадки, на которых у него есть роли (FR-55), а нераспределённые устройства ему недоступны (FR-10a). Снять роль Owner может только Owner, и не у последнего (FR-50).
+	Role MemberRoleAssignment `json:"role"`
 }
 
 // UpdateMemberRoleParams defines parameters for UpdateMemberRole.

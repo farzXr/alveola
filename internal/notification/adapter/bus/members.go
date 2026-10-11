@@ -50,8 +50,9 @@ func (c *Members) Subscription() msgbus.Subscription {
 //     прекращается, шифротексты адресов стираются (персональные данные
 //     исключённого больше ни для чего не нужны; tenant.member.changed,
 //     «удаление каналов исключённого»);
-//   - ROLE_CHANGED — ничего: на R0 оповещения получают все роли, а
-//     область действия роли площадки — R1.
+//   - ROLE_CHANGED и SITE_ROLES_CHANGED (R1.3.6) — ничего: каналы
+//     принадлежат участнику, а не роли; кому из участников доставлять,
+//     решается при отборе получателей.
 //
 // Повтор события безопасен: канал находится по имитовставке адреса,
 // отозванные повторно не отзываются.
@@ -73,7 +74,7 @@ func (c *Members) HandleMemberChanged(ctx context.Context, e msgbus.Event) error
 		}
 		c.logger.InfoContext(ctx, "каналы исключённого участника отозваны", "user_id", ev.UserID, "channels", n)
 		return nil
-	case tenantport.MemberRoleChanged:
+	case tenantport.MemberRoleChanged, tenantport.MemberSiteRolesChanged:
 		return nil
 	default:
 		return nil

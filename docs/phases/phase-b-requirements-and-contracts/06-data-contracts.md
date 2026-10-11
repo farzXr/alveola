@@ -773,8 +773,8 @@ DND применяется только к оповещениям о трево�
   "fields": [
     { "name": "tenant_id", "type": "string" },
     { "name": "user_id", "type": "string", "doc": "Идентификатор пользователя платформы; совпадает с субъектом учётной записи провайдера (sub)" },
-    { "name": "change_kind", "type": { "type": "enum", "name": "MemberChangeKind", "symbols": ["UNKNOWN", "ADDED", "ROLE_CHANGED", "REMOVED"], "default": "UNKNOWN" } },
-    { "name": "org_role", "type": { "type": "enum", "name": "OrgRole", "symbols": ["UNKNOWN", "OWNER", "ADMIN", "OPERATOR", "VIEWER"], "default": "UNKNOWN" }, "doc": "Роль после изменения; у исключённого — роль на момент исключения" },
+    { "name": "change_kind", "type": { "type": "enum", "name": "MemberChangeKind", "symbols": ["UNKNOWN", "ADDED", "ROLE_CHANGED", "REMOVED", "SITE_ROLES_CHANGED"], "default": "UNKNOWN" }, "doc": "SITE_ROLES_CHANGED — роли участника на площадках изменились (R1.3.6): Gateway сбрасывает кэш решений, сессии не завершает" },
+    { "name": "org_role", "type": { "type": "enum", "name": "OrgRole", "symbols": ["UNKNOWN", "OWNER", "ADMIN", "OPERATOR", "VIEWER"], "default": "UNKNOWN" }, "doc": "Роль после изменения; у исключённого — роль на момент исключения; UNKNOWN (в JSON — пустая строка) — роли уровня организации нет, только роли на площадках (R1.3.6)" },
     { "name": "previous_org_role", "type": ["null", "OrgRole"], "default": null, "doc": "Роль до изменения; null — участник добавлен" },
     { "name": "changed_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
   ]

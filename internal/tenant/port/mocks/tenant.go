@@ -706,6 +706,63 @@ func (_c *Tenant_GetUsageReport_Call) RunAndReturn(run func(context.Context, por
 	return _c
 }
 
+// GrantSiteRole provides a mock function with given fields: ctx, req
+func (_m *Tenant) GrantSiteRole(ctx context.Context, req port.GrantSiteRoleRequest) (port.GrantSiteRoleResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GrantSiteRole")
+	}
+
+	var r0 port.GrantSiteRoleResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GrantSiteRoleRequest) (port.GrantSiteRoleResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GrantSiteRoleRequest) port.GrantSiteRoleResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GrantSiteRoleResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GrantSiteRoleRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_GrantSiteRole_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GrantSiteRole'
+type Tenant_GrantSiteRole_Call struct {
+	*mock.Call
+}
+
+// GrantSiteRole is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GrantSiteRoleRequest
+func (_e *Tenant_Expecter) GrantSiteRole(ctx interface{}, req interface{}) *Tenant_GrantSiteRole_Call {
+	return &Tenant_GrantSiteRole_Call{Call: _e.mock.On("GrantSiteRole", ctx, req)}
+}
+
+func (_c *Tenant_GrantSiteRole_Call) Run(run func(ctx context.Context, req port.GrantSiteRoleRequest)) *Tenant_GrantSiteRole_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GrantSiteRoleRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_GrantSiteRole_Call) Return(_a0 port.GrantSiteRoleResponse, _a1 error) *Tenant_GrantSiteRole_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_GrantSiteRole_Call) RunAndReturn(run func(context.Context, port.GrantSiteRoleRequest) (port.GrantSiteRoleResponse, error)) *Tenant_GrantSiteRole_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // InviteUser provides a mock function with given fields: ctx, req
 func (_m *Tenant) InviteUser(ctx context.Context, req port.InviteUserRequest) (port.InviteUserResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -873,6 +930,63 @@ func (_c *Tenant_ListMembers_Call) Return(_a0 port.ListMembersResponse, _a1 erro
 }
 
 func (_c *Tenant_ListMembers_Call) RunAndReturn(run func(context.Context, port.ListMembersRequest) (port.ListMembersResponse, error)) *Tenant_ListMembers_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListSiteRoles provides a mock function with given fields: ctx, req
+func (_m *Tenant) ListSiteRoles(ctx context.Context, req port.ListSiteRolesRequest) (port.ListSiteRolesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListSiteRoles")
+	}
+
+	var r0 port.ListSiteRolesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListSiteRolesRequest) (port.ListSiteRolesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListSiteRolesRequest) port.ListSiteRolesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ListSiteRolesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ListSiteRolesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_ListSiteRoles_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListSiteRoles'
+type Tenant_ListSiteRoles_Call struct {
+	*mock.Call
+}
+
+// ListSiteRoles is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ListSiteRolesRequest
+func (_e *Tenant_Expecter) ListSiteRoles(ctx interface{}, req interface{}) *Tenant_ListSiteRoles_Call {
+	return &Tenant_ListSiteRoles_Call{Call: _e.mock.On("ListSiteRoles", ctx, req)}
+}
+
+func (_c *Tenant_ListSiteRoles_Call) Run(run func(ctx context.Context, req port.ListSiteRolesRequest)) *Tenant_ListSiteRoles_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ListSiteRolesRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_ListSiteRoles_Call) Return(_a0 port.ListSiteRolesResponse, _a1 error) *Tenant_ListSiteRoles_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_ListSiteRoles_Call) RunAndReturn(run func(context.Context, port.ListSiteRolesRequest) (port.ListSiteRolesResponse, error)) *Tenant_ListSiteRoles_Call {
 	_c.Call.Return(run)
 	return _c
 }
@@ -1101,6 +1215,63 @@ func (_c *Tenant_RevokeInvitation_Call) Return(_a0 port.RevokeInvitationResponse
 }
 
 func (_c *Tenant_RevokeInvitation_Call) RunAndReturn(run func(context.Context, port.RevokeInvitationRequest) (port.RevokeInvitationResponse, error)) *Tenant_RevokeInvitation_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RevokeSiteRole provides a mock function with given fields: ctx, req
+func (_m *Tenant) RevokeSiteRole(ctx context.Context, req port.RevokeSiteRoleRequest) (port.RevokeSiteRoleResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RevokeSiteRole")
+	}
+
+	var r0 port.RevokeSiteRoleResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RevokeSiteRoleRequest) (port.RevokeSiteRoleResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RevokeSiteRoleRequest) port.RevokeSiteRoleResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RevokeSiteRoleResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RevokeSiteRoleRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_RevokeSiteRole_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RevokeSiteRole'
+type Tenant_RevokeSiteRole_Call struct {
+	*mock.Call
+}
+
+// RevokeSiteRole is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RevokeSiteRoleRequest
+func (_e *Tenant_Expecter) RevokeSiteRole(ctx interface{}, req interface{}) *Tenant_RevokeSiteRole_Call {
+	return &Tenant_RevokeSiteRole_Call{Call: _e.mock.On("RevokeSiteRole", ctx, req)}
+}
+
+func (_c *Tenant_RevokeSiteRole_Call) Run(run func(ctx context.Context, req port.RevokeSiteRoleRequest)) *Tenant_RevokeSiteRole_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RevokeSiteRoleRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_RevokeSiteRole_Call) Return(_a0 port.RevokeSiteRoleResponse, _a1 error) *Tenant_RevokeSiteRole_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_RevokeSiteRole_Call) RunAndReturn(run func(context.Context, port.RevokeSiteRoleRequest) (port.RevokeSiteRoleResponse, error)) *Tenant_RevokeSiteRole_Call {
 	_c.Call.Return(run)
 	return _c
 }

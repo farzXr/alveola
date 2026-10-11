@@ -40,7 +40,7 @@ func NewMemberRepo() MemberRepo { return MemberRepo{} }
 // (своей или чужой: уникальный индекс видит и строки, скрытые политикой)
 // — domain.ErrUserHasTenant.
 func (MemberRepo) Insert(ctx context.Context, tx pgx.Tx, m domain.Member) error {
-	role, status, joined := string(m.Role), string(m.Status), m.JoinedAt.UTC()
+	status, joined := string(m.Status), m.JoinedAt.UTC()
 	_, err := models.Users.Insert(&models.UserSetter{
 		UserID:       &m.UserID,
 		TenantID:     &m.TenantID,
@@ -50,7 +50,7 @@ func (MemberRepo) Insert(ctx context.Context, tx pgx.Tx, m domain.Member) error 
 		EmailCiphertext: nullBytes(m.SealedEmail.Ciphertext),
 		EmailHmac:       nullBytes(m.SealedEmail.MAC),
 		DisplayName:     &sql.Null[string]{V: m.DisplayName, Valid: m.DisplayName != ""},
-		OrgRole:         &role,
+		OrgRole:         nullRole(m.Role),
 		Status:          &status,
 		JoinedAt:        &joined,
 	}).Exec(ctx, pg.Bob(tx))
@@ -86,7 +86,7 @@ func member(row *models.User) domain.Member {
 		IdPSubjectID: row.IdpSubjectID,
 		SealedEmail:  domain.SealedEmail{Ciphertext: row.EmailCiphertext.V, MAC: row.EmailHmac.V},
 		DisplayName:  row.DisplayName.V,
-		Role:         domain.OrgRole(row.OrgRole),
+		Role:         domain.OrgRole(row.OrgRole.V),
 		Status:       domain.MemberStatus(row.Status),
 		JoinedAt:     row.JoinedAt.UTC(),
 	}
@@ -107,10 +107,11 @@ func (MemberRepo) ActiveEmailExists(ctx context.Context, tx pgx.Tx, mac []byte) 
 }
 
 // UpdateRole сохраняет роль активного участника userID организации
-// контекста; участника нет — domain.ErrMemberNotFound.
+// контекста; пустая роль — роли уровня организации нет (NULL, R1.3.6).
+// Участника нет — domain.ErrMemberNotFound.
 func (MemberRepo) UpdateRole(ctx context.Context, tx pgx.Tx, userID uuid.UUID, role domain.OrgRole) error {
 	tag, err := tx.Exec(ctx, `
-		UPDATE tenants.users SET org_role = $2 WHERE user_id = $1 AND status = 'ACTIVE'`, userID, string(role))
+		UPDATE tenants.users SET org_role = $2 WHERE user_id = $1 AND status = 'ACTIVE'`, userID, *nullRole(role))
 	if err != nil {
 		return fmt.Errorf("tenants.users: смена роли: %w", err)
 	}
@@ -201,8 +202,11 @@ func (MemberRepo) CountUsers(ctx context.Context, tx pgx.Tx, now time.Time) (mem
 
 // ActiveRoles — relations.Members: роли активных участников организации
 // контекста (источник истины отношений organization#<роль>@user, R1.3.4).
+// Участник без роли уровня организации (R1.3.6) в перечень не входит:
+// отношения с организацией у него нет.
 func (MemberRepo) ActiveRoles(ctx context.Context, tx pgx.Tx) (map[uuid.UUID]domain.OrgRole, error) {
-	rows, err := tx.Query(ctx, `SELECT user_id, org_role FROM tenants.users WHERE status = 'ACTIVE'`)
+	rows, err := tx.Query(ctx, `
+		SELECT user_id, org_role FROM tenants.users WHERE status = 'ACTIVE' AND org_role IS NOT NULL`)
 	if err != nil {
 		return nil, fmt.Errorf("tenants.users: роли участников: %w", err)
 	}
@@ -219,6 +223,12 @@ func (MemberRepo) ActiveRoles(ctx context.Context, tx pgx.Tx) (map[uuid.UUID]dom
 		return nil, fmt.Errorf("tenants.users: роли участников: %w", err)
 	}
 	return out, nil
+}
+
+// nullRole — роль организации в колонке org_role: пустая — NULL (роли
+// уровня организации нет, R1.3.6).
+func nullRole(r domain.OrgRole) *sql.Null[string] {
+	return &sql.Null[string]{V: string(r), Valid: r != ""}
 }
 
 // nullBytes — значение bytea для модели Bob: пустой срез — NULL.

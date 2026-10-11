@@ -37,6 +37,11 @@ aliases:
     up_plural: Sites
     down_singular: site
     down_plural: sites
+  tenants.user_site_roles:
+    up_singular: UserSiteRole
+    up_plural: UserSiteRoles
+    down_singular: userSiteRole
+    down_plural: userSiteRoles
   tenants.invitations:
     up_singular: Invitation
     up_plural: Invitations

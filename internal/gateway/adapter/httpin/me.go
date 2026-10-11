@@ -3,6 +3,7 @@ package httpin
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/google/uuid"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -70,6 +71,9 @@ func (s *Server) GetCurrentUser(ctx context.Context, _ api.GetCurrentUserRequest
 			if role, ok := orgRole[scope.Scope.OrgRole]; ok {
 				out.OrgRole = &role
 			}
+			if out.SiteGrants, err = s.siteGrants(ctx, p.TenantID, scope.Scope.SiteGrants); err != nil {
+				return nil, err
+			}
 		case apperr.Is(err, apperr.NotFound):
 			// Организация из токена удалена: пользователь — без
 			// организации, пока токен не обновится.
@@ -86,4 +90,43 @@ var orgRole = map[tenantport.OrgRole]api.Role{
 	tenantport.RoleAdmin:    api.RoleAdmin,
 	tenantport.RoleOperator: api.RoleOperator,
 	tenantport.RoleViewer:   api.RoleViewer,
+}
+
+// meSiteGrant — элемент siteGrants ответа GET /me.
+type meSiteGrant = struct {
+	Role     api.SiteRole       `json:"role"`
+	SiteId   openapi_types.UUID `json:"siteId"` //nolint:revive // имя поля задаёт генератор
+	SiteName *string            `json:"siteName,omitempty"`
+}
+
+// siteGrants — роли на площадках для отображения (BR-28, R1.3.6) с
+// именами площадок: одним вызовом ListSites с перечнем площадок. Нет
+// ролей — поле отсутствует.
+func (s *Server) siteGrants(ctx context.Context, tenantID uuid.UUID, grants []tenantport.SiteRoleGrantInfo) (*[]meSiteGrant, error) {
+	if len(grants) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, 0, len(grants))
+	for _, g := range grants {
+		ids = append(ids, g.SiteID)
+	}
+	sites, err := s.tenants.ListSites(ctx, tenantport.ListSitesRequest{TenantID: tenantID, SiteIDs: ids,
+		Page: tenantport.PageRequest{Limit: 200}})
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[uuid.UUID]string, len(sites.Sites))
+	for _, site := range sites.Sites {
+		names[site.SiteID] = site.Name
+	}
+	out := make([]meSiteGrant, 0, len(grants))
+	for _, g := range grants {
+		item := meSiteGrant{Role: siteRole[g.Role], SiteId: g.SiteID}
+		if name, ok := names[g.SiteID]; ok {
+			item.SiteName = &name
+		}
+		out = append(out, item)
+	}
+	slices.SortFunc(out, func(a, b meSiteGrant) int { return slices.Compare(a.SiteId[:], b.SiteId[:]) })
+	return &out, nil
 }

@@ -2299,11 +2299,14 @@ func (x *MembershipList) GetNextCursor() string {
 }
 
 type AssignRoleRequest struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	TenantId        string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	UserId          string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	Role            v1.OrgRole             `protobuf:"varint,3,opt,name=role,proto3,enum=alveola.common.v1.OrgRole" json:"role,omitempty"`
-	ChangedByUserId string                 `protobuf:"bytes,4,opt,name=changed_by_user_id,json=changedByUserId,proto3" json:"changed_by_user_id,omitempty"` // для аудита, BR-19
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	UserId   string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// ORG_ROLE_UNSPECIFIED — снять роль уровня организации: область
+	// действия участника — только площадки, на которых у него есть роли
+	// (FR-8, FR-55; R1.3.6).
+	Role            v1.OrgRole `protobuf:"varint,3,opt,name=role,proto3,enum=alveola.common.v1.OrgRole" json:"role,omitempty"`
+	ChangedByUserId string     `protobuf:"bytes,4,opt,name=changed_by_user_id,json=changedByUserId,proto3" json:"changed_by_user_id,omitempty"` // для аудита, BR-19
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -2978,8 +2981,11 @@ type SiteRoleGrant struct {
 	Role            v1.SiteRole            `protobuf:"varint,5,opt,name=role,proto3,enum=alveola.common.v1.SiteRole" json:"role,omitempty"`
 	GrantedByUserId string                 `protobuf:"bytes,6,opt,name=granted_by_user_id,json=grantedByUserId,proto3" json:"granted_by_user_id,omitempty"` // FR-55, аудит
 	GrantedAt       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=granted_at,json=grantedAt,proto3" json:"granted_at,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Адрес участника — для отображения (SiteRoleGrant.email контракта
+	// REST); заполняется только ListSiteRoles (R1.3.6).
+	Email         string `protobuf:"bytes,8,opt,name=email,proto3" json:"email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SiteRoleGrant) Reset() {
@@ -3059,6 +3065,13 @@ func (x *SiteRoleGrant) GetGrantedAt() *timestamppb.Timestamp {
 		return x.GrantedAt
 	}
 	return nil
+}
+
+func (x *SiteRoleGrant) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
 }
 
 type GrantSiteRoleRequest struct {
@@ -3254,8 +3267,11 @@ type ListSiteRolesRequest struct {
 	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	// Ровно одно из двух: роли пользователя по всем площадкам либо
 	// все пользователи одной площадки.
-	UserId        string `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	SiteId        string `protobuf:"bytes,3,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
+	UserId string `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	SiteId string `protobuf:"bytes,3,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
+	// Страница перечня (R1.3.6): участников площадки — до предела
+	// пользователей тарифа, и контракт REST объявляет cursor и limit.
+	Page          *v1.PageRequest `protobuf:"bytes,4,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3311,9 +3327,17 @@ func (x *ListSiteRolesRequest) GetSiteId() string {
 	return ""
 }
 
+func (x *ListSiteRolesRequest) GetPage() *v1.PageRequest {
+	if x != nil {
+		return x.Page
+	}
+	return nil
+}
+
 type SiteRoleGrantList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Grants        []*SiteRoleGrant       `protobuf:"bytes,1,rep,name=grants,proto3" json:"grants,omitempty"`
+	Page          *v1.PageResponse       `protobuf:"bytes,2,opt,name=page,proto3" json:"page,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3351,6 +3375,13 @@ func (*SiteRoleGrantList) Descriptor() ([]byte, []int) {
 func (x *SiteRoleGrantList) GetGrants() []*SiteRoleGrant {
 	if x != nil {
 		return x.Grants
+	}
+	return nil
+}
+
+func (x *SiteRoleGrantList) GetPage() *v1.PageResponse {
+	if x != nil {
+		return x.Page
 	}
 	return nil
 }
@@ -7872,7 +7903,7 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\rresource_type\x18\x01 \x01(\tR\fresourceType\x12\x1f\n" +
 	"\vresource_id\x18\x02 \x01(\tR\n" +
 	"resourceId\x12#\n" +
-	"\rowner_service\x18\x03 \x01(\tR\fownerService\"\x92\x02\n" +
+	"\rowner_service\x18\x03 \x01(\tR\fownerService\"\xa8\x02\n" +
 	"\rSiteRoleGrant\x12\x19\n" +
 	"\bgrant_id\x18\x01 \x01(\tR\agrantId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x17\n" +
@@ -7881,7 +7912,8 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x04role\x18\x05 \x01(\x0e2\x1b.alveola.common.v1.SiteRoleR\x04role\x12+\n" +
 	"\x12granted_by_user_id\x18\x06 \x01(\tR\x0fgrantedByUserId\x129\n" +
 	"\n" +
-	"granted_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tgrantedAt\"\xc3\x01\n" +
+	"granted_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tgrantedAt\x12\x14\n" +
+	"\x05email\x18\b \x01(\tR\x05email\"\xc3\x01\n" +
 	"\x14GrantSiteRoleRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x17\n" +
@@ -7894,13 +7926,15 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\asite_id\x18\x03 \x01(\tR\x06siteId\x12+\n" +
 	"\x12revoked_by_user_id\x18\x04 \x01(\tR\x0frevokedByUserId\"2\n" +
 	"\x16RevokeSiteRoleResponse\x12\x18\n" +
-	"\arevoked\x18\x01 \x01(\bR\arevoked\"e\n" +
+	"\arevoked\x18\x01 \x01(\bR\arevoked\"\x99\x01\n" +
 	"\x14ListSiteRolesRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x17\n" +
-	"\asite_id\x18\x03 \x01(\tR\x06siteId\"M\n" +
+	"\asite_id\x18\x03 \x01(\tR\x06siteId\x122\n" +
+	"\x04page\x18\x04 \x01(\v2\x1e.alveola.common.v1.PageRequestR\x04page\"\x82\x01\n" +
 	"\x11SiteRoleGrantList\x128\n" +
-	"\x06grants\x18\x01 \x03(\v2 .alveola.tenant.v1.SiteRoleGrantR\x06grants\"4\n" +
+	"\x06grants\x18\x01 \x03(\v2 .alveola.tenant.v1.SiteRoleGrantR\x06grants\x123\n" +
+	"\x04page\x18\x02 \x01(\v2\x1f.alveola.common.v1.PageResponseR\x04page\"4\n" +
 	"\x15CheckSiteQuotaRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"P\n" +
 	"\x18GetEffectiveScopeRequest\x12\x1b\n" +
@@ -8469,8 +8503,8 @@ var file_alveola_tenant_v1_tenant_proto_goTypes = []any{
 	(v1.OrgRole)(0),                         // 130: alveola.common.v1.OrgRole
 	(v1.SiteRole)(0),                        // 131: alveola.common.v1.SiteRole
 	(*v1.PageRequest)(nil),                  // 132: alveola.common.v1.PageRequest
-	(v1.Channel)(0),                         // 133: alveola.common.v1.Channel
-	(*v1.PageResponse)(nil),                 // 134: alveola.common.v1.PageResponse
+	(*v1.PageResponse)(nil),                 // 133: alveola.common.v1.PageResponse
+	(v1.Channel)(0),                         // 134: alveola.common.v1.Channel
 	(*fieldmaskpb.FieldMask)(nil),           // 135: google.protobuf.FieldMask
 }
 var file_alveola_tenant_v1_tenant_proto_depIdxs = []int32{
@@ -8502,188 +8536,190 @@ var file_alveola_tenant_v1_tenant_proto_depIdxs = []int32{
 	131, // 25: alveola.tenant.v1.SiteRoleGrant.role:type_name -> alveola.common.v1.SiteRole
 	128, // 26: alveola.tenant.v1.SiteRoleGrant.granted_at:type_name -> google.protobuf.Timestamp
 	131, // 27: alveola.tenant.v1.GrantSiteRoleRequest.role:type_name -> alveola.common.v1.SiteRole
-	44,  // 28: alveola.tenant.v1.SiteRoleGrantList.grants:type_name -> alveola.tenant.v1.SiteRoleGrant
-	130, // 29: alveola.tenant.v1.EffectiveScope.org_role:type_name -> alveola.common.v1.OrgRole
-	44,  // 30: alveola.tenant.v1.EffectiveScope.site_grants:type_name -> alveola.tenant.v1.SiteRoleGrant
-	129, // 31: alveola.tenant.v1.Subscription.plan:type_name -> alveola.common.v1.Plan
-	1,   // 32: alveola.tenant.v1.Subscription.provider:type_name -> alveola.tenant.v1.PaymentProvider
-	6,   // 33: alveola.tenant.v1.Subscription.status:type_name -> alveola.tenant.v1.SubscriptionStatus
-	128, // 34: alveola.tenant.v1.Subscription.period_start:type_name -> google.protobuf.Timestamp
-	128, // 35: alveola.tenant.v1.Subscription.period_end:type_name -> google.protobuf.Timestamp
-	128, // 36: alveola.tenant.v1.Subscription.grace_period_ends_at:type_name -> google.protobuf.Timestamp
-	129, // 37: alveola.tenant.v1.ChangePlanRequest.new_plan:type_name -> alveola.common.v1.Plan
-	55,  // 38: alveola.tenant.v1.ChangePlanResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	59,  // 39: alveola.tenant.v1.ChangePlanResponse.blocking:type_name -> alveola.tenant.v1.ExcessResource
-	60,  // 40: alveola.tenant.v1.ChangePlanResponse.retention_warning:type_name -> alveola.tenant.v1.RetentionReduction
-	2,   // 41: alveola.tenant.v1.ExcessResource.kind:type_name -> alveola.tenant.v1.ExcessResourceKind
-	132, // 42: alveola.tenant.v1.ListInvoicesRequest.page:type_name -> alveola.common.v1.PageRequest
-	7,   // 43: alveola.tenant.v1.Invoice.status:type_name -> alveola.tenant.v1.InvoiceStatus
-	128, // 44: alveola.tenant.v1.Invoice.period_start:type_name -> google.protobuf.Timestamp
-	128, // 45: alveola.tenant.v1.Invoice.period_end:type_name -> google.protobuf.Timestamp
-	62,  // 46: alveola.tenant.v1.InvoicePage.invoices:type_name -> alveola.tenant.v1.Invoice
-	13,  // 47: alveola.tenant.v1.SetCustomLimitOverrideRequest.override:type_name -> alveola.tenant.v1.CustomLimitOverride
-	8,   // 48: alveola.tenant.v1.DataRequest.kind:type_name -> alveola.tenant.v1.DataRequestKind
-	9,   // 49: alveola.tenant.v1.DataRequest.status:type_name -> alveola.tenant.v1.DataRequestStatus
-	128, // 50: alveola.tenant.v1.DataRequest.requested_at:type_name -> google.protobuf.Timestamp
-	128, // 51: alveola.tenant.v1.DataRequest.due_at:type_name -> google.protobuf.Timestamp
-	128, // 52: alveola.tenant.v1.DataRequest.completed_at:type_name -> google.protobuf.Timestamp
-	127, // 53: alveola.tenant.v1.DataRequest.requested_by:type_name -> alveola.common.v1.Actor
-	70,  // 54: alveola.tenant.v1.DataRequest.steps:type_name -> alveola.tenant.v1.DeletionStep
-	3,   // 55: alveola.tenant.v1.DeletionStep.status:type_name -> alveola.tenant.v1.DeletionStepStatus
-	128, // 56: alveola.tenant.v1.DeletionStep.completed_at:type_name -> google.protobuf.Timestamp
-	14,  // 57: alveola.tenant.v1.CreateTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 58: alveola.tenant.v1.GetTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 59: alveola.tenant.v1.ConfirmOwnerEmailResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	19,  // 60: alveola.tenant.v1.ListTenantsResponse.result:type_name -> alveola.tenant.v1.TenantPage
-	23,  // 61: alveola.tenant.v1.CheckDeviceQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
-	23,  // 62: alveola.tenant.v1.CheckRuleQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
-	23,  // 63: alveola.tenant.v1.CheckUserQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
-	23,  // 64: alveola.tenant.v1.CheckSiteQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
-	25,  // 65: alveola.tenant.v1.GetUsageReportResponse.usage:type_name -> alveola.tenant.v1.UsageReport
-	27,  // 66: alveola.tenant.v1.InviteUserResponse.invitation:type_name -> alveola.tenant.v1.Invitation
-	31,  // 67: alveola.tenant.v1.AcceptInvitationResponse.membership:type_name -> alveola.tenant.v1.Membership
-	33,  // 68: alveola.tenant.v1.ListMembersResponse.result:type_name -> alveola.tenant.v1.MembershipList
-	31,  // 69: alveola.tenant.v1.AssignRoleResponse.membership:type_name -> alveola.tenant.v1.Membership
-	35,  // 70: alveola.tenant.v1.CreateSiteResponse.site:type_name -> alveola.tenant.v1.Site
-	35,  // 71: alveola.tenant.v1.RenameSiteResponse.site:type_name -> alveola.tenant.v1.Site
-	40,  // 72: alveola.tenant.v1.ListSitesResponse.result:type_name -> alveola.tenant.v1.SitePage
-	35,  // 73: alveola.tenant.v1.GetSiteResponse.site:type_name -> alveola.tenant.v1.Site
-	44,  // 74: alveola.tenant.v1.GrantSiteRoleResponse.grant:type_name -> alveola.tenant.v1.SiteRoleGrant
-	49,  // 75: alveola.tenant.v1.ListSiteRolesResponse.result:type_name -> alveola.tenant.v1.SiteRoleGrantList
-	52,  // 76: alveola.tenant.v1.GetEffectiveScopeResponse.scope:type_name -> alveola.tenant.v1.EffectiveScope
-	55,  // 77: alveola.tenant.v1.GetSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	63,  // 78: alveola.tenant.v1.ListInvoicesResponse.result:type_name -> alveola.tenant.v1.InvoicePage
-	14,  // 79: alveola.tenant.v1.SuspendForNonPaymentResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 80: alveola.tenant.v1.ReinstateTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 81: alveola.tenant.v1.BlockTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 82: alveola.tenant.v1.UnblockTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	14,  // 83: alveola.tenant.v1.SetCustomLimitOverrideResponse.tenant:type_name -> alveola.tenant.v1.Tenant
-	69,  // 84: alveola.tenant.v1.RequestDataExportResponse.request:type_name -> alveola.tenant.v1.DataRequest
-	69,  // 85: alveola.tenant.v1.RequestDataDeletionResponse.request:type_name -> alveola.tenant.v1.DataRequest
-	69,  // 86: alveola.tenant.v1.GetDataRequestResponse.request:type_name -> alveola.tenant.v1.DataRequest
-	129, // 87: alveola.tenant.v1.GetPlanLimitsResponse.plan:type_name -> alveola.common.v1.Plan
-	133, // 88: alveola.tenant.v1.GetPlanLimitsResponse.available_channels:type_name -> alveola.common.v1.Channel
-	128, // 89: alveola.tenant.v1.GetPlanLimitsResponse.override_expires_at:type_name -> google.protobuf.Timestamp
-	129, // 90: alveola.tenant.v1.CreateSubscriptionRequest.plan:type_name -> alveola.common.v1.Plan
-	11,  // 91: alveola.tenant.v1.CreateSubscriptionRequest.billing_period:type_name -> alveola.tenant.v1.BillingPeriod
-	10,  // 92: alveola.tenant.v1.CreateSubscriptionRequest.payment_method:type_name -> alveola.tenant.v1.PaymentMethod
-	55,  // 93: alveola.tenant.v1.CreateSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	55,  // 94: alveola.tenant.v1.CancelSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	55,  // 95: alveola.tenant.v1.ResumeSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
-	4,   // 96: alveola.tenant.v1.ListInvitationsRequest.statuses:type_name -> alveola.tenant.v1.InvitationStatus
-	132, // 97: alveola.tenant.v1.ListInvitationsRequest.page:type_name -> alveola.common.v1.PageRequest
-	27,  // 98: alveola.tenant.v1.ListInvitationsResponse.invitations:type_name -> alveola.tenant.v1.Invitation
-	134, // 99: alveola.tenant.v1.ListInvitationsResponse.page:type_name -> alveola.common.v1.PageResponse
-	9,   // 100: alveola.tenant.v1.ListDataRequestsRequest.statuses:type_name -> alveola.tenant.v1.DataRequestStatus
-	132, // 101: alveola.tenant.v1.ListDataRequestsRequest.page:type_name -> alveola.common.v1.PageRequest
-	69,  // 102: alveola.tenant.v1.ListDataRequestsResponse.requests:type_name -> alveola.tenant.v1.DataRequest
-	134, // 103: alveola.tenant.v1.ListDataRequestsResponse.page:type_name -> alveola.common.v1.PageResponse
-	9,   // 104: alveola.tenant.v1.UpdateDataRequestStatusRequest.status:type_name -> alveola.tenant.v1.DataRequestStatus
-	127, // 105: alveola.tenant.v1.UpdateDataRequestStatusRequest.actor:type_name -> alveola.common.v1.Actor
-	69,  // 106: alveola.tenant.v1.UpdateDataRequestStatusResponse.request:type_name -> alveola.tenant.v1.DataRequest
-	128, // 107: alveola.tenant.v1.GetRetentionPolicyResponse.effective_from:type_name -> google.protobuf.Timestamp
-	12,  // 108: alveola.tenant.v1.SsoConfig.status:type_name -> alveola.tenant.v1.SsoStatus
-	123, // 109: alveola.tenant.v1.GetSsoConfigResponse.config:type_name -> alveola.tenant.v1.SsoConfig
-	123, // 110: alveola.tenant.v1.UpdateSsoConfigRequest.config:type_name -> alveola.tenant.v1.SsoConfig
-	135, // 111: alveola.tenant.v1.UpdateSsoConfigRequest.update_mask:type_name -> google.protobuf.FieldMask
-	123, // 112: alveola.tenant.v1.UpdateSsoConfigResponse.config:type_name -> alveola.tenant.v1.SsoConfig
-	15,  // 113: alveola.tenant.v1.TenantService.CreateTenant:input_type -> alveola.tenant.v1.CreateTenantRequest
-	17,  // 114: alveola.tenant.v1.TenantService.GetTenant:input_type -> alveola.tenant.v1.GetTenantRequest
-	16,  // 115: alveola.tenant.v1.TenantService.ConfirmOwnerEmail:input_type -> alveola.tenant.v1.ConfirmOwnerEmailRequest
-	18,  // 116: alveola.tenant.v1.TenantService.ListTenants:input_type -> alveola.tenant.v1.ListTenantsRequest
-	20,  // 117: alveola.tenant.v1.TenantService.CheckDeviceQuota:input_type -> alveola.tenant.v1.CheckDeviceQuotaRequest
-	21,  // 118: alveola.tenant.v1.TenantService.CheckRuleQuota:input_type -> alveola.tenant.v1.CheckRuleQuotaRequest
-	22,  // 119: alveola.tenant.v1.TenantService.CheckUserQuota:input_type -> alveola.tenant.v1.CheckUserQuotaRequest
-	50,  // 120: alveola.tenant.v1.TenantService.CheckSiteQuota:input_type -> alveola.tenant.v1.CheckSiteQuotaRequest
-	24,  // 121: alveola.tenant.v1.TenantService.GetUsageReport:input_type -> alveola.tenant.v1.GetUsageReportRequest
-	26,  // 122: alveola.tenant.v1.TenantService.InviteUser:input_type -> alveola.tenant.v1.InviteUserRequest
-	28,  // 123: alveola.tenant.v1.TenantService.AcceptInvitation:input_type -> alveola.tenant.v1.AcceptInvitationRequest
-	29,  // 124: alveola.tenant.v1.TenantService.RevokeInvitation:input_type -> alveola.tenant.v1.RevokeInvitationRequest
-	32,  // 125: alveola.tenant.v1.TenantService.ListMembers:input_type -> alveola.tenant.v1.ListMembersRequest
-	34,  // 126: alveola.tenant.v1.TenantService.AssignRole:input_type -> alveola.tenant.v1.AssignRoleRequest
-	53,  // 127: alveola.tenant.v1.TenantService.RemoveMember:input_type -> alveola.tenant.v1.RemoveMemberRequest
-	36,  // 128: alveola.tenant.v1.TenantService.CreateSite:input_type -> alveola.tenant.v1.CreateSiteRequest
-	37,  // 129: alveola.tenant.v1.TenantService.RenameSite:input_type -> alveola.tenant.v1.RenameSiteRequest
-	39,  // 130: alveola.tenant.v1.TenantService.ListSites:input_type -> alveola.tenant.v1.ListSitesRequest
-	38,  // 131: alveola.tenant.v1.TenantService.GetSite:input_type -> alveola.tenant.v1.GetSiteRequest
-	41,  // 132: alveola.tenant.v1.TenantService.DeleteSite:input_type -> alveola.tenant.v1.DeleteSiteRequest
-	45,  // 133: alveola.tenant.v1.TenantService.GrantSiteRole:input_type -> alveola.tenant.v1.GrantSiteRoleRequest
-	46,  // 134: alveola.tenant.v1.TenantService.RevokeSiteRole:input_type -> alveola.tenant.v1.RevokeSiteRoleRequest
-	48,  // 135: alveola.tenant.v1.TenantService.ListSiteRoles:input_type -> alveola.tenant.v1.ListSiteRolesRequest
-	51,  // 136: alveola.tenant.v1.TenantService.GetEffectiveScope:input_type -> alveola.tenant.v1.GetEffectiveScopeRequest
-	104, // 137: alveola.tenant.v1.TenantService.GetPlanLimits:input_type -> alveola.tenant.v1.GetPlanLimitsRequest
-	106, // 138: alveola.tenant.v1.TenantService.CreateSubscription:input_type -> alveola.tenant.v1.CreateSubscriptionRequest
-	108, // 139: alveola.tenant.v1.TenantService.CancelSubscription:input_type -> alveola.tenant.v1.CancelSubscriptionRequest
-	110, // 140: alveola.tenant.v1.TenantService.ResumeSubscription:input_type -> alveola.tenant.v1.ResumeSubscriptionRequest
-	112, // 141: alveola.tenant.v1.TenantService.HandlePaymentEvent:input_type -> alveola.tenant.v1.HandlePaymentEventRequest
-	114, // 142: alveola.tenant.v1.TenantService.ListInvitations:input_type -> alveola.tenant.v1.ListInvitationsRequest
-	116, // 143: alveola.tenant.v1.TenantService.ListDataRequests:input_type -> alveola.tenant.v1.ListDataRequestsRequest
-	118, // 144: alveola.tenant.v1.TenantService.UpdateDataRequestStatus:input_type -> alveola.tenant.v1.UpdateDataRequestStatusRequest
-	120, // 145: alveola.tenant.v1.TenantService.GetRetentionPolicy:input_type -> alveola.tenant.v1.GetRetentionPolicyRequest
-	122, // 146: alveola.tenant.v1.TenantService.GetSsoConfig:input_type -> alveola.tenant.v1.GetSsoConfigRequest
-	125, // 147: alveola.tenant.v1.TenantService.UpdateSsoConfig:input_type -> alveola.tenant.v1.UpdateSsoConfigRequest
-	56,  // 148: alveola.tenant.v1.TenantService.GetSubscription:input_type -> alveola.tenant.v1.GetSubscriptionRequest
-	57,  // 149: alveola.tenant.v1.TenantService.ChangePlan:input_type -> alveola.tenant.v1.ChangePlanRequest
-	61,  // 150: alveola.tenant.v1.TenantService.ListInvoices:input_type -> alveola.tenant.v1.ListInvoicesRequest
-	64,  // 151: alveola.tenant.v1.TenantService.SuspendForNonPayment:input_type -> alveola.tenant.v1.SuspendForNonPaymentRequest
-	65,  // 152: alveola.tenant.v1.TenantService.ReinstateTenant:input_type -> alveola.tenant.v1.ReinstateTenantRequest
-	66,  // 153: alveola.tenant.v1.TenantService.BlockTenant:input_type -> alveola.tenant.v1.BlockTenantRequest
-	67,  // 154: alveola.tenant.v1.TenantService.UnblockTenant:input_type -> alveola.tenant.v1.UnblockTenantRequest
-	68,  // 155: alveola.tenant.v1.TenantService.SetCustomLimitOverride:input_type -> alveola.tenant.v1.SetCustomLimitOverrideRequest
-	71,  // 156: alveola.tenant.v1.TenantService.RequestDataExport:input_type -> alveola.tenant.v1.RequestDataExportRequest
-	72,  // 157: alveola.tenant.v1.TenantService.RequestDataDeletion:input_type -> alveola.tenant.v1.RequestDataDeletionRequest
-	73,  // 158: alveola.tenant.v1.TenantService.GetDataRequest:input_type -> alveola.tenant.v1.GetDataRequestRequest
-	74,  // 159: alveola.tenant.v1.TenantService.CreateTenant:output_type -> alveola.tenant.v1.CreateTenantResponse
-	75,  // 160: alveola.tenant.v1.TenantService.GetTenant:output_type -> alveola.tenant.v1.GetTenantResponse
-	76,  // 161: alveola.tenant.v1.TenantService.ConfirmOwnerEmail:output_type -> alveola.tenant.v1.ConfirmOwnerEmailResponse
-	77,  // 162: alveola.tenant.v1.TenantService.ListTenants:output_type -> alveola.tenant.v1.ListTenantsResponse
-	78,  // 163: alveola.tenant.v1.TenantService.CheckDeviceQuota:output_type -> alveola.tenant.v1.CheckDeviceQuotaResponse
-	79,  // 164: alveola.tenant.v1.TenantService.CheckRuleQuota:output_type -> alveola.tenant.v1.CheckRuleQuotaResponse
-	80,  // 165: alveola.tenant.v1.TenantService.CheckUserQuota:output_type -> alveola.tenant.v1.CheckUserQuotaResponse
-	81,  // 166: alveola.tenant.v1.TenantService.CheckSiteQuota:output_type -> alveola.tenant.v1.CheckSiteQuotaResponse
-	82,  // 167: alveola.tenant.v1.TenantService.GetUsageReport:output_type -> alveola.tenant.v1.GetUsageReportResponse
-	83,  // 168: alveola.tenant.v1.TenantService.InviteUser:output_type -> alveola.tenant.v1.InviteUserResponse
-	84,  // 169: alveola.tenant.v1.TenantService.AcceptInvitation:output_type -> alveola.tenant.v1.AcceptInvitationResponse
-	30,  // 170: alveola.tenant.v1.TenantService.RevokeInvitation:output_type -> alveola.tenant.v1.RevokeInvitationResponse
-	85,  // 171: alveola.tenant.v1.TenantService.ListMembers:output_type -> alveola.tenant.v1.ListMembersResponse
-	86,  // 172: alveola.tenant.v1.TenantService.AssignRole:output_type -> alveola.tenant.v1.AssignRoleResponse
-	54,  // 173: alveola.tenant.v1.TenantService.RemoveMember:output_type -> alveola.tenant.v1.RemoveMemberResponse
-	87,  // 174: alveola.tenant.v1.TenantService.CreateSite:output_type -> alveola.tenant.v1.CreateSiteResponse
-	88,  // 175: alveola.tenant.v1.TenantService.RenameSite:output_type -> alveola.tenant.v1.RenameSiteResponse
-	89,  // 176: alveola.tenant.v1.TenantService.ListSites:output_type -> alveola.tenant.v1.ListSitesResponse
-	90,  // 177: alveola.tenant.v1.TenantService.GetSite:output_type -> alveola.tenant.v1.GetSiteResponse
-	42,  // 178: alveola.tenant.v1.TenantService.DeleteSite:output_type -> alveola.tenant.v1.DeleteSiteResponse
-	91,  // 179: alveola.tenant.v1.TenantService.GrantSiteRole:output_type -> alveola.tenant.v1.GrantSiteRoleResponse
-	47,  // 180: alveola.tenant.v1.TenantService.RevokeSiteRole:output_type -> alveola.tenant.v1.RevokeSiteRoleResponse
-	92,  // 181: alveola.tenant.v1.TenantService.ListSiteRoles:output_type -> alveola.tenant.v1.ListSiteRolesResponse
-	93,  // 182: alveola.tenant.v1.TenantService.GetEffectiveScope:output_type -> alveola.tenant.v1.GetEffectiveScopeResponse
-	105, // 183: alveola.tenant.v1.TenantService.GetPlanLimits:output_type -> alveola.tenant.v1.GetPlanLimitsResponse
-	107, // 184: alveola.tenant.v1.TenantService.CreateSubscription:output_type -> alveola.tenant.v1.CreateSubscriptionResponse
-	109, // 185: alveola.tenant.v1.TenantService.CancelSubscription:output_type -> alveola.tenant.v1.CancelSubscriptionResponse
-	111, // 186: alveola.tenant.v1.TenantService.ResumeSubscription:output_type -> alveola.tenant.v1.ResumeSubscriptionResponse
-	113, // 187: alveola.tenant.v1.TenantService.HandlePaymentEvent:output_type -> alveola.tenant.v1.HandlePaymentEventResponse
-	115, // 188: alveola.tenant.v1.TenantService.ListInvitations:output_type -> alveola.tenant.v1.ListInvitationsResponse
-	117, // 189: alveola.tenant.v1.TenantService.ListDataRequests:output_type -> alveola.tenant.v1.ListDataRequestsResponse
-	119, // 190: alveola.tenant.v1.TenantService.UpdateDataRequestStatus:output_type -> alveola.tenant.v1.UpdateDataRequestStatusResponse
-	121, // 191: alveola.tenant.v1.TenantService.GetRetentionPolicy:output_type -> alveola.tenant.v1.GetRetentionPolicyResponse
-	124, // 192: alveola.tenant.v1.TenantService.GetSsoConfig:output_type -> alveola.tenant.v1.GetSsoConfigResponse
-	126, // 193: alveola.tenant.v1.TenantService.UpdateSsoConfig:output_type -> alveola.tenant.v1.UpdateSsoConfigResponse
-	94,  // 194: alveola.tenant.v1.TenantService.GetSubscription:output_type -> alveola.tenant.v1.GetSubscriptionResponse
-	58,  // 195: alveola.tenant.v1.TenantService.ChangePlan:output_type -> alveola.tenant.v1.ChangePlanResponse
-	95,  // 196: alveola.tenant.v1.TenantService.ListInvoices:output_type -> alveola.tenant.v1.ListInvoicesResponse
-	96,  // 197: alveola.tenant.v1.TenantService.SuspendForNonPayment:output_type -> alveola.tenant.v1.SuspendForNonPaymentResponse
-	97,  // 198: alveola.tenant.v1.TenantService.ReinstateTenant:output_type -> alveola.tenant.v1.ReinstateTenantResponse
-	98,  // 199: alveola.tenant.v1.TenantService.BlockTenant:output_type -> alveola.tenant.v1.BlockTenantResponse
-	99,  // 200: alveola.tenant.v1.TenantService.UnblockTenant:output_type -> alveola.tenant.v1.UnblockTenantResponse
-	100, // 201: alveola.tenant.v1.TenantService.SetCustomLimitOverride:output_type -> alveola.tenant.v1.SetCustomLimitOverrideResponse
-	101, // 202: alveola.tenant.v1.TenantService.RequestDataExport:output_type -> alveola.tenant.v1.RequestDataExportResponse
-	102, // 203: alveola.tenant.v1.TenantService.RequestDataDeletion:output_type -> alveola.tenant.v1.RequestDataDeletionResponse
-	103, // 204: alveola.tenant.v1.TenantService.GetDataRequest:output_type -> alveola.tenant.v1.GetDataRequestResponse
-	159, // [159:205] is the sub-list for method output_type
-	113, // [113:159] is the sub-list for method input_type
-	113, // [113:113] is the sub-list for extension type_name
-	113, // [113:113] is the sub-list for extension extendee
-	0,   // [0:113] is the sub-list for field type_name
+	132, // 28: alveola.tenant.v1.ListSiteRolesRequest.page:type_name -> alveola.common.v1.PageRequest
+	44,  // 29: alveola.tenant.v1.SiteRoleGrantList.grants:type_name -> alveola.tenant.v1.SiteRoleGrant
+	133, // 30: alveola.tenant.v1.SiteRoleGrantList.page:type_name -> alveola.common.v1.PageResponse
+	130, // 31: alveola.tenant.v1.EffectiveScope.org_role:type_name -> alveola.common.v1.OrgRole
+	44,  // 32: alveola.tenant.v1.EffectiveScope.site_grants:type_name -> alveola.tenant.v1.SiteRoleGrant
+	129, // 33: alveola.tenant.v1.Subscription.plan:type_name -> alveola.common.v1.Plan
+	1,   // 34: alveola.tenant.v1.Subscription.provider:type_name -> alveola.tenant.v1.PaymentProvider
+	6,   // 35: alveola.tenant.v1.Subscription.status:type_name -> alveola.tenant.v1.SubscriptionStatus
+	128, // 36: alveola.tenant.v1.Subscription.period_start:type_name -> google.protobuf.Timestamp
+	128, // 37: alveola.tenant.v1.Subscription.period_end:type_name -> google.protobuf.Timestamp
+	128, // 38: alveola.tenant.v1.Subscription.grace_period_ends_at:type_name -> google.protobuf.Timestamp
+	129, // 39: alveola.tenant.v1.ChangePlanRequest.new_plan:type_name -> alveola.common.v1.Plan
+	55,  // 40: alveola.tenant.v1.ChangePlanResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	59,  // 41: alveola.tenant.v1.ChangePlanResponse.blocking:type_name -> alveola.tenant.v1.ExcessResource
+	60,  // 42: alveola.tenant.v1.ChangePlanResponse.retention_warning:type_name -> alveola.tenant.v1.RetentionReduction
+	2,   // 43: alveola.tenant.v1.ExcessResource.kind:type_name -> alveola.tenant.v1.ExcessResourceKind
+	132, // 44: alveola.tenant.v1.ListInvoicesRequest.page:type_name -> alveola.common.v1.PageRequest
+	7,   // 45: alveola.tenant.v1.Invoice.status:type_name -> alveola.tenant.v1.InvoiceStatus
+	128, // 46: alveola.tenant.v1.Invoice.period_start:type_name -> google.protobuf.Timestamp
+	128, // 47: alveola.tenant.v1.Invoice.period_end:type_name -> google.protobuf.Timestamp
+	62,  // 48: alveola.tenant.v1.InvoicePage.invoices:type_name -> alveola.tenant.v1.Invoice
+	13,  // 49: alveola.tenant.v1.SetCustomLimitOverrideRequest.override:type_name -> alveola.tenant.v1.CustomLimitOverride
+	8,   // 50: alveola.tenant.v1.DataRequest.kind:type_name -> alveola.tenant.v1.DataRequestKind
+	9,   // 51: alveola.tenant.v1.DataRequest.status:type_name -> alveola.tenant.v1.DataRequestStatus
+	128, // 52: alveola.tenant.v1.DataRequest.requested_at:type_name -> google.protobuf.Timestamp
+	128, // 53: alveola.tenant.v1.DataRequest.due_at:type_name -> google.protobuf.Timestamp
+	128, // 54: alveola.tenant.v1.DataRequest.completed_at:type_name -> google.protobuf.Timestamp
+	127, // 55: alveola.tenant.v1.DataRequest.requested_by:type_name -> alveola.common.v1.Actor
+	70,  // 56: alveola.tenant.v1.DataRequest.steps:type_name -> alveola.tenant.v1.DeletionStep
+	3,   // 57: alveola.tenant.v1.DeletionStep.status:type_name -> alveola.tenant.v1.DeletionStepStatus
+	128, // 58: alveola.tenant.v1.DeletionStep.completed_at:type_name -> google.protobuf.Timestamp
+	14,  // 59: alveola.tenant.v1.CreateTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 60: alveola.tenant.v1.GetTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 61: alveola.tenant.v1.ConfirmOwnerEmailResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	19,  // 62: alveola.tenant.v1.ListTenantsResponse.result:type_name -> alveola.tenant.v1.TenantPage
+	23,  // 63: alveola.tenant.v1.CheckDeviceQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
+	23,  // 64: alveola.tenant.v1.CheckRuleQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
+	23,  // 65: alveola.tenant.v1.CheckUserQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
+	23,  // 66: alveola.tenant.v1.CheckSiteQuotaResponse.result:type_name -> alveola.tenant.v1.QuotaCheckResponse
+	25,  // 67: alveola.tenant.v1.GetUsageReportResponse.usage:type_name -> alveola.tenant.v1.UsageReport
+	27,  // 68: alveola.tenant.v1.InviteUserResponse.invitation:type_name -> alveola.tenant.v1.Invitation
+	31,  // 69: alveola.tenant.v1.AcceptInvitationResponse.membership:type_name -> alveola.tenant.v1.Membership
+	33,  // 70: alveola.tenant.v1.ListMembersResponse.result:type_name -> alveola.tenant.v1.MembershipList
+	31,  // 71: alveola.tenant.v1.AssignRoleResponse.membership:type_name -> alveola.tenant.v1.Membership
+	35,  // 72: alveola.tenant.v1.CreateSiteResponse.site:type_name -> alveola.tenant.v1.Site
+	35,  // 73: alveola.tenant.v1.RenameSiteResponse.site:type_name -> alveola.tenant.v1.Site
+	40,  // 74: alveola.tenant.v1.ListSitesResponse.result:type_name -> alveola.tenant.v1.SitePage
+	35,  // 75: alveola.tenant.v1.GetSiteResponse.site:type_name -> alveola.tenant.v1.Site
+	44,  // 76: alveola.tenant.v1.GrantSiteRoleResponse.grant:type_name -> alveola.tenant.v1.SiteRoleGrant
+	49,  // 77: alveola.tenant.v1.ListSiteRolesResponse.result:type_name -> alveola.tenant.v1.SiteRoleGrantList
+	52,  // 78: alveola.tenant.v1.GetEffectiveScopeResponse.scope:type_name -> alveola.tenant.v1.EffectiveScope
+	55,  // 79: alveola.tenant.v1.GetSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	63,  // 80: alveola.tenant.v1.ListInvoicesResponse.result:type_name -> alveola.tenant.v1.InvoicePage
+	14,  // 81: alveola.tenant.v1.SuspendForNonPaymentResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 82: alveola.tenant.v1.ReinstateTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 83: alveola.tenant.v1.BlockTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 84: alveola.tenant.v1.UnblockTenantResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	14,  // 85: alveola.tenant.v1.SetCustomLimitOverrideResponse.tenant:type_name -> alveola.tenant.v1.Tenant
+	69,  // 86: alveola.tenant.v1.RequestDataExportResponse.request:type_name -> alveola.tenant.v1.DataRequest
+	69,  // 87: alveola.tenant.v1.RequestDataDeletionResponse.request:type_name -> alveola.tenant.v1.DataRequest
+	69,  // 88: alveola.tenant.v1.GetDataRequestResponse.request:type_name -> alveola.tenant.v1.DataRequest
+	129, // 89: alveola.tenant.v1.GetPlanLimitsResponse.plan:type_name -> alveola.common.v1.Plan
+	134, // 90: alveola.tenant.v1.GetPlanLimitsResponse.available_channels:type_name -> alveola.common.v1.Channel
+	128, // 91: alveola.tenant.v1.GetPlanLimitsResponse.override_expires_at:type_name -> google.protobuf.Timestamp
+	129, // 92: alveola.tenant.v1.CreateSubscriptionRequest.plan:type_name -> alveola.common.v1.Plan
+	11,  // 93: alveola.tenant.v1.CreateSubscriptionRequest.billing_period:type_name -> alveola.tenant.v1.BillingPeriod
+	10,  // 94: alveola.tenant.v1.CreateSubscriptionRequest.payment_method:type_name -> alveola.tenant.v1.PaymentMethod
+	55,  // 95: alveola.tenant.v1.CreateSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	55,  // 96: alveola.tenant.v1.CancelSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	55,  // 97: alveola.tenant.v1.ResumeSubscriptionResponse.subscription:type_name -> alveola.tenant.v1.Subscription
+	4,   // 98: alveola.tenant.v1.ListInvitationsRequest.statuses:type_name -> alveola.tenant.v1.InvitationStatus
+	132, // 99: alveola.tenant.v1.ListInvitationsRequest.page:type_name -> alveola.common.v1.PageRequest
+	27,  // 100: alveola.tenant.v1.ListInvitationsResponse.invitations:type_name -> alveola.tenant.v1.Invitation
+	133, // 101: alveola.tenant.v1.ListInvitationsResponse.page:type_name -> alveola.common.v1.PageResponse
+	9,   // 102: alveola.tenant.v1.ListDataRequestsRequest.statuses:type_name -> alveola.tenant.v1.DataRequestStatus
+	132, // 103: alveola.tenant.v1.ListDataRequestsRequest.page:type_name -> alveola.common.v1.PageRequest
+	69,  // 104: alveola.tenant.v1.ListDataRequestsResponse.requests:type_name -> alveola.tenant.v1.DataRequest
+	133, // 105: alveola.tenant.v1.ListDataRequestsResponse.page:type_name -> alveola.common.v1.PageResponse
+	9,   // 106: alveola.tenant.v1.UpdateDataRequestStatusRequest.status:type_name -> alveola.tenant.v1.DataRequestStatus
+	127, // 107: alveola.tenant.v1.UpdateDataRequestStatusRequest.actor:type_name -> alveola.common.v1.Actor
+	69,  // 108: alveola.tenant.v1.UpdateDataRequestStatusResponse.request:type_name -> alveola.tenant.v1.DataRequest
+	128, // 109: alveola.tenant.v1.GetRetentionPolicyResponse.effective_from:type_name -> google.protobuf.Timestamp
+	12,  // 110: alveola.tenant.v1.SsoConfig.status:type_name -> alveola.tenant.v1.SsoStatus
+	123, // 111: alveola.tenant.v1.GetSsoConfigResponse.config:type_name -> alveola.tenant.v1.SsoConfig
+	123, // 112: alveola.tenant.v1.UpdateSsoConfigRequest.config:type_name -> alveola.tenant.v1.SsoConfig
+	135, // 113: alveola.tenant.v1.UpdateSsoConfigRequest.update_mask:type_name -> google.protobuf.FieldMask
+	123, // 114: alveola.tenant.v1.UpdateSsoConfigResponse.config:type_name -> alveola.tenant.v1.SsoConfig
+	15,  // 115: alveola.tenant.v1.TenantService.CreateTenant:input_type -> alveola.tenant.v1.CreateTenantRequest
+	17,  // 116: alveola.tenant.v1.TenantService.GetTenant:input_type -> alveola.tenant.v1.GetTenantRequest
+	16,  // 117: alveola.tenant.v1.TenantService.ConfirmOwnerEmail:input_type -> alveola.tenant.v1.ConfirmOwnerEmailRequest
+	18,  // 118: alveola.tenant.v1.TenantService.ListTenants:input_type -> alveola.tenant.v1.ListTenantsRequest
+	20,  // 119: alveola.tenant.v1.TenantService.CheckDeviceQuota:input_type -> alveola.tenant.v1.CheckDeviceQuotaRequest
+	21,  // 120: alveola.tenant.v1.TenantService.CheckRuleQuota:input_type -> alveola.tenant.v1.CheckRuleQuotaRequest
+	22,  // 121: alveola.tenant.v1.TenantService.CheckUserQuota:input_type -> alveola.tenant.v1.CheckUserQuotaRequest
+	50,  // 122: alveola.tenant.v1.TenantService.CheckSiteQuota:input_type -> alveola.tenant.v1.CheckSiteQuotaRequest
+	24,  // 123: alveola.tenant.v1.TenantService.GetUsageReport:input_type -> alveola.tenant.v1.GetUsageReportRequest
+	26,  // 124: alveola.tenant.v1.TenantService.InviteUser:input_type -> alveola.tenant.v1.InviteUserRequest
+	28,  // 125: alveola.tenant.v1.TenantService.AcceptInvitation:input_type -> alveola.tenant.v1.AcceptInvitationRequest
+	29,  // 126: alveola.tenant.v1.TenantService.RevokeInvitation:input_type -> alveola.tenant.v1.RevokeInvitationRequest
+	32,  // 127: alveola.tenant.v1.TenantService.ListMembers:input_type -> alveola.tenant.v1.ListMembersRequest
+	34,  // 128: alveola.tenant.v1.TenantService.AssignRole:input_type -> alveola.tenant.v1.AssignRoleRequest
+	53,  // 129: alveola.tenant.v1.TenantService.RemoveMember:input_type -> alveola.tenant.v1.RemoveMemberRequest
+	36,  // 130: alveola.tenant.v1.TenantService.CreateSite:input_type -> alveola.tenant.v1.CreateSiteRequest
+	37,  // 131: alveola.tenant.v1.TenantService.RenameSite:input_type -> alveola.tenant.v1.RenameSiteRequest
+	39,  // 132: alveola.tenant.v1.TenantService.ListSites:input_type -> alveola.tenant.v1.ListSitesRequest
+	38,  // 133: alveola.tenant.v1.TenantService.GetSite:input_type -> alveola.tenant.v1.GetSiteRequest
+	41,  // 134: alveola.tenant.v1.TenantService.DeleteSite:input_type -> alveola.tenant.v1.DeleteSiteRequest
+	45,  // 135: alveola.tenant.v1.TenantService.GrantSiteRole:input_type -> alveola.tenant.v1.GrantSiteRoleRequest
+	46,  // 136: alveola.tenant.v1.TenantService.RevokeSiteRole:input_type -> alveola.tenant.v1.RevokeSiteRoleRequest
+	48,  // 137: alveola.tenant.v1.TenantService.ListSiteRoles:input_type -> alveola.tenant.v1.ListSiteRolesRequest
+	51,  // 138: alveola.tenant.v1.TenantService.GetEffectiveScope:input_type -> alveola.tenant.v1.GetEffectiveScopeRequest
+	104, // 139: alveola.tenant.v1.TenantService.GetPlanLimits:input_type -> alveola.tenant.v1.GetPlanLimitsRequest
+	106, // 140: alveola.tenant.v1.TenantService.CreateSubscription:input_type -> alveola.tenant.v1.CreateSubscriptionRequest
+	108, // 141: alveola.tenant.v1.TenantService.CancelSubscription:input_type -> alveola.tenant.v1.CancelSubscriptionRequest
+	110, // 142: alveola.tenant.v1.TenantService.ResumeSubscription:input_type -> alveola.tenant.v1.ResumeSubscriptionRequest
+	112, // 143: alveola.tenant.v1.TenantService.HandlePaymentEvent:input_type -> alveola.tenant.v1.HandlePaymentEventRequest
+	114, // 144: alveola.tenant.v1.TenantService.ListInvitations:input_type -> alveola.tenant.v1.ListInvitationsRequest
+	116, // 145: alveola.tenant.v1.TenantService.ListDataRequests:input_type -> alveola.tenant.v1.ListDataRequestsRequest
+	118, // 146: alveola.tenant.v1.TenantService.UpdateDataRequestStatus:input_type -> alveola.tenant.v1.UpdateDataRequestStatusRequest
+	120, // 147: alveola.tenant.v1.TenantService.GetRetentionPolicy:input_type -> alveola.tenant.v1.GetRetentionPolicyRequest
+	122, // 148: alveola.tenant.v1.TenantService.GetSsoConfig:input_type -> alveola.tenant.v1.GetSsoConfigRequest
+	125, // 149: alveola.tenant.v1.TenantService.UpdateSsoConfig:input_type -> alveola.tenant.v1.UpdateSsoConfigRequest
+	56,  // 150: alveola.tenant.v1.TenantService.GetSubscription:input_type -> alveola.tenant.v1.GetSubscriptionRequest
+	57,  // 151: alveola.tenant.v1.TenantService.ChangePlan:input_type -> alveola.tenant.v1.ChangePlanRequest
+	61,  // 152: alveola.tenant.v1.TenantService.ListInvoices:input_type -> alveola.tenant.v1.ListInvoicesRequest
+	64,  // 153: alveola.tenant.v1.TenantService.SuspendForNonPayment:input_type -> alveola.tenant.v1.SuspendForNonPaymentRequest
+	65,  // 154: alveola.tenant.v1.TenantService.ReinstateTenant:input_type -> alveola.tenant.v1.ReinstateTenantRequest
+	66,  // 155: alveola.tenant.v1.TenantService.BlockTenant:input_type -> alveola.tenant.v1.BlockTenantRequest
+	67,  // 156: alveola.tenant.v1.TenantService.UnblockTenant:input_type -> alveola.tenant.v1.UnblockTenantRequest
+	68,  // 157: alveola.tenant.v1.TenantService.SetCustomLimitOverride:input_type -> alveola.tenant.v1.SetCustomLimitOverrideRequest
+	71,  // 158: alveola.tenant.v1.TenantService.RequestDataExport:input_type -> alveola.tenant.v1.RequestDataExportRequest
+	72,  // 159: alveola.tenant.v1.TenantService.RequestDataDeletion:input_type -> alveola.tenant.v1.RequestDataDeletionRequest
+	73,  // 160: alveola.tenant.v1.TenantService.GetDataRequest:input_type -> alveola.tenant.v1.GetDataRequestRequest
+	74,  // 161: alveola.tenant.v1.TenantService.CreateTenant:output_type -> alveola.tenant.v1.CreateTenantResponse
+	75,  // 162: alveola.tenant.v1.TenantService.GetTenant:output_type -> alveola.tenant.v1.GetTenantResponse
+	76,  // 163: alveola.tenant.v1.TenantService.ConfirmOwnerEmail:output_type -> alveola.tenant.v1.ConfirmOwnerEmailResponse
+	77,  // 164: alveola.tenant.v1.TenantService.ListTenants:output_type -> alveola.tenant.v1.ListTenantsResponse
+	78,  // 165: alveola.tenant.v1.TenantService.CheckDeviceQuota:output_type -> alveola.tenant.v1.CheckDeviceQuotaResponse
+	79,  // 166: alveola.tenant.v1.TenantService.CheckRuleQuota:output_type -> alveola.tenant.v1.CheckRuleQuotaResponse
+	80,  // 167: alveola.tenant.v1.TenantService.CheckUserQuota:output_type -> alveola.tenant.v1.CheckUserQuotaResponse
+	81,  // 168: alveola.tenant.v1.TenantService.CheckSiteQuota:output_type -> alveola.tenant.v1.CheckSiteQuotaResponse
+	82,  // 169: alveola.tenant.v1.TenantService.GetUsageReport:output_type -> alveola.tenant.v1.GetUsageReportResponse
+	83,  // 170: alveola.tenant.v1.TenantService.InviteUser:output_type -> alveola.tenant.v1.InviteUserResponse
+	84,  // 171: alveola.tenant.v1.TenantService.AcceptInvitation:output_type -> alveola.tenant.v1.AcceptInvitationResponse
+	30,  // 172: alveola.tenant.v1.TenantService.RevokeInvitation:output_type -> alveola.tenant.v1.RevokeInvitationResponse
+	85,  // 173: alveola.tenant.v1.TenantService.ListMembers:output_type -> alveola.tenant.v1.ListMembersResponse
+	86,  // 174: alveola.tenant.v1.TenantService.AssignRole:output_type -> alveola.tenant.v1.AssignRoleResponse
+	54,  // 175: alveola.tenant.v1.TenantService.RemoveMember:output_type -> alveola.tenant.v1.RemoveMemberResponse
+	87,  // 176: alveola.tenant.v1.TenantService.CreateSite:output_type -> alveola.tenant.v1.CreateSiteResponse
+	88,  // 177: alveola.tenant.v1.TenantService.RenameSite:output_type -> alveola.tenant.v1.RenameSiteResponse
+	89,  // 178: alveola.tenant.v1.TenantService.ListSites:output_type -> alveola.tenant.v1.ListSitesResponse
+	90,  // 179: alveola.tenant.v1.TenantService.GetSite:output_type -> alveola.tenant.v1.GetSiteResponse
+	42,  // 180: alveola.tenant.v1.TenantService.DeleteSite:output_type -> alveola.tenant.v1.DeleteSiteResponse
+	91,  // 181: alveola.tenant.v1.TenantService.GrantSiteRole:output_type -> alveola.tenant.v1.GrantSiteRoleResponse
+	47,  // 182: alveola.tenant.v1.TenantService.RevokeSiteRole:output_type -> alveola.tenant.v1.RevokeSiteRoleResponse
+	92,  // 183: alveola.tenant.v1.TenantService.ListSiteRoles:output_type -> alveola.tenant.v1.ListSiteRolesResponse
+	93,  // 184: alveola.tenant.v1.TenantService.GetEffectiveScope:output_type -> alveola.tenant.v1.GetEffectiveScopeResponse
+	105, // 185: alveola.tenant.v1.TenantService.GetPlanLimits:output_type -> alveola.tenant.v1.GetPlanLimitsResponse
+	107, // 186: alveola.tenant.v1.TenantService.CreateSubscription:output_type -> alveola.tenant.v1.CreateSubscriptionResponse
+	109, // 187: alveola.tenant.v1.TenantService.CancelSubscription:output_type -> alveola.tenant.v1.CancelSubscriptionResponse
+	111, // 188: alveola.tenant.v1.TenantService.ResumeSubscription:output_type -> alveola.tenant.v1.ResumeSubscriptionResponse
+	113, // 189: alveola.tenant.v1.TenantService.HandlePaymentEvent:output_type -> alveola.tenant.v1.HandlePaymentEventResponse
+	115, // 190: alveola.tenant.v1.TenantService.ListInvitations:output_type -> alveola.tenant.v1.ListInvitationsResponse
+	117, // 191: alveola.tenant.v1.TenantService.ListDataRequests:output_type -> alveola.tenant.v1.ListDataRequestsResponse
+	119, // 192: alveola.tenant.v1.TenantService.UpdateDataRequestStatus:output_type -> alveola.tenant.v1.UpdateDataRequestStatusResponse
+	121, // 193: alveola.tenant.v1.TenantService.GetRetentionPolicy:output_type -> alveola.tenant.v1.GetRetentionPolicyResponse
+	124, // 194: alveola.tenant.v1.TenantService.GetSsoConfig:output_type -> alveola.tenant.v1.GetSsoConfigResponse
+	126, // 195: alveola.tenant.v1.TenantService.UpdateSsoConfig:output_type -> alveola.tenant.v1.UpdateSsoConfigResponse
+	94,  // 196: alveola.tenant.v1.TenantService.GetSubscription:output_type -> alveola.tenant.v1.GetSubscriptionResponse
+	58,  // 197: alveola.tenant.v1.TenantService.ChangePlan:output_type -> alveola.tenant.v1.ChangePlanResponse
+	95,  // 198: alveola.tenant.v1.TenantService.ListInvoices:output_type -> alveola.tenant.v1.ListInvoicesResponse
+	96,  // 199: alveola.tenant.v1.TenantService.SuspendForNonPayment:output_type -> alveola.tenant.v1.SuspendForNonPaymentResponse
+	97,  // 200: alveola.tenant.v1.TenantService.ReinstateTenant:output_type -> alveola.tenant.v1.ReinstateTenantResponse
+	98,  // 201: alveola.tenant.v1.TenantService.BlockTenant:output_type -> alveola.tenant.v1.BlockTenantResponse
+	99,  // 202: alveola.tenant.v1.TenantService.UnblockTenant:output_type -> alveola.tenant.v1.UnblockTenantResponse
+	100, // 203: alveola.tenant.v1.TenantService.SetCustomLimitOverride:output_type -> alveola.tenant.v1.SetCustomLimitOverrideResponse
+	101, // 204: alveola.tenant.v1.TenantService.RequestDataExport:output_type -> alveola.tenant.v1.RequestDataExportResponse
+	102, // 205: alveola.tenant.v1.TenantService.RequestDataDeletion:output_type -> alveola.tenant.v1.RequestDataDeletionResponse
+	103, // 206: alveola.tenant.v1.TenantService.GetDataRequest:output_type -> alveola.tenant.v1.GetDataRequestResponse
+	161, // [161:207] is the sub-list for method output_type
+	115, // [115:161] is the sub-list for method input_type
+	115, // [115:115] is the sub-list for extension type_name
+	115, // [115:115] is the sub-list for extension extendee
+	0,   // [0:115] is the sub-list for field type_name
 }
 
 func init() { file_alveola_tenant_v1_tenant_proto_init() }
