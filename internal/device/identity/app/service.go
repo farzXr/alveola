@@ -404,3 +404,48 @@ func (s *Service) ForceRebindDevice(ctx context.Context, req port.ForceRebindDev
 	}
 	return port.ForceRebindDeviceResponse{Device: deviceInfo(d), NewClaimCode: code.Display()}, nil
 }
+
+// PurgeTenantData — port.DeviceRegistry (FR-47, R1.5.3): привязанные
+// устройства организации отвязываются по одному тем же путём, что
+// отвязка администратором (функция devices.unbind, И-2; отношения движка
+// и событие UNBOUND с отзывом сертификата — в той же транзакции). Страницы
+// читаются с начала, пока устройства есть: отвязанное из перечня
+// выпадает. Устройство, отвязанное параллельно, — не ошибка.
+func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.PurgeTenantDataResponse{}, errNoTenant
+	}
+	if s.binder == nil {
+		return port.PurgeTenantDataResponse{}, errNoBinder
+	}
+	var out port.PurgeTenantDataResponse
+	seen := map[uuid.UUID]bool{}
+	for {
+		var page []domain.Device
+		err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
+			page, err = s.repo.List(ctx, tx, ListFilter{Limit: maxPageLimit})
+			return err
+		})
+		if err != nil {
+			return out, fmt.Errorf("device: устройства организации: %w", err)
+		}
+		if len(page) == 0 {
+			return out, nil
+		}
+		for _, d := range page {
+			if seen[d.ID] {
+				// Устройство осталось в организации после отвязки — повтор
+				// пройдёт тот же путь: прервать, задание повторит шаг.
+				return out, fmt.Errorf("device: устройство %s не отвязано", d.ID)
+			}
+			seen[d.ID] = true
+			_, _, err := s.binder.Unbind(ctx, port.UnbindDeviceRequest{TenantID: req.TenantID, DeviceID: d.ID})
+			if err != nil && !apperr.Is(err, apperr.NotFound) {
+				return out, fmt.Errorf("device: отвязка устройства %s: %w", d.ID, err)
+			}
+			if err == nil {
+				out.UnboundDevices++
+			}
+		}
+	}
+}

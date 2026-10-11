@@ -15,9 +15,8 @@ import (
 // раздел 2.2). На R0–R1 его реализует internal/telemetry/aggregation/app
 // внутри процесса, на R2 — gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы: выгрузку, удаление данных
-// организации и пересчёт агрегатов (R1) добавят задачи, которые их
-// реализуют.
+// Объявлены только реализованные методы: пересчёт агрегатов (R1)
+// добавит задача, которая его реализует.
 type TelemetryAggregation interface {
 	// GetLatestReadings — последнее показание каждого устройства
 	// организации (FR-25a). Показания других организаций не возвращаются
@@ -47,6 +46,11 @@ type TelemetryAggregation interface {
 	// 4). Отличие от .proto: поток ответов с адресом архива заменён записью
 	// в w — на R2 gRPC-клиент порта перекладывает поток в тот же w.
 	ExportHistory(ctx context.Context, req ExportHistoryRequest, w io.Writer) (ExportHistoryResponse, error)
+	// PurgeTenantData — удаление показаний и агрегатов организации (FR-47;
+	// R1.5.3; 06-data-contracts.md, раздел 4.4: DELETE … WHERE tenant_id по
+	// всем трём таблицам). Идемпотентно: повтор после удаления —
+	// AlreadyPurged. Вызывает планировщик (шаг саги).
+	PurgeTenantData(ctx context.Context, req PurgeTenantDataRequest) (PurgeTenantDataResponse, error)
 }
 
 // Перечисления и сообщения контракта объявлены в domain и доступны
@@ -153,6 +157,21 @@ type ExportHistoryRequest struct {
 // завершённого потока): строк записано.
 type ExportHistoryResponse struct {
 	RowsWritten int64
+}
+
+// PurgeTenantDataRequest — сообщение PurgeTenantDataRequest.
+type PurgeTenantDataRequest struct {
+	TenantID      uuid.UUID
+	DataRequestID uuid.UUID
+}
+
+// PurgeTenantDataResponse — сообщение PurgeTenantDataResponse: строк
+// удалено по уровням; AlreadyPurged — удалять было нечего.
+type PurgeTenantDataResponse struct {
+	DeletedReadings int64
+	DeletedHourly   int64
+	DeletedDaily    int64
+	AlreadyPurged   bool
 }
 
 // ExportRow — показание в выгрузке.

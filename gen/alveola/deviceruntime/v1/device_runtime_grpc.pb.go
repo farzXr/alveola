@@ -24,6 +24,7 @@ const (
 	DeviceRuntimeService_EnqueueCommand_FullMethodName       = "/alveola.deviceruntime.v1.DeviceRuntimeService/EnqueueCommand"
 	DeviceRuntimeService_GetCommand_FullMethodName           = "/alveola.deviceruntime.v1.DeviceRuntimeService/GetCommand"
 	DeviceRuntimeService_ListCommands_FullMethodName         = "/alveola.deviceruntime.v1.DeviceRuntimeService/ListCommands"
+	DeviceRuntimeService_PurgeTenantData_FullMethodName      = "/alveola.deviceruntime.v1.DeviceRuntimeService/PurgeTenantData"
 )
 
 // DeviceRuntimeServiceClient is the client API for DeviceRuntimeService service.
@@ -52,6 +53,9 @@ type DeviceRuntimeServiceClient interface {
 	EnqueueCommand(ctx context.Context, in *EnqueueCommandRequest, opts ...grpc.CallOption) (*EnqueueCommandResponse, error)
 	GetCommand(ctx context.Context, in *GetCommandRequest, opts ...grpc.CallOption) (*GetCommandResponse, error)
 	ListCommands(ctx context.Context, in *ListCommandsRequest, opts ...grpc.CallOption) (*ListCommandsResponse, error)
+	// Удаление данных организации (FR-47, R1.5.3): команды устройствам
+	// организации. Идемпотентно. Вызывает планировщик (шаг саги).
+	PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error)
 }
 
 type deviceRuntimeServiceClient struct {
@@ -112,6 +116,16 @@ func (c *deviceRuntimeServiceClient) ListCommands(ctx context.Context, in *ListC
 	return out, nil
 }
 
+func (c *deviceRuntimeServiceClient) PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PurgeTenantDataResponse)
+	err := c.cc.Invoke(ctx, DeviceRuntimeService_PurgeTenantData_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DeviceRuntimeServiceServer is the server API for DeviceRuntimeService service.
 // All implementations must embed UnimplementedDeviceRuntimeServiceServer
 // for forward compatibility.
@@ -138,6 +152,9 @@ type DeviceRuntimeServiceServer interface {
 	EnqueueCommand(context.Context, *EnqueueCommandRequest) (*EnqueueCommandResponse, error)
 	GetCommand(context.Context, *GetCommandRequest) (*GetCommandResponse, error)
 	ListCommands(context.Context, *ListCommandsRequest) (*ListCommandsResponse, error)
+	// Удаление данных организации (FR-47, R1.5.3): команды устройствам
+	// организации. Идемпотентно. Вызывает планировщик (шаг саги).
+	PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error)
 	mustEmbedUnimplementedDeviceRuntimeServiceServer()
 }
 
@@ -162,6 +179,9 @@ func (UnimplementedDeviceRuntimeServiceServer) GetCommand(context.Context, *GetC
 }
 func (UnimplementedDeviceRuntimeServiceServer) ListCommands(context.Context, *ListCommandsRequest) (*ListCommandsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListCommands not implemented")
+}
+func (UnimplementedDeviceRuntimeServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
 }
 func (UnimplementedDeviceRuntimeServiceServer) mustEmbedUnimplementedDeviceRuntimeServiceServer() {}
 func (UnimplementedDeviceRuntimeServiceServer) testEmbeddedByValue()                              {}
@@ -274,6 +294,24 @@ func _DeviceRuntimeService_ListCommands_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DeviceRuntimeService_PurgeTenantData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PurgeTenantDataRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeviceRuntimeServiceServer).PurgeTenantData(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeviceRuntimeService_PurgeTenantData_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeviceRuntimeServiceServer).PurgeTenantData(ctx, req.(*PurgeTenantDataRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DeviceRuntimeService_ServiceDesc is the grpc.ServiceDesc for DeviceRuntimeService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -300,6 +338,10 @@ var DeviceRuntimeService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListCommands",
 			Handler:    _DeviceRuntimeService_ListCommands_Handler,
+		},
+		{
+			MethodName: "PurgeTenantData",
+			Handler:    _DeviceRuntimeService_PurgeTenantData_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -65,6 +65,7 @@ const (
 	TenantService_RequestDataExport_FullMethodName       = "/alveola.tenant.v1.TenantService/RequestDataExport"
 	TenantService_RequestDataDeletion_FullMethodName     = "/alveola.tenant.v1.TenantService/RequestDataDeletion"
 	TenantService_GetDataRequest_FullMethodName          = "/alveola.tenant.v1.TenantService/GetDataRequest"
+	TenantService_PurgeTenantData_FullMethodName         = "/alveola.tenant.v1.TenantService/PurgeTenantData"
 )
 
 // TenantServiceClient is the client API for TenantService service.
@@ -181,6 +182,11 @@ type TenantServiceClient interface {
 	RequestDataExport(ctx context.Context, in *RequestDataExportRequest, opts ...grpc.CallOption) (*RequestDataExportResponse, error)
 	RequestDataDeletion(ctx context.Context, in *RequestDataDeletionRequest, opts ...grpc.CallOption) (*RequestDataDeletionResponse, error)
 	GetDataRequest(ctx context.Context, in *GetDataRequestRequest, opts ...grpc.CallOption) (*GetDataRequestResponse, error)
+	// Удаление данных организации (FR-47, R1.5.3): часть part — площадки с
+	// ролями на них либо участники, приглашения и сама организация. Запись
+	// заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
+	// Вызывает планировщик (шаги саги).
+	PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error)
 }
 
 type tenantServiceClient struct {
@@ -651,6 +657,16 @@ func (c *tenantServiceClient) GetDataRequest(ctx context.Context, in *GetDataReq
 	return out, nil
 }
 
+func (c *tenantServiceClient) PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PurgeTenantDataResponse)
+	err := c.cc.Invoke(ctx, TenantService_PurgeTenantData_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TenantServiceServer is the server API for TenantService service.
 // All implementations must embed UnimplementedTenantServiceServer
 // for forward compatibility.
@@ -765,6 +781,11 @@ type TenantServiceServer interface {
 	RequestDataExport(context.Context, *RequestDataExportRequest) (*RequestDataExportResponse, error)
 	RequestDataDeletion(context.Context, *RequestDataDeletionRequest) (*RequestDataDeletionResponse, error)
 	GetDataRequest(context.Context, *GetDataRequestRequest) (*GetDataRequestResponse, error)
+	// Удаление данных организации (FR-47, R1.5.3): часть part — площадки с
+	// ролями на них либо участники, приглашения и сама организация. Запись
+	// заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
+	// Вызывает планировщик (шаги саги).
+	PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error)
 	mustEmbedUnimplementedTenantServiceServer()
 }
 
@@ -912,6 +933,9 @@ func (UnimplementedTenantServiceServer) RequestDataDeletion(context.Context, *Re
 }
 func (UnimplementedTenantServiceServer) GetDataRequest(context.Context, *GetDataRequestRequest) (*GetDataRequestResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetDataRequest not implemented")
+}
+func (UnimplementedTenantServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
 }
 func (UnimplementedTenantServiceServer) mustEmbedUnimplementedTenantServiceServer() {}
 func (UnimplementedTenantServiceServer) testEmbeddedByValue()                       {}
@@ -1762,6 +1786,24 @@ func _TenantService_GetDataRequest_Handler(srv interface{}, ctx context.Context,
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantService_PurgeTenantData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PurgeTenantDataRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantServiceServer).PurgeTenantData(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantService_PurgeTenantData_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantServiceServer).PurgeTenantData(ctx, req.(*PurgeTenantDataRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TenantService_ServiceDesc is the grpc.ServiceDesc for TenantService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1952,6 +1994,10 @@ var TenantService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetDataRequest",
 			Handler:    _TenantService_GetDataRequest_Handler,
+		},
+		{
+			MethodName: "PurgeTenantData",
+			Handler:    _TenantService_PurgeTenantData_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

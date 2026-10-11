@@ -50,6 +50,10 @@ type MonitoringRules interface {
 	// (идемпотентно); закрытая — apperr.Conflict; чужая и
 	// несуществующая — apperr.NotFound.
 	AcknowledgeAlert(ctx context.Context, req AcknowledgeAlertRequest) (AcknowledgeAlertResponse, error)
+	// PurgeTenantData — удаление данных организации (FR-47; R1.5.3):
+	// правила, тревоги, состояние оценки, проекция площадок устройств.
+	// Идемпотентно. Вызывает планировщик (шаг саги).
+	PurgeTenantData(ctx context.Context, req PurgeTenantDataRequest) (PurgeTenantDataResponse, error)
 	// ListAlerts — тревоги организации постранично, новые первыми (по
 	// убыванию идентификатора — UUIDv7, порядок срабатывания; журнал
 	// тревог, FR-31). Тревоги других организаций не возвращаются (RLS
@@ -361,4 +365,16 @@ type ListAlertsRequest struct {
 type ListAlertsResponse struct {
 	Alerts []Alert
 	Page   PageResponse
+}
+
+// PurgeTenantDataRequest — сообщение PurgeTenantDataRequest (R1.5.3).
+type PurgeTenantDataRequest struct {
+	TenantID      uuid.UUID
+	DataRequestID uuid.UUID
+}
+
+// PurgeTenantDataResponse — сообщение PurgeTenantDataResponse (R1.5.3).
+type PurgeTenantDataResponse struct {
+	DeletedRules  int64
+	DeletedAlerts int64
 }

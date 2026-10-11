@@ -228,3 +228,36 @@ func TestUpdateRetention_Invalid(t *testing.T) {
 		assert.True(t, apperr.Is(err, apperr.Invalid), "%+v", req)
 	}
 }
+
+// FR-47 (R1.5.3): удаление данных организации — показания и оба уровня
+// агрегатов организации удаляются сразу (облегчённое удаление, без
+// ожидания слияния); чужая организация не затронута; повтор — нечего
+// удалять (шаг саги идемпотентен).
+func TestPurgeTenantData_FR47(t *testing.T) {
+	t.Parallel()
+	conn := newConn(t)
+	svc := lifecycle.New(chquery.New(conn), nil)
+	gone, other := uuid.New(), uuid.New()
+	write(t, conn,
+		reading{tenant: gone, device: uuid.New(), at: days(2), co2: 900, aqi: 75, retention: 365},
+		reading{tenant: gone, device: uuid.New(), at: days(1), co2: 700, aqi: 44, retention: 365},
+		reading{tenant: other, device: uuid.New(), at: days(1), co2: 800, aqi: 50, retention: 365},
+	)
+
+	resp, err := svc.PurgeTenantData(t.Context(), port.PurgeTenantDataRequest{TenantID: gone, DataRequestID: uuid.New()})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), resp.DeletedReadings)
+	assert.Equal(t, int64(2), resp.DeletedHourly)
+	assert.Positive(t, resp.DeletedDaily)
+	assert.False(t, resp.AlreadyPurged)
+	for _, table := range []string{"readings", "readings_hourly", "readings_daily"} {
+		assert.Zero(t, count(t, conn, table, gone), "строки организации в %s", table)
+		assert.Equal(t, uint64(1), count(t, conn, table, other), "чужая организация в %s", table)
+	}
+
+	resp, err = svc.PurgeTenantData(t.Context(), port.PurgeTenantDataRequest{TenantID: gone, DataRequestID: uuid.New()})
+	require.NoError(t, err)
+	assert.True(t, resp.AlreadyPurged)
+	_, err = svc.PurgeTenantData(t.Context(), port.PurgeTenantDataRequest{})
+	assert.True(t, apperr.Is(err, apperr.Invalid))
+}

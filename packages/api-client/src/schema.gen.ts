@@ -659,7 +659,7 @@ export interface paths {
         put?: never;
         /**
          * Запросить выгрузку или удаление данных организации (FR-46, FR-47, NFR-COMPL-1)
-         * @description Доступно только роли Owner. Срок исполнения — не более 30 дней.
+         * @description Доступно только роли Owner. Срок исполнения — не более 30 дней. Удаление (kind=deletion) требует подтверждения вторым фактором не старше 15 минут (FR-2a; иначе 401 с параметрами повторной аутентификации в WWW-Authenticate) и фразы подтверждения — названия организации (иначе 422 /confirmationPhrase); организация переходит в pendingDeletion. Заблокированная организация удаление не запрашивает (403 tenant-blocked).
          */
         post: operations["createDataRequest"];
         delete?: never;
@@ -2129,6 +2129,18 @@ export interface components {
             failureReason?: string | null;
             /** Format: date-time */
             completedAt?: string | null;
+            /** @description Шаги удаления данных организации по владельцам данных в порядке исполнения (FR-47, FR-48); у выгрузки отсутствуют. */
+            steps?: components["schemas"]["DeletionStep"][];
+        };
+        DeletionStep: {
+            /** @description Владелец данных: devices, device_commands, telemetry, monitoring, notifications, sites, authz, organization, identity, exports, outbox (с R1.5.4 — tenant_keys) */
+            owner: string;
+            /** @enum {string} */
+            status: "pending" | "done" | "failed" | "skipped";
+            attempts: number;
+            /** Format: date-time */
+            completedAt?: string | null;
+            failureReason?: string | null;
         };
         /** @description Основание операции консоли, введённое сотрудником: не короче 10 символов, без пробельных символов в начале и в конце (такое основание отвергается 422, а не обрезается). */
         SupportReason: string;

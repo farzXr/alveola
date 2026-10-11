@@ -27,6 +27,23 @@ type Identity interface {
 	// возвращается до обращения к провайдеру; неверный формат адреса —
 	// apperr.Invalid.
 	RequestPasswordReset(ctx context.Context, req RequestPasswordResetRequest) (RequestPasswordResetResponse, error)
+	// DeleteByTenant — удаление учётных записей у поставщика
+	// идентичности и профилей организации (FR-47; R1.5.3). Идемпотентно:
+	// удалённой учётной записи нет — не ошибка. Вызывает планировщик (шаг
+	// саги).
+	DeleteByTenant(ctx context.Context, req DeleteByTenantRequest) (DeleteByTenantResponse, error)
+}
+
+// DeleteByTenantRequest — alveola.identity.v1.DeleteByTenantRequest.
+type DeleteByTenantRequest struct {
+	TenantID      uuid.UUID
+	DataRequestID uuid.UUID
+}
+
+// DeleteByTenantResponse — alveola.identity.v1.DeleteByTenantResponse.
+type DeleteByTenantResponse struct {
+	DeletedProfiles int32
+	DeletedIdpUsers int32
 }
 
 // RequestPasswordResetRequest — alveola.identity.v1.RequestPasswordResetRequest.

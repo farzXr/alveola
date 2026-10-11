@@ -190,6 +190,40 @@ func (k *KeycloakAdmin) DisableUser(ctx context.Context, id string) error {
 	return k.call(ctx, http.MethodPost, path+"/logout", nil, http.StatusNoContent, nil)
 }
 
+// FindByTenant — erasure.Accounts: учётные записи с атрибутом tenant_id
+// организации (поиск по атрибуту q=tenant_id:<id>, точное совпадение),
+// постранично.
+func (k *KeycloakAdmin) FindByTenant(ctx context.Context, tenantID uuid.UUID) ([]domain.Account, error) {
+	const page = 100
+	var out []domain.Account
+	for first := 0; ; first += page {
+		q := url.Values{"q": {onboarding.AttributeTenantID + ":" + tenantID.String()}, "exact": {"true"},
+			"first": {strconv.Itoa(first)}, "max": {strconv.Itoa(page)}, "briefRepresentation": {"false"}}
+		var users []user
+		if err := k.call(ctx, http.MethodGet, "/users?"+q.Encode(), nil, http.StatusOK, &users); err != nil {
+			return nil, err
+		}
+		for _, u := range users {
+			if a := account(u); a.TenantID == tenantID {
+				out = append(out, a)
+			}
+		}
+		if len(users) < page {
+			return out, nil
+		}
+	}
+}
+
+// DeleteUser — erasure.Accounts: учётная запись удаляется вместе с её
+// сессиями у провайдера; её уже нет — успех (шаг саги повторяется).
+func (k *KeycloakAdmin) DeleteUser(ctx context.Context, id string) error {
+	err := k.call(ctx, http.MethodDelete, "/users/"+url.PathEscape(id), nil, http.StatusNoContent, nil)
+	if errors.Is(err, domain.ErrAccountNotFound) {
+		return nil
+	}
+	return err
+}
+
 func account(u user) domain.Account {
 	a := domain.Account{ID: u.ID, Email: u.Email, EmailVerified: u.EmailVerified, Enabled: u.Enabled}
 	if v := u.Attributes[onboarding.AttributeTenantID]; len(v) > 0 {

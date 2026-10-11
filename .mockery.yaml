@@ -138,6 +138,9 @@ packages:
   alveola/internal/scheduler/app/datareq:
     interfaces:
       Archives:
+      # Сага удаления (R1.5.3): шаги движка авторизации и исходящих таблиц.
+      RelationsPurger:
+      OutboxEraser:
   # Очередь заданий (R1.5.2): постановка задания заявки проверяется без
   # river.
   alveola/internal/platform/jobs:

@@ -16,6 +16,7 @@ import (
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
+	"alveola/internal/platform/clock"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
 	tenantport "alveola/internal/tenant/port"
 )
@@ -45,6 +46,8 @@ type Server struct {
 	// exportLinks — ссылки на архивы выгрузки (R1.5.2); nil — хранилище
 	// архивов не подключено.
 	exportLinks ExportLinks
+	// clock — время проверки давности второго фактора (R1.5.3).
+	clock clock.Clock
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -82,12 +85,18 @@ type Deps struct {
 	// ExportLinks — подписанные ссылки на архивы выгрузки данных
 	// организации (R1.5.2); nil — datalifecycle.bucket не задан.
 	ExportLinks ExportLinks
+	// Clock — часы проверки второго фактора (R1.5.3); nil — системные.
+	Clock clock.Clock
 }
 
 // NewServer собирает обработчики над портами модулей.
 func NewServer(d Deps) *Server {
-	return &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
+	s := &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
 		rules: d.Monitoring, notifications: d.Notifications, webPushKey: d.WebPushPublicKey, authz: d.Authz,
 		sessions:  d.Sessions,
-		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks}
+		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks, clock: d.Clock}
+	if s.clock == nil {
+		s.clock = clock.System{}
+	}
+	return s
 }

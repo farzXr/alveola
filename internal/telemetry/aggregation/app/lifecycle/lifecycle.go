@@ -3,7 +3,8 @@
 // (вызывает планировщик)»). Объём R0.6.5 — UpdateRetention (решение Р-7):
 // смена срока хранения существующих показаний при смене тарифа или
 // переопределении срока. Выгрузка истории (FR-46) — R1.5.2; удаление
-// данных организации (FR-47) — R1.5.3; пересчёт агрегатов — R1.
+// данных организации (FR-47) — R1.5.3 (PurgeTenantData); пересчёт
+// агрегатов — R1.
 package lifecycle
 
 import (
@@ -28,6 +29,9 @@ type Store interface {
 	// число строк показаний со сроком, отличным от нового, и признак
 	// запущенного пересчёта (false — менять нечего).
 	UpdateRetention(ctx context.Context, tenantID uuid.UUID, days uint16) (int64, bool, error)
+	// PurgeTenant удаляет строки организации во всех трёх уровнях и
+	// возвращает, сколько их было в каждом.
+	PurgeTenant(ctx context.Context, tenantID uuid.UUID) (readings, hourly, daily int64, err error)
 }
 
 // Exporter — чтение показаний организации для выгрузки
@@ -125,4 +129,20 @@ func (s *Service) UpdateRetention(ctx context.Context, req port.UpdateRetentionR
 		return port.UpdateRetentionResponse{}, err
 	}
 	return port.UpdateRetentionResponse{AffectedRows: n, MaterializationStarted: started}, nil
+}
+
+// PurgeTenantData — удаление показаний и агрегатов организации (FR-47).
+// Агрегаты удаляются вместе с показаниями: материализованные
+// представления удалений не видят (06-data-contracts.md, раздел 4.4), и
+// без явного удаления часовые и суточные строки пережили бы показания.
+func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.PurgeTenantDataResponse{}, apperr.New(apperr.Invalid, "aggregation: не задана организация")
+	}
+	readings, hourly, daily, err := s.store.PurgeTenant(ctx, req.TenantID)
+	if err != nil {
+		return port.PurgeTenantDataResponse{}, fmt.Errorf("aggregation: удаление показаний организации: %w", err)
+	}
+	return port.PurgeTenantDataResponse{DeletedReadings: readings, DeletedHourly: hourly, DeletedDaily: daily,
+		AlreadyPurged: readings+hourly+daily == 0}, nil
 }

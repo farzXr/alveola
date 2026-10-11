@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"alveola/internal/identity/app/erasure"
 	"alveola/internal/identity/app/profiles"
 	"alveola/internal/identity/domain"
 )
@@ -22,7 +23,10 @@ import (
 // вызывающего (InTenantTx организации профиля).
 type ProfileRepo struct{}
 
-var _ profiles.Repository = ProfileRepo{}
+var (
+	_ profiles.Repository = ProfileRepo{}
+	_ erasure.Repository  = ProfileRepo{}
+)
 
 // NewProfileRepo возвращает репозиторий.
 func NewProfileRepo() ProfileRepo { return ProfileRepo{} }
@@ -95,4 +99,25 @@ func nullBytes(b []byte) sql.Null[[]byte] { return sql.Null[[]byte]{V: b, Valid:
 func isRLSViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "42501"
+}
+
+// UserIDs — erasure.Repository: пользователи с профилем в организации
+// контекста транзакции (политика RLS).
+func (ProfileRepo) UserIDs(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `SELECT user_id FROM profiles.profiles ORDER BY user_id`)
+	if err != nil {
+		return nil, fmt.Errorf("profiles.profiles: пользователи организации: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+}
+
+// DeleteTenant — erasure.Repository: профили организации контекста
+// транзакции (роль alveola_data_eraser, политика eraser_delete).
+func (ProfileRepo) DeleteTenant(ctx context.Context, tx pgx.Tx) (int64, error) {
+	tag, err := tx.Exec(ctx, `
+		DELETE FROM profiles.profiles WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`)
+	if err != nil {
+		return 0, fmt.Errorf("profiles.profiles: удаление профилей организации: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }

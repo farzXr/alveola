@@ -68,6 +68,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Empty(t, cfg.DataLifecycle.Bucket, "выгрузка по умолчанию не настроена")
 	assert.Equal(t, 168*time.Hour, cfg.DataLifecycle.ExportTTL)
 	assert.Equal(t, 15*time.Minute, cfg.DataLifecycle.LinkTTL)
+	assert.Equal(t, 2*time.Minute, cfg.DataLifecycle.QuietPeriod)
 	assert.Equal(t, 3, cfg.Firmware.MaxAttempts)
 	assert.Equal(t, "http://localhost:3476", cfg.Permify.URL, "HTTP API Permify из deploy/compose")
 	assert.Equal(t, "t1", cfg.Permify.Tenant, "арендатор, который Permify создаёт сам")

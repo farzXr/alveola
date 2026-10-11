@@ -9,12 +9,14 @@ package deliverylog
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"alveola/internal/notification/domain"
 	"alveola/internal/notification/port"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/pg"
 )
 
@@ -35,6 +37,10 @@ type Filter struct {
 // транзакции вызывающего с контекстом организации.
 type Reader interface {
 	List(ctx context.Context, tx pgx.Tx, f Filter) ([]domain.Delivery, error)
+	// PurgeTenant удаляет данные организации контекста транзакции в схеме
+	// notifications (роль alveola_data_eraser, И-13): журнал доставки,
+	// порядок событий тревог, контактные каналы.
+	PurgeTenant(ctx context.Context, tx pgx.Tx) (deliveries, channels int64, err error)
 }
 
 // Ограничения страницы.
@@ -105,4 +111,25 @@ func cursor(s string) (uuid.UUID, bool) {
 	}
 	id, err := uuid.Parse(s)
 	return id, err == nil
+}
+
+// PurgeTenantData — port.Notifications (FR-47, R1.5.3). Здесь, у журнала
+// доставки: записи журнала ссылаются на каналы (внешний ключ), и удалять
+// их нужно первыми — одной транзакцией с каналами. Задания очереди
+// доставки по удалённым записям завершаются без отправки: исполнитель не
+// находит записи (R0.8.2).
+func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.PurgeTenantDataResponse{}, apperr.New(apperr.Invalid, "notifications: не задана организация")
+	}
+	var out port.PurgeTenantDataResponse
+	// И-13 tenant-isolation.md: удаление данных организации по заявке.
+	err := s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) (err error) {
+		out.DeletedDeliveries, out.DeletedChannels, err = s.reader.PurgeTenant(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return port.PurgeTenantDataResponse{}, fmt.Errorf("notifications: удаление данных организации: %w", err)
+	}
+	return out, nil
 }

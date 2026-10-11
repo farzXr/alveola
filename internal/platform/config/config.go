@@ -68,8 +68,8 @@ type Config struct {
 	DataLifecycle DataLifecycle `koanf:"datalifecycle"`
 }
 
-// DataLifecycle — выгрузка данных организации (FR-46, NFR-COMPL-1;
-// R1.5.2): архивы — в объектном хранилище, ссылка клиенту — подписанная,
+// DataLifecycle — выгрузка (FR-46, NFR-COMPL-1; R1.5.2) и удаление
+// (FR-47, R1.5.3) данных организации: архивы — в объектном хранилище, ссылка клиенту — подписанная,
 // с коротким сроком. Пустой Bucket — выгрузка не настроена: заявка
 // принимается, а задание переводит её в FAILED с причиной.
 type DataLifecycle struct {
@@ -84,6 +84,11 @@ type DataLifecycle struct {
 	// при каждом чтении заявки (15m): действующей ссылки нет ни в базе, ни
 	// в её резервных копиях.
 	LinkTTL time.Duration `koanf:"link_ttl" validate:"gte=1m,lte=24h"`
+	// QuietPeriod — тишина после отвязки устройств удаляемой организации
+	// перед удалением её показаний (2m, R1.5.3): показание, принятое до
+	// отвязки, доходит до ClickHouse через шину за секунды, кэш
+	// разрешения устройства живёт до минуты (R0.6.3).
+	QuietPeriod time.Duration `koanf:"quiet_period" validate:"gte=1s,lte=1h"`
 }
 
 // App — сведения о процессе.
@@ -587,6 +592,9 @@ func defaults() map[string]any {
 		// 15 минут.
 		"datalifecycle.export_ttl": "168h",
 		"datalifecycle.link_ttl":   "15m",
+		// Удаление данных организации (R1.5.3): тишина приёма показаний
+		// после отвязки устройств.
+		"datalifecycle.quiet_period": "2m",
 	}
 }
 

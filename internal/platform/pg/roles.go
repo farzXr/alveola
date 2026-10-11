@@ -4,7 +4,8 @@ package pg
 // (tenant-isolation.md, раздел 5). Роли создаёт миграция
 // 0020401_platform_roles.sql (И-10 — 1010301_devices_certificates.sql,
 // И-11 — 1040402_platform_dlq_reader.sql, И-12 —
-// 1050103_platform_outbox_cleaner.sql);
+// 1050103_platform_outbox_cleaner.sql, И-13 —
+// 1050301_platform_data_eraser.sql);
 // пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
 // SET TRUE).
 type SystemRole string
@@ -42,9 +43,13 @@ const (
 	// заданием планировщика (R1.5.1); роль создаёт
 	// 1050103_platform_outbox_cleaner.sql.
 	RoleOutboxCleaner SystemRole = "alveola_outbox_cleaner"
+	// RoleDataEraser — И-13: удаление данных организации по заявке
+	// (FR-47, R1.5.3) и данных субъекта (FR-48a, R1.5.5) — только с
+	// контекстом организации; роль создаёт 1050301_platform_data_eraser.sql.
+	RoleDataEraser SystemRole = "alveola_data_eraser"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-12.
+// SystemRoles — все роли реестра в порядке строк И-1…И-13.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -58,6 +63,7 @@ var SystemRoles = []SystemRole{
 	RoleProvisioner,
 	RoleDLQReader,
 	RoleOutboxCleaner,
+	RoleDataEraser,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики

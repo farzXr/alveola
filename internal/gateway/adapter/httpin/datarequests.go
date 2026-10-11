@@ -2,12 +2,12 @@ package httpin
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
 	"alveola/api"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	tenantport "alveola/internal/tenant/port"
 )
@@ -43,15 +43,15 @@ func (s *Server) ListDataRequests(ctx context.Context, req api.ListDataRequestsR
 	return out, nil
 }
 
-// errDeletionLater — удаление данных организации подключает R1.5.3.
-var errDeletionLater = errors.New("httpin: удаление данных организации ещё не принимается")
-
 // CreateDataRequest — POST /organizations/{orgId}/data-requests (FR-46,
-// NFR-COMPL-1; US-205; x-required-permission organization.manage_billing —
-// только Owner): заявка принята — 202 с заявкой и Location; исполняемая
-// заявка того же вида уже есть — 202 с ней (повторный запрос не ставит
-// второй). Доступна и заблокированной, и приостановленной организации:
-// выгрузка — последнее, что у неё остаётся (FR-33, tenantctx).
+// FR-47, NFR-COMPL-1; US-205; x-required-permission
+// organization.manage_billing — только Owner): заявка принята — 202 с
+// заявкой и Location; исполняемая заявка того же вида уже есть — 202 с
+// ней (повторный запрос не ставит второй). Выгрузка доступна и
+// заблокированной, и приостановленной организации (FR-33, tenantctx);
+// удаление (R1.5.3) — со вторым фактором (FR-2a) и фразой
+// подтверждения — названием организации (422 /confirmationPhrase);
+// заблокированной организации — 403 tenant-blocked.
 func (s *Server) CreateDataRequest(ctx context.Context, req api.CreateDataRequestRequestObject) (api.CreateDataRequestResponseObject, error) {
 	tc, err := s.authorize(ctx, authz.PermManageBilling)
 	if err != nil {
@@ -70,8 +70,28 @@ func (s *Server) CreateDataRequest(ctx context.Context, req api.CreateDataReques
 		}
 		info = resp.Request
 	case api.CreateDataRequestJSONBodyKindDeletion:
-		return nil, &apperr.Error{Kind: apperr.Invalid, Err: errDeletionLater,
-			Violations: []apperr.Violation{{Pointer: "/kind", Detail: "удаление данных организации ещё не принимается", Code: "unsupported"}}}
+		// FR-2a: удаление данных организации необратимо — второй фактор не
+		// старше 15 минут (authn.StaffPolicy), иначе 401 с параметрами
+		// повторной аутентификации, а не отказ. Проверка здесь, а не
+		// обёрткой маршрута (Options.StepUp): маршрут общий с выгрузкой,
+		// которой второй фактор не нужен.
+		p, ok := authn.FromContext(ctx)
+		if !ok {
+			return nil, apperr.Wrap(apperr.Unauthenticated, errNoPrincipal)
+		}
+		if err := authn.StaffPolicy.Check(p, s.clock.Now()); err != nil {
+			return nil, err
+		}
+		phrase := ""
+		if req.Body.ConfirmationPhrase != nil {
+			phrase = *req.Body.ConfirmationPhrase
+		}
+		resp, err := s.tenants.RequestDataDeletion(ctx, tenantport.RequestDataDeletionRequest{TenantID: tc.TenantID,
+			RequestedByUserID: tc.UserID, ConfirmationPhrase: phrase})
+		if err != nil {
+			return nil, err
+		}
+		info = resp.Request
 	default:
 		return nil, apperr.InvalidInput(apperr.Violation{Pointer: "/kind", Detail: "неизвестный вид заявки", Code: "invalid-enum"})
 	}
@@ -111,6 +131,12 @@ var (
 		tenantport.DataRequestCompleted:  api.DataRequestStatusCompleted,
 		tenantport.DataRequestFailed:     api.DataRequestStatusFailed,
 	}
+	stepStatuses = map[tenantport.DeletionStepStatus]api.DeletionStepStatus{
+		tenantport.DeletionStepPending: api.DeletionStepStatusPending,
+		tenantport.DeletionStepDone:    api.DeletionStepStatusDone,
+		tenantport.DeletionStepFailed:  api.DeletionStepStatusFailed,
+		tenantport.DeletionStepSkipped: api.DeletionStepStatusSkipped,
+	}
 )
 
 // dataRequest — заявка в типах контракта. Ссылка на архив — только у
@@ -128,6 +154,18 @@ func (s *Server) dataRequest(ctx context.Context, r tenantport.DataRequestInfo) 
 	}
 	if r.FailureReason != "" {
 		out.FailureReason = &r.FailureReason
+	}
+	if len(r.Steps) > 0 {
+		steps := make([]api.DeletionStep, 0, len(r.Steps))
+		for _, st := range r.Steps {
+			step := api.DeletionStep{Owner: st.Owner, Status: stepStatuses[st.Status], Attempts: int(st.Attempts),
+				CompletedAt: st.CompletedAt}
+			if st.FailureReason != "" {
+				step.FailureReason = &st.FailureReason
+			}
+			steps = append(steps, step)
+		}
+		out.Steps = &steps
 	}
 	if r.Status == tenantport.DataRequestReady && r.ExportURI != "" && s.exportLinks != nil {
 		link, err := s.exportLinks.Link(ctx, r.ExportURI, r.ExportExpiresAt)

@@ -34,6 +34,9 @@ type DeviceRuntime interface {
 	GetCommand(ctx context.Context, req GetCommandRequest) (GetCommandResponse, error)
 	// ListCommands — команды устройства, новые первыми.
 	ListCommands(ctx context.Context, req ListCommandsRequest) (ListCommandsResponse, error)
+	// PurgeTenantData — удаление команд устройствам организации (FR-47;
+	// R1.5.3). Идемпотентно. Вызывает планировщик (шаг саги).
+	PurgeTenantData(ctx context.Context, req PurgeTenantDataRequest) (PurgeTenantDataResponse, error)
 }
 
 // CommandKind — вид команды (CommandKind .proto без префикса).
@@ -186,4 +189,15 @@ type BatchGetDeviceStatusRequest struct {
 // каждое запрошенное устройство, в порядке запроса.
 type BatchGetDeviceStatusResponse struct {
 	Items []DeviceConnectivity
+}
+
+// PurgeTenantDataRequest — alveola.deviceruntime.v1.PurgeTenantDataRequest.
+type PurgeTenantDataRequest struct {
+	TenantID      uuid.UUID
+	DataRequestID uuid.UUID
+}
+
+// PurgeTenantDataResponse — alveola.deviceruntime.v1.PurgeTenantDataResponse.
+type PurgeTenantDataResponse struct {
+	DeletedCommands int64
 }

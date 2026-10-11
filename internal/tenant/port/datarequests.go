@@ -37,12 +37,30 @@ type DataRequests interface {
 	// изменений; недопустимый переход — apperr.Conflict; заявки нет —
 	// apperr.NotFound.
 	UpdateDataRequestStatus(ctx context.Context, req UpdateDataRequestStatusRequest) (UpdateDataRequestStatusResponse, error)
+	// RequestDataDeletion создаёт заявку на удаление данных организации
+	// (FR-47; R1.5.3): фраза подтверждения обязана совпасть с названием
+	// организации (иначе apperr.Invalid /confirmationPhrase); в той же
+	// транзакции организация переходит в PENDING_DELETION
+	// (tenant.status.changed) — приём показаний и изменения прекращаются,
+	// пока сага удаляет данные. Исполняемая заявка на удаление уже есть —
+	// ответ с ней. Заблокированная администратором организация удаление не
+	// запрашивает (FR-33) — apperr.TenantBlocked. Право (Owner) и второй
+	// фактор (FR-2a) проверяет вызывающий.
+	RequestDataDeletion(ctx context.Context, req RequestDataDeletionRequest) (RequestDataDeletionResponse, error)
+	// PurgeTenantData — удаление части данных организации шагом саги
+	// (FR-47; R1.5.3): площадки с ролями на них либо участники,
+	// приглашения и строка организации; заявки остаются (FR-48), заявитель
+	// обезличивается. Идемпотентно. Вызывает планировщик.
+	PurgeTenantData(ctx context.Context, req PurgeTenantDataRequest) (PurgeTenantDataResponse, error)
 }
 
 // Перечисления заявок.
 type (
 	DataRequestKind   = domain.DataRequestKind
 	DataRequestStatus = domain.DataRequestStatus
+	// DeletionStepStatus, DeletionStep — шаги саги удаления (R1.5.3).
+	DeletionStepStatus = domain.DeletionStepStatus
+	DeletionStep       = domain.DeletionStep
 )
 
 // Значения перечислений заявок.
@@ -55,6 +73,11 @@ const (
 	DataRequestReady      = domain.DataRequestReady
 	DataRequestCompleted  = domain.DataRequestCompleted
 	DataRequestFailed     = domain.DataRequestFailed
+
+	DeletionStepPending = domain.DeletionStepPending
+	DeletionStepDone    = domain.DeletionStepDone
+	DeletionStepFailed  = domain.DeletionStepFailed
+	DeletionStepSkipped = domain.DeletionStepSkipped
 )
 
 // DataRequestInfo — сообщение alveola.tenant.v1.DataRequest. Заявитель —
@@ -79,6 +102,8 @@ type DataRequestInfo struct {
 	// RequestedByUserID — uuid.Nil — обезличен.
 	RequestedByUserID uuid.UUID
 	FailureReason     string
+	// Steps — шаги саги удаления (R1.5.3).
+	Steps []DeletionStep
 }
 
 // RequestDataExportRequest — alveola.tenant.v1.RequestDataExportRequest.
@@ -132,11 +157,52 @@ type UpdateDataRequestStatusRequest struct {
 	ExportURI       string
 	ExportExpiresAt time.Time
 	FailureReason   string
+	// Steps — шаги саги удаления (поле 8, R1.5.3): заменяют сохранённые;
+	// nil — не меняются.
+	Steps []DeletionStep
 }
 
 // UpdateDataRequestStatusResponse — alveola.tenant.v1.UpdateDataRequestStatusResponse.
 type UpdateDataRequestStatusResponse struct {
 	Request DataRequestInfo
+}
+
+// RequestDataDeletionRequest — alveola.tenant.v1.RequestDataDeletionRequest.
+type RequestDataDeletionRequest struct {
+	TenantID           uuid.UUID
+	RequestedByUserID  uuid.UUID
+	ConfirmationPhrase string
+}
+
+// RequestDataDeletionResponse — alveola.tenant.v1.RequestDataDeletionResponse;
+// Created — как у выгрузки.
+type RequestDataDeletionResponse struct {
+	Request DataRequestInfo
+	Created bool
+}
+
+// PurgePart — часть данных организации, удаляемая шагом саги
+// (alveola.tenant.v1.PurgePart без префикса).
+type PurgePart string
+
+// Части данных организации.
+const (
+	// PurgeSites — площадки и роли участников на них.
+	PurgeSites PurgePart = "SITES"
+	// PurgeOrganization — участники, приглашения и строка организации.
+	PurgeOrganization PurgePart = "ORGANIZATION"
+)
+
+// PurgeTenantDataRequest — alveola.tenant.v1.PurgeTenantDataRequest.
+type PurgeTenantDataRequest struct {
+	TenantID      uuid.UUID
+	DataRequestID uuid.UUID
+	Part          PurgePart
+}
+
+// PurgeTenantDataResponse — alveola.tenant.v1.PurgeTenantDataResponse.
+type PurgeTenantDataResponse struct {
+	DeletedRows int64
 }
 
 // Топик и тип события создания заявки на выгрузку или удаление данных

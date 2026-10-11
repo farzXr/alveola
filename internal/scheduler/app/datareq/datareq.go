@@ -57,6 +57,9 @@ type Archives interface {
 	// Key — ключ архива по адресу заявки; ok = false — адрес не этого
 	// хранилища.
 	Key(uri string) (key string, ok bool)
+	// RemovePrefix удаляет все архивы с префиксом ключа и возвращает их
+	// число (удаление данных организации, R1.5.3).
+	RemovePrefix(ctx context.Context, prefix string) (int, error)
 }
 
 // ArchiveKey — ключ архива выгрузки: префикс организации нужен удалению
@@ -92,6 +95,8 @@ func (p *Planner) Plan(ctx context.Context, kind tenantport.DataRequestKind, req
 	switch kind {
 	case tenantport.DataRequestExport:
 		args, opts = ExportArgs{RequestID: requestID, TenantID: tenantID}, InsertOpts(ExportMaxAttempts)
+	case tenantport.DataRequestDeletion:
+		args, opts = DeleteArgs{RequestID: requestID, TenantID: tenantID}, InsertOpts(DeleteMaxAttempts)
 	default:
 		return fmt.Errorf("scheduler: вид заявки %q не исполняется", kind)
 	}

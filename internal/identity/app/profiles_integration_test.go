@@ -3,7 +3,9 @@
 package app_test
 
 import (
+	"context"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,6 +36,35 @@ type env struct {
 	clock  *clock.Fake
 	emails *crypto.Field
 	svc    *app.Service
+	// accounts — учётные записи поставщика идентичности (подмена).
+	accounts *fakeAccounts
+}
+
+// fakeAccounts — erasure.Accounts: учётные записи с атрибутом
+// организации и удалённые.
+type fakeAccounts struct {
+	mu       sync.Mutex
+	byTenant map[uuid.UUID][]domain.Account
+	deleted  map[string]bool
+}
+
+func (f *fakeAccounts) FindByTenant(_ context.Context, tenantID uuid.UUID) ([]domain.Account, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []domain.Account
+	for _, a := range f.byTenant[tenantID] {
+		if !f.deleted[a.ID] {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeAccounts) DeleteUser(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted[id] = true
+	return nil
 }
 
 func newEnv(t *testing.T) *env {
@@ -47,9 +78,11 @@ func newEnv(t *testing.T) *env {
 	keys, err := crypto.NewTenantKeys(testkit.TestMasterKey, pgkeys.New(pool))
 	require.NoError(t, err)
 	emails := crypto.NewField(keys, nil, domain.EmailField)
-	// Восстановление доступа в этих тестах не вызывается.
-	return &env{db: db, pool: pool, clock: clk, emails: emails,
-		svc: app.New(pool, repo.NewProfileRepo(), emails, nil, clk)}
+	// Восстановление доступа в этих тестах не вызывается; учётные записи
+	// поставщика — подменой (удаление данных организации, R1.5.3).
+	accounts := &fakeAccounts{deleted: map[string]bool{}}
+	return &env{db: db, pool: pool, clock: clk, emails: emails, accounts: accounts,
+		svc: app.New(pool, repo.NewProfileRepo(), emails, nil, accounts, clk)}
 }
 
 // Первый вход пользователя организации создаёт профиль (just-in-time),
@@ -166,4 +199,44 @@ func TestAnonymize(t *testing.T) {
 		return nil
 	}))
 	require.NoError(t, profiles.Anonymize(ctx, tenant, uuid.New()), "профиля нет")
+}
+
+// FR-47 (R1.5.3): DeleteByTenant удаляет учётные записи организации у
+// поставщика — и с атрибутом организации (участник без профиля), и с
+// профилем в ней — и профили организации; профили и учётные записи
+// другой организации не затронуты; повтор — нечего удалять.
+func TestDeleteByTenant_FR47(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	gone, other := uuid.New(), uuid.New()
+	withProfile, otherUser, noProfile := uuid.New(), uuid.New(), uuid.New()
+	for _, p := range []struct{ user, tenant uuid.UUID }{{withProfile, gone}, {otherUser, other}} {
+		_, err := e.svc.ResolveSubject(ctx, port.ResolveSubjectRequest{IdpSubjectID: p.user.String(),
+			Email: p.user.String() + "@example.test", GivenName: "Тест", TenantID: p.tenant})
+		require.NoError(t, err)
+	}
+	e.accounts.byTenant = map[uuid.UUID][]domain.Account{
+		gone:  {{ID: withProfile.String(), TenantID: gone}, {ID: noProfile.String(), TenantID: gone}},
+		other: {{ID: otherUser.String(), TenantID: other}},
+	}
+
+	resp, err := e.svc.DeleteByTenant(ctx, port.DeleteByTenantRequest{TenantID: gone, DataRequestID: uuid.New()})
+	require.NoError(t, err)
+	assert.Equal(t, port.DeleteByTenantResponse{DeletedProfiles: 1, DeletedIdpUsers: 2}, resp)
+	assert.Equal(t, map[string]bool{withProfile.String(): true, noProfile.String(): true}, e.accounts.deleted)
+	count := func(tenant uuid.UUID) (n int) {
+		require.NoError(t, e.pool.InTenantTx(ctx, tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM profiles.profiles`).Scan(&n)
+		}))
+		return n
+	}
+	assert.Zero(t, count(gone))
+	assert.Equal(t, 1, count(other), "профиль другой организации")
+
+	resp, err = e.svc.DeleteByTenant(ctx, port.DeleteByTenantRequest{TenantID: gone, DataRequestID: uuid.New()})
+	require.NoError(t, err)
+	assert.Equal(t, port.DeleteByTenantResponse{}, resp, "повтор: удалять нечего")
+	_, err = e.svc.DeleteByTenant(ctx, port.DeleteByTenantRequest{})
+	assert.True(t, apperr.Is(err, apperr.Invalid))
 }

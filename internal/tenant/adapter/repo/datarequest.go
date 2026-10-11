@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -27,7 +28,7 @@ var _ datareq.Repository = DataRequestRepo{}
 func NewDataRequestRepo() DataRequestRepo { return DataRequestRepo{} }
 
 const dataRequestColumns = `request_id, tenant_id, kind, status, requested_by_user_id, export_uri, export_expires_at,
-	failure_reason, requested_at, due_at, completed_at, updated_at`
+	failure_reason, requested_at, due_at, completed_at, updated_at, steps`
 
 // Insert — datareq.Repository. Организация строки — из контекста
 // транзакции (WITH CHECK политики сверяет то же значение).
@@ -35,9 +36,9 @@ func (DataRequestRepo) Insert(ctx context.Context, tx pgx.Tx, r domain.DataReque
 	_, err := tx.Exec(ctx, `
 		INSERT INTO tenants.data_requests (`+dataRequestColumns+`)
 		VALUES ($1, NULLIF(current_setting('app.tenant_id', true), '')::uuid, $2, $3, $4, NULLIF($5, ''), $6,
-		        NULLIF($7, ''), $8, $9, $10, $11)`,
+		        NULLIF($7, ''), $8, $9, $10, $11, $12)`,
 		r.ID, string(r.Kind), string(r.Status), nullUUIDValue(r.RequestedBy), r.ExportURI, nullTimeValue(r.ExportExpiresAt),
-		r.FailureReason, r.RequestedAt.UTC(), r.DueAt.UTC(), nullTimeValue(r.CompletedAt), r.UpdatedAt.UTC())
+		r.FailureReason, r.RequestedAt.UTC(), r.DueAt.UTC(), nullTimeValue(r.CompletedAt), r.UpdatedAt.UTC(), steps(r.Steps))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "data_requests_active_key" {
 		return datareq.ErrActiveExists
@@ -83,10 +84,10 @@ func (DataRequestRepo) Update(ctx context.Context, tx pgx.Tx, r domain.DataReque
 	_, err := tx.Exec(ctx, `
 		UPDATE tenants.data_requests
 		SET status = $2, requested_by_user_id = $3, export_uri = NULLIF($4, ''), export_expires_at = $5,
-		    failure_reason = NULLIF($6, ''), completed_at = $7, updated_at = $8
+		    failure_reason = NULLIF($6, ''), completed_at = $7, updated_at = $8, steps = $9
 		WHERE request_id = $1`,
 		r.ID, string(r.Status), nullUUIDValue(r.RequestedBy), r.ExportURI, nullTimeValue(r.ExportExpiresAt),
-		r.FailureReason, nullTimeValue(r.CompletedAt), r.UpdatedAt.UTC())
+		r.FailureReason, nullTimeValue(r.CompletedAt), r.UpdatedAt.UTC(), steps(r.Steps))
 	if err != nil {
 		return fmt.Errorf("tenants.data_requests: изменение: %w", err)
 	}
@@ -149,10 +150,17 @@ func scanDataRequest(row pgx.Row) (domain.DataRequest, error) {
 		by                       sql.Null[uuid.UUID]
 		uri, reason              sql.Null[string]
 		exportExpires, completed sql.Null[time.Time]
+		rawSteps                 []byte
 	)
 	if err := row.Scan(&r.ID, &r.TenantID, &kind, &status, &by, &uri, &exportExpires, &reason, &r.RequestedAt, &r.DueAt,
-		&completed, &r.UpdatedAt); err != nil {
+		&completed, &r.UpdatedAt, &rawSteps); err != nil {
 		return domain.DataRequest{}, err
+	}
+	if err := json.Unmarshal(rawSteps, &r.Steps); err != nil {
+		return domain.DataRequest{}, fmt.Errorf("шаги заявки: %w", err)
+	}
+	if len(r.Steps) == 0 {
+		r.Steps = nil
 	}
 	r.Kind, r.Status = domain.DataRequestKind(kind), domain.DataRequestStatus(status)
 	r.RequestedBy, r.ExportURI, r.FailureReason = by.V, uri.V, reason.V
@@ -176,4 +184,74 @@ func nullUUIDValue(id uuid.UUID) sql.Null[uuid.UUID] {
 // nullTimeValue — нулевое время означает NULL.
 func nullTimeValue(t time.Time) sql.Null[time.Time] {
 	return sql.Null[time.Time]{V: t.UTC(), Valid: !t.IsZero()}
+}
+
+// steps — шаги заявки в jsonb; nil — пустой массив.
+func steps(s []domain.DeletionStep) []byte {
+	if s == nil {
+		s = []domain.DeletionStep{}
+	}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		// Шаг — плоская структура из строк, чисел и времени: Marshal не
+		// отказывает.
+		panic(err)
+	}
+	return raw
+}
+
+// ScheduleTenantDeletion — datareq.Repository: статус, срок удаления и
+// окончание пробного периода организации контекста.
+func (DataRequestRepo) ScheduleTenantDeletion(ctx context.Context, tx pgx.Tx, t domain.Tenant) error {
+	tag, err := tx.Exec(ctx, `
+		UPDATE tenants.tenants SET status = $2, deletion_scheduled_at = $3, trial_ends_at = $4
+		WHERE tenant_id = $1`, t.ID, string(t.Status), nullTimeValue(t.DeletionScheduledAt), nullTimeValue(t.TrialEndsAt))
+	if err != nil {
+		return fmt.Errorf("tenants.tenants: ожидание удаления: %w", err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrTenantNotFound
+	}
+	return nil
+}
+
+// eraserWhere — условие строк организации контекста: та же организация,
+// что в политике eraser_delete, — второй барьер на случай снятого RLS.
+const eraserWhere = ` WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`
+
+// purge удаляет строки организации контекста в таблицах по порядку.
+func purge(ctx context.Context, tx pgx.Tx, tables ...string) (int64, error) {
+	var n int64
+	for _, table := range tables {
+		tag, err := tx.Exec(ctx, `DELETE FROM `+table+eraserWhere)
+		if err != nil {
+			return n, fmt.Errorf("%s: удаление строк организации: %w", table, err)
+		}
+		n += tag.RowsAffected()
+	}
+	return n, nil
+}
+
+// PurgeSites — datareq.Repository: роли на площадках, затем площадки.
+func (DataRequestRepo) PurgeSites(ctx context.Context, tx pgx.Tx) (int64, error) {
+	return purge(ctx, tx, "tenants.user_site_roles", "tenants.sites")
+}
+
+// PurgeOrganization — datareq.Repository: приглашения (ссылаются на
+// пригласившего участника), роли на площадках и площадки, если их шаг не
+// успел (внешние ключи на участника и организацию), участники,
+// организация.
+func (DataRequestRepo) PurgeOrganization(ctx context.Context, tx pgx.Tx) (int64, error) {
+	return purge(ctx, tx, "tenants.invitations", "tenants.user_site_roles", "tenants.sites", "tenants.users",
+		"tenants.tenants")
+}
+
+// AnonymizeRequesters — datareq.Repository: заявитель заявок организации
+// контекста — NULL (заявки переживают организацию, FR-48).
+func (DataRequestRepo) AnonymizeRequesters(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, `
+		UPDATE tenants.data_requests SET requested_by_user_id = NULL WHERE requested_by_user_id IS NOT NULL`); err != nil {
+		return fmt.Errorf("tenants.data_requests: обезличивание заявителей: %w", err)
+	}
+	return nil
 }

@@ -32,6 +32,11 @@ func (a *Archives) Put(ctx context.Context, key string, r io.Reader) (int64, err
 // Remove — datareq.Archives.
 func (a *Archives) Remove(ctx context.Context, key string) error { return a.bucket.Remove(ctx, key) }
 
+// RemovePrefix — datareq.Archives.
+func (a *Archives) RemovePrefix(ctx context.Context, prefix string) (int, error) {
+	return a.bucket.RemovePrefix(ctx, prefix)
+}
+
 // URI — datareq.Archives: s3://бакет/ключ.
 func (a *Archives) URI(key string) string { return URI(a.bucket.Name(), key) }
 

@@ -1060,6 +1060,102 @@ func (x *ListCommandsResponse) GetPage() *v1.PageResponse {
 	return nil
 }
 
+type PurgeTenantDataRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	DataRequestId string                 `protobuf:"bytes,2,opt,name=data_request_id,json=dataRequestId,proto3" json:"data_request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PurgeTenantDataRequest) Reset() {
+	*x = PurgeTenantDataRequest{}
+	mi := &file_alveola_deviceruntime_v1_device_runtime_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PurgeTenantDataRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PurgeTenantDataRequest) ProtoMessage() {}
+
+func (x *PurgeTenantDataRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_deviceruntime_v1_device_runtime_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PurgeTenantDataRequest.ProtoReflect.Descriptor instead.
+func (*PurgeTenantDataRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_deviceruntime_v1_device_runtime_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *PurgeTenantDataRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *PurgeTenantDataRequest) GetDataRequestId() string {
+	if x != nil {
+		return x.DataRequestId
+	}
+	return ""
+}
+
+type PurgeTenantDataResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	DeletedCommands int64                  `protobuf:"varint,1,opt,name=deleted_commands,json=deletedCommands,proto3" json:"deleted_commands,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *PurgeTenantDataResponse) Reset() {
+	*x = PurgeTenantDataResponse{}
+	mi := &file_alveola_deviceruntime_v1_device_runtime_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PurgeTenantDataResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PurgeTenantDataResponse) ProtoMessage() {}
+
+func (x *PurgeTenantDataResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_deviceruntime_v1_device_runtime_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PurgeTenantDataResponse.ProtoReflect.Descriptor instead.
+func (*PurgeTenantDataResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_deviceruntime_v1_device_runtime_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *PurgeTenantDataResponse) GetDeletedCommands() int64 {
+	if x != nil {
+		return x.DeletedCommands
+	}
+	return 0
+}
+
 var File_alveola_deviceruntime_v1_device_runtime_proto protoreflect.FileDescriptor
 
 const file_alveola_deviceruntime_v1_device_runtime_proto_rawDesc = "" +
@@ -1130,7 +1226,12 @@ const file_alveola_deviceruntime_v1_device_runtime_proto_rawDesc = "" +
 	"\x04page\x18\x04 \x01(\v2\x1e.alveola.common.v1.PageRequestR\x04page\"\x8a\x01\n" +
 	"\x14ListCommandsResponse\x12=\n" +
 	"\bcommands\x18\x01 \x03(\v2!.alveola.deviceruntime.v1.CommandR\bcommands\x123\n" +
-	"\x04page\x18\x02 \x01(\v2\x1f.alveola.common.v1.PageResponseR\x04page*\x96\x01\n" +
+	"\x04page\x18\x02 \x01(\v2\x1f.alveola.common.v1.PageResponseR\x04page\"]\n" +
+	"\x16PurgeTenantDataRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12&\n" +
+	"\x0fdata_request_id\x18\x02 \x01(\tR\rdataRequestId\"D\n" +
+	"\x17PurgeTenantDataResponse\x12)\n" +
+	"\x10deleted_commands\x18\x01 \x01(\x03R\x0fdeletedCommands*\x96\x01\n" +
 	"\x11ConnectivityState\x12\"\n" +
 	"\x1eCONNECTIVITY_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19CONNECTIVITY_STATE_ONLINE\x10\x01\x12\x1e\n" +
@@ -1156,14 +1257,15 @@ const file_alveola_deviceruntime_v1_device_runtime_proto_rawDesc = "" +
 	"\x17COMMAND_STATE_PUBLISHED\x10\x02\x12\x19\n" +
 	"\x15COMMAND_STATE_APPLIED\x10\x03\x12\x18\n" +
 	"\x14COMMAND_STATE_FAILED\x10\x04\x12\x19\n" +
-	"\x15COMMAND_STATE_EXPIRED\x10\x052\xe3\x04\n" +
+	"\x15COMMAND_STATE_EXPIRED\x10\x052\xdb\x05\n" +
 	"\x14DeviceRuntimeService\x12v\n" +
 	"\x0fGetDeviceStatus\x120.alveola.deviceruntime.v1.GetDeviceStatusRequest\x1a1.alveola.deviceruntime.v1.GetDeviceStatusResponse\x12\x85\x01\n" +
 	"\x14BatchGetDeviceStatus\x125.alveola.deviceruntime.v1.BatchGetDeviceStatusRequest\x1a6.alveola.deviceruntime.v1.BatchGetDeviceStatusResponse\x12s\n" +
 	"\x0eEnqueueCommand\x12/.alveola.deviceruntime.v1.EnqueueCommandRequest\x1a0.alveola.deviceruntime.v1.EnqueueCommandResponse\x12g\n" +
 	"\n" +
 	"GetCommand\x12+.alveola.deviceruntime.v1.GetCommandRequest\x1a,.alveola.deviceruntime.v1.GetCommandResponse\x12m\n" +
-	"\fListCommands\x12-.alveola.deviceruntime.v1.ListCommandsRequest\x1a..alveola.deviceruntime.v1.ListCommandsResponseB\xea\x01\n" +
+	"\fListCommands\x12-.alveola.deviceruntime.v1.ListCommandsRequest\x1a..alveola.deviceruntime.v1.ListCommandsResponse\x12v\n" +
+	"\x0fPurgeTenantData\x120.alveola.deviceruntime.v1.PurgeTenantDataRequest\x1a1.alveola.deviceruntime.v1.PurgeTenantDataResponseB\xea\x01\n" +
 	"\x1ccom.alveola.deviceruntime.v1B\x12DeviceRuntimeProtoP\x01Z4alveola/gen/alveola/deviceruntime/v1;deviceruntimev1\xa2\x02\x03ADX\xaa\x02\x18Alveola.Deviceruntime.V1\xca\x02\x18Alveola\\Deviceruntime\\V1\xe2\x02$Alveola\\Deviceruntime\\V1\\GPBMetadata\xea\x02\x1aAlveola::Deviceruntime::V1b\x06proto3"
 
 var (
@@ -1179,7 +1281,7 @@ func file_alveola_deviceruntime_v1_device_runtime_proto_rawDescGZIP() []byte {
 }
 
 var file_alveola_deviceruntime_v1_device_runtime_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_alveola_deviceruntime_v1_device_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_alveola_deviceruntime_v1_device_runtime_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_alveola_deviceruntime_v1_device_runtime_proto_goTypes = []any{
 	(ConnectivityState)(0),               // 0: alveola.deviceruntime.v1.ConnectivityState
 	(StatusReason)(0),                    // 1: alveola.deviceruntime.v1.StatusReason
@@ -1197,47 +1299,51 @@ var file_alveola_deviceruntime_v1_device_runtime_proto_goTypes = []any{
 	(*GetCommandResponse)(nil),           // 13: alveola.deviceruntime.v1.GetCommandResponse
 	(*ListCommandsRequest)(nil),          // 14: alveola.deviceruntime.v1.ListCommandsRequest
 	(*ListCommandsResponse)(nil),         // 15: alveola.deviceruntime.v1.ListCommandsResponse
-	(*timestamppb.Timestamp)(nil),        // 16: google.protobuf.Timestamp
-	(*v1.SiteFilter)(nil),                // 17: alveola.common.v1.SiteFilter
-	(*v1.Actor)(nil),                     // 18: alveola.common.v1.Actor
-	(*v1.PageRequest)(nil),               // 19: alveola.common.v1.PageRequest
-	(*v1.PageResponse)(nil),              // 20: alveola.common.v1.PageResponse
+	(*PurgeTenantDataRequest)(nil),       // 16: alveola.deviceruntime.v1.PurgeTenantDataRequest
+	(*PurgeTenantDataResponse)(nil),      // 17: alveola.deviceruntime.v1.PurgeTenantDataResponse
+	(*timestamppb.Timestamp)(nil),        // 18: google.protobuf.Timestamp
+	(*v1.SiteFilter)(nil),                // 19: alveola.common.v1.SiteFilter
+	(*v1.Actor)(nil),                     // 20: alveola.common.v1.Actor
+	(*v1.PageRequest)(nil),               // 21: alveola.common.v1.PageRequest
+	(*v1.PageResponse)(nil),              // 22: alveola.common.v1.PageResponse
 }
 var file_alveola_deviceruntime_v1_device_runtime_proto_depIdxs = []int32{
 	0,  // 0: alveola.deviceruntime.v1.DeviceConnectivity.state:type_name -> alveola.deviceruntime.v1.ConnectivityState
 	1,  // 1: alveola.deviceruntime.v1.DeviceConnectivity.reason:type_name -> alveola.deviceruntime.v1.StatusReason
-	16, // 2: alveola.deviceruntime.v1.DeviceConnectivity.last_seen_at:type_name -> google.protobuf.Timestamp
-	16, // 3: alveola.deviceruntime.v1.DeviceConnectivity.changed_at:type_name -> google.protobuf.Timestamp
+	18, // 2: alveola.deviceruntime.v1.DeviceConnectivity.last_seen_at:type_name -> google.protobuf.Timestamp
+	18, // 3: alveola.deviceruntime.v1.DeviceConnectivity.changed_at:type_name -> google.protobuf.Timestamp
 	4,  // 4: alveola.deviceruntime.v1.GetDeviceStatusResponse.connectivity:type_name -> alveola.deviceruntime.v1.DeviceConnectivity
-	17, // 5: alveola.deviceruntime.v1.BatchGetDeviceStatusRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
+	19, // 5: alveola.deviceruntime.v1.BatchGetDeviceStatusRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
 	4,  // 6: alveola.deviceruntime.v1.BatchGetDeviceStatusResponse.items:type_name -> alveola.deviceruntime.v1.DeviceConnectivity
 	2,  // 7: alveola.deviceruntime.v1.Command.kind:type_name -> alveola.deviceruntime.v1.CommandKind
 	3,  // 8: alveola.deviceruntime.v1.Command.state:type_name -> alveola.deviceruntime.v1.CommandState
-	18, // 9: alveola.deviceruntime.v1.Command.requested_by:type_name -> alveola.common.v1.Actor
-	16, // 10: alveola.deviceruntime.v1.Command.created_at:type_name -> google.protobuf.Timestamp
-	16, // 11: alveola.deviceruntime.v1.Command.published_at:type_name -> google.protobuf.Timestamp
-	16, // 12: alveola.deviceruntime.v1.Command.applied_at:type_name -> google.protobuf.Timestamp
-	16, // 13: alveola.deviceruntime.v1.Command.expires_at:type_name -> google.protobuf.Timestamp
+	20, // 9: alveola.deviceruntime.v1.Command.requested_by:type_name -> alveola.common.v1.Actor
+	18, // 10: alveola.deviceruntime.v1.Command.created_at:type_name -> google.protobuf.Timestamp
+	18, // 11: alveola.deviceruntime.v1.Command.published_at:type_name -> google.protobuf.Timestamp
+	18, // 12: alveola.deviceruntime.v1.Command.applied_at:type_name -> google.protobuf.Timestamp
+	18, // 13: alveola.deviceruntime.v1.Command.expires_at:type_name -> google.protobuf.Timestamp
 	2,  // 14: alveola.deviceruntime.v1.EnqueueCommandRequest.kind:type_name -> alveola.deviceruntime.v1.CommandKind
-	18, // 15: alveola.deviceruntime.v1.EnqueueCommandRequest.requested_by:type_name -> alveola.common.v1.Actor
+	20, // 15: alveola.deviceruntime.v1.EnqueueCommandRequest.requested_by:type_name -> alveola.common.v1.Actor
 	9,  // 16: alveola.deviceruntime.v1.EnqueueCommandResponse.command:type_name -> alveola.deviceruntime.v1.Command
 	9,  // 17: alveola.deviceruntime.v1.GetCommandResponse.command:type_name -> alveola.deviceruntime.v1.Command
 	3,  // 18: alveola.deviceruntime.v1.ListCommandsRequest.states:type_name -> alveola.deviceruntime.v1.CommandState
-	19, // 19: alveola.deviceruntime.v1.ListCommandsRequest.page:type_name -> alveola.common.v1.PageRequest
+	21, // 19: alveola.deviceruntime.v1.ListCommandsRequest.page:type_name -> alveola.common.v1.PageRequest
 	9,  // 20: alveola.deviceruntime.v1.ListCommandsResponse.commands:type_name -> alveola.deviceruntime.v1.Command
-	20, // 21: alveola.deviceruntime.v1.ListCommandsResponse.page:type_name -> alveola.common.v1.PageResponse
+	22, // 21: alveola.deviceruntime.v1.ListCommandsResponse.page:type_name -> alveola.common.v1.PageResponse
 	5,  // 22: alveola.deviceruntime.v1.DeviceRuntimeService.GetDeviceStatus:input_type -> alveola.deviceruntime.v1.GetDeviceStatusRequest
 	7,  // 23: alveola.deviceruntime.v1.DeviceRuntimeService.BatchGetDeviceStatus:input_type -> alveola.deviceruntime.v1.BatchGetDeviceStatusRequest
 	10, // 24: alveola.deviceruntime.v1.DeviceRuntimeService.EnqueueCommand:input_type -> alveola.deviceruntime.v1.EnqueueCommandRequest
 	12, // 25: alveola.deviceruntime.v1.DeviceRuntimeService.GetCommand:input_type -> alveola.deviceruntime.v1.GetCommandRequest
 	14, // 26: alveola.deviceruntime.v1.DeviceRuntimeService.ListCommands:input_type -> alveola.deviceruntime.v1.ListCommandsRequest
-	6,  // 27: alveola.deviceruntime.v1.DeviceRuntimeService.GetDeviceStatus:output_type -> alveola.deviceruntime.v1.GetDeviceStatusResponse
-	8,  // 28: alveola.deviceruntime.v1.DeviceRuntimeService.BatchGetDeviceStatus:output_type -> alveola.deviceruntime.v1.BatchGetDeviceStatusResponse
-	11, // 29: alveola.deviceruntime.v1.DeviceRuntimeService.EnqueueCommand:output_type -> alveola.deviceruntime.v1.EnqueueCommandResponse
-	13, // 30: alveola.deviceruntime.v1.DeviceRuntimeService.GetCommand:output_type -> alveola.deviceruntime.v1.GetCommandResponse
-	15, // 31: alveola.deviceruntime.v1.DeviceRuntimeService.ListCommands:output_type -> alveola.deviceruntime.v1.ListCommandsResponse
-	27, // [27:32] is the sub-list for method output_type
-	22, // [22:27] is the sub-list for method input_type
+	16, // 27: alveola.deviceruntime.v1.DeviceRuntimeService.PurgeTenantData:input_type -> alveola.deviceruntime.v1.PurgeTenantDataRequest
+	6,  // 28: alveola.deviceruntime.v1.DeviceRuntimeService.GetDeviceStatus:output_type -> alveola.deviceruntime.v1.GetDeviceStatusResponse
+	8,  // 29: alveola.deviceruntime.v1.DeviceRuntimeService.BatchGetDeviceStatus:output_type -> alveola.deviceruntime.v1.BatchGetDeviceStatusResponse
+	11, // 30: alveola.deviceruntime.v1.DeviceRuntimeService.EnqueueCommand:output_type -> alveola.deviceruntime.v1.EnqueueCommandResponse
+	13, // 31: alveola.deviceruntime.v1.DeviceRuntimeService.GetCommand:output_type -> alveola.deviceruntime.v1.GetCommandResponse
+	15, // 32: alveola.deviceruntime.v1.DeviceRuntimeService.ListCommands:output_type -> alveola.deviceruntime.v1.ListCommandsResponse
+	17, // 33: alveola.deviceruntime.v1.DeviceRuntimeService.PurgeTenantData:output_type -> alveola.deviceruntime.v1.PurgeTenantDataResponse
+	28, // [28:34] is the sub-list for method output_type
+	22, // [22:28] is the sub-list for method input_type
 	22, // [22:22] is the sub-list for extension type_name
 	22, // [22:22] is the sub-list for extension extendee
 	0,  // [0:22] is the sub-list for field type_name
@@ -1254,7 +1360,7 @@ func file_alveola_deviceruntime_v1_device_runtime_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_deviceruntime_v1_device_runtime_proto_rawDesc), len(file_alveola_deviceruntime_v1_device_runtime_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

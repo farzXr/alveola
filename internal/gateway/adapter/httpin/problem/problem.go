@@ -7,7 +7,9 @@
 //
 // Задача R0.2.3 вводит отображение вида ошибки (platform/apperr) в тело,
 // R0.5.3 — заголовки Retry-After и X-RateLimit-* ответа 429 rate-limited,
-// R0.10.8 — Retry-After ответа 503 (UnavailableRetryAfter).
+// R0.10.8 — Retry-After ответа 503 (UnavailableRetryAfter), R1.5.3 —
+// WWW-Authenticate ответа 401 с параметрами повторной аутентификации
+// (RFC 9470), когда второй фактор проверяет сам обработчик операции.
 // Время ответа 404 привязки устройства выравнивает модуль device
 // (binding.FailureFloor, R0.5.2); общий TimingEqualizer и заголовок
 // WWW-Authenticate добавляются вместе с эндпоинтами, которым они нужны.
@@ -23,6 +25,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authn"
 	"alveola/internal/platform/httpx"
 )
 
@@ -210,6 +213,9 @@ func (m *Mapper) Write(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	if apperr.KindOf(err) == apperr.Unavailable {
 		w.Header().Set("Retry-After", strconv.Itoa(UnavailableRetryAfter))
+	}
+	if c, ok := authn.ChallengeOf(err); ok && apperr.KindOf(err) == apperr.StepUpRequired {
+		w.Header().Set("WWW-Authenticate", c.WWWAuthenticate())
 	}
 	w.WriteHeader(p.Status)
 	if err := json.NewEncoder(w).Encode(p); err != nil {

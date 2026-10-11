@@ -152,6 +152,21 @@ func (p *OIDCProvider) StaffToken(t testing.TB, sub string) string {
 	})
 }
 
+// MFAToken — токен доступа, как Token, но с подтверждённым вторым
+// фактором только что (acr = mfa, amr pwd и otp, auth_time — сейчас):
+// операции с необратимыми последствиями (FR-2a; удаление данных
+// организации, R1.5.3).
+func (p *OIDCProvider) MFAToken(t testing.TB, user, tenant uuid.UUID) string {
+	t.Helper()
+	now := time.Now()
+	return p.Sign(t, map[string]any{
+		"iss": p.Issuer(OIDCClientRealm), "sub": user.String(), "aud": []string{OIDCClientID, "account"},
+		"exp": now.Add(10 * time.Minute).Unix(), "iat": now.Unix(), "auth_time": now.Unix(), "tenant_id": tenant.String(),
+		"email": user.String() + "@example.test", "email_verified": true, "name": "Тестовый Пользователь",
+		"acr": "mfa", "amr": []string{"pwd", "otp"},
+	})
+}
+
 // Sign подписывает произвольный набор утверждений ключом поставщика
 // (просроченный токен, чужой адресат).
 func (p *OIDCProvider) Sign(t testing.TB, claims map[string]any) string {

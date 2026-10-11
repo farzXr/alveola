@@ -373,9 +373,11 @@ func loginURL(cfg config.Config) string {
 
 // newIdentity — порт модуля identity: профили пользователей (R0.4.3;
 // адрес — шифротекстом ключом организации, R0.10.8), восстановление
-// доступа (R0.4.5).
-func newIdentity(pool *pg.Pool, keys *crypto.TenantKeys, rec *recovery.Service, clk clock.Clock) identityport.Identity {
-	return identityapp.New(pool, identityrepo.NewProfileRepo(), profileEmails(keys), rec, clk)
+// доступа (R0.4.5), удаление учётных записей и профилей организации через
+// административный API Keycloak (R1.5.3).
+func newIdentity(pool *pg.Pool, keys *crypto.TenantKeys, rec *recovery.Service, kc *idp.KeycloakAdmin,
+	clk clock.Clock) identityport.Identity {
+	return identityapp.New(pool, identityrepo.NewProfileRepo(), profileEmails(keys), rec, kc, clk)
 }
 
 // profileEmails — поле адреса профиля (FR-28c, R0.10.8): только

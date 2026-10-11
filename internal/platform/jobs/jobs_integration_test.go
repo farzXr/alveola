@@ -286,3 +286,31 @@ func TestJobs_EnqueueAtAndRegistrationRules(t *testing.T) {
 	assert.ErrorIs(t, Register(c, &slowWorker{}), ErrStarted)
 	assert.ErrorIs(t, c.Periodic(Every(time.Minute, "late", func() JobArgs { return tickArgs{} })), ErrStarted)
 }
+
+// NewInsertOnly (R1.5.3, alveola data retry): клиент без исполнителей
+// ставит задание типа, которого у него нет, — исполняет его клиент с
+// исполнителем; регистрировать исполнителей ему нельзя.
+func TestJobs_InsertOnlyClient(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	seen := make(chan uuid.UUID, 1)
+	c := e.client(t, Config{})
+	require.NoError(t, Register(c, &noteWorker{seen: seen}))
+	run(t, c)
+
+	insert, err := NewInsertOnly(e.pool, "jobs_test")
+	require.NoError(t, err)
+	assert.ErrorIs(t, Register(insert, &noteWorker{seen: seen}), ErrInsertOnly)
+	id := uuid.New()
+	require.NoError(t, e.pool.InTenantTx(t.Context(), uuid.New(), func(tx pgx.Tx) error {
+		return insert.Enqueue(t.Context(), tx, noteArgs{ID: id}, nil)
+	}))
+	select {
+	case got := <-seen:
+		assert.Equal(t, id, got)
+	case <-time.After(10 * time.Second):
+		t.Fatal("задание клиента постановки не выполнено")
+	}
+	_, err = NewInsertOnly(e.pool, "Bad")
+	assert.ErrorContains(t, err, "недопустимое имя схемы")
+}

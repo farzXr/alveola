@@ -51,6 +51,9 @@ type Repository interface {
 	// PendingDevices — устройства с недоставленными командами всех
 	// организаций (засев отметок; роль alveola_liveness_seeder, И-8).
 	PendingDevices(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
+	// DeleteTenant удаляет команды организации контекста транзакции (роль
+	// alveola_data_eraser, И-13) и возвращает их число.
+	DeleteTenant(ctx context.Context, tx pgx.Tx) (int64, error)
 }
 
 // Broker — публикация в топик устройства через HTTP API брокера (10h/08,
@@ -489,4 +492,24 @@ func (s *Service) publishEvent(ctx context.Context, tx pgx.Tx, c domain.Command,
 		Payload:    payload,
 		OccurredAt: at,
 	})
+}
+
+// PurgeTenantData — port.DeviceRuntime (FR-47, R1.5.3): команды устройствам
+// организации удаляются. Отметки недоставленных в Redis (Marks) не
+// трогаются: по устройству без команд доставлять нечего, и отметка
+// снимается при следующей попытке доставки.
+func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.PurgeTenantDataResponse{}, apperr.New(apperr.Invalid, "runtime: не задана организация")
+	}
+	var n int64
+	// И-13 tenant-isolation.md: удаление данных организации по заявке.
+	err := s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) (err error) {
+		n, err = s.repo.DeleteTenant(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return port.PurgeTenantDataResponse{}, fmt.Errorf("runtime: удаление команд организации: %w", err)
+	}
+	return port.PurgeTenantDataResponse{DeletedCommands: n}, nil
 }

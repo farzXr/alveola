@@ -75,3 +75,37 @@ func (r *Reader) UpdateRetention(ctx context.Context, tenantID uuid.UUID, days u
 	}
 	return int64(readings), true, nil // #nosec G115 -- число строк одной организации далеко от предела int64
 }
+
+// PurgeTenant — удаление данных организации (FR-47; 06-data-contracts.md,
+// раздел 4.4): DELETE FROM … WHERE tenant_id = ? по показаниям и обоим
+// уровням агрегатов. Удаление «лёгкое» (lightweight delete): строки
+// помечаются удалёнными сразу и не видны запросам, физически исчезают при
+// слиянии частей — срок исполнения заявки (30 дней) это вмещает с запасом.
+// Синхронное (lightweight_deletes_sync = 2): ответ — после пометки на
+// всех частях, и подсчёт после него даёт ноль. Повтор — без строк и без
+// мутаций.
+func (r *Reader) PurgeTenant(ctx context.Context, tenantID uuid.UUID) (readings, hourly, daily int64, err error) {
+	if tenantID == uuid.Nil {
+		return 0, 0, 0, fmt.Errorf("chquery: удаление без организации")
+	}
+	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
+		"max_execution_time":       int(exportExecutionTime.Seconds()),
+		"lightweight_deletes_sync": 2,
+	}))
+	counts := make([]int64, len(retentionTables))
+	for i, table := range retentionTables {
+		var n uint64
+		// Имя таблицы — из постоянного перечня, организация — параметром.
+		if err := r.conn.QueryRow(ctx, "SELECT count() FROM "+table+" WHERE tenant_id = ?", tenantID).Scan(&n); err != nil {
+			return 0, 0, 0, fmt.Errorf("chquery: строки %s организации: %w", table, err)
+		}
+		counts[i] = int64(n) // #nosec G115 -- число строк одной организации далеко от предела int64
+		if n == 0 {
+			continue
+		}
+		if err := r.conn.Exec(ctx, "DELETE FROM "+table+" WHERE tenant_id = ?", tenantID); err != nil {
+			return 0, 0, 0, fmt.Errorf("chquery: удаление строк %s организации: %w", table, err)
+		}
+	}
+	return counts[0], counts[1], counts[2], nil
+}

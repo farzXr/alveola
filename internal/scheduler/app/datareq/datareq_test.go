@@ -148,7 +148,7 @@ func TestMonitor_Risks(t *testing.T) {
 	}
 	open := []tenantport.DataRequestInfo{due(20 * 24 * time.Hour), due(6 * 24 * time.Hour), due(24 * time.Hour), due(-time.Hour)}
 	tenants.EXPECT().ListDataRequests(mock.Anything, mock.MatchedBy(func(r tenantport.ListDataRequestsRequest) bool {
-		return r.TenantID == uuid.Nil && len(r.Statuses) == 2
+		return r.TenantID == uuid.Nil && len(r.Statuses) == 3
 	})).Return(tenantport.ListDataRequestsResponse{Requests: open}, nil)
 	reader := sdkmetric.NewManualReader()
 	m, err := datareq.NewMonitor(tenants, clock.NewFake(t0), sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)),

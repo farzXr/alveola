@@ -44,6 +44,10 @@ type Repository interface {
 	ListAlerts(ctx context.Context, tx pgx.Tx, f Filter) ([]domainalerts.Alert, error)
 	// GetAlert — тревога организации контекста; нет — ErrAlertNotFound.
 	GetAlert(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domainalerts.Alert, error)
+	// PurgeTenant удаляет данные организации контекста транзакции в схеме
+	// rules (роль alveola_data_eraser, И-13): правила, тревоги, состояние
+	// оценки, проекцию площадок устройств.
+	PurgeTenant(ctx context.Context, tx pgx.Tx) (rules, alerts int64, err error)
 }
 
 // ErrAlertNotFound — тревоги нет или она другой организации
@@ -133,6 +137,27 @@ func (s *Service) ListAlerts(ctx context.Context, req port.ListAlertsRequest) (p
 	})
 	if err != nil {
 		return port.ListAlertsResponse{}, fmt.Errorf("monitoring: тревоги: %w", err)
+	}
+	return out, nil
+}
+
+// PurgeTenantData — port.MonitoringRules (FR-47, R1.5.3). Здесь, а не в
+// rules.Manager, потому что сервис держит хранилище схемы целиком:
+// удаляются и правила, и тревоги с состоянием оценки. Напоминания по
+// удалённым тревогам (задания очереди rules) не отменяются: исполнитель
+// напоминания не находит тревоги и завершается без письма (R0.7.4).
+func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.PurgeTenantDataResponse{}, apperr.Wrap(apperr.Invalid, errNoTenant)
+	}
+	var out port.PurgeTenantDataResponse
+	// И-13 tenant-isolation.md: удаление данных организации по заявке.
+	err := s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) (err error) {
+		out.DeletedRules, out.DeletedAlerts, err = s.repo.PurgeTenant(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return port.PurgeTenantDataResponse{}, fmt.Errorf("monitoring: удаление данных организации: %w", err)
 	}
 	return out, nil
 }

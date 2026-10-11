@@ -127,6 +127,24 @@ func New(pool *pg.Pool, cfg Config) (*Client, error) {
 	return &Client{river: client, workers: workers}, nil
 }
 
+// NewInsertOnly — клиент только для постановки заданий схемы schema:
+// без исполнителей и очередей (служебные подкоманды ставят задание, а
+// исполняет его процесс serve). river не сверяет тип задания с набором
+// исполнителей — набора нет; Register и Run такому клиенту недоступны.
+func NewInsertOnly(pool *pg.Pool, schema string) (*Client, error) {
+	if !schemaName.MatchString(schema) {
+		return nil, fmt.Errorf("jobs: недопустимое имя схемы %q", schema)
+	}
+	client, err := river.NewClient(pool.RiverDriver(), &river.Config{Schema: schema})
+	if err != nil {
+		return nil, fmt.Errorf("jobs: клиент постановки river схемы %s: %w", schema, err)
+	}
+	return &Client{river: client}, nil
+}
+
+// ErrInsertOnly — регистрация исполнителя у клиента только для постановки.
+var ErrInsertOnly = errors.New("jobs: клиент только для постановки заданий")
+
 // Register регистрирует исполнитель заданий типа T. Функция, а не метод:
 // у методов Go нет параметров типа.
 func Register[T JobArgs](c *Client, w Worker[T]) error {
@@ -134,6 +152,9 @@ func Register[T JobArgs](c *Client, w Worker[T]) error {
 	defer c.mu.Unlock()
 	if c.running {
 		return ErrStarted
+	}
+	if c.workers == nil {
+		return ErrInsertOnly
 	}
 	return river.AddWorkerSafely(c.workers, w)
 }
@@ -177,6 +198,11 @@ func Scheduled(schedule PeriodicSchedule, unique time.Duration, id string, args 
 		},
 		&river.PeriodicJobOpts{ID: id})
 }
+
+// Snooze — ответ исполнителя «повторить через d, не считая попытки»
+// (river.JobSnooze): задание ждёт условия, а не отказало (R1.5.3: шаг
+// саги ждёт, пока стихнет приём показаний отвязанных устройств).
+func Snooze(d time.Duration) error { return river.JobSnooze(d) }
 
 // Enqueue ставит задание в транзакции tx. opts == nil — очередь default.
 func (c *Client) Enqueue(ctx context.Context, tx pgx.Tx, args JobArgs, opts *InsertOpts) error {

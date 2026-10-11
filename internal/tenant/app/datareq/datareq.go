@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -24,6 +25,7 @@ import (
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
+	"alveola/internal/tenant/app/tenants"
 	"alveola/internal/tenant/domain"
 	"alveola/internal/tenant/port"
 )
@@ -54,19 +56,115 @@ type Repository interface {
 	// (И-6): только колонки состояния и сроков, после after в порядке
 	// идентификатора.
 	Scan(ctx context.Context, tx pgx.Tx, statuses []domain.DataRequestStatus, after uuid.UUID, limit int32) ([]domain.DataRequest, error)
+	// ScheduleTenantDeletion сохраняет переход организации контекста в
+	// ожидание удаления (статус, срок удаления, окончание пробного периода).
+	ScheduleTenantDeletion(ctx context.Context, tx pgx.Tx, t domain.Tenant) error
+	// PurgeSites удаляет роли на площадках и площадки организации
+	// контекста (роль alveola_data_eraser, И-13).
+	PurgeSites(ctx context.Context, tx pgx.Tx) (int64, error)
+	// PurgeOrganization удаляет приглашения, участников (с ролями на
+	// площадках) и строку организации контекста (И-13).
+	PurgeOrganization(ctx context.Context, tx pgx.Tx) (int64, error)
+	// AnonymizeRequesters обезличивает заявителей заявок организации
+	// контекста (рабочая роль).
+	AnonymizeRequesters(ctx context.Context, tx pgx.Tx) error
+}
+
+// TenantReader — организация контекста транзакции
+// (adapter/repo.TenantRepo).
+type TenantReader interface {
+	Current(ctx context.Context, tx pgx.Tx) (domain.Tenant, error)
 }
 
 // Service — заявки организации (port.DataRequests).
 type Service struct {
-	pool   *pg.Pool
-	repo   Repository
-	events msgbus.Publisher
-	clock  clock.Clock
+	pool    *pg.Pool
+	repo    Repository
+	tenants TenantReader
+	events  msgbus.Publisher
+	clock   clock.Clock
 }
 
-// New собирает сервис; events — публикатор tenants.outbox.
-func New(pool *pg.Pool, repo Repository, events msgbus.Publisher, clk clock.Clock) *Service {
-	return &Service{pool: pool, repo: repo, events: events, clock: clk}
+// New собирает сервис; events — публикатор tenants.outbox, tenants —
+// организация контекста (заявка на удаление сверяет её название и
+// переводит в ожидание удаления).
+func New(pool *pg.Pool, repo Repository, tenants TenantReader, events msgbus.Publisher, clk clock.Clock) *Service {
+	return &Service{pool: pool, repo: repo, tenants: tenants, events: events, clock: clk}
+}
+
+// RequestDataDeletion — port.DataRequests (FR-47, R1.5.3).
+func (s *Service) RequestDataDeletion(ctx context.Context, req port.RequestDataDeletionRequest) (port.RequestDataDeletionResponse, error) {
+	now := s.clock.Now()
+	r, created, err := s.Request(ctx, req.TenantID, domain.DataRequestDeletion, req.RequestedByUserID,
+		func(ctx context.Context, tx pgx.Tx) error {
+			t, err := s.tenants.Current(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if t.Status == domain.StatusBlockedAdmin {
+				return apperr.Wrap(apperr.TenantBlocked, errors.New("tenant: заблокированная организация удаление не запрашивает"))
+			}
+			if !strings.EqualFold(strings.TrimSpace(req.ConfirmationPhrase), strings.TrimSpace(t.Name)) {
+				return &apperr.Error{Kind: apperr.Invalid, Err: domain.ErrConfirmationPhrase, Violations: []apperr.Violation{{
+					Pointer: "/confirmationPhrase", Detail: "введите название организации", Code: "mismatch"}}}
+			}
+			previous := t.Status
+			if !t.ScheduleDeletion(now.Add(domain.OrganizationRequestTerm), now) {
+				return nil
+			}
+			if err := s.repo.ScheduleTenantDeletion(ctx, tx, t); err != nil {
+				return err
+			}
+			return tenants.PublishStatusChanged(ctx, tx, s.events, t, previous, now)
+		})
+	if err != nil {
+		return port.RequestDataDeletionResponse{}, unwrapRequest(err)
+	}
+	return port.RequestDataDeletionResponse{Request: Info(r), Created: created}, nil
+}
+
+// unwrapRequest — ошибка вида apperr из цепочки заявки (организации нет —
+// NotFound).
+func unwrapRequest(err error) error {
+	if errors.Is(err, domain.ErrTenantNotFound) {
+		return apperr.Wrap(apperr.NotFound, err)
+	}
+	return err
+}
+
+// PurgeTenantData — port.DataRequests (FR-47, R1.5.3). Строки удаляются
+// без событий и записей отношений: организация удаляется целиком, её
+// отношения в движке авторизации удаляет свой шаг саги, а исключать
+// участников по одному (с письмами и событиями) некому и незачем.
+// Обезличивание заявителей — той же частью ORGANIZATION: после неё
+// пользователей организации нет.
+func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.PurgeTenantDataResponse{}, apperr.New(apperr.Invalid, "tenant: не задана организация")
+	}
+	var n int64
+	// И-13 tenant-isolation.md: удаление данных организации по заявке.
+	err := s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) (err error) {
+		switch req.Part {
+		case port.PurgeSites:
+			n, err = s.repo.PurgeSites(ctx, tx)
+		case port.PurgeOrganization:
+			if n, err = s.repo.PurgeOrganization(ctx, tx); err != nil {
+				return err
+			}
+			if err := pg.LeaveSystemRole(ctx, tx); err != nil {
+				return err
+			}
+			err = s.repo.AnonymizeRequesters(ctx, tx)
+		default:
+			err = apperr.New(apperr.Invalid, "tenant: неизвестная часть данных организации")
+		}
+		return err
+	})
+	if err != nil {
+		return port.PurgeTenantDataResponse{}, fmt.Errorf("tenant: удаление данных организации (%s): %w", req.Part, err)
+	}
+	return port.PurgeTenantDataResponse{DeletedRows: n}, nil
 }
 
 // Пределы страницы перечня (как у прочих перечней порта).
@@ -238,7 +336,7 @@ func (s *Service) UpdateDataRequestStatus(ctx context.Context, req port.UpdateDa
 			return err
 		}
 		changed, err := r.Apply(domain.DataRequestUpdate{Status: req.Status, ExportURI: req.ExportURI,
-			ExportExpiresAt: req.ExportExpiresAt, FailureReason: req.FailureReason}, s.clock.Now())
+			ExportExpiresAt: req.ExportExpiresAt, FailureReason: req.FailureReason, Steps: req.Steps}, s.clock.Now())
 		if err != nil || !changed {
 			return err
 		}
@@ -259,7 +357,7 @@ func Info(r domain.DataRequest) port.DataRequestInfo {
 		RequestID: r.ID, TenantID: r.TenantID, Kind: r.Kind, Status: r.Status,
 		ExportURI: r.ExportURI, ExportExpiresAt: r.ExportExpiresAt,
 		RequestedAt: r.RequestedAt, DueAt: r.DueAt, CompletedAt: r.CompletedAt,
-		RequestedByUserID: r.RequestedBy, FailureReason: r.FailureReason,
+		RequestedByUserID: r.RequestedBy, FailureReason: r.FailureReason, Steps: r.Steps,
 	}
 }
 

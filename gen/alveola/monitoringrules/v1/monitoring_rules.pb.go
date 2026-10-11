@@ -1994,6 +1994,110 @@ func (x *ResolveAlertResponse) GetAlert() *Alert {
 	return nil
 }
 
+type PurgeTenantDataRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	DataRequestId string                 `protobuf:"bytes,2,opt,name=data_request_id,json=dataRequestId,proto3" json:"data_request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PurgeTenantDataRequest) Reset() {
+	*x = PurgeTenantDataRequest{}
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PurgeTenantDataRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PurgeTenantDataRequest) ProtoMessage() {}
+
+func (x *PurgeTenantDataRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PurgeTenantDataRequest.ProtoReflect.Descriptor instead.
+func (*PurgeTenantDataRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *PurgeTenantDataRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *PurgeTenantDataRequest) GetDataRequestId() string {
+	if x != nil {
+		return x.DataRequestId
+	}
+	return ""
+}
+
+type PurgeTenantDataResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DeletedRules  int64                  `protobuf:"varint,1,opt,name=deleted_rules,json=deletedRules,proto3" json:"deleted_rules,omitempty"`
+	DeletedAlerts int64                  `protobuf:"varint,2,opt,name=deleted_alerts,json=deletedAlerts,proto3" json:"deleted_alerts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PurgeTenantDataResponse) Reset() {
+	*x = PurgeTenantDataResponse{}
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PurgeTenantDataResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PurgeTenantDataResponse) ProtoMessage() {}
+
+func (x *PurgeTenantDataResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PurgeTenantDataResponse.ProtoReflect.Descriptor instead.
+func (*PurgeTenantDataResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *PurgeTenantDataResponse) GetDeletedRules() int64 {
+	if x != nil {
+		return x.DeletedRules
+	}
+	return 0
+}
+
+func (x *PurgeTenantDataResponse) GetDeletedAlerts() int64 {
+	if x != nil {
+		return x.DeletedAlerts
+	}
+	return 0
+}
+
 var File_alveola_monitoringrules_v1_monitoring_rules_proto protoreflect.FileDescriptor
 
 const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
@@ -2142,11 +2246,18 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\x18AcknowledgeAlertResponse\x127\n" +
 	"\x05alert\x18\x01 \x01(\v2!.alveola.monitoringrules.v1.AlertR\x05alert\"O\n" +
 	"\x14ResolveAlertResponse\x127\n" +
-	"\x05alert\x18\x01 \x01(\v2!.alveola.monitoringrules.v1.AlertR\x05alert*S\n" +
+	"\x05alert\x18\x01 \x01(\v2!.alveola.monitoringrules.v1.AlertR\x05alert\"]\n" +
+	"\x16PurgeTenantDataRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12&\n" +
+	"\x0fdata_request_id\x18\x02 \x01(\tR\rdataRequestId\"e\n" +
+	"\x17PurgeTenantDataResponse\x12#\n" +
+	"\rdeleted_rules\x18\x01 \x01(\x03R\fdeletedRules\x12%\n" +
+	"\x0edeleted_alerts\x18\x02 \x01(\x03R\rdeletedAlerts*S\n" +
 	"\tRuleScope\x12\x1a\n" +
 	"\x16RULE_SCOPE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11RULE_SCOPE_DEVICE\x10\x01\x12\x13\n" +
-	"\x0fRULE_SCOPE_SITE\x10\x022\xdc\t\n" +
+	"\x0fRULE_SCOPE_SITE\x10\x022\xd8\n" +
+	"\n" +
 	"\x16MonitoringRulesService\x12k\n" +
 	"\n" +
 	"CreateRule\x12-.alveola.monitoringrules.v1.CreateRuleRequest\x1a..alveola.monitoringrules.v1.CreateRuleResponse\x12k\n" +
@@ -2163,7 +2274,8 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\n" +
 	"ListAlerts\x12-.alveola.monitoringrules.v1.ListAlertsRequest\x1a..alveola.monitoringrules.v1.ListAlertsResponse\x12}\n" +
 	"\x10AcknowledgeAlert\x123.alveola.monitoringrules.v1.AcknowledgeAlertRequest\x1a4.alveola.monitoringrules.v1.AcknowledgeAlertResponse\x12q\n" +
-	"\fResolveAlert\x12/.alveola.monitoringrules.v1.ResolveAlertRequest\x1a0.alveola.monitoringrules.v1.ResolveAlertResponseB\xfa\x01\n" +
+	"\fResolveAlert\x12/.alveola.monitoringrules.v1.ResolveAlertRequest\x1a0.alveola.monitoringrules.v1.ResolveAlertResponse\x12z\n" +
+	"\x0fPurgeTenantData\x122.alveola.monitoringrules.v1.PurgeTenantDataRequest\x1a3.alveola.monitoringrules.v1.PurgeTenantDataResponseB\xfa\x01\n" +
 	"\x1ecom.alveola.monitoringrules.v1B\x14MonitoringRulesProtoP\x01Z8alveola/gen/alveola/monitoringrules/v1;monitoringrulesv1\xa2\x02\x03AMX\xaa\x02\x1aAlveola.Monitoringrules.V1\xca\x02\x1aAlveola\\Monitoringrules\\V1\xe2\x02&Alveola\\Monitoringrules\\V1\\GPBMetadata\xea\x02\x1cAlveola::Monitoringrules::V1b\x06proto3"
 
 var (
@@ -2179,7 +2291,7 @@ func file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDescGZIP() []byte
 }
 
 var file_alveola_monitoringrules_v1_monitoring_rules_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
+var file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_alveola_monitoringrules_v1_monitoring_rules_proto_goTypes = []any{
 	(RuleScope)(0),                   // 0: alveola.monitoringrules.v1.RuleScope
 	(*ThresholdRule)(nil),            // 1: alveola.monitoringrules.v1.ThresholdRule
@@ -2208,51 +2320,53 @@ var file_alveola_monitoringrules_v1_monitoring_rules_proto_goTypes = []any{
 	(*ListAlertsResponse)(nil),       // 24: alveola.monitoringrules.v1.ListAlertsResponse
 	(*AcknowledgeAlertResponse)(nil), // 25: alveola.monitoringrules.v1.AcknowledgeAlertResponse
 	(*ResolveAlertResponse)(nil),     // 26: alveola.monitoringrules.v1.ResolveAlertResponse
-	(v1.Metric)(0),                   // 27: alveola.common.v1.Metric
-	(v1.ComparisonOperator)(0),       // 28: alveola.common.v1.ComparisonOperator
-	(v1.Severity)(0),                 // 29: alveola.common.v1.Severity
-	(*timestamppb.Timestamp)(nil),    // 30: google.protobuf.Timestamp
-	(*fieldmaskpb.FieldMask)(nil),    // 31: google.protobuf.FieldMask
-	(*v1.PageRequest)(nil),           // 32: alveola.common.v1.PageRequest
-	(*v1.PageResponse)(nil),          // 33: alveola.common.v1.PageResponse
-	(v1.AlertKind)(0),                // 34: alveola.common.v1.AlertKind
-	(v1.AlertState)(0),               // 35: alveola.common.v1.AlertState
-	(v1.AlertResolution)(0),          // 36: alveola.common.v1.AlertResolution
-	(*v1.TimeRange)(nil),             // 37: alveola.common.v1.TimeRange
-	(*v1.SiteFilter)(nil),            // 38: alveola.common.v1.SiteFilter
+	(*PurgeTenantDataRequest)(nil),   // 27: alveola.monitoringrules.v1.PurgeTenantDataRequest
+	(*PurgeTenantDataResponse)(nil),  // 28: alveola.monitoringrules.v1.PurgeTenantDataResponse
+	(v1.Metric)(0),                   // 29: alveola.common.v1.Metric
+	(v1.ComparisonOperator)(0),       // 30: alveola.common.v1.ComparisonOperator
+	(v1.Severity)(0),                 // 31: alveola.common.v1.Severity
+	(*timestamppb.Timestamp)(nil),    // 32: google.protobuf.Timestamp
+	(*fieldmaskpb.FieldMask)(nil),    // 33: google.protobuf.FieldMask
+	(*v1.PageRequest)(nil),           // 34: alveola.common.v1.PageRequest
+	(*v1.PageResponse)(nil),          // 35: alveola.common.v1.PageResponse
+	(v1.AlertKind)(0),                // 36: alveola.common.v1.AlertKind
+	(v1.AlertState)(0),               // 37: alveola.common.v1.AlertState
+	(v1.AlertResolution)(0),          // 38: alveola.common.v1.AlertResolution
+	(*v1.TimeRange)(nil),             // 39: alveola.common.v1.TimeRange
+	(*v1.SiteFilter)(nil),            // 40: alveola.common.v1.SiteFilter
 }
 var file_alveola_monitoringrules_v1_monitoring_rules_proto_depIdxs = []int32{
-	27, // 0: alveola.monitoringrules.v1.ThresholdRule.metric:type_name -> alveola.common.v1.Metric
-	28, // 1: alveola.monitoringrules.v1.ThresholdRule.operator:type_name -> alveola.common.v1.ComparisonOperator
+	29, // 0: alveola.monitoringrules.v1.ThresholdRule.metric:type_name -> alveola.common.v1.Metric
+	30, // 1: alveola.monitoringrules.v1.ThresholdRule.operator:type_name -> alveola.common.v1.ComparisonOperator
 	0,  // 2: alveola.monitoringrules.v1.ThresholdRule.scope:type_name -> alveola.monitoringrules.v1.RuleScope
-	29, // 3: alveola.monitoringrules.v1.ThresholdRule.severity:type_name -> alveola.common.v1.Severity
-	30, // 4: alveola.monitoringrules.v1.ThresholdRule.created_at:type_name -> google.protobuf.Timestamp
-	30, // 5: alveola.monitoringrules.v1.ThresholdRule.updated_at:type_name -> google.protobuf.Timestamp
-	27, // 6: alveola.monitoringrules.v1.CreateRuleRequest.metric:type_name -> alveola.common.v1.Metric
-	28, // 7: alveola.monitoringrules.v1.CreateRuleRequest.operator:type_name -> alveola.common.v1.ComparisonOperator
-	29, // 8: alveola.monitoringrules.v1.CreateRuleRequest.severity:type_name -> alveola.common.v1.Severity
+	31, // 3: alveola.monitoringrules.v1.ThresholdRule.severity:type_name -> alveola.common.v1.Severity
+	32, // 4: alveola.monitoringrules.v1.ThresholdRule.created_at:type_name -> google.protobuf.Timestamp
+	32, // 5: alveola.monitoringrules.v1.ThresholdRule.updated_at:type_name -> google.protobuf.Timestamp
+	29, // 6: alveola.monitoringrules.v1.CreateRuleRequest.metric:type_name -> alveola.common.v1.Metric
+	30, // 7: alveola.monitoringrules.v1.CreateRuleRequest.operator:type_name -> alveola.common.v1.ComparisonOperator
+	31, // 8: alveola.monitoringrules.v1.CreateRuleRequest.severity:type_name -> alveola.common.v1.Severity
 	0,  // 9: alveola.monitoringrules.v1.CreateRuleRequest.scope:type_name -> alveola.monitoringrules.v1.RuleScope
 	1,  // 10: alveola.monitoringrules.v1.UpdateRuleRequest.rule:type_name -> alveola.monitoringrules.v1.ThresholdRule
-	31, // 11: alveola.monitoringrules.v1.UpdateRuleRequest.update_mask:type_name -> google.protobuf.FieldMask
-	32, // 12: alveola.monitoringrules.v1.ListRulesRequest.page:type_name -> alveola.common.v1.PageRequest
-	32, // 13: alveola.monitoringrules.v1.ListRulesBySiteRequest.page:type_name -> alveola.common.v1.PageRequest
+	33, // 11: alveola.monitoringrules.v1.UpdateRuleRequest.update_mask:type_name -> google.protobuf.FieldMask
+	34, // 12: alveola.monitoringrules.v1.ListRulesRequest.page:type_name -> alveola.common.v1.PageRequest
+	34, // 13: alveola.monitoringrules.v1.ListRulesBySiteRequest.page:type_name -> alveola.common.v1.PageRequest
 	1,  // 14: alveola.monitoringrules.v1.ThresholdRuleList.rules:type_name -> alveola.monitoringrules.v1.ThresholdRule
-	33, // 15: alveola.monitoringrules.v1.ThresholdRuleList.page:type_name -> alveola.common.v1.PageResponse
-	34, // 16: alveola.monitoringrules.v1.Alert.kind:type_name -> alveola.common.v1.AlertKind
-	35, // 17: alveola.monitoringrules.v1.Alert.state:type_name -> alveola.common.v1.AlertState
-	29, // 18: alveola.monitoringrules.v1.Alert.severity:type_name -> alveola.common.v1.Severity
-	27, // 19: alveola.monitoringrules.v1.Alert.metric:type_name -> alveola.common.v1.Metric
-	36, // 20: alveola.monitoringrules.v1.Alert.resolution:type_name -> alveola.common.v1.AlertResolution
-	30, // 21: alveola.monitoringrules.v1.Alert.triggered_at:type_name -> google.protobuf.Timestamp
-	30, // 22: alveola.monitoringrules.v1.Alert.acknowledged_at:type_name -> google.protobuf.Timestamp
-	30, // 23: alveola.monitoringrules.v1.Alert.resolved_at:type_name -> google.protobuf.Timestamp
-	35, // 24: alveola.monitoringrules.v1.ListAlertsRequest.states:type_name -> alveola.common.v1.AlertState
-	37, // 25: alveola.monitoringrules.v1.ListAlertsRequest.range:type_name -> alveola.common.v1.TimeRange
-	38, // 26: alveola.monitoringrules.v1.ListAlertsRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
-	34, // 27: alveola.monitoringrules.v1.ListAlertsRequest.kinds:type_name -> alveola.common.v1.AlertKind
-	32, // 28: alveola.monitoringrules.v1.ListAlertsRequest.page:type_name -> alveola.common.v1.PageRequest
+	35, // 15: alveola.monitoringrules.v1.ThresholdRuleList.page:type_name -> alveola.common.v1.PageResponse
+	36, // 16: alveola.monitoringrules.v1.Alert.kind:type_name -> alveola.common.v1.AlertKind
+	37, // 17: alveola.monitoringrules.v1.Alert.state:type_name -> alveola.common.v1.AlertState
+	31, // 18: alveola.monitoringrules.v1.Alert.severity:type_name -> alveola.common.v1.Severity
+	29, // 19: alveola.monitoringrules.v1.Alert.metric:type_name -> alveola.common.v1.Metric
+	38, // 20: alveola.monitoringrules.v1.Alert.resolution:type_name -> alveola.common.v1.AlertResolution
+	32, // 21: alveola.monitoringrules.v1.Alert.triggered_at:type_name -> google.protobuf.Timestamp
+	32, // 22: alveola.monitoringrules.v1.Alert.acknowledged_at:type_name -> google.protobuf.Timestamp
+	32, // 23: alveola.monitoringrules.v1.Alert.resolved_at:type_name -> google.protobuf.Timestamp
+	37, // 24: alveola.monitoringrules.v1.ListAlertsRequest.states:type_name -> alveola.common.v1.AlertState
+	39, // 25: alveola.monitoringrules.v1.ListAlertsRequest.range:type_name -> alveola.common.v1.TimeRange
+	40, // 26: alveola.monitoringrules.v1.ListAlertsRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
+	36, // 27: alveola.monitoringrules.v1.ListAlertsRequest.kinds:type_name -> alveola.common.v1.AlertKind
+	34, // 28: alveola.monitoringrules.v1.ListAlertsRequest.page:type_name -> alveola.common.v1.PageRequest
 	12, // 29: alveola.monitoringrules.v1.AlertPage.alerts:type_name -> alveola.monitoringrules.v1.Alert
-	33, // 30: alveola.monitoringrules.v1.AlertPage.page:type_name -> alveola.common.v1.PageResponse
+	35, // 30: alveola.monitoringrules.v1.AlertPage.page:type_name -> alveola.common.v1.PageResponse
 	1,  // 31: alveola.monitoringrules.v1.CreateRuleResponse.rule:type_name -> alveola.monitoringrules.v1.ThresholdRule
 	1,  // 32: alveola.monitoringrules.v1.UpdateRuleResponse.rule:type_name -> alveola.monitoringrules.v1.ThresholdRule
 	1,  // 33: alveola.monitoringrules.v1.GetRuleResponse.rule:type_name -> alveola.monitoringrules.v1.ThresholdRule
@@ -2273,19 +2387,21 @@ var file_alveola_monitoringrules_v1_monitoring_rules_proto_depIdxs = []int32{
 	14, // 48: alveola.monitoringrules.v1.MonitoringRulesService.ListAlerts:input_type -> alveola.monitoringrules.v1.ListAlertsRequest
 	16, // 49: alveola.monitoringrules.v1.MonitoringRulesService.AcknowledgeAlert:input_type -> alveola.monitoringrules.v1.AcknowledgeAlertRequest
 	17, // 50: alveola.monitoringrules.v1.MonitoringRulesService.ResolveAlert:input_type -> alveola.monitoringrules.v1.ResolveAlertRequest
-	18, // 51: alveola.monitoringrules.v1.MonitoringRulesService.CreateRule:output_type -> alveola.monitoringrules.v1.CreateRuleResponse
-	19, // 52: alveola.monitoringrules.v1.MonitoringRulesService.UpdateRule:output_type -> alveola.monitoringrules.v1.UpdateRuleResponse
-	20, // 53: alveola.monitoringrules.v1.MonitoringRulesService.GetRule:output_type -> alveola.monitoringrules.v1.GetRuleResponse
-	21, // 54: alveola.monitoringrules.v1.MonitoringRulesService.ListRules:output_type -> alveola.monitoringrules.v1.ListRulesResponse
-	9,  // 55: alveola.monitoringrules.v1.MonitoringRulesService.DeleteRule:output_type -> alveola.monitoringrules.v1.DeleteRuleResponse
-	22, // 56: alveola.monitoringrules.v1.MonitoringRulesService.ListRulesBySite:output_type -> alveola.monitoringrules.v1.ListRulesBySiteResponse
-	11, // 57: alveola.monitoringrules.v1.MonitoringRulesService.CountRules:output_type -> alveola.monitoringrules.v1.CountRulesResponse
-	23, // 58: alveola.monitoringrules.v1.MonitoringRulesService.GetAlert:output_type -> alveola.monitoringrules.v1.GetAlertResponse
-	24, // 59: alveola.monitoringrules.v1.MonitoringRulesService.ListAlerts:output_type -> alveola.monitoringrules.v1.ListAlertsResponse
-	25, // 60: alveola.monitoringrules.v1.MonitoringRulesService.AcknowledgeAlert:output_type -> alveola.monitoringrules.v1.AcknowledgeAlertResponse
-	26, // 61: alveola.monitoringrules.v1.MonitoringRulesService.ResolveAlert:output_type -> alveola.monitoringrules.v1.ResolveAlertResponse
-	51, // [51:62] is the sub-list for method output_type
-	40, // [40:51] is the sub-list for method input_type
+	27, // 51: alveola.monitoringrules.v1.MonitoringRulesService.PurgeTenantData:input_type -> alveola.monitoringrules.v1.PurgeTenantDataRequest
+	18, // 52: alveola.monitoringrules.v1.MonitoringRulesService.CreateRule:output_type -> alveola.monitoringrules.v1.CreateRuleResponse
+	19, // 53: alveola.monitoringrules.v1.MonitoringRulesService.UpdateRule:output_type -> alveola.monitoringrules.v1.UpdateRuleResponse
+	20, // 54: alveola.monitoringrules.v1.MonitoringRulesService.GetRule:output_type -> alveola.monitoringrules.v1.GetRuleResponse
+	21, // 55: alveola.monitoringrules.v1.MonitoringRulesService.ListRules:output_type -> alveola.monitoringrules.v1.ListRulesResponse
+	9,  // 56: alveola.monitoringrules.v1.MonitoringRulesService.DeleteRule:output_type -> alveola.monitoringrules.v1.DeleteRuleResponse
+	22, // 57: alveola.monitoringrules.v1.MonitoringRulesService.ListRulesBySite:output_type -> alveola.monitoringrules.v1.ListRulesBySiteResponse
+	11, // 58: alveola.monitoringrules.v1.MonitoringRulesService.CountRules:output_type -> alveola.monitoringrules.v1.CountRulesResponse
+	23, // 59: alveola.monitoringrules.v1.MonitoringRulesService.GetAlert:output_type -> alveola.monitoringrules.v1.GetAlertResponse
+	24, // 60: alveola.monitoringrules.v1.MonitoringRulesService.ListAlerts:output_type -> alveola.monitoringrules.v1.ListAlertsResponse
+	25, // 61: alveola.monitoringrules.v1.MonitoringRulesService.AcknowledgeAlert:output_type -> alveola.monitoringrules.v1.AcknowledgeAlertResponse
+	26, // 62: alveola.monitoringrules.v1.MonitoringRulesService.ResolveAlert:output_type -> alveola.monitoringrules.v1.ResolveAlertResponse
+	28, // 63: alveola.monitoringrules.v1.MonitoringRulesService.PurgeTenantData:output_type -> alveola.monitoringrules.v1.PurgeTenantDataResponse
+	52, // [52:64] is the sub-list for method output_type
+	40, // [40:52] is the sub-list for method input_type
 	40, // [40:40] is the sub-list for extension type_name
 	40, // [40:40] is the sub-list for extension extendee
 	0,  // [0:40] is the sub-list for field type_name
@@ -2303,7 +2419,7 @@ func file_alveola_monitoringrules_v1_monitoring_rules_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc), len(file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   26,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -160,6 +160,12 @@ service TenantService {
   rpc RequestDataExport(RequestDataExportRequest) returns (RequestDataExportResponse);
   rpc RequestDataDeletion(RequestDataDeletionRequest) returns (RequestDataDeletionResponse);
   rpc GetDataRequest(GetDataRequestRequest) returns (GetDataRequestResponse);
+
+  // Удаление данных организации (FR-47, R1.5.3): часть part — площадки с
+  // ролями на них либо участники, приглашения и сама организация. Запись
+  // заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
+  // Вызывает планировщик (шаги саги).
+  rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
 }
 
 // Статус организации. В v1.0 существовал только boolean blocked, который
@@ -728,6 +734,8 @@ message DeletionStep {
   DeletionStepStatus status = 2;
   google.protobuf.Timestamp completed_at = 3;
   string failure_reason = 4;
+  // Попыток шага (R1.5.3): по превышению предела заявка — FAILED.
+  int32 attempts = 5;
 }
 
 enum DeletionStepStatus {
@@ -1135,6 +1143,9 @@ message UpdateDataRequestStatusRequest {
   alveola.common.v1.Actor actor = 6;
   // Срок хранения архива — при переходе в READY (R1.5.2).
   google.protobuf.Timestamp export_expires_at = 7;
+  // Состояние шагов саги удаления (R1.5.3): заменяет сохранённое; пусто —
+  // шаги не меняются.
+  repeated DeletionStep steps = 8;
 }
 
 message UpdateDataRequestStatusResponse {
@@ -1189,4 +1200,25 @@ message UpdateSsoConfigRequest {
 
 message UpdateSsoConfigResponse {
   SsoConfig config = 1;
+}
+
+// ---- Удаление данных организации (R1.5.3) ----
+
+// Часть данных организации, удаляемая шагом саги.
+enum PurgePart {
+  PURGE_PART_UNSPECIFIED = 0;
+  // Площадки и роли участников на них (USER_SITE_ROLES).
+  PURGE_PART_SITES = 1;
+  // Участники, приглашения и строка организации.
+  PURGE_PART_ORGANIZATION = 2;
+}
+
+message PurgeTenantDataRequest {
+  string tenant_id = 1;
+  string data_request_id = 2;
+  PurgePart part = 3;
+}
+
+message PurgeTenantDataResponse {
+  int64 deleted_rows = 1;
 }

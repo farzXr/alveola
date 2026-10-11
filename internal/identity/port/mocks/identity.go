@@ -22,6 +22,63 @@ func (_m *Identity) EXPECT() *Identity_Expecter {
 	return &Identity_Expecter{mock: &_m.Mock}
 }
 
+// DeleteByTenant provides a mock function with given fields: ctx, req
+func (_m *Identity) DeleteByTenant(ctx context.Context, req port.DeleteByTenantRequest) (port.DeleteByTenantResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for DeleteByTenant")
+	}
+
+	var r0 port.DeleteByTenantResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.DeleteByTenantRequest) (port.DeleteByTenantResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.DeleteByTenantRequest) port.DeleteByTenantResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.DeleteByTenantResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.DeleteByTenantRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Identity_DeleteByTenant_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'DeleteByTenant'
+type Identity_DeleteByTenant_Call struct {
+	*mock.Call
+}
+
+// DeleteByTenant is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.DeleteByTenantRequest
+func (_e *Identity_Expecter) DeleteByTenant(ctx interface{}, req interface{}) *Identity_DeleteByTenant_Call {
+	return &Identity_DeleteByTenant_Call{Call: _e.mock.On("DeleteByTenant", ctx, req)}
+}
+
+func (_c *Identity_DeleteByTenant_Call) Run(run func(ctx context.Context, req port.DeleteByTenantRequest)) *Identity_DeleteByTenant_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.DeleteByTenantRequest))
+	})
+	return _c
+}
+
+func (_c *Identity_DeleteByTenant_Call) Return(_a0 port.DeleteByTenantResponse, _a1 error) *Identity_DeleteByTenant_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Identity_DeleteByTenant_Call) RunAndReturn(run func(context.Context, port.DeleteByTenantRequest) (port.DeleteByTenantResponse, error)) *Identity_DeleteByTenant_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RequestPasswordReset provides a mock function with given fields: ctx, req
 func (_m *Identity) RequestPasswordReset(ctx context.Context, req port.RequestPasswordResetRequest) (port.RequestPasswordResetResponse, error) {
 	ret := _m.Called(ctx, req)

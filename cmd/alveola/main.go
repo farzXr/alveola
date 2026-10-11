@@ -12,6 +12,7 @@
 //	alveola webpush keys             пара ключей VAPID канала Web Push (R0.8.6)
 //	alveola firmware publish|releases|rollout …  обновление прошивки по воздуху (R1.2.1)
 //	alveola outbox-publisher tenant|device  публикатор отношений движка авторизации (R1.3.2)
+//	alveola data retry               возобновление прерванного удаления данных организации (R1.5.3)
 //	alveola version                  напечатать версию сборки
 //
 // main отделён от run, чтобы os.Exit не выполнялся в области видимости
@@ -72,10 +73,12 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return firmwareCmd(ctx, args, stdout)
 	case "outbox-publisher":
 		return outboxPublisherCmd(ctx, args, stdout)
+	case "data":
+		return dataCmd(ctx, args, stdout)
 	case "version":
 		_, err := fmt.Fprintf(stdout, "alveola %s\n", version)
 		return err
 	default:
-		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, migrate, tenant, device, webpush, firmware, outbox-publisher, version", cmd)
+		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, migrate, tenant, device, webpush, firmware, outbox-publisher, data, version", cmd)
 	}
 }

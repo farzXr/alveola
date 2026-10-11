@@ -49,6 +49,10 @@ type Notifications interface {
 	// первыми; адрес — только по маске. Фильтры — тревога, адресат,
 	// площадки (снимок площадки тревоги).
 	GetNotificationLog(ctx context.Context, req GetNotificationLogRequest) (GetNotificationLogResponse, error)
+	// PurgeTenantData — удаление данных организации (FR-47; R1.5.3):
+	// журнал доставки, контактные каналы, порядок событий тревог.
+	// Идемпотентно. Вызывает планировщик (шаг саги).
+	PurgeTenantData(ctx context.Context, req PurgeTenantDataRequest) (PurgeTenantDataResponse, error)
 }
 
 // Перечисления, участвующие в запросах и ответах порта.
@@ -224,4 +228,16 @@ type NotificationDelivery struct {
 type GetNotificationLogResponse struct {
 	Deliveries []NotificationDelivery
 	Page       PageResponse
+}
+
+// PurgeTenantDataRequest — alveola.notifications.v1.PurgeTenantDataRequest (R1.5.3).
+type PurgeTenantDataRequest struct {
+	TenantID      uuid.UUID
+	DataRequestID uuid.UUID
+}
+
+// PurgeTenantDataResponse — alveola.notifications.v1.PurgeTenantDataResponse (R1.5.3).
+type PurgeTenantDataResponse struct {
+	DeletedDeliveries int64
+	DeletedChannels   int64
 }

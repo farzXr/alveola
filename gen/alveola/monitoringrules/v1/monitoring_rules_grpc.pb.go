@@ -30,6 +30,7 @@ const (
 	MonitoringRulesService_ListAlerts_FullMethodName       = "/alveola.monitoringrules.v1.MonitoringRulesService/ListAlerts"
 	MonitoringRulesService_AcknowledgeAlert_FullMethodName = "/alveola.monitoringrules.v1.MonitoringRulesService/AcknowledgeAlert"
 	MonitoringRulesService_ResolveAlert_FullMethodName     = "/alveola.monitoringrules.v1.MonitoringRulesService/ResolveAlert"
+	MonitoringRulesService_PurgeTenantData_FullMethodName  = "/alveola.monitoringrules.v1.MonitoringRulesService/PurgeTenantData"
 )
 
 // MonitoringRulesServiceClient is the client API for MonitoringRulesService service.
@@ -56,6 +57,10 @@ type MonitoringRulesServiceClient interface {
 	ListAlerts(ctx context.Context, in *ListAlertsRequest, opts ...grpc.CallOption) (*ListAlertsResponse, error)
 	AcknowledgeAlert(ctx context.Context, in *AcknowledgeAlertRequest, opts ...grpc.CallOption) (*AcknowledgeAlertResponse, error)
 	ResolveAlert(ctx context.Context, in *ResolveAlertRequest, opts ...grpc.CallOption) (*ResolveAlertResponse, error)
+	// Удаление данных организации (FR-47, R1.5.3): правила, тревоги,
+	// состояние оценки, проекция площадок устройств. Идемпотентно.
+	// Вызывает планировщик (шаг саги).
+	PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error)
 }
 
 type monitoringRulesServiceClient struct {
@@ -176,6 +181,16 @@ func (c *monitoringRulesServiceClient) ResolveAlert(ctx context.Context, in *Res
 	return out, nil
 }
 
+func (c *monitoringRulesServiceClient) PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PurgeTenantDataResponse)
+	err := c.cc.Invoke(ctx, MonitoringRulesService_PurgeTenantData_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MonitoringRulesServiceServer is the server API for MonitoringRulesService service.
 // All implementations must embed UnimplementedMonitoringRulesServiceServer
 // for forward compatibility.
@@ -200,6 +215,10 @@ type MonitoringRulesServiceServer interface {
 	ListAlerts(context.Context, *ListAlertsRequest) (*ListAlertsResponse, error)
 	AcknowledgeAlert(context.Context, *AcknowledgeAlertRequest) (*AcknowledgeAlertResponse, error)
 	ResolveAlert(context.Context, *ResolveAlertRequest) (*ResolveAlertResponse, error)
+	// Удаление данных организации (FR-47, R1.5.3): правила, тревоги,
+	// состояние оценки, проекция площадок устройств. Идемпотентно.
+	// Вызывает планировщик (шаг саги).
+	PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error)
 	mustEmbedUnimplementedMonitoringRulesServiceServer()
 }
 
@@ -242,6 +261,9 @@ func (UnimplementedMonitoringRulesServiceServer) AcknowledgeAlert(context.Contex
 }
 func (UnimplementedMonitoringRulesServiceServer) ResolveAlert(context.Context, *ResolveAlertRequest) (*ResolveAlertResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveAlert not implemented")
+}
+func (UnimplementedMonitoringRulesServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
 }
 func (UnimplementedMonitoringRulesServiceServer) mustEmbedUnimplementedMonitoringRulesServiceServer() {
 }
@@ -463,6 +485,24 @@ func _MonitoringRulesService_ResolveAlert_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MonitoringRulesService_PurgeTenantData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PurgeTenantDataRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MonitoringRulesServiceServer).PurgeTenantData(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MonitoringRulesService_PurgeTenantData_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MonitoringRulesServiceServer).PurgeTenantData(ctx, req.(*PurgeTenantDataRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // MonitoringRulesService_ServiceDesc is the grpc.ServiceDesc for MonitoringRulesService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -513,6 +553,10 @@ var MonitoringRulesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveAlert",
 			Handler:    _MonitoringRulesService_ResolveAlert_Handler,
+		},
+		{
+			MethodName: "PurgeTenantData",
+			Handler:    _MonitoringRulesService_PurgeTenantData_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

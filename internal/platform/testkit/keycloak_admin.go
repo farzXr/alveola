@@ -112,6 +112,13 @@ func (a *KeycloakAdmin) User(t testing.TB, realm, id string) map[string]any {
 	return rep
 }
 
+// RequireUserDeleted проверяет, что учётной записи id в области realm
+// нет (404): её удалили (удаление данных организации, R1.5.3).
+func (a *KeycloakAdmin) RequireUserDeleted(t testing.TB, realm, id string) {
+	t.Helper()
+	a.do(t, http.MethodGet, "/admin/realms/"+realm+"/users/"+id, nil, http.StatusNotFound)
+}
+
 // redirectMu упорядочивает изменение перечня адресов возврата клиента:
 // параллельные тесты пакета иначе затирали бы адреса друг друга
 // (чтение — изменение — запись).

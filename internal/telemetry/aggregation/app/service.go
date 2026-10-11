@@ -45,3 +45,8 @@ func (s *Service) UpdateRetention(ctx context.Context, req port.UpdateRetentionR
 func (s *Service) ExportHistory(ctx context.Context, req port.ExportHistoryRequest, w io.Writer) (port.ExportHistoryResponse, error) {
 	return s.lifecycle.ExportHistory(ctx, req, w)
 }
+
+// PurgeTenantData — lifecycle.Service.PurgeTenantData.
+func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	return s.lifecycle.PurgeTenantData(ctx, req)
+}

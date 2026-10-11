@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 
+	"alveola/internal/identity/app/erasure"
 	"alveola/internal/identity/app/profiles"
 	"alveola/internal/identity/app/recovery"
 	"alveola/internal/identity/port"
@@ -17,13 +18,29 @@ import (
 type Service struct {
 	profiles *profiles.Service
 	recovery *recovery.Service
+	// erasure — удаление учётных записей и профилей организации (R1.5.3).
+	erasure *erasure.Service
+}
+
+// Repository — хранилище профилей (adapter/repo.ProfileRepo).
+type Repository interface {
+	profiles.Repository
+	erasure.Repository
 }
 
 // New собирает сервис модуля. emails — поле адреса профиля (R0.10.8);
 // recovery — восстановление доступа; его цикл обработки
-// (recovery.Service.Run) запускает приложение.
-func New(pool *pg.Pool, repo profiles.Repository, emails profiles.Emails, rec *recovery.Service, clk clock.Clock) *Service {
-	return &Service{profiles: profiles.New(pool, repo, emails, clk), recovery: rec}
+// (recovery.Service.Run) запускает приложение. accounts —
+// административный API поставщика идентичности для удаления учётных
+// записей (R1.5.3); nil — удаление недоступно.
+func New(pool *pg.Pool, repo Repository, emails profiles.Emails, rec *recovery.Service, accounts erasure.Accounts,
+	clk clock.Clock) *Service {
+	return &Service{profiles: profiles.New(pool, repo, emails, clk), recovery: rec, erasure: erasure.New(pool, repo, accounts)}
+}
+
+// DeleteByTenant — port.Identity.
+func (s *Service) DeleteByTenant(ctx context.Context, req port.DeleteByTenantRequest) (port.DeleteByTenantResponse, error) {
+	return s.erasure.DeleteByTenant(ctx, req)
 }
 
 // RequestPasswordReset — port.Identity.

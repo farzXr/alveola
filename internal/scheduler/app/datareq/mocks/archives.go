@@ -184,6 +184,63 @@ func (_c *Archives_Remove_Call) RunAndReturn(run func(context.Context, string) e
 	return _c
 }
 
+// RemovePrefix provides a mock function with given fields: ctx, prefix
+func (_m *Archives) RemovePrefix(ctx context.Context, prefix string) (int, error) {
+	ret := _m.Called(ctx, prefix)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RemovePrefix")
+	}
+
+	var r0 int
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, string) (int, error)); ok {
+		return rf(ctx, prefix)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, string) int); ok {
+		r0 = rf(ctx, prefix)
+	} else {
+		r0 = ret.Get(0).(int)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, string) error); ok {
+		r1 = rf(ctx, prefix)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Archives_RemovePrefix_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RemovePrefix'
+type Archives_RemovePrefix_Call struct {
+	*mock.Call
+}
+
+// RemovePrefix is a helper method to define mock.On call
+//   - ctx context.Context
+//   - prefix string
+func (_e *Archives_Expecter) RemovePrefix(ctx interface{}, prefix interface{}) *Archives_RemovePrefix_Call {
+	return &Archives_RemovePrefix_Call{Call: _e.mock.On("RemovePrefix", ctx, prefix)}
+}
+
+func (_c *Archives_RemovePrefix_Call) Run(run func(ctx context.Context, prefix string)) *Archives_RemovePrefix_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(string))
+	})
+	return _c
+}
+
+func (_c *Archives_RemovePrefix_Call) Return(_a0 int, _a1 error) *Archives_RemovePrefix_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Archives_RemovePrefix_Call) RunAndReturn(run func(context.Context, string) (int, error)) *Archives_RemovePrefix_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // URI provides a mock function with given fields: key
 func (_m *Archives) URI(key string) string {
 	ret := _m.Called(key)

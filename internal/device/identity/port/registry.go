@@ -90,6 +90,14 @@ type DeviceRegistry interface {
 	// само первичным выпуском. Целевая организация не принимает устройств
 	// — apperr.Conflict, её предел исчерпан — apperr.QuotaExceeded.
 	ForceRebindDevice(ctx context.Context, req ForceRebindDeviceRequest) (ForceRebindDeviceResponse, error)
+	// PurgeTenantData — удаление данных организации (FR-47; R1.5.3):
+	// устройства не удаляются, а отвязываются — с отзывом операционных
+	// сертификатов (событие UNBOUND с certificate_revoked = true) и
+	// перевыпуском кода привязки (новый код никому не выдаётся: повторная
+	// привязка — сбросом кода поддержкой, FR-14b). Идемпотентно:
+	// отвязанные устройства в организации не числятся. Вызывает
+	// планировщик (шаг саги).
+	PurgeTenantData(ctx context.Context, req PurgeTenantDataRequest) (PurgeTenantDataResponse, error)
 }
 
 // ForceRebindDeviceRequest — alveola.deviceidentity.v1.ForceRebindDeviceRequest.
@@ -170,6 +178,17 @@ type ResetClaimCodeResponse struct {
 	DeviceID uuid.UUID
 	// NewClaimCode — новый код для показа человеку; один раз.
 	NewClaimCode string
+}
+
+// PurgeTenantDataRequest — alveola.deviceidentity.v1.PurgeTenantDataRequest.
+type PurgeTenantDataRequest struct {
+	TenantID      uuid.UUID
+	DataRequestID uuid.UUID
+}
+
+// PurgeTenantDataResponse — alveola.deviceidentity.v1.PurgeTenantDataResponse.
+type PurgeTenantDataResponse struct {
+	UnboundDevices int32
 }
 
 // FailureClass — причина отказа разрешения; значения совпадают с

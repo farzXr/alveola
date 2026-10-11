@@ -32,6 +32,10 @@ service DeviceRuntimeService {
 
   rpc GetCommand(GetCommandRequest) returns (GetCommandResponse);
   rpc ListCommands(ListCommandsRequest) returns (ListCommandsResponse);
+
+  // Удаление данных организации (FR-47, R1.5.3): команды устройствам
+  // организации. Идемпотентно. Вызывает планировщик (шаг саги).
+  rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
 }
 
 enum ConnectivityState {
@@ -180,4 +184,15 @@ message ListCommandsRequest {
 message ListCommandsResponse {
   repeated Command commands = 1;
   alveola.common.v1.PageResponse page = 2;
+}
+
+// ---- Удаление данных организации (R1.5.3) ----
+
+message PurgeTenantDataRequest {
+  string tenant_id = 1;
+  string data_request_id = 2;
+}
+
+message PurgeTenantDataResponse {
+  int64 deleted_commands = 1;
 }

@@ -384,3 +384,24 @@ func nullUUID(id uuid.UUID) sql.Null[uuid.UUID] {
 func nullString(s string) sql.Null[string] {
 	return sql.Null[string]{V: s, Valid: s != ""}
 }
+
+// PurgeTenant — alertquery.Repository: строки организации контекста
+// транзакции во всех таблицах схемы rules, зависимые первыми. Политика
+// eraser_delete пропускает только строки контекста, условие — тот же
+// контекст (второй барьер на случай снятого RLS).
+func (Repo) PurgeTenant(ctx context.Context, tx pgx.Tx) (rules, alerts int64, err error) {
+	const where = ` WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`
+	for _, table := range []string{"rules.rule_eval_state", "rules.device_sites", "rules.alerts", "rules.rules"} {
+		tag, err := tx.Exec(ctx, `DELETE FROM `+table+where)
+		if err != nil {
+			return 0, 0, fmt.Errorf("%s: удаление строк организации: %w", table, err)
+		}
+		switch table {
+		case "rules.alerts":
+			alerts = tag.RowsAffected()
+		case "rules.rules":
+			rules = tag.RowsAffected()
+		}
+	}
+	return rules, alerts, nil
+}

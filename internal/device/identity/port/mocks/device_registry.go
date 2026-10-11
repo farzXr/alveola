@@ -478,6 +478,63 @@ func (_c *DeviceRegistry_ListDevices_Call) RunAndReturn(run func(context.Context
 	return _c
 }
 
+// PurgeTenantData provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PurgeTenantData")
+	}
+
+	var r0 port.PurgeTenantDataResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.PurgeTenantDataRequest) port.PurgeTenantDataResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.PurgeTenantDataResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.PurgeTenantDataRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_PurgeTenantData_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PurgeTenantData'
+type DeviceRegistry_PurgeTenantData_Call struct {
+	*mock.Call
+}
+
+// PurgeTenantData is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.PurgeTenantDataRequest
+func (_e *DeviceRegistry_Expecter) PurgeTenantData(ctx interface{}, req interface{}) *DeviceRegistry_PurgeTenantData_Call {
+	return &DeviceRegistry_PurgeTenantData_Call{Call: _e.mock.On("PurgeTenantData", ctx, req)}
+}
+
+func (_c *DeviceRegistry_PurgeTenantData_Call) Run(run func(ctx context.Context, req port.PurgeTenantDataRequest)) *DeviceRegistry_PurgeTenantData_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.PurgeTenantDataRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_PurgeTenantData_Call) Return(_a0 port.PurgeTenantDataResponse, _a1 error) *DeviceRegistry_PurgeTenantData_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_PurgeTenantData_Call) RunAndReturn(run func(context.Context, port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error)) *DeviceRegistry_PurgeTenantData_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ResetClaimCode provides a mock function with given fields: ctx, req
 func (_m *DeviceRegistry) ResetClaimCode(ctx context.Context, req port.ResetClaimCodeRequest) (port.ResetClaimCodeResponse, error) {
 	ret := _m.Called(ctx, req)

@@ -215,7 +215,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	recoveryService := newRecovery(cfg, keycloakAdmin, logger)
-	identity := newIdentity(pool, tenantKeys, recoveryService, clock)
+	identity := newIdentity(pool, tenantKeys, recoveryService, keycloakAdmin, clock)
 	sessionManager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
 	if err != nil {
 		cleanup4()
@@ -292,7 +292,17 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	notifications := newNotificationPort(pool, manager)
-	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation)
+	redisStatusStore := newRuntimeStore(universalClient)
+	commandsService, err := newRuntimeCommands(cfg, pool, bus, redisStatusStore, universalClient, deviceRegistry, clock, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	deviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
+	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity)
 	exportBucket, err := newExportBucket(cfg, telemetry)
 	if err != nil {
 		cleanup4()
@@ -309,16 +319,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	redisStatusStore := newRuntimeStore(universalClient)
-	commandsService, err := newRuntimeCommands(cfg, pool, bus, redisStatusStore, universalClient, deviceRegistry, clock, logger)
-	if err != nil {
-		cleanup4()
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
-	deviceRuntime, err := newDeviceRuntime(cfg, pool, bus, redisStatusStore, commandsService, clock, logger)
+	mainDeviceRuntime, err := newDeviceRuntime(cfg, pool, bus, redisStatusStore, commandsService, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -328,9 +329,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	problemWriter := newProblemWriter(logger)
 	binder := newBinder(tenant, clock, logger)
-	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
 	exportLinks := newExportLinks(cfg, exportBucket)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules, notifications, exportLinks)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -347,7 +347,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	platformAdmin := newAdmin(pool, tenantKeys, tenant, clock, logger)
-	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock, consoleSessions, universalClient, tenant, platformAdmin, binder, deviceRegistry, portDeviceRuntime)
+	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock, consoleSessions, universalClient, tenant, platformAdmin, binder, deviceRegistry, deviceRuntime)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -371,7 +371,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning, deviceRuntime)
+	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning, mainDeviceRuntime)
 	app := &App{
 		Logger:              logger,
 		Health:              health,
@@ -393,7 +393,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		NotificationJobs:    notificationJobs,
 		SchedulerJobs:       schedulerJobs,
 		Recovery:            recoveryService,
-		Runtime:             deviceRuntime,
+		Runtime:             mainDeviceRuntime,
 		Public:              publicServer,
 		Support:             supportServer,
 		Device:              deviceServer,

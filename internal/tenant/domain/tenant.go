@@ -228,3 +228,21 @@ func (t *Tenant) Reinstate() (changed bool) {
 	}
 	return false
 }
+
+// ScheduleDeletion переводит организацию в ожидание удаления данных
+// (заявка на удаление, FR-47; R1.5.3) со сроком at: приём показаний и
+// изменения прекращаются (tenantctx — только чтение и заявка на
+// выгрузку; реестр устройств — приём закрыт), пока сага удаляет данные.
+// Уже ожидающая удаления — без изменений (changed = false). Пробному
+// тарифу без окончания пробного периода (адрес владельца не подтверждён)
+// оно проставляется моментом now — ограничение tenants_trial_ends_check.
+func (t *Tenant) ScheduleDeletion(at, now time.Time) (changed bool) {
+	if t.Status == StatusPendingDeletion {
+		return false
+	}
+	t.Status, t.DeletionScheduledAt = StatusPendingDeletion, at.UTC()
+	if t.Plan == PlanTrial && t.TrialEndsAt.IsZero() {
+		t.TrialEndsAt = now.UTC()
+	}
+	return true
+}

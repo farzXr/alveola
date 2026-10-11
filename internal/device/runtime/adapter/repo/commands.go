@@ -179,3 +179,16 @@ func many(rows pgx.Rows, err error) ([]domain.Command, error) {
 	}
 	return out, nil
 }
+
+// DeleteTenant — commands.Repository: команды организации контекста
+// транзакции; политика eraser_delete пропускает только её строки, условие
+// — тот же контекст (второй барьер на случай снятого RLS).
+func (Commands) DeleteTenant(ctx context.Context, tx pgx.Tx) (int64, error) {
+	tag, err := tx.Exec(ctx, `
+		DELETE FROM runtime.device_commands
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`)
+	if err != nil {
+		return 0, fmt.Errorf("runtime.device_commands: удаление команд организации: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}

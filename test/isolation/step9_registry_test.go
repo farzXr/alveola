@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -43,7 +44,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-12.
+// registry — все строки реестра в порядке И-1…И-13.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -79,6 +80,19 @@ var registry = []registryRow{
 	// опубликованных записей заданием планировщика.
 	{ID: "И-12", Role: pg.RoleOutboxCleaner, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox",
 		"runtime.outbox", "testkit.outbox"}, Check: checkOutboxCleaner},
+	// Удаление данных организации по заявке (R1.5.3): таблицы организации,
+	// исходящие таблицы (только опубликованные записи) и очередь
+	// неразобранных.
+	{ID: "И-13", Role: pg.RoleDataEraser, Tables: eraserTables, Check: checkDataEraser},
+}
+
+// eraserTables — таблицы строки И-13.
+var eraserTables = []string{
+	"tenants.tenants", "tenants.users", "tenants.invitations", "tenants.sites", "tenants.user_site_roles",
+	"rules.rules", "rules.alerts", "rules.rule_eval_state", "rules.device_sites",
+	"notifications.notification_deliveries", "notifications.contact_channels", "notifications.alert_progress",
+	"profiles.profiles", "runtime.device_commands", "platform.failed_messages",
+	"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox", "testkit.outbox",
 }
 
 // devicesFunctionsPresent — И-2 работает через функции SECURITY DEFINER
@@ -316,7 +330,7 @@ func checkOutboxPublisher(t *testing.T, e *env) {
 
 	// Таблицы модулей защищены тем же шаблоном, что образец.
 	reference := policiesOf(t, e, "testkit.outbox")
-	require.Len(t, reference, 5, "политики образца: tenant_isolation, publisher_read, publisher_lease и очистки (И-12)")
+	require.Len(t, reference, 7, "политики образца: tenant_isolation, publisher_read, publisher_lease, очистки (И-12) и удаления (И-13)")
 	for _, table := range []string{"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox"} {
 		var exists bool
 		require.NoError(t, e.admin.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists))
@@ -392,6 +406,103 @@ func checkOutboxCleaner(t *testing.T, e *env) {
 		})
 		assert.Equal(t, "42501", pgCode(err), "очистка: %s", stmt)
 	}
+}
+
+// errRollback — откат проверочной транзакции: строки фикстуры остаются.
+var errRollback = errors.New("откат проверки")
+
+// checkDataEraser — И-13 (R1.5.3): с контекстом организации A роль
+// удаляет строки A и не видит строк B; содержимого строк не читает,
+// строки не меняет и не вставляет; из исходящей таблицы удаляет
+// опубликованные записи и не взятые публикатором записи отношений; без
+// контекста не удаляет ничего. Удаления
+// выполняются в транзакции с откатом — фикстура не меняется.
+func checkDataEraser(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	a, b := e.tenants.A, e.tenants.B
+	// Собственные записи образца (строки фикстуры к этому моменту изменены
+	// проверкой И-12): опубликованные события A и B, неопубликованное
+	// событие A, неопубликованные отношения A — свободное и взятое
+	// публикатором.
+	for _, row := range []struct {
+		tenant    uuid.UUID
+		published bool
+		relation  bool
+		leased    bool
+	}{{a.ID, true, false, false}, {b.ID, true, false, false}, {a.ID, false, false, false},
+		{a.ID, false, true, false}, {a.ID, false, true, true}, {b.ID, false, true, false}} {
+		_, err := e.admin.Exec(ctx, `
+			INSERT INTO testkit.outbox (id, tenant_id, relation_key, kind, op, topic, event_type, payload, created_at,
+			                            published_at, locked_until)
+			VALUES (gen_random_uuid(), $1, 'k', CASE WHEN $3 THEN 'RELATION' ELSE 'DOMAIN_EVENT' END,
+			        CASE WHEN $3 THEN 'WRITE' END, 't', 'e', '{}', now(), CASE WHEN $2 THEN now() END,
+			        CASE WHEN $4 THEN now() + interval '1 minute' END)`,
+			row.tenant, row.published, row.relation, row.leased)
+		require.NoError(t, err)
+	}
+	tables := []string{"rules.rule_eval_state", "rules.alerts", "rules.rules",
+		"notifications.notification_deliveries", "notifications.alert_progress", "notifications.contact_channels",
+		"runtime.device_commands", "profiles.profiles", "tenants.invitations", "tenants.sites", "tenants.users",
+		"tenants.tenants"}
+	want := make(map[string]int64, len(tables))
+	for _, table := range tables {
+		var n int64
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, a.ID).Scan(&n))
+		require.Positive(t, n, "фикстура: строки A в %s", table)
+		want[table] = n
+	}
+	var wantDeleted, wantPending int64
+	require.NoError(t, e.admin.QueryRow(ctx, `
+		SELECT count(*) FILTER (WHERE published_at IS NOT NULL
+		                          OR (kind = 'RELATION' AND (locked_until IS NULL OR locked_until < now()))),
+		       count(*) FILTER (WHERE published_at IS NULL AND (kind = 'DOMAIN_EVENT' OR locked_until >= now()))
+		FROM testkit.outbox WHERE tenant_id = $1`, a.ID).Scan(&wantDeleted, &wantPending))
+	require.Positive(t, wantPending)
+
+	// И-13 tenant-isolation.md: удаление данных организации A.
+	err := e.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, a.ID, func(tx pgx.Tx) error {
+		for _, table := range tables {
+			tag, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE tenant_id = $1 OR tenant_id = $2`, a.ID, b.ID)
+			require.NoError(t, err, table)
+			assert.Equal(t, want[table], tag.RowsAffected(), "%s: удалены только строки A", table)
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM testkit.outbox`)
+		require.NoError(t, err)
+		assert.Equal(t, wantDeleted, tag.RowsAffected(), "удалены опубликованные и свободные записи отношений A")
+		var pending int64
+		require.NoError(t, tx.QueryRow(ctx, `SELECT count(*) FROM testkit.outbox WHERE published_at IS NULL`).Scan(&pending))
+		assert.Equal(t, wantPending, pending, "неопубликованные события и взятые отношения A видны (шаг ждёт их публикации)")
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
+
+	for _, stmt := range []string{
+		`SELECT name FROM tenants.tenants`,
+		`SELECT email_ciphertext FROM tenants.users`,
+		`SELECT payload FROM testkit.outbox`,
+		`UPDATE rules.rules SET value = 1`,
+		`INSERT INTO tenants.sites (site_id, tenant_id, name, created_at) VALUES (gen_random_uuid(), gen_random_uuid(), 'x', now())`,
+		`DELETE FROM platform.tenant_keys`,
+		`DELETE FROM tenants.data_requests`,
+		`DELETE FROM audit.audit_log`,
+	} {
+		// И-13 tenant-isolation.md: операция за пределами прав удаления.
+		err := e.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, a.ID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "удаление: %s", stmt)
+	}
+
+	// Без контекста организации — ни одной строки.
+	err = e.pool.InSystemTx(ctx, pg.RoleDataEraser, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM rules.alerts`)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "без контекста роль строк не видит")
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
 }
 
 // policiesOf — политики таблицы в виде «имя:команда:роли».

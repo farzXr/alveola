@@ -5,10 +5,13 @@ import (
 	"time"
 
 	deviceport "alveola/internal/device/identity/port"
+	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/gateway/adapter/exportlink"
 	"alveola/internal/gateway/adapter/httpin"
+	identityport "alveola/internal/identity/port"
 	monitoringport "alveola/internal/monitoring/port"
 	notificationport "alveola/internal/notification/port"
+	"alveola/internal/platform/authz/permify"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/jobs"
@@ -16,6 +19,7 @@ import (
 	"alveola/internal/platform/objectstore"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
+	"alveola/internal/scheduler/adapter/authzpurge"
 	schedulerbus "alveola/internal/scheduler/adapter/bus"
 	schedulerjobs "alveola/internal/scheduler/adapter/jobs"
 	schedulerobjstore "alveola/internal/scheduler/adapter/objstore"
@@ -39,19 +43,40 @@ import (
 type SchedulerJobs struct{ *jobs.Client }
 
 // SchedulerSources — порты владельцев данных, которые читает выгрузка
-// данных организации (R1.5.2, FR-46).
+// данных организации (R1.5.2, FR-46) и обходит сага удаления (R1.5.3,
+// FR-47).
 type SchedulerSources struct {
 	Tenants       tenantport.Tenant
 	Devices       deviceport.DeviceRegistry
 	Rules         monitoringport.MonitoringRules
 	Notifications notificationport.Notifications
 	Telemetry     aggregationport.TelemetryAggregation
+	// Runtime — команды устройствам (R1.5.3).
+	Runtime runtimeport.DeviceRuntime
+	// Identity — учётные записи и профили (R1.5.3).
+	Identity identityport.Identity
 }
 
 // newSchedulerSources — порты владельцев данных для планировщика.
 func newSchedulerSources(tenants tenantport.Tenant, devices deviceport.DeviceRegistry, rules monitoringport.MonitoringRules,
-	notifications notificationport.Notifications, telemetry aggregationport.TelemetryAggregation) SchedulerSources {
-	return SchedulerSources{Tenants: tenants, Devices: devices, Rules: rules, Notifications: notifications, Telemetry: telemetry}
+	notifications notificationport.Notifications, telemetry aggregationport.TelemetryAggregation,
+	runtime runtimeport.DeviceRuntime, identity identityport.Identity) SchedulerSources {
+	return SchedulerSources{Tenants: tenants, Devices: devices, Rules: rules, Notifications: notifications, Telemetry: telemetry,
+		Runtime: runtime, Identity: identity}
+}
+
+// newRelationsPurger — шаг саги «отношения в движке авторизации»
+// (R1.5.3): при authz.engine=permify — удаление отношений организации в
+// Permify; при встроенном движке отношений вне таблиц нет (шаг SKIPPED).
+func newRelationsPurger(cfg config.Config) (datareq.RelationsPurger, error) {
+	if cfg.Authz.Engine != "permify" {
+		return nil, nil
+	}
+	client, err := permify.New(cfg.Permify, nil)
+	if err != nil {
+		return nil, err
+	}
+	return authzpurge.New(client), nil
 }
 
 // newSchedulerJobs собирает очередь планировщика: ограждение прогонов
@@ -62,7 +87,8 @@ func newSchedulerSources(tenants tenantport.Tenant, devices deviceport.DeviceReg
 // молча не выполняется. Заявки на выгрузку (R1.5.2): подписка на
 // tenant.data-request.created ставит задание, архивы — в бакете
 // datalifecycle.bucket, сроки — наблюдатель с показателем
-// AL-SCHED-FR47.
+// AL-SCHED-FR47. Заявки на удаление (R1.5.3) — сага по владельцам
+// данных.
 func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src SchedulerSources, exports ExportBucket,
 	clk clock.Clock, tel *otel.Telemetry) (*SchedulerJobs, error) {
 	defs := schedulerjobs.Definitions()
@@ -96,12 +122,22 @@ func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src Sch
 	if err != nil {
 		return nil, err
 	}
+	relations, err := newRelationsPurger(cfg)
+	if err != nil {
+		return nil, err
+	}
+	deleter := datareq.NewDeleter(datareq.Owners{
+		Tenants: src.Tenants, Devices: src.Devices, Runtime: src.Runtime, Telemetry: src.Telemetry, Rules: src.Rules,
+		Notifications: src.Notifications, Identity: src.Identity, Relations: relations, Archives: archives,
+		Outbox: schedulerrepo.NewOutboxEraser(pool),
+	}, cfg.DataLifecycle.QuietPeriod, clk, tel.Logger)
 	guard := lease.New(runs, cfg.App.InstanceID, clk, reporter)
 	if err := schedulerjobs.Register(c, defs, schedulerjobs.Deps{
 		Guard:     guard,
 		Cleanup:   cleanup.New(schedulerrepo.NewOutboxPurger(pool), nil, clk),
 		Requests:  executor,
 		Deadlines: monitor,
+		Deletions: deleter,
 		Logger:    tel.Logger,
 	}); err != nil {
 		return nil, err

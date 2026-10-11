@@ -33,6 +33,8 @@ const (
 	// JobDataExport — исполнение заявки на выгрузку (имя прогона; область
 	// ограждения — заявка).
 	JobDataExport = "data-export"
+	// JobDataDeletion — исполнение заявки на удаление (R1.5.3).
+	JobDataDeletion = "data-deletion"
 )
 
 // Расписания заявок (10k/03): подхват — каждые 15 минут, проверка сроков —
@@ -109,6 +111,44 @@ func (w *DataExportWorker) Work(ctx context.Context, j *jobs.Job[datareq.ExportA
 	return err
 }
 
+// DataDeletionWorker — исполнитель саги удаления данных организации
+// (R1.5.3).
+type DataDeletionWorker struct {
+	jobs.WorkerDefaults[datareq.DeleteArgs]
+	guard   *lease.Guard
+	deleter *datareq.Deleter
+}
+
+// Timeout — предел прогона: удаление годовой истории в ClickHouse и
+// обход владельцев данных — минуты.
+func (w *DataDeletionWorker) Timeout(*jobs.Job[datareq.DeleteArgs]) time.Duration {
+	return ExportTimeout
+}
+
+// Work — прогон саги под ограждением; область — заявка. Ожидание условия
+// шага — отсрочка задания без траты попытки (jobs.Snooze).
+func (w *DataDeletionWorker) Work(ctx context.Context, j *jobs.Job[datareq.DeleteArgs]) error {
+	// Ожидание условия шага (тишина приёма, очередь организации) — не
+	// отказ прогона: прогон успешен, задание откладывается.
+	var notReady error
+	err := w.guard.WithFence(ctx, lease.Job{Name: JobDataDeletion, Key: JobDataDeletion + "/" + j.Args.RequestID.String()},
+		func(ctx context.Context, f lease.Fence) (domain.Stats, error) {
+			stats, err := w.deleter.Delete(ctx, j.Args, f, j.Attempt >= j.MaxAttempts)
+			if _, wait := datareq.NotReady(err); wait {
+				notReady = err
+				return stats, nil
+			}
+			return stats, err
+		})
+	if after, wait := datareq.NotReady(notReady); wait && err == nil {
+		return jobs.Snooze(after)
+	}
+	if lease.Fenced(err) {
+		return nil
+	}
+	return err
+}
+
 // DataRequestScanArgs — подхват заявок без задания.
 type DataRequestScanArgs struct{}
 
@@ -153,6 +193,8 @@ type Deps struct {
 	Requests *datareq.Executor
 	// Deadlines — наблюдатель сроков заявок (R1.5.2).
 	Deadlines *datareq.Monitor
+	// Deletions — сага удаления данных организации (R1.5.3).
+	Deletions *datareq.Deleter
 	Logger    *slog.Logger
 }
 
@@ -180,6 +222,9 @@ func Register(c *jobs.Client, defs *schedule.Registry, d Deps) error {
 		return err
 	}
 	if err := jobs.Register(c, &DataExportWorker{guard: d.Guard, executor: d.Requests}); err != nil {
+		return err
+	}
+	if err := jobs.Register(c, &DataDeletionWorker{guard: d.Guard, deleter: d.Deletions}); err != nil {
 		return err
 	}
 	if err := jobs.Register(c, &periodicWorker[DataRequestScanArgs]{guard: d.Guard, name: JobDataRequestScan,

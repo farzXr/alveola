@@ -161,7 +161,7 @@ func New(d Deps) *Service {
 		sites: sites.New(sites.Deps{Pool: d.Pool, Repo: d.Sites, Quota: q, Relations: d.Relations,
 			SiteRoles: roles, Devices: sd, Rules: sr, Clock: d.Clock}),
 		roles:    roles,
-		requests: datareq.New(d.Pool, d.DataRequests, d.Events, d.Clock),
+		requests: datareq.New(d.Pool, d.DataRequests, d.Tenants, d.Events, d.Clock),
 	}
 }
 
@@ -322,6 +322,16 @@ func (s *Service) ListDataRequests(ctx context.Context, req port.ListDataRequest
 // UpdateDataRequestStatus — port.Tenant (port.DataRequests).
 func (s *Service) UpdateDataRequestStatus(ctx context.Context, req port.UpdateDataRequestStatusRequest) (port.UpdateDataRequestStatusResponse, error) {
 	return s.requests.UpdateDataRequestStatus(ctx, req)
+}
+
+// RequestDataDeletion — port.Tenant (port.DataRequests, R1.5.3).
+func (s *Service) RequestDataDeletion(ctx context.Context, req port.RequestDataDeletionRequest) (port.RequestDataDeletionResponse, error) {
+	return s.requests.RequestDataDeletion(ctx, req)
+}
+
+// PurgeTenantData — port.Tenant (port.DataRequests, R1.5.3).
+func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	return s.requests.PurgeTenantData(ctx, req)
 }
 
 // Проверка на этапе компиляции.

@@ -160,3 +160,20 @@ func (b *Bucket) PresignGet(ctx context.Context, key string, ttl time.Duration) 
 	}
 	return u.String(), nil
 }
+
+// RemovePrefix удаляет все объекты с ключом, начинающимся с prefix, и
+// возвращает их число (архивы выгрузки организации при удалении её
+// данных, R1.5.3). Объектов нет — ноль без ошибки.
+func (b *Bucket) RemovePrefix(ctx context.Context, prefix string) (int, error) {
+	n := 0
+	for obj := range b.c.ListObjects(ctx, b.name, minio.ListObjectsOptions{Prefix: prefix, Recursive: true}) {
+		if obj.Err != nil {
+			return n, fmt.Errorf("objectstore: перечень %s/%s: %w", b.name, prefix, obj.Err)
+		}
+		if err := b.Remove(ctx, obj.Key); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}

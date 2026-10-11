@@ -49,6 +49,11 @@ service MonitoringRulesService {
   rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
   rpc AcknowledgeAlert(AcknowledgeAlertRequest) returns (AcknowledgeAlertResponse);
   rpc ResolveAlert(ResolveAlertRequest) returns (ResolveAlertResponse); // ручное закрытие
+
+  // Удаление данных организации (FR-47, R1.5.3): правила, тревоги,
+  // состояние оценки, проекция площадок устройств. Идемпотентно.
+  // Вызывает планировщик (шаг саги).
+  rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
 }
 
 // Уровень, к которому привязано правило (FR-21c, BR-28).
@@ -425,4 +430,16 @@ message AcknowledgeAlertResponse {
 
 message ResolveAlertResponse {
   Alert alert = 1;
+}
+
+// ---- Удаление данных организации (R1.5.3) ----
+
+message PurgeTenantDataRequest {
+  string tenant_id = 1;
+  string data_request_id = 2;
+}
+
+message PurgeTenantDataResponse {
+  int64 deleted_rules = 1;
+  int64 deleted_alerts = 2;
 }

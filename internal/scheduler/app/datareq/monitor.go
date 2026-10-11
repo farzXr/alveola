@@ -106,12 +106,16 @@ func NewMonitor(tenants tenantport.Tenant, clk clock.Clock, mp metric.MeterProvi
 }
 
 // Check — незавершённые заявки под угрозой срока. Готовая выгрузка (READY)
-// исполнена в срок — она не под угрозой.
+// исполнена в срок — она не под угрозой. Прерванное удаление (FAILED,
+// R1.5.3) — под угрозой: обязанность удалить данные с отказом шага не
+// исчезает (возобновление — alveola data retry); прерванную выгрузку
+// Owner видит и запрашивает заново.
 func (m *Monitor) Check(ctx context.Context) ([]AtRisk, error) {
 	open, err := collect(ctx, func(cursor string) ([]tenantport.DataRequestInfo, string, error) {
 		r, err := m.tenants.ListDataRequests(ctx, tenantport.ListDataRequestsRequest{
-			Statuses: []tenantport.DataRequestStatus{tenantport.DataRequestPending, tenantport.DataRequestInProgress},
-			Page:     tenantport.PageRequest{Cursor: cursor, Limit: pageLimit}})
+			Statuses: []tenantport.DataRequestStatus{tenantport.DataRequestPending, tenantport.DataRequestInProgress,
+				tenantport.DataRequestFailed},
+			Page: tenantport.PageRequest{Cursor: cursor, Limit: pageLimit}})
 		return r.Requests, r.Page.NextCursor, err
 	})
 	if err != nil {
@@ -120,6 +124,9 @@ func (m *Monitor) Check(ctx context.Context) ([]AtRisk, error) {
 	t := now(m.clock)
 	var out []AtRisk
 	for _, r := range open {
+		if r.Status == tenantport.DataRequestFailed && r.Kind != tenantport.DataRequestDeletion {
+			continue
+		}
 		remaining := r.DueAt.Sub(t)
 		risk := classify(remaining)
 		if risk == "" {

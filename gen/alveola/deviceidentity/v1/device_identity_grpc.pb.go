@@ -357,6 +357,7 @@ const (
 	DeviceRegistryService_CountDevices_FullMethodName         = "/alveola.deviceidentity.v1.DeviceRegistryService/CountDevices"
 	DeviceRegistryService_ForceRebindDevice_FullMethodName    = "/alveola.deviceidentity.v1.DeviceRegistryService/ForceRebindDevice"
 	DeviceRegistryService_FindDeviceBySerial_FullMethodName   = "/alveola.deviceidentity.v1.DeviceRegistryService/FindDeviceBySerial"
+	DeviceRegistryService_PurgeTenantData_FullMethodName      = "/alveola.deviceidentity.v1.DeviceRegistryService/PurgeTenantData"
 )
 
 // DeviceRegistryServiceClient is the client API for DeviceRegistryService service.
@@ -421,6 +422,12 @@ type DeviceRegistryServiceClient interface {
 	// что обратившийся называет номер с корпуса, а не device_id.
 	// Код привязки в ответе не возвращается.
 	FindDeviceBySerial(ctx context.Context, in *FindDeviceBySerialRequest, opts ...grpc.CallOption) (*FindDeviceBySerialResponse, error)
+	// Удаление данных организации (FR-47, R1.5.3): устройства не удаляются,
+	// а отвязываются — с отзывом операционных сертификатов (событие
+	// device.binding.changed, UNBOUND, certificate_revoked = true) и
+	// перевыпуском кодов привязки. Идемпотентно: отвязанные устройства в
+	// организации уже не числятся. Вызывает планировщик (шаг саги).
+	PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error)
 }
 
 type deviceRegistryServiceClient struct {
@@ -541,6 +548,16 @@ func (c *deviceRegistryServiceClient) FindDeviceBySerial(ctx context.Context, in
 	return out, nil
 }
 
+func (c *deviceRegistryServiceClient) PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PurgeTenantDataResponse)
+	err := c.cc.Invoke(ctx, DeviceRegistryService_PurgeTenantData_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DeviceRegistryServiceServer is the server API for DeviceRegistryService service.
 // All implementations must embed UnimplementedDeviceRegistryServiceServer
 // for forward compatibility.
@@ -603,6 +620,12 @@ type DeviceRegistryServiceServer interface {
 	// что обратившийся называет номер с корпуса, а не device_id.
 	// Код привязки в ответе не возвращается.
 	FindDeviceBySerial(context.Context, *FindDeviceBySerialRequest) (*FindDeviceBySerialResponse, error)
+	// Удаление данных организации (FR-47, R1.5.3): устройства не удаляются,
+	// а отвязываются — с отзывом операционных сертификатов (событие
+	// device.binding.changed, UNBOUND, certificate_revoked = true) и
+	// перевыпуском кодов привязки. Идемпотентно: отвязанные устройства в
+	// организации уже не числятся. Вызывает планировщик (шаг саги).
+	PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error)
 	mustEmbedUnimplementedDeviceRegistryServiceServer()
 }
 
@@ -645,6 +668,9 @@ func (UnimplementedDeviceRegistryServiceServer) ForceRebindDevice(context.Contex
 }
 func (UnimplementedDeviceRegistryServiceServer) FindDeviceBySerial(context.Context, *FindDeviceBySerialRequest) (*FindDeviceBySerialResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FindDeviceBySerial not implemented")
+}
+func (UnimplementedDeviceRegistryServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
 }
 func (UnimplementedDeviceRegistryServiceServer) mustEmbedUnimplementedDeviceRegistryServiceServer() {}
 func (UnimplementedDeviceRegistryServiceServer) testEmbeddedByValue()                               {}
@@ -865,6 +891,24 @@ func _DeviceRegistryService_FindDeviceBySerial_Handler(srv interface{}, ctx cont
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DeviceRegistryService_PurgeTenantData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PurgeTenantDataRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeviceRegistryServiceServer).PurgeTenantData(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeviceRegistryService_PurgeTenantData_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeviceRegistryServiceServer).PurgeTenantData(ctx, req.(*PurgeTenantDataRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DeviceRegistryService_ServiceDesc is the grpc.ServiceDesc for DeviceRegistryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -915,6 +959,10 @@ var DeviceRegistryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FindDeviceBySerial",
 			Handler:    _DeviceRegistryService_FindDeviceBySerial_Handler,
+		},
+		{
+			MethodName: "PurgeTenantData",
+			Handler:    _DeviceRegistryService_PurgeTenantData_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

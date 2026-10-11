@@ -13,6 +13,10 @@ var (
 	// ErrDataRequestNotFound — заявки нет в организации контекста либо она
 	// чужая (FR-51).
 	ErrDataRequestNotFound = errors.New("tenant: заявка на выгрузку или удаление данных не найдена")
+	// ErrConfirmationPhrase — фраза подтверждения удаления не совпала с
+	// названием организации (tenant.proto, confirmation_phrase: «защита от
+	// случайного вызова»).
+	ErrConfirmationPhrase = errors.New("tenant: фраза подтверждения не совпадает с названием организации")
 	// ErrDataRequestTransition — переход состояния заявки недопустим
 	// (10e/11, statusSemantics): готовность бывает только у выгрузки,
 	// исполненная и прерванная заявки не меняются.
@@ -69,6 +73,32 @@ func (s DataRequestStatus) Terminal() bool {
 	return s == DataRequestCompleted || s == DataRequestFailed
 }
 
+// DeletionStepStatus — состояние шага саги удаления; значения —
+// alveola.tenant.v1.DeletionStepStatus без префикса.
+type DeletionStepStatus string
+
+// Состояния шага.
+const (
+	DeletionStepPending DeletionStepStatus = "PENDING"
+	DeletionStepDone    DeletionStepStatus = "DONE"
+	DeletionStepFailed  DeletionStepStatus = "FAILED"
+	// DeletionStepSkipped — шаг неприменим (движок авторизации встроенный,
+	// хранилище архивов не настроено).
+	DeletionStepSkipped DeletionStepStatus = "SKIPPED"
+)
+
+// DeletionStep — шаг саги удаления (tenant.proto, DeletionStep): владелец
+// данных, состояние, попытки, момент завершения, причина последнего
+// отказа. Состав и порядок шагов задаёт исполнитель (Scheduler, 10k/07),
+// заявка их хранит и отдаёт клиенту (FR-48).
+type DeletionStep struct {
+	Owner         string             `json:"owner"`
+	Status        DeletionStepStatus `json:"status"`
+	Attempts      int32              `json:"attempts"`
+	CompletedAt   *time.Time         `json:"completed_at"`
+	FailureReason string             `json:"failure_reason"`
+}
+
 // DataRequest — заявка организации на выгрузку или удаление данных
 // (06-data-contracts.md, раздел 4.1, DATA_REQUESTS; 10e/11). Заявка
 // переживает удаление данных организации (FR-48): в ней нет персональных
@@ -95,6 +125,8 @@ type DataRequest struct {
 	// FAILED); нулевое — нет.
 	CompletedAt time.Time
 	UpdatedAt   time.Time
+	// Steps — шаги саги удаления (R1.5.3); у выгрузки пусто.
+	Steps []DeletionStep
 }
 
 // NewDataRequest — новая заявка организации в состоянии PENDING со сроком
@@ -113,6 +145,9 @@ type DataRequestUpdate struct {
 	ExportURI       string
 	ExportExpiresAt time.Time
 	FailureReason   string
+	// Steps — шаги саги удаления (R1.5.3): заменяют сохранённые; nil —
+	// шаги не меняются.
+	Steps []DeletionStep
 }
 
 // Apply переводит заявку в новое состояние. Повтор того же состояния —
@@ -120,8 +155,11 @@ type DataRequestUpdate struct {
 // шаги после отказа (river, at-least-once). Недопустимый переход —
 // ErrDataRequestTransition.
 func (r *DataRequest) Apply(u DataRequestUpdate, now time.Time) (changed bool, err error) {
+	if u.Steps != nil && r.Kind == DataRequestDeletion && !r.Status.Terminal() {
+		r.Steps, r.UpdatedAt, changed = u.Steps, now.UTC(), true
+	}
 	if u.Status == r.Status {
-		return false, nil
+		return changed, nil
 	}
 	if !r.allowed(u.Status) {
 		return false, fmt.Errorf("%w: %s → %s (%s)", ErrDataRequestTransition, r.Status, u.Status, r.Kind)
@@ -137,10 +175,22 @@ func (r *DataRequest) Apply(u DataRequestUpdate, now time.Time) (changed bool, e
 		if r.CompletedAt.IsZero() {
 			r.CompletedAt = now
 		}
+		if r.Kind == DataRequestDeletion {
+			// Заявка переживает удаление организации (FR-48), заявитель —
+			// нет: идентификатор пользователя удалённой организации
+			// обезличивается, как у исключённого участника (10e/11,
+			// survivesDeletionRule).
+			r.RequestedBy = uuid.Nil
+		}
 	case DataRequestFailed:
 		r.FailureReason, r.CompletedAt = u.FailureReason, now
 	case DataRequestInProgress:
-		r.FailureReason = ""
+		if r.Status == DataRequestFailed && u.Steps == nil {
+			// Возобновление (alveola data retry): шаги с отказом снова
+			// ожидают, выполненные остаются выполненными.
+			r.Steps = resumedSteps(r.Steps)
+		}
+		r.FailureReason, r.CompletedAt = "", time.Time{}
 	case DataRequestPending:
 		// В ожидание заявка не возвращается: allowed такого перехода не даёт.
 	}
@@ -148,11 +198,25 @@ func (r *DataRequest) Apply(u DataRequestUpdate, now time.Time) (changed bool, e
 	return true, nil
 }
 
+// resumedSteps — шаги возобновлённой заявки: FAILED → PENDING без
+// причины отказа; число попыток сохраняется.
+func resumedSteps(steps []DeletionStep) []DeletionStep {
+	out := make([]DeletionStep, len(steps))
+	for i, st := range steps {
+		if st.Status == DeletionStepFailed {
+			st.Status, st.FailureReason = DeletionStepPending, ""
+		}
+		out[i] = st
+	}
+	return out
+}
+
 // allowed — допустимые переходы (10e/11, statusSemantics):
 //
 //	PENDING → IN_PROGRESS | FAILED
 //	IN_PROGRESS → READY (выгрузка) | COMPLETED (удаление) | FAILED
 //	READY → COMPLETED (срок архива истёк) | FAILED
+//	FAILED → IN_PROGRESS (только удаление: возобновление, R1.5.3)
 func (r *DataRequest) allowed(to DataRequestStatus) bool {
 	switch r.Status {
 	case DataRequestPending:
@@ -170,8 +234,14 @@ func (r *DataRequest) allowed(to DataRequestStatus) bool {
 		}
 	case DataRequestReady:
 		return to == DataRequestCompleted || to == DataRequestFailed
-	case DataRequestCompleted, DataRequestFailed:
-		// Завершённая заявка не меняется.
+	case DataRequestFailed:
+		// Прерванное удаление возобновляется (alveola data retry, R1.5.3):
+		// сага идёт только вперёд, и отказ шага означает повтор (10k/07,
+		// sagaRule) — обязанность удалить данные с отказом не исчезает.
+		// Прерванную выгрузку Owner запрашивает заново.
+		return to == DataRequestInProgress && r.Kind == DataRequestDeletion
+	case DataRequestCompleted:
+		// Исполненная заявка не меняется.
 		return false
 	}
 	return false

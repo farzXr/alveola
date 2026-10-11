@@ -137,6 +137,13 @@ service DeviceRegistryService {
   // что обратившийся называет номер с корпуса, а не device_id.
   // Код привязки в ответе не возвращается.
   rpc FindDeviceBySerial(FindDeviceBySerialRequest) returns (FindDeviceBySerialResponse);
+
+  // Удаление данных организации (FR-47, R1.5.3): устройства не удаляются,
+  // а отвязываются — с отзывом операционных сертификатов (событие
+  // device.binding.changed, UNBOUND, certificate_revoked = true) и
+  // перевыпуском кодов привязки. Идемпотентно: отвязанные устройства в
+  // организации уже не числятся. Вызывает планировщик (шаг саги).
+  rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
 }
 
 // ============================================================
@@ -554,4 +561,16 @@ message RecentFailure {
   alveola.common.v1.FailureClass failure_class = 1;
   google.protobuf.Timestamp occurred_at = 2;
   int32 count = 3;
+}
+
+// ---- Удаление данных организации (R1.5.3) ----
+
+message PurgeTenantDataRequest {
+  string tenant_id = 1;
+  // Заявка на удаление: шаг саги привязан к ней (FR-48).
+  string data_request_id = 2;
+}
+
+message PurgeTenantDataResponse {
+  int32 unbound_devices = 1;
 }

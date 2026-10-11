@@ -1276,6 +1276,63 @@ func (_c *Tenant_ListTenants_Call) RunAndReturn(run func(context.Context, port.L
 	return _c
 }
 
+// PurgeTenantData provides a mock function with given fields: ctx, req
+func (_m *Tenant) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for PurgeTenantData")
+	}
+
+	var r0 port.PurgeTenantDataResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.PurgeTenantDataRequest) port.PurgeTenantDataResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.PurgeTenantDataResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.PurgeTenantDataRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_PurgeTenantData_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'PurgeTenantData'
+type Tenant_PurgeTenantData_Call struct {
+	*mock.Call
+}
+
+// PurgeTenantData is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.PurgeTenantDataRequest
+func (_e *Tenant_Expecter) PurgeTenantData(ctx interface{}, req interface{}) *Tenant_PurgeTenantData_Call {
+	return &Tenant_PurgeTenantData_Call{Call: _e.mock.On("PurgeTenantData", ctx, req)}
+}
+
+func (_c *Tenant_PurgeTenantData_Call) Run(run func(ctx context.Context, req port.PurgeTenantDataRequest)) *Tenant_PurgeTenantData_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.PurgeTenantDataRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_PurgeTenantData_Call) Return(_a0 port.PurgeTenantDataResponse, _a1 error) *Tenant_PurgeTenantData_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_PurgeTenantData_Call) RunAndReturn(run func(context.Context, port.PurgeTenantDataRequest) (port.PurgeTenantDataResponse, error)) *Tenant_PurgeTenantData_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RemoveMember provides a mock function with given fields: ctx, req
 func (_m *Tenant) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -1386,6 +1443,63 @@ func (_c *Tenant_RenameSite_Call) Return(_a0 port.RenameSiteResponse, _a1 error)
 }
 
 func (_c *Tenant_RenameSite_Call) RunAndReturn(run func(context.Context, port.RenameSiteRequest) (port.RenameSiteResponse, error)) *Tenant_RenameSite_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// RequestDataDeletion provides a mock function with given fields: ctx, req
+func (_m *Tenant) RequestDataDeletion(ctx context.Context, req port.RequestDataDeletionRequest) (port.RequestDataDeletionResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for RequestDataDeletion")
+	}
+
+	var r0 port.RequestDataDeletionResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.RequestDataDeletionRequest) (port.RequestDataDeletionResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.RequestDataDeletionRequest) port.RequestDataDeletionResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.RequestDataDeletionResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.RequestDataDeletionRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_RequestDataDeletion_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'RequestDataDeletion'
+type Tenant_RequestDataDeletion_Call struct {
+	*mock.Call
+}
+
+// RequestDataDeletion is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.RequestDataDeletionRequest
+func (_e *Tenant_Expecter) RequestDataDeletion(ctx interface{}, req interface{}) *Tenant_RequestDataDeletion_Call {
+	return &Tenant_RequestDataDeletion_Call{Call: _e.mock.On("RequestDataDeletion", ctx, req)}
+}
+
+func (_c *Tenant_RequestDataDeletion_Call) Run(run func(ctx context.Context, req port.RequestDataDeletionRequest)) *Tenant_RequestDataDeletion_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.RequestDataDeletionRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_RequestDataDeletion_Call) Return(_a0 port.RequestDataDeletionResponse, _a1 error) *Tenant_RequestDataDeletion_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_RequestDataDeletion_Call) RunAndReturn(run func(context.Context, port.RequestDataDeletionRequest) (port.RequestDataDeletionResponse, error)) *Tenant_RequestDataDeletion_Call {
 	_c.Call.Return(run)
 	return _c
 }

@@ -52,6 +52,11 @@ service NotificationsService {
   rpc VerifyContactChannel(VerifyContactChannelRequest) returns (VerifyContactChannelResponse);
   rpc ListContactChannels(ListContactChannelsRequest) returns (ListContactChannelsResponse);
   rpc RemoveContactChannel(RemoveContactChannelRequest) returns (RemoveContactChannelResponse);
+
+  // Удаление данных организации (FR-47, R1.5.3): журнал доставки,
+  // контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
+  // планировщик (шаг саги).
+  rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
 }
 
 // Провайдер доставки push (FR-27a, добавлено в v1.2). Заполняется
@@ -435,4 +440,16 @@ message SendSystemNotificationResponse {
   string delivery_id = 1;
   // true, если запрос с таким request_id уже был обработан.
   bool duplicate = 2;
+}
+
+// ---- Удаление данных организации (R1.5.3) ----
+
+message PurgeTenantDataRequest {
+  string tenant_id = 1;
+  string data_request_id = 2;
+}
+
+message PurgeTenantDataResponse {
+  int64 deleted_deliveries = 1;
+  int64 deleted_channels = 2;
 }

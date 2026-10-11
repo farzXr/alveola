@@ -839,6 +839,13 @@ FR-47). Публикуется из `tenants.outbox` в той же транза
 }
 ```
 
+Заявка на удаление (R1.5.3) в той же транзакции переводит организацию в
+`PENDING_DELETION` — вместе с этим событием публикуется
+`tenant.status.changed` (раздел 3.7b). Ход саги удаления хранится в
+колонке `steps` строки `DATA_REQUESTS` (массив `{owner, status,
+attempts, completed_at, failure_reason}` по владельцам данных) и событий
+не порождает: клиент видит шаги в ответе `GET …/data-requests/{id}`.
+
 ### 3.8 Dead Letter Queue
 
 **DLQ есть у каждого топика, который потребляется**, то есть у семи из
@@ -1028,6 +1035,7 @@ erDiagram
         string export_uri
         timestamp export_expires_at
         string failure_reason
+        jsonb steps
         timestamp requested_at
         timestamp due_at
         timestamp completed_at

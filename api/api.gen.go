@@ -379,6 +379,30 @@ func (e DataRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for DeletionStepStatus.
+const (
+	DeletionStepStatusDone    DeletionStepStatus = "done"
+	DeletionStepStatusFailed  DeletionStepStatus = "failed"
+	DeletionStepStatusPending DeletionStepStatus = "pending"
+	DeletionStepStatusSkipped DeletionStepStatus = "skipped"
+)
+
+// Valid indicates whether the value is a known member of the DeletionStepStatus enum.
+func (e DeletionStepStatus) Valid() bool {
+	switch e {
+	case DeletionStepStatusDone:
+		return true
+	case DeletionStepStatusFailed:
+		return true
+	case DeletionStepStatusPending:
+		return true
+	case DeletionStepStatusSkipped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DeviceLifecycleStatus.
 const (
 	DeviceLifecycleStatusBlocked     DeviceLifecycleStatus = "blocked"
@@ -2443,6 +2467,9 @@ type DataRequest struct {
 	Kind          DataRequestKind   `json:"kind"`
 	RequestedAt   time.Time         `json:"requestedAt"`
 	Status        DataRequestStatus `json:"status"`
+
+	// Steps Шаги удаления данных организации по владельцам данных в порядке исполнения (FR-47, FR-48); у выгрузки отсутствуют.
+	Steps *[]DeletionStep `json:"steps,omitempty"`
 }
 
 // DataRequestKind defines model for DataRequest.Kind.
@@ -2450,6 +2477,20 @@ type DataRequestKind string
 
 // DataRequestStatus defines model for DataRequest.Status.
 type DataRequestStatus string
+
+// DeletionStep defines model for DeletionStep.
+type DeletionStep struct {
+	Attempts      int        `json:"attempts"`
+	CompletedAt   *time.Time `json:"completedAt,omitempty"`
+	FailureReason *string    `json:"failureReason,omitempty"`
+
+	// Owner Владелец данных: devices, device_commands, telemetry, monitoring, notifications, sites, authz, organization, identity, exports, outbox (с R1.5.4 — tenant_keys)
+	Owner  string             `json:"owner"`
+	Status DeletionStepStatus `json:"status"`
+}
+
+// DeletionStepStatus defines model for DeletionStep.Status.
+type DeletionStepStatus string
 
 // Device defines model for Device.
 type Device struct {

@@ -226,3 +226,25 @@ func nullString(s string) sql.Null[string] {
 func nullTime(t time.Time) sql.Null[time.Time] {
 	return sql.Null[time.Time]{V: t.UTC(), Valid: !t.IsZero()}
 }
+
+// PurgeTenant — deliverylog.Reader: строки организации контекста
+// транзакции в схеме notifications; журнал доставки — до каналов (внешний
+// ключ channel_id). Политика eraser_delete пропускает только строки
+// контекста, условие — тот же контекст.
+func (Deliveries) PurgeTenant(ctx context.Context, tx pgx.Tx) (deliveries, channels int64, err error) {
+	const where = ` WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`
+	for _, table := range []string{"notifications.notification_deliveries", "notifications.alert_progress",
+		"notifications.contact_channels"} {
+		tag, err := tx.Exec(ctx, `DELETE FROM `+table+where)
+		if err != nil {
+			return 0, 0, fmt.Errorf("%s: удаление строк организации: %w", table, err)
+		}
+		switch table {
+		case "notifications.notification_deliveries":
+			deliveries = tag.RowsAffected()
+		case "notifications.contact_channels":
+			channels = tag.RowsAffected()
+		}
+	}
+	return deliveries, channels, nil
+}

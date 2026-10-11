@@ -78,3 +78,60 @@ func TestDataRequest_Transitions(t *testing.T) {
 	assert.Equal(t, "нет хранилища", exp.FailureReason)
 	assert.False(t, exp.CompletedAt.IsZero())
 }
+
+// Шаги саги удаления (R1.5.3): хранятся у заявки на удаление, у
+// выгрузки и у завершённой заявки не меняются; исполненное удаление
+// обезличивает заявителя; прерванное удаление возобновляется, прерванная
+// выгрузка — нет.
+func TestDataRequest_DeletionSteps(t *testing.T) {
+	t.Parallel()
+	steps := []DeletionStep{{Owner: "devices", Status: DeletionStepDone, Attempts: 1}}
+	del := NewDataRequest(uuid.New(), uuid.New(), DataRequestDeletion, uuid.New(), requested)
+	changed, err := del.Apply(DataRequestUpdate{Status: DataRequestInProgress, Steps: steps}, requested)
+	require.NoError(t, err)
+	assert.True(t, changed)
+	assert.Equal(t, steps, del.Steps)
+	changed, err = del.Apply(DataRequestUpdate{Status: DataRequestInProgress, Steps: append(steps,
+		DeletionStep{Owner: "telemetry", Status: DeletionStepPending})}, requested)
+	require.NoError(t, err)
+	assert.True(t, changed, "шаги изменились при том же состоянии")
+	assert.Len(t, del.Steps, 2)
+
+	_, err = del.Apply(DataRequestUpdate{Status: DataRequestFailed, FailureReason: "шаг telemetry", Steps: []DeletionStep{
+		steps[0], {Owner: "telemetry", Status: DeletionStepFailed, Attempts: 25, FailureReason: "недоступно"}}}, requested)
+	require.NoError(t, err)
+	_, err = del.Apply(DataRequestUpdate{Status: DataRequestInProgress}, requested.Add(time.Hour))
+	require.NoError(t, err, "прерванное удаление возобновляется")
+	assert.Empty(t, del.FailureReason)
+	assert.True(t, del.CompletedAt.IsZero())
+	assert.Equal(t, []DeletionStep{steps[0], {Owner: "telemetry", Status: DeletionStepPending, Attempts: 25}}, del.Steps,
+		"шаг с отказом снова ожидает, выполненный — выполнен")
+	_, err = del.Apply(DataRequestUpdate{Status: DataRequestCompleted}, requested.Add(2*time.Hour))
+	require.NoError(t, err)
+	assert.Equal(t, uuid.Nil, del.RequestedBy, "заявитель обезличен")
+	changed, err = del.Apply(DataRequestUpdate{Status: DataRequestCompleted, Steps: nil}, requested.Add(3*time.Hour))
+	require.NoError(t, err)
+	assert.False(t, changed)
+
+	exp := NewDataRequest(uuid.New(), uuid.New(), DataRequestExport, uuid.New(), requested)
+	_, err = exp.Apply(DataRequestUpdate{Status: DataRequestFailed, Steps: steps}, requested)
+	require.NoError(t, err)
+	assert.Nil(t, exp.Steps, "у выгрузки шагов нет")
+	_, err = exp.Apply(DataRequestUpdate{Status: DataRequestInProgress}, requested)
+	require.ErrorIs(t, err, ErrDataRequestTransition, "прерванную выгрузку запрашивают заново")
+}
+
+// Ожидание удаления: статус, срок; пробному тарифу без окончания
+// пробного периода оно проставляется; повтор — без изменений.
+func TestTenant_ScheduleDeletion(t *testing.T) {
+	t.Parallel()
+	tn, err := NewRegisteredTenant(uuid.New(), "Школа", requested)
+	require.NoError(t, err)
+	at := requested.Add(30 * 24 * time.Hour)
+	assert.True(t, tn.ScheduleDeletion(at, requested))
+	assert.Equal(t, StatusPendingDeletion, tn.Status)
+	assert.Equal(t, at, tn.DeletionScheduledAt)
+	assert.Equal(t, requested, tn.TrialEndsAt)
+	assert.False(t, tn.ScheduleDeletion(at.Add(time.Hour), requested))
+	assert.Equal(t, at, tn.DeletionScheduledAt)
+}
