@@ -73,6 +73,13 @@ type Tenant interface {
 	// владельца может только владелец — иначе apperr.Forbidden;
 	// последнего владельца — никто: apperr.Conflict (FR-50).
 	RemoveMember(ctx context.Context, req RemoveMemberRequest) (RemoveMemberResponse, error)
+	// GetSubscription — подписка организации (FR-39). До оплаты (R3) —
+	// тариф и состояние организации: пробный период с его границами,
+	// ожидание оплаты и т. д. (domain.SubscriptionOf). Право читать
+	// подписку — только у Owner (FR-9): его проверяет вызывающий
+	// (Gateway, authz organization.manage_billing). Организации нет —
+	// apperr.NotFound.
+	GetSubscription(ctx context.Context, req GetSubscriptionRequest) (GetSubscriptionResponse, error)
 }
 
 // Перечисления контракта. Объявлены в domain (00-conventions.md,
@@ -85,6 +92,8 @@ type (
 	OrgRole          = domain.OrgRole
 	MemberStatus     = domain.MemberStatus
 	InvitationStatus = domain.InvitationStatus
+	// SubscriptionStatus — состояние подписки (R0.4.10).
+	SubscriptionStatus = domain.SubscriptionStatus
 )
 
 // Значения перечислений.
@@ -121,6 +130,12 @@ const (
 	InvitationAccepted = domain.InvitationAccepted
 	InvitationExpired  = domain.InvitationExpired
 	InvitationRevoked  = domain.InvitationRevoked
+
+	SubscriptionTrial          = domain.SubscriptionTrial
+	SubscriptionPendingPayment = domain.SubscriptionPendingPayment
+	SubscriptionActive         = domain.SubscriptionActive
+	SubscriptionPastDue        = domain.SubscriptionPastDue
+	SubscriptionCancelled      = domain.SubscriptionCancelled
 )
 
 // TenantInfo — сообщение alveola.tenant.v1.Tenant. Индивидуальное
@@ -375,4 +390,31 @@ type RemoveMemberRequest struct {
 // RemoveMemberResponse — alveola.tenant.v1.RemoveMemberResponse.
 type RemoveMemberResponse struct {
 	Removed bool
+}
+
+// GetSubscriptionRequest — alveola.tenant.v1.GetSubscriptionRequest.
+type GetSubscriptionRequest struct {
+	TenantID uuid.UUID
+}
+
+// SubscriptionInfo — сообщение alveola.tenant.v1.Subscription. Поля
+// provider, provider_subscription_id, billed_device_count и
+// grace_period_ends_at появятся с оплатой (R3): до неё их нечем
+// заполнить.
+type SubscriptionInfo struct {
+	// SubscriptionID — до R3 — идентификатор организации: записи подписки
+	// нет.
+	SubscriptionID uuid.UUID
+	TenantID       uuid.UUID
+	Plan           Plan
+	Status         SubscriptionStatus
+	// PeriodStart, PeriodEnd — текущий период (пробный — для TRIAL и
+	// PENDING_PAYMENT); нулевые — период не определён.
+	PeriodStart time.Time
+	PeriodEnd   time.Time
+}
+
+// GetSubscriptionResponse — alveola.tenant.v1.GetSubscriptionResponse.
+type GetSubscriptionResponse struct {
+	Subscription SubscriptionInfo
 }

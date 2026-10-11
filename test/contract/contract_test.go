@@ -73,7 +73,8 @@ import (
 // на абсолютный returnTo.
 var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
-	"listMembers", "updateMemberRole", "removeMember"}
+	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
+	"cancelSubscription", "resumeSubscription"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -193,6 +194,15 @@ func TestSchemathesis(t *testing.T) {
 				return tenantport.RemoveMemberResponse{}, apperr.Wrap(apperr.NotFound, errors.New("участник исключён"))
 			}
 			return tenantport.RemoveMemberResponse{Removed: true}, nil
+		}).Maybe()
+	// Подписка (R0.4.10): пробный период организации теста.
+	trialStart := time.Now().UTC().Truncate(time.Second)
+	tenants.EXPECT().GetSubscription(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetSubscriptionRequest) (tenantport.GetSubscriptionResponse, error) {
+			return tenantport.GetSubscriptionResponse{Subscription: tenantport.SubscriptionInfo{
+				SubscriptionID: req.TenantID, TenantID: req.TenantID, Plan: tenantport.PlanTrial,
+				Status: tenantport.SubscriptionTrial, PeriodStart: trialStart, PeriodEnd: trialStart.Add(14 * 24 * time.Hour),
+			}}, nil
 		}).Maybe()
 	// Пользователь токена — владелец организации теста.
 	roles := authzmocks.NewRoleSource(t)

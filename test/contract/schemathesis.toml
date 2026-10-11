@@ -92,3 +92,29 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "removeMember"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Подписка (R0.4.10). getSubscription — организация из токена теста,
+# пользователь — владелец (право manage_billing), порт — мок (пробный
+# период). Изменяющие операции подписки до оплаты (R3) владельцу отвечают
+# 404 (нереализованная операция после проверки права): проверяется, что
+# ответы — из контракта. Отказ 403 не владельцу проверяют модульные тесты
+# Gateway и интеграционный тест US-209 (cmd/alveola).
+[[operations]]
+include-operation-id = "getSubscription"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "changePlan"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "createSubscription"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "cancelSubscription"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "resumeSubscription"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

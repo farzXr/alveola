@@ -9,6 +9,7 @@ import (
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/pg"
+	"alveola/internal/tenant/app/billing"
 	"alveola/internal/tenant/app/members"
 	"alveola/internal/tenant/app/quota"
 	"alveola/internal/tenant/app/tenants"
@@ -22,6 +23,7 @@ import (
 type Repository interface {
 	tenants.Repository
 	quota.TenantReader
+	billing.TenantReader
 	trial.Scanner
 }
 
@@ -64,6 +66,7 @@ type Service struct {
 	quota   *quota.Service
 	members *members.Service
 	trial   *trial.Service
+	billing *billing.Service
 }
 
 // New собирает сервис модуля.
@@ -75,7 +78,8 @@ func New(d Deps) *Service {
 			Pool: d.Pool, Members: d.Members, Invitations: d.Invitations, Tenants: d.Tenants,
 			Events: d.Events, Sealer: d.Sealer, Clock: d.Clock, Random: d.Random,
 		}),
-		trial: trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
+		trial:   trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
+		billing: billing.New(d.Pool, d.Tenants),
 	}
 }
 
@@ -147,6 +151,11 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 // RemoveMember — port.Tenant.
 func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
 	return s.members.RemoveMember(ctx, req)
+}
+
+// GetSubscription — port.Tenant.
+func (s *Service) GetSubscription(ctx context.Context, req port.GetSubscriptionRequest) (port.GetSubscriptionResponse, error) {
+	return s.billing.GetSubscription(ctx, req)
 }
 
 // Проверка на этапе компиляции.

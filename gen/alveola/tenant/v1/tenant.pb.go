@@ -390,6 +390,11 @@ const (
 	SubscriptionStatus_SUBSCRIPTION_STATUS_ACTIVE          SubscriptionStatus = 2
 	SubscriptionStatus_SUBSCRIPTION_STATUS_PAST_DUE        SubscriptionStatus = 3
 	SubscriptionStatus_SUBSCRIPTION_STATUS_CANCELLED       SubscriptionStatus = 4
+	// Пробный период (FR-42): подписка ещё не оформлена, действует тариф
+	// PLAN_TRIAL. До оплаты (R3) GetSubscription отдаёт это состояние для
+	// организации на пробном периоде; без него ответ для неё был невыразим
+	// (R0.4.10).
+	SubscriptionStatus_SUBSCRIPTION_STATUS_TRIAL SubscriptionStatus = 5
 )
 
 // Enum value maps for SubscriptionStatus.
@@ -400,6 +405,7 @@ var (
 		2: "SUBSCRIPTION_STATUS_ACTIVE",
 		3: "SUBSCRIPTION_STATUS_PAST_DUE",
 		4: "SUBSCRIPTION_STATUS_CANCELLED",
+		5: "SUBSCRIPTION_STATUS_TRIAL",
 	}
 	SubscriptionStatus_value = map[string]int32{
 		"SUBSCRIPTION_STATUS_UNSPECIFIED":     0,
@@ -407,6 +413,7 @@ var (
 		"SUBSCRIPTION_STATUS_ACTIVE":          2,
 		"SUBSCRIPTION_STATUS_PAST_DUE":        3,
 		"SUBSCRIPTION_STATUS_CANCELLED":       4,
+		"SUBSCRIPTION_STATUS_TRIAL":           5,
 	}
 )
 
@@ -8168,13 +8175,14 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x1dMEMBERSHIP_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19MEMBERSHIP_STATUS_INVITED\x10\x01\x12\x1c\n" +
 	"\x18MEMBERSHIP_STATUS_ACTIVE\x10\x02\x12\x1d\n" +
-	"\x19MEMBERSHIP_STATUS_REMOVED\x10\x03*\xc7\x01\n" +
+	"\x19MEMBERSHIP_STATUS_REMOVED\x10\x03*\xe6\x01\n" +
 	"\x12SubscriptionStatus\x12#\n" +
 	"\x1fSUBSCRIPTION_STATUS_UNSPECIFIED\x10\x00\x12'\n" +
 	"#SUBSCRIPTION_STATUS_PENDING_PAYMENT\x10\x01\x12\x1e\n" +
 	"\x1aSUBSCRIPTION_STATUS_ACTIVE\x10\x02\x12 \n" +
 	"\x1cSUBSCRIPTION_STATUS_PAST_DUE\x10\x03\x12!\n" +
-	"\x1dSUBSCRIPTION_STATUS_CANCELLED\x10\x04*\x9c\x01\n" +
+	"\x1dSUBSCRIPTION_STATUS_CANCELLED\x10\x04\x12\x1d\n" +
+	"\x19SUBSCRIPTION_STATUS_TRIAL\x10\x05*\x9c\x01\n" +
 	"\rInvoiceStatus\x12\x1e\n" +
 	"\x1aINVOICE_STATUS_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16INVOICE_STATUS_PENDING\x10\x01\x12\x17\n" +

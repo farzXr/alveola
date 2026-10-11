@@ -912,6 +912,11 @@ enum SubscriptionStatus {
   SUBSCRIPTION_STATUS_ACTIVE = 2;
   SUBSCRIPTION_STATUS_PAST_DUE = 3;
   SUBSCRIPTION_STATUS_CANCELLED = 4;
+  // Пробный период (FR-42): подписка ещё не оформлена, действует тариф
+  // PLAN_TRIAL. До оплаты (R3) GetSubscription отдаёт это состояние для
+  // организации на пробном периоде; без него ответ для неё был невыразим
+  // (R0.4.10).
+  SUBSCRIPTION_STATUS_TRIAL = 5;
 }
 
 enum InvoiceStatus {

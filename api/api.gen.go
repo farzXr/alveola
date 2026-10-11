@@ -1304,9 +1304,11 @@ func (e SubscriptionProvider) Valid() bool {
 
 // Defines values for SubscriptionStatus.
 const (
-	SubscriptionStatusActive    SubscriptionStatus = "active"
-	SubscriptionStatusCancelled SubscriptionStatus = "cancelled"
-	SubscriptionStatusPastDue   SubscriptionStatus = "pastDue"
+	SubscriptionStatusActive         SubscriptionStatus = "active"
+	SubscriptionStatusCancelled      SubscriptionStatus = "cancelled"
+	SubscriptionStatusPastDue        SubscriptionStatus = "pastDue"
+	SubscriptionStatusPendingPayment SubscriptionStatus = "pendingPayment"
+	SubscriptionStatusTrial          SubscriptionStatus = "trial"
 )
 
 // Valid indicates whether the value is a known member of the SubscriptionStatus enum.
@@ -1317,6 +1319,10 @@ func (e SubscriptionStatus) Valid() bool {
 	case SubscriptionStatusCancelled:
 		return true
 	case SubscriptionStatusPastDue:
+		return true
+	case SubscriptionStatusPendingPayment:
+		return true
+	case SubscriptionStatusTrial:
 		return true
 	default:
 		return false
@@ -2698,16 +2704,22 @@ type SsoConfigRequest struct {
 // SsoConfigRequestProtocol defines model for SsoConfigRequest.Protocol.
 type SsoConfigRequestProtocol string
 
-// Subscription defines model for Subscription.
+// Subscription Подписка организации. До подключения оплаты (FR-39, R3) отдельной записи подписки нет: ответ — тариф и состояние организации, id — идентификатор организации, provider и billedDeviceCount отсутствуют.
 type Subscription struct {
-	BilledDeviceCount *int                  `json:"billedDeviceCount,omitempty"`
-	GracePeriodEndsAt *time.Time            `json:"gracePeriodEndsAt,omitempty"`
-	Id                string                `json:"id"`
-	PeriodEnd         time.Time             `json:"periodEnd"`
-	PeriodStart       time.Time             `json:"periodStart"`
-	Plan              SubscriptionPlan      `json:"plan"`
-	Provider          *SubscriptionProvider `json:"provider,omitempty"`
-	Status            SubscriptionStatus    `json:"status"`
+	BilledDeviceCount *int       `json:"billedDeviceCount,omitempty"`
+	GracePeriodEndsAt *time.Time `json:"gracePeriodEndsAt,omitempty"`
+	Id                string     `json:"id"`
+
+	// PeriodEnd Окончание текущего периода; null — как у periodStart.
+	PeriodEnd *time.Time `json:"periodEnd"`
+
+	// PeriodStart Начало текущего периода (для trial и pendingPayment — пробного периода). null — период не определён: пробный период не начат (адрес владельца не подтверждён, FR-5) либо оплаченного периода нет.
+	PeriodStart *time.Time            `json:"periodStart"`
+	Plan        SubscriptionPlan      `json:"plan"`
+	Provider    *SubscriptionProvider `json:"provider,omitempty"`
+
+	// Status trial — пробный период, подписка не оформлена (FR-42); pendingPayment — пробный период истёк либо подписка оформлена до поступления платежа (14-pricing-model.md, раздел 3.1).
+	Status SubscriptionStatus `json:"status"`
 }
 
 // SubscriptionPlan defines model for Subscription.Plan.
@@ -2716,7 +2728,7 @@ type SubscriptionPlan string
 // SubscriptionProvider defines model for Subscription.Provider.
 type SubscriptionProvider string
 
-// SubscriptionStatus defines model for Subscription.Status.
+// SubscriptionStatus trial — пробный период, подписка не оформлена (FR-42); pendingPayment — пробный период истёк либо подписка оформлена до поступления платежа (14-pricing-model.md, раздел 3.1).
 type SubscriptionStatus string
 
 // SupportDeviceView defines model for SupportDeviceView.
@@ -17572,6 +17584,22 @@ func (response CancelSubscription404ApplicationProblemPlusJSONResponse) VisitCan
 	return err
 }
 
+type CancelSubscription409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response CancelSubscription409ApplicationProblemPlusJSONResponse) VisitCancelSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CancelSubscription429ApplicationProblemPlusJSONResponse struct {
 	TooManyRequestsApplicationProblemPlusJSONResponse
 }
@@ -17636,8 +17664,10 @@ type CreateSubscription201ResponseHeaders struct {
 type CreateSubscription201JSONResponse struct {
 	Body struct {
 		// ConfirmationUrl Страница подтверждения платежа у провайдера. null при paymentMethod = invoice: в этом случае выставляется счёт.
-		ConfirmationUrl *string      `json:"confirmationUrl,omitempty"`
-		Subscription    Subscription `json:"subscription"`
+		ConfirmationUrl *string `json:"confirmationUrl,omitempty"`
+
+		// Subscription Подписка организации. До подключения оплаты (FR-39, R3) отдельной записи подписки нет: ответ — тариф и состояние организации, id — идентификатор организации, provider и billedDeviceCount отсутствуют.
+		Subscription Subscription `json:"subscription"`
 	}
 	Headers CreateSubscription201ResponseHeaders
 }
@@ -17867,6 +17897,22 @@ func (response ResumeSubscription404ApplicationProblemPlusJSONResponse) VisitRes
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResumeSubscription409ApplicationProblemPlusJSONResponse struct {
+	ConflictApplicationProblemPlusJSONResponse
+}
+
+func (response ResumeSubscription409ApplicationProblemPlusJSONResponse) VisitResumeSubscriptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
 	_, err := buf.WriteTo(w)
 	return err
 }

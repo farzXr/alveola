@@ -1864,19 +1864,29 @@ export interface components {
             items: components["schemas"]["ContactChannel"][];
             nextCursor?: string | null;
         };
+        /** @description Подписка организации. До подключения оплаты (FR-39, R3) отдельной записи подписки нет: ответ — тариф и состояние организации, id — идентификатор организации, provider и billedDeviceCount отсутствуют. */
         Subscription: {
             id: string;
             /** @enum {string} */
             plan: "trial" | "basic" | "pro" | "enterprise";
-            /** @enum {string} */
-            status: "active" | "pastDue" | "cancelled";
+            /**
+             * @description trial — пробный период, подписка не оформлена (FR-42); pendingPayment — пробный период истёк либо подписка оформлена до поступления платежа (14-pricing-model.md, раздел 3.1).
+             * @enum {string}
+             */
+            status: "trial" | "pendingPayment" | "active" | "pastDue" | "cancelled";
             /** @enum {string} */
             provider?: "yookassa" | "cloudpayments" | "tbank";
             billedDeviceCount?: number;
-            /** Format: date-time */
-            periodStart: string;
-            /** Format: date-time */
-            periodEnd: string;
+            /**
+             * Format: date-time
+             * @description Начало текущего периода (для trial и pendingPayment — пробного периода). null — период не определён: пробный период не начат (адрес владельца не подтверждён, FR-5) либо оплаченного периода нет.
+             */
+            periodStart: string | null;
+            /**
+             * Format: date-time
+             * @description Окончание текущего периода; null — как у periodStart.
+             */
+            periodEnd: string | null;
             /** Format: date-time */
             gracePeriodEndsAt?: string | null;
         };
@@ -4430,6 +4440,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };
@@ -4461,6 +4472,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

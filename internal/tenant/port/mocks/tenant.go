@@ -364,6 +364,63 @@ func (_c *Tenant_GetPlanLimits_Call) RunAndReturn(run func(context.Context, port
 	return _c
 }
 
+// GetSubscription provides a mock function with given fields: ctx, req
+func (_m *Tenant) GetSubscription(ctx context.Context, req port.GetSubscriptionRequest) (port.GetSubscriptionResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetSubscription")
+	}
+
+	var r0 port.GetSubscriptionResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetSubscriptionRequest) (port.GetSubscriptionResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetSubscriptionRequest) port.GetSubscriptionResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetSubscriptionResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetSubscriptionRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_GetSubscription_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetSubscription'
+type Tenant_GetSubscription_Call struct {
+	*mock.Call
+}
+
+// GetSubscription is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetSubscriptionRequest
+func (_e *Tenant_Expecter) GetSubscription(ctx interface{}, req interface{}) *Tenant_GetSubscription_Call {
+	return &Tenant_GetSubscription_Call{Call: _e.mock.On("GetSubscription", ctx, req)}
+}
+
+func (_c *Tenant_GetSubscription_Call) Run(run func(ctx context.Context, req port.GetSubscriptionRequest)) *Tenant_GetSubscription_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetSubscriptionRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_GetSubscription_Call) Return(_a0 port.GetSubscriptionResponse, _a1 error) *Tenant_GetSubscription_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_GetSubscription_Call) RunAndReturn(run func(context.Context, port.GetSubscriptionRequest) (port.GetSubscriptionResponse, error)) *Tenant_GetSubscription_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetTenant provides a mock function with given fields: ctx, req
 func (_m *Tenant) GetTenant(ctx context.Context, req port.GetTenantRequest) (port.GetTenantResponse, error) {
 	ret := _m.Called(ctx, req)
