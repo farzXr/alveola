@@ -21,6 +21,8 @@ const NAV: NavItem[] = [
   { to: PATHS.alerts, label: 'Тревоги' },
   { to: PATHS.members, label: 'Участники' },
   { to: PATHS.deliveryLog, label: 'Журнал доставки' },
+  { to: PATHS.organization, label: 'Организация' },
+  { to: PATHS.channels, label: 'Мои оповещения' },
 ];
 
 function NavItemLink({ item, onNavigate }: { item: NavItem; onNavigate: () => void }) {

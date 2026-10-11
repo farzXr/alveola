@@ -76,6 +76,8 @@ describe('RequireAuth', () => {
       'Тревоги',
       'Участники',
       'Журнал доставки',
+      'Организация',
+      'Мои оповещения',
     ]);
     expect(within(nav).getByRole('link', { name: 'Устройства' })).toHaveAttribute('aria-current', 'page');
   });

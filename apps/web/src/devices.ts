@@ -5,6 +5,7 @@ import { unwrap, type Schema } from '@alveola/api-client';
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from './api.ts';
 import { dashboardQueryKey, listAllDevices, type Device, type DeviceStatus } from './dashboard.ts';
+import { usageQueryKey } from './usage.ts';
 
 export type { Device } from './dashboard.ts';
 export type DeviceUnbindResult = Schema<'DeviceUnbindResult'>;
@@ -54,11 +55,19 @@ export function useDeviceRows(orgId: string) {
  * После привязки и отвязки устаревают все представления устройств:
  * перечень, дашборд, карточка; после отвязки — ещё правила и тревоги
  * (открытые тревоги устройства закрываются с основанием deviceUnbound,
- * R0.7.7). Перезагрузка идёт в фоне: результат изменения (новый код,
- * переход на страницу устройства) не ждёт её окончания.
+ * R0.7.7), и использование пределов (число устройств, R0.9.6).
+ * Перезагрузка идёт в фоне: результат изменения (новый код, переход на
+ * страницу устройства) не ждёт её окончания.
  */
 function invalidateDevices(queryClient: QueryClient, orgId: string): void {
-  const keys = [devicesQueryKey(orgId), dashboardQueryKey(orgId), ['device', orgId], ['rules', orgId], ['alerts', orgId]];
+  const keys = [
+    devicesQueryKey(orgId),
+    dashboardQueryKey(orgId),
+    ['device', orgId],
+    ['rules', orgId],
+    ['alerts', orgId],
+    usageQueryKey(orgId),
+  ];
   for (const queryKey of keys) {
     void queryClient.invalidateQueries({ queryKey });
   }

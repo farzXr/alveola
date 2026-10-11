@@ -20,7 +20,15 @@ export type Action =
   /** createRule, updateRule, deleteRule — device.manage. */
   | 'manageRules'
   /** acknowledgeAlert — device.acknowledge. */
-  | 'acknowledgeAlert';
+  | 'acknowledgeAlert'
+  /**
+   * listInvitations, createInvitation, revokeInvitation, updateMemberRole,
+   * removeMember — organization.administer (решение Р-5: выдача ролей —
+   * то же право, что администрирование).
+   */
+  | 'manageMembers'
+  /** getSubscription — organization.manage_billing (FR-9). */
+  | 'viewSubscription';
 
 // device.manage = organization.administer, device.acknowledge =
 // organization.operate (схема отношений: право устройства выводится из
@@ -30,6 +38,10 @@ const ALLOWED: Record<Action, readonly OrgRole[]> = {
   unbindDevice: ['owner', 'admin'],
   manageRules: ['owner', 'admin'],
   acknowledgeAlert: ['owner', 'admin', 'operator'],
+  manageMembers: ['owner', 'admin'],
+  // Подписка и оплата — только владелец (SA/10-role-policy.md); прочим
+  // getSubscription отвечает 403, и раздел им не показывается.
+  viewSubscription: ['owner'],
 };
 
 /** Разрешено ли действие роли; без роли (нет организации) — нет. */
@@ -40,4 +52,22 @@ export function can(role: OrgRole | undefined, action: Action): boolean {
 /** Разрешено ли действие текущему пользователю. Вызывается под RequireAuth. */
 export function useCan(action: Action): boolean {
   return can(useCurrentUser().orgRole, action);
+}
+
+/** Все роли организации — от старшей к младшей (порядок в списках выбора). */
+export const ORG_ROLES: readonly OrgRole[] = ['owner', 'admin', 'operator', 'viewer'];
+
+/**
+ * Роли, которые actor может назначить участнику с ролью current (current
+ * не задан — приглашение нового). Копия инварианта модели ролей сервера
+ * (tenant domain.CanGrant): роль владельца назначает и отзывает только
+ * владелец. Администратор не видит «Владелец» в выборе и не меняет роль
+ * владельца — иначе он назначил бы владельцем себя, а сервер ответил бы
+ * 403. Пустой перечень — роль участника этому пользователю не изменить.
+ */
+export function grantableRoles(actor: OrgRole | undefined, current?: OrgRole): OrgRole[] {
+  if (!can(actor, 'manageMembers')) return [];
+  if (actor === 'owner') return [...ORG_ROLES];
+  if (current === 'owner') return [];
+  return ORG_ROLES.filter((role) => role !== 'owner');
 }

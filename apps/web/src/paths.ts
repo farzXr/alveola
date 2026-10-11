@@ -18,8 +18,19 @@ export const PATHS = {
   alerts: '/alerts',
   /** Карточка тревоги (R0.9.5). */
   alert: '/alerts/:alertId',
+  /** Участники и приглашения (R0.9.6). */
   members: '/members',
+  /** Журнал доставки оповещений (R0.9.6); ?alertId= — оповещения одной тревоги. */
   deliveryLog: '/delivery-log',
+  /** Использование пределов тарифа и подписка (R0.9.6). */
+  organization: '/organization',
+  /** Свои каналы оповещений (R0.9.6), подписка на push (R0.9.7). */
+  channels: '/settings/notifications',
+  /**
+   * Приём приглашения по ссылке из письма (R0.9.6): путь задаёт сервер
+   * (notification email.InvitationPath, R0.4.7) — менять только вместе.
+   */
+  invitation: '/invitations/:token',
 } as const;
 
 /** Адрес страницы устройства. */
@@ -30,6 +41,11 @@ export function devicePath(deviceId: string): string {
 /** Адрес карточки тревоги. */
 export function alertPath(alertId: string): string {
   return PATHS.alert.replace(':alertId', encodeURIComponent(alertId));
+}
+
+/** Журнал доставки оповещений одной тревоги. */
+export function deliveryLogPath(alertId: string): string {
+  return `${PATHS.deliveryLog}?${new URLSearchParams({ alertId }).toString()}`;
 }
 
 /** Состояние перехода на страницу входа: куда вернуться после входа. */

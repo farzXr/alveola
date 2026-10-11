@@ -10,7 +10,6 @@ import { LoginPage } from './pages/LoginPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
 import { PageLoader } from './pages/PageLoader.tsx';
 import { PasswordResetPage } from './pages/PasswordResetPage.tsx';
-import { PlaceholderPage } from './pages/PlaceholderPage.tsx';
 import { RegisterPage } from './pages/RegisterPage.tsx';
 import { PATHS } from './paths.ts';
 
@@ -23,6 +22,13 @@ export const routes: RouteObject[] = [
     children: [
       // С сессией, но без организации: регистрация организации (R0.9.2).
       { path: PATHS.register, element: <RegisterPage /> },
+      // Приём приглашения (R0.9.6) — тоже без организации: приглашённый
+      // ещё не участник, и RequireOrganization увёл бы его на регистрацию.
+      {
+        path: PATHS.invitation,
+        lazy: async () => ({ Component: (await import('./pages/AcceptInvitationPage.tsx')).AcceptInvitationPage }),
+        hydrateFallbackElement: <PageLoader />,
+      },
       {
         element: <RequireOrganization />,
         children: [
@@ -69,9 +75,28 @@ export const routes: RouteObject[] = [
                 lazy: async () => ({ Component: (await import('./pages/AlertPage.tsx')).AlertPage }),
                 hydrateFallbackElement: <PageLoader />,
               },
-              // R0.9.6
-              { path: PATHS.members, element: <PlaceholderPage title="Участники" /> },
-              { path: PATHS.deliveryLog, element: <PlaceholderPage title="Журнал доставки" /> },
+              // Участники, журнал доставки, организация и свои каналы
+              // (R0.9.6) — лениво, как экраны R0.9.5.
+              {
+                path: PATHS.members,
+                lazy: async () => ({ Component: (await import('./pages/MembersPage.tsx')).MembersPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
+              {
+                path: PATHS.deliveryLog,
+                lazy: async () => ({ Component: (await import('./pages/DeliveryLogPage.tsx')).DeliveryLogPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
+              {
+                path: PATHS.organization,
+                lazy: async () => ({ Component: (await import('./pages/OrganizationPage.tsx')).OrganizationPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
+              {
+                path: PATHS.channels,
+                lazy: async () => ({ Component: (await import('./pages/ChannelsPage.tsx')).ChannelsPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
               { path: '*', element: <NotFoundPage /> },
             ],
           },

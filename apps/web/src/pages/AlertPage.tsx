@@ -13,7 +13,7 @@ import { AlertStateBadge, SeverityBadge } from '../components/AlertBadges.tsx';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
 import { errorMessage } from '../errors.ts';
 import { formatDateTime } from '../format.ts';
-import { PATHS, devicePath } from '../paths.ts';
+import { PATHS, deliveryLogPath, devicePath } from '../paths.ts';
 import { useCan } from '../permissions.ts';
 import { useOrganizationId } from '../session.ts';
 
@@ -106,6 +106,12 @@ export function AlertPage() {
           {/* Напоминание — повтор оповещения о той же тревоге; номер 0 —
               первичное оповещение (Alert.repeatIndex). */}
           <Field label="Напоминаний отправлено">{a.repeatIndex}</Field>
+          {/* Кому и как ушли оповещения о тревоге (US-608, R0.9.6). */}
+          <Field label="Оповещения">
+            <Anchor component={Link} to={deliveryLogPath(a.id)}>
+              Журнал доставки по тревоге
+            </Anchor>
+          </Field>
           <Field label="Подтверждение">{a.acknowledgedAt ? formatDateTime(a.acknowledgedAt) : '—'}</Field>
           <Field label="Закрытие">
             {a.resolvedAt
