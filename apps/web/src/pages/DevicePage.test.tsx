@@ -1,0 +1,211 @@
+import type { Schema } from '@alveola/api-client';
+import { fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { json, mockApi, problem } from '../test/api.ts';
+import { ORG_ID, owner } from '../test/fixtures.ts';
+import { renderAt } from '../test/render.tsx';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const DEVICE_ID = '0192f0c8-0000-7000-8000-0000000000a1';
+const DEVICE = `/organizations/${ORG_ID}/devices/${DEVICE_ID}`;
+const HISTORY = `${DEVICE}/telemetry/history`;
+const T0 = Date.UTC(2026, 9, 3, 0, 0, 0);
+
+const device: Schema<'Device'> = {
+  deviceId: DEVICE_ID,
+  serialNumber: 'ALV-0001',
+  room: 'Переговорная',
+  status: 'bound',
+  siteId: null,
+  bindingGeneration: 1,
+};
+
+function hourly(count: number, version = 2): Schema<'AggregatePoint'>[] {
+  return Array.from({ length: count }, (_, i) => ({
+    timestamp: new Date(T0 + i * 3_600_000).toISOString(),
+    samples: 120,
+    co2Ppm: { avg: 600 + i, max: 700 + i },
+    temperatureC: { avg: 21, max: 22 },
+    humidityPct: { avg: 40, max: 42 },
+    aqi: { avg: 30, max: 35 },
+    aqiFormulaVersion: version,
+  }));
+}
+
+function rawPoints(count: number): Schema<'RawPoint'>[] {
+  return Array.from({ length: count }, (_, i) => ({
+    timestamp: new Date(T0 + i * 10_000).toISOString(),
+    co2Ppm: 600,
+    temperatureC: 21.5,
+    humidityPct: 40,
+    aqi: 30,
+    aqiFormulaVersion: 2,
+  }));
+}
+
+function historyOf(
+  resolution: Schema<'TelemetryHistory'>['resolution'],
+  points: Schema<'TelemetryHistory'>['points'],
+  extra: Partial<Schema<'TelemetryHistory'>> = {},
+): Schema<'TelemetryHistory'> {
+  return { deviceId: DEVICE_ID, resolution, aqiFormulaVersions: points.length ? [2] : [], comparable: true, points, ...extra };
+}
+
+function deviceApi(respond: (resolution: string | null, query: URLSearchParams) => Response) {
+  return mockApi({
+    'GET /me': () => json(200, owner),
+    [`GET ${DEVICE}`]: () => json(200, device),
+    [`GET ${HISTORY}`]: (request) => {
+      const query = new URL(request.url).searchParams;
+      return respond(query.get('resolution'), query);
+    },
+  });
+}
+
+/** Подписи рядов в легенде uPlot (первая — ось времени). */
+function legendLabels(): string[] {
+  const chart = screen.getByTestId('history-chart');
+  return [...chart.querySelectorAll('.u-legend .u-label')].map((l) => l.textContent);
+}
+
+describe('DevicePage', () => {
+  it('по умолчанию — неделя по часам: среднее, максимум и число показаний', async () => {
+    const api = deviceApi(() => json(200, historyOf('hour', hourly(168))));
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    expect(await screen.findByRole('heading', { name: 'Переговорная' })).toBeInTheDocument();
+    expect(await screen.findByText(/^168 точек · По часам/)).toBeInTheDocument();
+    expect(legendLabels()).toEqual(['Время', 'CO₂, среднее', 'CO₂, максимум', 'Показаний в интервале']);
+
+    const [call] = api.calls(`GET ${HISTORY}`);
+    expect(call?.query.get('resolution')).toBe('hour');
+    expect(call?.query.get('maxPoints')).toBe('20000');
+    const from = Date.parse(call?.query.get('from') ?? '');
+    const to = Date.parse(call?.query.get('to') ?? '');
+    expect(to - from).toBe(7 * 86_400_000);
+    expect(api.unhandled).toEqual([]);
+  });
+
+  it('сырые показания — другая схема точки и один ряд', async () => {
+    const api = deviceApi((resolution) =>
+      resolution === 'raw' ? json(200, historyOf('raw', rawPoints(8640))) : json(200, historyOf('hour', hourly(24))),
+    );
+    renderAt(`/devices/${DEVICE_ID}`);
+    await screen.findByText(/точек · По часам/);
+
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Период' })).getByLabelText('24 ч'));
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Разрешение' })).getByLabelText('Показания'));
+
+    expect(await screen.findByText(/^8640 точек · Показания/)).toBeInTheDocument();
+    expect(legendLabels()).toEqual(['Время', 'CO₂']);
+    const last = api.calls(`GET ${HISTORY}`).at(-1);
+    expect(Date.parse(last?.query.get('to') ?? '') - Date.parse(last?.query.get('from') ?? '')).toBe(86_400_000);
+  });
+
+  it('на 400 с allowedResolution перезапрашивает в допустимом разрешении и сообщает об этом', async () => {
+    const api = deviceApi((resolution) =>
+      resolution === 'raw'
+        ? problem(400, 'bad-request', {
+            detail: 'Окно шире допустимого для разрешения raw.',
+            allowedResolution: 'hour',
+            maxWindowSeconds: 86_400,
+          })
+        : json(200, historyOf('hour', hourly(168))),
+    );
+    renderAt(`/devices/${DEVICE_ID}`);
+    await screen.findByText(/точек · По часам/);
+
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Разрешение' })).getByLabelText('Показания'));
+
+    expect(await screen.findByText('Разрешение изменено')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Разрешение «Показания» недоступно для выбранного периода \(окно не шире 24 ч\)/),
+    ).toHaveTextContent('показаны данные «По часам»');
+    expect(api.calls(`GET ${HISTORY}`).map((c) => c.query.get('resolution'))).toEqual(['hour', 'raw', 'hour']);
+    expect(screen.queryByText('Не удалось загрузить историю')).not.toBeInTheDocument();
+  });
+
+  it('пустой ряд с availableFrom — «данные доступны с …», а не «показаний не было»', async () => {
+    deviceApi(() => json(200, historyOf('day', [], { availableFrom: '2026-07-06T00:00:00Z' })));
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    expect(await screen.findByText(/Данные доступны с 06\.07\.2026, 00:00:00/)).toBeInTheDocument();
+    expect(screen.getByText('За доступную часть периода показаний нет.')).toBeInTheDocument();
+    expect(screen.queryByTestId('history-chart')).not.toBeInTheDocument();
+  });
+
+  it('пустой ряд без availableFrom — показаний за период не было', async () => {
+    deviceApi(() => json(200, historyOf('hour', [])));
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    expect(await screen.findByText('За выбранный период показаний нет.')).toBeInTheDocument();
+    expect(screen.queryByText(/Данные доступны с/)).not.toBeInTheDocument();
+  });
+
+  it('смена методики индекса: ряды по версиям и отметка границы', async () => {
+    const points = [...hourly(3, 1), ...hourly(3, 2).map((p, i) => ({ ...p, timestamp: new Date(T0 + (i + 3) * 3_600_000).toISOString() }))];
+    deviceApi(() => json(200, historyOf('hour', points, { aqiFormulaVersions: [1, 2], comparable: false })));
+    renderAt(`/devices/${DEVICE_ID}`);
+    await screen.findByText(/точек · По часам/);
+
+    // Для CO₂ смена методики индекса не важна — пояснения нет.
+    expect(screen.queryByText('Смена методики расчёта индекса')).not.toBeInTheDocument();
+
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Показатель' })).getByLabelText('Индекс'));
+
+    expect(await screen.findByText('Смена методики расчёта индекса')).toBeInTheDocument();
+    expect(screen.getByText('Смена методики 1 → 2: 03.10.2026, 03:00:00')).toBeInTheDocument();
+    expect(legendLabels()).toEqual([
+      'Время',
+      'Индекс, методика 1, среднее',
+      'Индекс, методика 1, максимум',
+      'Индекс, методика 2, среднее',
+      'Индекс, методика 2, максимум',
+      'Показаний в интервале',
+    ]);
+  });
+
+  it('свой период: проверяет границы и запрашивает заданное окно', async () => {
+    const api = deviceApi(() => json(200, historyOf('hour', hourly(3))));
+    renderAt(`/devices/${DEVICE_ID}`);
+    await screen.findByText(/точек · По часам/);
+
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Период' })).getByLabelText('Свой'));
+    fireEvent.change(screen.getByLabelText('Начало'), { target: { value: '2026-10-02T10:00' } });
+    fireEvent.change(screen.getByLabelText('Конец'), { target: { value: '2026-10-02T09:00' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Показать' }));
+    expect(screen.getByText('Начало периода должно быть раньше конца')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Конец'), { target: { value: '2026-10-02T13:00' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Показать' }));
+
+    await vi.waitFor(() => {
+      expect(api.calls(`GET ${HISTORY}`).at(-1)?.query.get('from')).toBe('2026-10-02T10:00:00.000Z');
+    });
+    expect(api.calls(`GET ${HISTORY}`).at(-1)?.query.get('to')).toBe('2026-10-02T13:00:00.000Z');
+  });
+
+  it('прочие отказы — сообщение с пояснением сервера', async () => {
+    deviceApi(() => problem(400, 'bad-request', { detail: 'Начало периода должно быть раньше конца.' }));
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Не удалось загрузить историю');
+    expect(alert).toHaveTextContent('Начало периода должно быть раньше конца.');
+  });
+
+  it('чужое или несуществующее устройство — 404 без истории', async () => {
+    const api = mockApi({
+      'GET /me': () => json(200, owner),
+      [`GET ${DEVICE}`]: () => problem(404, 'not-found', { detail: 'Ресурс не найден или недоступен.' }),
+    });
+    renderAt(`/devices/${DEVICE_ID}`);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ресурс не найден или недоступен.');
+    expect(api.calls(`GET ${HISTORY}`)).toHaveLength(0);
+  });
+});

@@ -18,7 +18,8 @@
     "@tanstack/react-query": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "react-router": "catalog:"
+    "react-router": "catalog:",
+    "uplot": "catalog:"
   },
   "devDependencies": {
     "@testing-library/dom": "catalog:",

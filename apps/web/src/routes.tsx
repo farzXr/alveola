@@ -8,6 +8,7 @@ import { RequireOrganization } from './components/RequireOrganization.tsx';
 import { DashboardPage } from './pages/DashboardPage.tsx';
 import { LoginPage } from './pages/LoginPage.tsx';
 import { NotFoundPage } from './pages/NotFoundPage.tsx';
+import { PageLoader } from './pages/PageLoader.tsx';
 import { PasswordResetPage } from './pages/PasswordResetPage.tsx';
 import { PlaceholderPage } from './pages/PlaceholderPage.tsx';
 import { RegisterPage } from './pages/RegisterPage.tsx';
@@ -29,8 +30,15 @@ export const routes: RouteObject[] = [
             element: <AppLayout />,
             children: [
               { index: true, element: <DashboardPage /> },
-              // R0.9.4
-              { path: PATHS.device, element: <PlaceholderPage title="Устройство" /> },
+              // Страница устройства с графиком uPlot загружается лениво:
+              // библиотека графика не нужна ни на дашборде, ни на входе.
+              {
+                path: PATHS.device,
+                lazy: async () => ({ Component: (await import('./pages/DevicePage.tsx')).DevicePage }),
+                // Пока код страницы загружается при первом открытии адреса
+                // (без него react-router предупреждает в консоли).
+                hydrateFallbackElement: <PageLoader />,
+              },
               // R0.9.5
               { path: PATHS.devices, element: <PlaceholderPage title="Устройства" /> },
               { path: PATHS.bindDevice, element: <PlaceholderPage title="Привязка устройства" /> },

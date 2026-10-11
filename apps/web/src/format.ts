@@ -39,3 +39,15 @@ export function formatDateTime(value: string | number | Date): string {
 export function formatTime(value: string | number | Date): string {
   return timeFormat.format(new Date(value));
 }
+
+/**
+ * Длительность из секунд крупнейшей целой единицей: 86400 → «24 ч»,
+ * 7776000 → «90 сут», 900 → «15 мин». Сутки — только если их не меньше
+ * двух: «24 ч» привычнее, чем «1 сут».
+ */
+export function formatDuration(seconds: number): string {
+  if (seconds >= 2 * 86_400 && seconds % 86_400 === 0) return `${seconds / 86_400} сут`;
+  if (seconds % 3600 === 0) return `${seconds / 3600} ч`;
+  if (seconds % 60 === 0) return `${seconds / 60} мин`;
+  return `${seconds} с`;
+}

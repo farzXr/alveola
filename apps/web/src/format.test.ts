@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime, formatNumber, formatTime } from './format.ts';
+import { formatDateTime, formatDuration, formatNumber, formatTime } from './format.ts';
 
 describe('formatNumber', () => {
   it.each<[number, number, string]>([
@@ -19,5 +19,18 @@ describe('formatDateTime', () => {
   it('показывает дату и время в поясе браузера (в тестах — UTC)', () => {
     expect(formatDateTime('2026-10-04T11:03:15Z')).toBe('04.10.2026, 11:03:15');
     expect(formatTime(Date.UTC(2026, 9, 4, 23, 59, 1))).toBe('23:59:01');
+  });
+});
+
+describe('formatDuration', () => {
+  it.each<[number, string]>([
+    // maxWindowSeconds ответа 400 истории: raw — 24 ч, hour — 90 суток.
+    [86_400, '24 ч'],
+    [7_776_000, '90 сут'],
+    [172_800, '2 сут'],
+    [5400, '90 мин'],
+    [45, '45 с'],
+  ])('%s с → %s', (seconds, text) => {
+    expect(formatDuration(seconds)).toBe(text);
   });
 });
