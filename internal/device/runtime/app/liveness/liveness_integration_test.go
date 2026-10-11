@@ -279,3 +279,55 @@ func TestBindingChangeStopsWatching(t *testing.T) {
 	assert.Equal(t, domain.StatusUnknown, l.Status)
 	assert.Equal(t, e.tenants.B.ID, l.Ref.TenantID)
 }
+
+// R1.2.5 (FR-23, FR-19b): устройство подключилось (вебхук присутствия) —
+// ONLINE без ожидания признака; штатно отключилось перед перезагрузкой в
+// новую прошивку — OFFLINE с причиной CLEAN_DISCONNECT, и порог признака
+// живости его не переводит; не вернулось за 10 минут — событие
+// NOT_RETURNED_AFTER_MAINTENANCE (по нему Monitoring & Rules создаёт
+// тревогу). Обрыв состояния не меняет. Второе устройство вернулось к
+// сроку — RECONNECT, без NOT_RETURNED.
+func TestPresence_NotReturnedAfterMaintenance(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	lost, back := e.tenants.A.DeviceIDs[0], e.tenants.B.DeviceIDs[0]
+	_, err := e.sweeper.SweepOnce(ctx)
+	require.NoError(t, err)
+
+	for _, d := range []uuid.UUID{lost, back} {
+		require.NoError(t, e.tracker.OnPresence(ctx, d, domain.PresenceConnected, e.clock.Now()))
+		require.NoError(t, e.tracker.OnPresence(ctx, d, domain.PresenceDisconnectedAbnormal, e.clock.Now()))
+	}
+	for _, d := range []uuid.UUID{lost, back} {
+		evs := e.events(t, d)
+		require.Len(t, evs, 1, "подключение — ONLINE, обрыв — без перехода")
+		assert.Equal(t, "ONLINE", evs[0].Status)
+	}
+
+	e.clock.Advance(20 * time.Second)
+	off := e.clock.Now()
+	for _, d := range []uuid.UUID{lost, back} {
+		require.NoError(t, e.tracker.OnPresence(ctx, d, domain.PresenceDisconnectedClean, off))
+	}
+	e.sweepUntil(t, off.Add(2*time.Minute))
+	require.NoError(t, e.tracker.OnPresence(ctx, back, domain.PresenceConnected, e.clock.Now()))
+	e.sweepUntil(t, off.Add(domain.MaintenanceWindow+domain.SweepInterval))
+
+	evs := e.events(t, lost)
+	require.Len(t, evs, 3)
+	assert.Equal(t, []string{"OFFLINE", "CLEAN_DISCONNECT"}, []string{evs[1].Status, evs[1].Reason})
+	assert.Equal(t, off.UnixMilli(), evs[1].ChangedAt)
+	assert.Equal(t, []string{"OFFLINE", "NOT_RETURNED_AFTER_MAINTENANCE"}, []string{evs[2].Status, evs[2].Reason})
+	assert.Equal(t, e.tenants.A.ID, evs[2].TenantID)
+	assert.GreaterOrEqual(t, evs[2].ChangedAt, off.Add(domain.MaintenanceWindow).UnixMilli())
+	assert.LessOrEqual(t, evs[2].ChangedAt, off.Add(domain.MaintenanceWindow+domain.SweepInterval).UnixMilli())
+
+	// Вернувшееся устройство признаков живости дальше не шлёт — после
+	// возврата оно теряет связь по обычному порогу.
+	evs = e.events(t, back)
+	require.Len(t, evs, 4)
+	assert.Equal(t, "CLEAN_DISCONNECT", evs[1].Reason)
+	assert.Equal(t, []string{"ONLINE", "RECONNECT"}, []string{evs[2].Status, evs[2].Reason})
+	assert.Equal(t, []string{"OFFLINE", "HEARTBEAT_TIMEOUT"}, []string{evs[3].Status, evs[3].Reason})
+}

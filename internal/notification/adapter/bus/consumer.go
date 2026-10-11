@@ -128,5 +128,8 @@ func AlertRef(v monitoringport.AlertTriggeredEvent) domain.AlertRef {
 	if p.Threshold != nil {
 		a.Threshold = *p.Threshold
 	}
+	if p.OfflineReason != nil {
+		a.OfflineReason = domain.OfflineReason(*p.OfflineReason)
+	}
 	return a
 }

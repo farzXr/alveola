@@ -91,6 +91,43 @@ func (tr *Tracker) OnHeartbeat(ctx context.Context, id uuid.UUID, receivedAt tim
 	return nil
 }
 
+// OnPresence — событие присутствия устройства id в брокере в момент at
+// (вебхук EMQX, R1.2.5; 10h/01, cleanVsAbnormal):
+//
+//   - подключение — как признак живости: ONLINE немедленно (RECONNECT,
+//     если был не на связи) и доставка команд;
+//   - штатное отключение — OFFLINE с причиной CLEAN_DISCONNECT без
+//     тревоги и срок возврата MaintenanceWindow: не вернувшееся
+//     устройство обход переведёт в NOT_RETURNED_AFTER_MAINTENANCE, и
+//     тревога будет (10h/04, cleanDisconnectRule);
+//   - обрыв — ничего: потерю связи определяет порог признака живости
+//     (устройство на нестабильном Wi-Fi переподключается за секунды,
+//     немедленный OFFLINE давал бы тревогу на каждый микросбой — 10h/01,
+//     abnormalDelayRule).
+func (tr *Tracker) OnPresence(ctx context.Context, id uuid.UUID, kind domain.PresenceKind, at time.Time) error {
+	switch kind {
+	case domain.PresenceConnected:
+		return tr.OnHeartbeat(ctx, id, at)
+	case domain.PresenceDisconnectedClean:
+		t, changed, tracked, err := tr.store.CleanDisconnect(ctx, id, at, domain.MaintenanceWindow)
+		if err != nil {
+			return fmt.Errorf("runtime: штатное отключение: %w", err)
+		}
+		if !tracked || !changed {
+			return nil
+		}
+		if err := tr.producer.Publish(ctx, t); err != nil {
+			if rqErr := tr.store.Requeue(ctx, t); rqErr != nil {
+				tr.logger.ErrorContext(ctx, "runtime: возврат состояния после отказа публикации", "device_id", id, "err", rqErr)
+			}
+			return fmt.Errorf("runtime: событие штатного отключения: %w", err)
+		}
+		return nil
+	case domain.PresenceDisconnectedAbnormal:
+	}
+	return nil
+}
+
 // BindingChange — смена привязки устройства (device.binding.changed).
 type BindingChange struct {
 	DeviceID uuid.UUID

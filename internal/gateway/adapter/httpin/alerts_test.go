@@ -78,7 +78,7 @@ func TestGetAlert_ForeignIsIndistinguishable(t *testing.T) {
 
 // Журнал тревог: фильтры состояния, устройства, интервала и площадок —
 // порту; тревога о потере связи — без правила, метрики, значения и
-// порога; пустой интервал и фильтр устройства не-UUID — пустой журнал без
+// порога, с причиной (R1.2.5); пустой интервал и фильтр устройства не-UUID — пустой журнал без
 // обращения к порту; неизвестное состояние — 400.
 func TestListAlerts_Filters(t *testing.T) {
 	t.Parallel()
@@ -90,7 +90,7 @@ func TestListAlerts_Filters(t *testing.T) {
 	offline := monitoringport.Alert{ID: uuid.New(), TenantID: tenant, DeviceID: device, SiteID: site,
 		Kind: monitoringport.KindDeviceOffline, State: monitoringport.AlertStateResolved,
 		Severity: monitoringport.RuleSeverityWarning, TriggeredAt: from, ResolvedAt: from.Add(time.Hour),
-		Resolution: monitoringport.ResolutionDeviceOnline}
+		Resolution: monitoringport.ResolutionDeviceOnline, OfflineReason: monitoringport.OfflineNotReturned}
 	e.rules.EXPECT().ListAlerts(mock.Anything, monitoringport.ListAlertsRequest{
 		TenantID: tenant, DeviceID: device,
 		States:     []monitoringport.AlertState{monitoringport.AlertStateFiring, monitoringport.AlertStateResolved},
@@ -108,7 +108,8 @@ func TestListAlerts_Filters(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.JSONEq(t, `{"items":[{"id":"`+offline.ID.String()+`","deviceId":"`+device.String()+`","siteId":"`+site.String()+`",
 		"kind":"deviceOffline","state":"resolved","resolution":"deviceOnline","severity":"warning","repeatIndex":0,
-		"triggeredAt":"2026-10-01T00:00:00Z","resolvedAt":"2026-10-01T01:00:00Z"}],"nextCursor":"`+offline.ID.String()+`"}`,
+		"triggeredAt":"2026-10-01T00:00:00Z","resolvedAt":"2026-10-01T01:00:00Z",
+		"offlineReason":"notReturnedAfterMaintenance"}],"nextCursor":"`+offline.ID.String()+`"}`,
 		string(body))
 
 	for _, query := range []string{"from=" + to.Format(time.RFC3339) + "&to=" + from.Format(time.RFC3339), "deviceId=not-a-uuid"} {

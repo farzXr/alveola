@@ -85,6 +85,9 @@ type Alert struct {
 	// открыта.
 	ResolvedAt time.Time
 	Resolution Resolution
+	// OfflineReason — причина тревоги о потере связи (R1.2.5); пусто у
+	// тревоги по правилу и у тревог, созданных до R1.2.5.
+	OfflineReason OfflineReason
 }
 
 // DedupKey — ключ подавления повторной тревоги в формате контракта

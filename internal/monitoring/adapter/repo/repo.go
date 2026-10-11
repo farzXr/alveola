@@ -152,12 +152,12 @@ func (Repo) NextSeq(ctx context.Context, tx pgx.Tx) (int64, error) {
 func (Repo) InsertOpen(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) (bool, error) {
 	tag, err := tx.Exec(ctx, `
 		INSERT INTO rules.alerts (alert_id, tenant_id, device_id, site_id, rule_id, kind, state, dedup_key,
-		                          severity, metric, value, threshold, seq, repeat_index, triggered_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		                          severity, metric, value, threshold, seq, repeat_index, triggered_at, offline_reason)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		ON CONFLICT (tenant_id, dedup_key) WHERE state IN ('FIRING', 'ACKNOWLEDGED') DO NOTHING`,
 		a.ID, a.TenantID, a.DeviceID, nullUUID(a.SiteID), nullUUID(a.RuleID), string(a.Kind), string(a.State),
 		a.DedupKey, string(a.Severity), nullString(string(a.Metric)), a.Value, a.Threshold, a.Seq,
-		a.RepeatIndex, a.TriggeredAt.UTC())
+		a.RepeatIndex, a.TriggeredAt.UTC(), nullString(string(a.OfflineReason)))
 	if err != nil {
 		return false, fmt.Errorf("rules.alerts: вставка: %w", err)
 	}
@@ -166,7 +166,8 @@ func (Repo) InsertOpen(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) (bo
 
 // alertColumns — колонки тревоги в порядке scanAlert.
 const alertColumns = `alert_id, tenant_id, device_id, site_id, rule_id, kind, state, dedup_key, severity, metric,
-	value, threshold, seq, repeat_index, triggered_at, acknowledged_at, acknowledged_by_user_id, resolved_at, resolution`
+	value, threshold, seq, repeat_index, triggered_at, acknowledged_at, acknowledged_by_user_id, resolved_at, resolution,
+	offline_reason`
 
 // ListAlerts — тревоги организации контекста по фильтру, новые первыми
 // (alertquery.Repository). SQL-строкой: условия необязательны, и
@@ -339,18 +340,20 @@ func scanAlert(row pgx.Row) (domainalerts.Alert, error) {
 		site, rule, ackBy      sql.Null[uuid.UUID]
 		kind, state, severity  string
 		metric, resolution     sql.Null[string]
+		offlineReason          sql.Null[string]
 		value, threshold       sql.Null[float64]
 		acknowledged, resolved sql.Null[time.Time]
 	)
 	if err := row.Scan(&a.ID, &a.TenantID, &a.DeviceID, &site, &rule, &kind, &state, &a.DedupKey, &severity,
 		&metric, &value, &threshold, &a.Seq, &a.RepeatIndex, &a.TriggeredAt, &acknowledged, &ackBy, &resolved,
-		&resolution); err != nil {
+		&resolution, &offlineReason); err != nil {
 		return domainalerts.Alert{}, err
 	}
 	a.SiteID, a.RuleID, a.AcknowledgedBy = site.V, rule.V, ackBy.V
 	a.Kind, a.State, a.Severity = domainalerts.Kind(kind), domainalerts.State(state), domain.Severity(severity)
 	a.Metric, a.Value, a.Threshold = domain.Metric(metric.V), value.V, threshold.V
 	a.Resolution = domainalerts.Resolution(resolution.V)
+	a.OfflineReason = domainalerts.OfflineReason(offlineReason.V)
 	a.TriggeredAt = a.TriggeredAt.UTC()
 	if acknowledged.Valid {
 		a.AcknowledgedAt = acknowledged.V.UTC()

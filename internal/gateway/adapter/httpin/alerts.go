@@ -168,6 +168,9 @@ func alert(a monitoringport.Alert) api.Alert {
 		res := alertResolution[a.Resolution]
 		out.ResolvedAt, out.Resolution = &at, &res
 	}
+	if r, ok := alertOfflineReason[a.OfflineReason]; ok {
+		out.OfflineReason = &r
+	}
 	return out
 }
 
@@ -176,6 +179,10 @@ var (
 	alertKind = map[monitoringport.AlertKind]api.AlertKind{
 		monitoringport.KindThresholdBreach: api.AlertKindThresholdBreach,
 		monitoringport.KindDeviceOffline:   api.AlertKindDeviceOffline,
+	}
+	alertOfflineReason = map[monitoringport.OfflineReason]api.AlertOfflineReason{
+		monitoringport.OfflineHeartbeatTimeout: api.AlertOfflineReasonHeartbeatTimeout,
+		monitoringport.OfflineNotReturned:      api.AlertOfflineReasonNotReturnedAfterMaintenance,
 	}
 	alertState = map[monitoringport.AlertState]api.AlertState{
 		monitoringport.AlertStateFiring:       api.AlertStateFiring,

@@ -1035,8 +1035,16 @@ type Alert struct {
 	AcknowledgedByUserId string                 `protobuf:"bytes,15,opt,name=acknowledged_by_user_id,json=acknowledgedByUserId,proto3" json:"acknowledged_by_user_id,omitempty"`
 	ResolvedAt           *timestamppb.Timestamp `protobuf:"bytes,16,opt,name=resolved_at,json=resolvedAt,proto3" json:"resolved_at,omitempty"`
 	ResolvedByUserId     string                 `protobuf:"bytes,20,opt,name=resolved_by_user_id,json=resolvedByUserId,proto3" json:"resolved_by_user_id,omitempty"`
-	unknownFields        protoimpl.UnknownFields
-	sizeCache            protoimpl.SizeCache
+	// Причина тревоги о потере связи (R1.2.5): HEARTBEAT_TIMEOUT —
+	// признака живости нет дольше порога; NOT_RETURNED_AFTER_MAINTENANCE —
+	// устройство отключилось штатно (перезагрузка, обновление прошивки) и не
+	// вернулось к сроку. Значения — StatusReason события device.status.changed
+	// (deviceruntime.v1), на котором тревога создана; пусто у тревоги по
+	// правилу. Строкой, а не перечнем: перечень принадлежит контракту Device
+	// Runtime, и импорт его в этот пакет связал бы контракты двух сервисов.
+	OfflineReason string `protobuf:"bytes,22,opt,name=offline_reason,json=offlineReason,proto3" json:"offline_reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Alert) Reset() {
@@ -1205,6 +1213,13 @@ func (x *Alert) GetResolvedAt() *timestamppb.Timestamp {
 func (x *Alert) GetResolvedByUserId() string {
 	if x != nil {
 		return x.ResolvedByUserId
+	}
+	return ""
+}
+
+func (x *Alert) GetOfflineReason() string {
+	if x != nil {
+		return x.OfflineReason
 	}
 	return ""
 }
@@ -2042,7 +2057,7 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"z\n" +
 	"\x12CountRulesResponse\x12(\n" +
 	"\x10total_rule_count\x18\x01 \x01(\x05R\x0etotalRuleCount\x12:\n" +
-	"\x1amax_rules_on_single_device\x18\x02 \x01(\x05R\x16maxRulesOnSingleDevice\"\xf5\x06\n" +
+	"\x1amax_rules_on_single_device\x18\x02 \x01(\x05R\x16maxRulesOnSingleDevice\"\x9c\a\n" +
 	"\x05Alert\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
@@ -2067,7 +2082,8 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\x17acknowledged_by_user_id\x18\x0f \x01(\tR\x14acknowledgedByUserId\x12;\n" +
 	"\vresolved_at\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"resolvedAt\x12-\n" +
-	"\x13resolved_by_user_id\x18\x14 \x01(\tR\x10resolvedByUserIdJ\x04\b\x15\x10\x16R\rtrigger_valueR\frepeat_count\"I\n" +
+	"\x13resolved_by_user_id\x18\x14 \x01(\tR\x10resolvedByUserId\x12%\n" +
+	"\x0eoffline_reason\x18\x16 \x01(\tR\rofflineReasonJ\x04\b\x15\x10\x16R\rtrigger_valueR\frepeat_count\"I\n" +
 	"\x0fGetAlertRequest\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"\x85\x03\n" +

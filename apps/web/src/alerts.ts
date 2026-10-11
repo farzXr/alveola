@@ -9,7 +9,9 @@
 //     закрытая тревога — 409, роль без права device.acknowledge
 //     (наблюдатель) — 403;
 //   - тревога о потере связи (kind deviceOffline) — без правила, метрики,
-//     значения и порога;
+//     значения и порога; offlineReason notReturnedAfterMaintenance —
+//     устройство отключилось штатно (перезагрузка, обновление прошивки) и
+//     не вернулось за 10 минут (R1.2.5);
 //   - доступ следует за устройством: тревогу устройства, отвязанного от
 //     организации, карточкой не открыть (404), она остаётся в журнале.
 import { ApiError, unwrap, type Schema } from '@alveola/api-client';
@@ -46,7 +48,11 @@ export const RESOLUTIONS: Record<AlertResolution, string> = {
  * хранится: пишется «порог», а не условие.
  */
 export function describeAlert(alert: Alert): string {
-  if (alert.kind === 'deviceOffline') return 'Нет связи с устройством';
+  if (alert.kind === 'deviceOffline') {
+    return alert.offlineReason === 'notReturnedAfterMaintenance'
+      ? 'Устройство не вернулось после перезагрузки или обновления'
+      : 'Нет связи с устройством';
+  }
   if (alert.metric == null) return 'Нарушение порогового правила';
   const { label, unit, digits } = METRICS[alert.metric];
   const value = alert.value == null ? '' : ` ${formatNumber(alert.value, digits)}${unit === '' ? '' : ` ${unit}`}`;

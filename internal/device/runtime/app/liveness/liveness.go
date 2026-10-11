@@ -45,6 +45,12 @@ type Store interface {
 	// больше batch), перевод в OFFLINE и удаление из индекса — одной
 	// атомарной операцией; возвращает только фактические переходы.
 	ClaimExpired(ctx context.Context, shard int, now time.Time, batch int) ([]domain.Transition, error)
+	// CleanDisconnect — штатное отключение устройства id в момент at
+	// (вебхук присутствия брокера, R1.2.5): OFFLINE с причиной
+	// CLEAN_DISCONNECT и срок возврата at + window в индексе. tracked =
+	// false — записи нет; changed = false — устройство уже не на связи или
+	// событие опоздало (признак живости или подключение моложе него).
+	CleanDisconnect(ctx context.Context, id uuid.UUID, at time.Time, window time.Duration) (t domain.Transition, changed, tracked bool, err error)
 	// Requeue возвращает переход t, событие о котором опубликовать не
 	// удалось: прежнее состояние и запись в индексе — следующий обход
 	// отберёт устройство снова.

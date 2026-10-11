@@ -211,7 +211,7 @@ func newAlertData(a domain.AlertRef, baseURL string) alertData {
 		AlertID:     a.AlertID.String(),
 		DeviceID:    a.DeviceID.String(),
 		Site:        "не распределено по площадкам",
-		Kind:        kindLabel(a.Kind),
+		Kind:        kindLabel(a),
 		Severity:    severityLabel(a.Severity),
 		TriggeredAt: a.TriggeredAt.UTC().Format("02.01.2006 15:04:05") + " UTC",
 		RepeatIndex: a.RepeatIndex,
@@ -306,13 +306,17 @@ func severityLabel(s domain.Severity) string {
 	}
 }
 
-func kindLabel(k domain.AlertKind) string {
-	switch k {
+func kindLabel(a domain.AlertRef) string {
+	switch a.Kind {
 	case domain.AlertKindThresholdBreach:
 		return "превышение порога"
 	case domain.AlertKindDeviceOffline:
+		if a.OfflineReason == domain.OfflineNotReturned {
+			// R1.2.5: штатно отключившееся устройство не вернулось.
+			return "устройство не вернулось после перезагрузки или обновления"
+		}
 		return "потеря связи с устройством"
 	default:
-		return string(k)
+		return string(a.Kind)
 	}
 }

@@ -118,6 +118,23 @@ func (b EMQXBroker) Authorize(t testing.TB, h http.Handler) {
 	})
 }
 
+// Presence направляет вызовы вебхука присутствия брокера (POST
+// /broker/presence: подключение и отключение клиентов, R1.2.5) обработчику
+// h до конца теста; по умолчанию вебхук отвечает 204 и событий никто не
+// получает. Как и Authorize, тесты с Presence не параллельны: брокер общий
+// для пакета, а обработчик один.
+func (b EMQXBroker) Presence(t testing.TB, h http.Handler) {
+	t.Helper()
+	b.hook.mu.Lock()
+	b.hook.presence = h
+	b.hook.mu.Unlock()
+	t.Cleanup(func() {
+		b.hook.mu.Lock()
+		b.hook.presence = nil
+		b.hook.mu.Unlock()
+	})
+}
+
 // authzHook — HTTP-сервер на машине теста, которого брокер в контейнере
 // достигает по host.docker.internal. Адрес hook задаётся контейнеру при
 // запуске, а запускается брокер один раз на пакет: поэтому сервер один,
@@ -125,12 +142,22 @@ func (b EMQXBroker) Authorize(t testing.TB, h http.Handler) {
 type authzHook struct {
 	mu sync.Mutex
 	h  http.Handler
+	// presence — обработчик вебхука присутствия (R1.2.5); nil — 204.
+	presence http.Handler
 }
 
 func (a *authzHook) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
-	h := a.h
+	h, presence := a.h, a.presence
 	a.mu.Unlock()
+	if r.URL.Path == "/broker/presence" {
+		if presence == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		presence.ServeHTTP(w, r)
+		return
+	}
 	if h == nil {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"result":"ignore"}`)) //nolint:errcheck // ответ брокеру; разрыв он трактует как ignore
@@ -208,6 +235,8 @@ func startEMQX() (EMQXBroker, error) {
 			// Авторизационный hook (R0.6.1) — сервер теста на машине, где
 			// запущен тест; адрес переопределяет значение dev из emqx.conf.
 			"EMQX_AUTHORIZATION__SOURCES__1__URL": "http://host.docker.internal:" + strconv.Itoa(hookPort) + "/broker/authz",
+			// Вебхук присутствия (R1.2.5) — тот же сервер теста.
+			"EMQX_CONNECTORS__HTTP__ALVEOLA_PRESENCE__URL": "http://host.docker.internal:" + strconv.Itoa(hookPort),
 		}),
 		// host.docker.internal есть в Docker Desktop, но не в Docker на
 		// Linux (CI): там имя задаётся записью host-gateway.

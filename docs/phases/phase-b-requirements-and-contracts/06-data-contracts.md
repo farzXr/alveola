@@ -30,6 +30,7 @@
 | Порог правила, зафиксированный на момент тревоги | `Alert.threshold` | `Alert.threshold` | `ALERTS.threshold` |
 | Метрика правила, зафиксированная на момент тревоги | `Alert.metric` | `Alert.metric` | `ALERTS.metric` |
 | Номер напоминания | `Alert.repeatIndex` | `repeat_index` | `ALERTS.repeat_index` |
+| Причина тревоги о потере связи (R1.2.5) | `Alert.offlineReason` | `offline_reason` | `ALERTS.offline_reason` |
 | Кто подтвердил тревогу | `Alert.acknowledgedByUserId` | `acknowledged_by_user_id` | `ALERTS.acknowledged_by_user_id` |
 | Кто выполнил действие (любое: административное, пользовательское, автоматическое) | `Actor` (`actor.type` + `actor.id`) | `actor` (`actor_type` + `actor_id`) | `AUDIT_LOG.actor_type`, `AUDIT_LOG.actor_id` |
 | Интервал передачи телеметрии, запрошенный | `Device.requestedTelemetryIntervalSec` | `requested_telemetry_interval_sec` | `DEVICES.requested_telemetry_interval_sec` |
@@ -493,6 +494,28 @@ AQI интерполируется ровно до них (раздел 5.2), п
 }
 ```
 
+**На R0–R1 (R1.2.5)** событие не проходит через шину: правило
+`device_presence` движка правил EMQX
+(`SELECT event, clientid, reason, timestamp, node FROM "$events/client_connected", "$events/client_disconnected"`)
+отправляет его HTTP-действием на служебный сервер Device Runtime
+(`POST /broker/presence`, тот же порт, что у авторизационного hook,
+`deploy/emqx/emqx.conf`), и обработчик сразу применяет его к индексу
+состояния. Поля — поля события EMQX: `event` — `client.connected` или
+`client.disconnected`, `reason` отключения. `DISCONNECTED_CLEAN` —
+соединение закрыло само устройство: `reason` — `normal` (DISCONNECT и
+закрытие брокером), `ssl_closed` или `tcp_closed`. Не только `normal`:
+после DISCONNECT EMQX 5.8.6 закрывает соединение лишь через ~1 с, а
+клиент ESP-MQTT закрывает его сразу — брокер называет это `ssl_closed`.
+Потерю связи (питание, Wi-Fi) устройство не закрывает — брокер видит
+`keepalive_timeout` или ошибку сокета (`DISCONNECTED_ABNORMAL`), как и
+вытеснение (`kicked`, `takenover`, `discarded`). `CONNECTED` учитывается как признак живости (раздел 3.3a):
+`ONLINE` сразу, без ожидания первого признака. `DISCONNECTED_ABNORMAL`
+состояние не меняет — потерю связи определяет обход по сроку признака
+живости: устройство на нестабильном Wi-Fi переподключается за секунды, и
+немедленный `OFFLINE` давал бы тревогу на каждый сбой. Ответ 503 при недоступности
+Redis — повтор брокером; потерянное событие штатного отключения
+превращается в обычную потерю связи по `HEARTBEAT_TIMEOUT`.
+
 ### 3.3a `device.heartbeat` — DeviceHeartbeat.avsc
 
 ```json
@@ -550,8 +573,16 @@ AQI интерполируется ровно до них (раздел 5.2), п
 ```
 
 Поле `reason` существенно: тревога о потере связи (FR-23) выпускается
-только при `HEARTBEAT_TIMEOUT`. При `CLEAN_DISCONNECT` тревога не
-создаётся, а при `CERTIFICATE_REVOKED`, `DEVICE_UNBOUND` и
+при `HEARTBEAT_TIMEOUT` и `NOT_RETURNED_AFTER_MAINTENANCE` (причина —
+в `offline_reason` тревоги, раздел 3.5). При `CLEAN_DISCONNECT` тревога не
+создаётся: устройство штатно отключилось (перезагрузка, обновление
+прошивки, R1.2.5), и Device Runtime ждёт его 10 минут
+(`domain.MaintenanceWindow`); вернулось — `ONLINE`, `RECONNECT`; не
+вернулось — `OFFLINE`, `NOT_RETURNED_AFTER_MAINTENANCE` и тревога. Открытая
+тревога о потере связи при `CLEAN_DISCONNECT` не закрывается. Статус
+`SENSOR_SILENT` и причина `SENSOR_TIMEOUT` на R0–R1 не порождаются: все
+устройства шлют признак живости (README `10h-device-runtime`, «Состав на
+R0–R1»). При `CERTIFICATE_REVOKED`, `DEVICE_UNBOUND` и
 `TENANT_SUSPENDED` активные тревоги устройства **закрываются** (переход в
 `RESOLVED`): иначе они остались бы в состоянии `FIRING` навсегда, потому
 что устройство уже не вернётся в сеть под этой организацией.
@@ -636,7 +667,8 @@ AQI интерполируется ровно до них (раздел 5.2), п
             { "name": "value", "type": ["null", "double"], "default": null },
             { "name": "threshold", "type": ["null", "double"], "default": null, "doc": "Порог правила на момент срабатывания — снимок: правило может быть изменено или удалено позже" },
             { "name": "dedup_key", "type": "string", "doc": "tenant_id:device_id:rule_id:kind — ключ подавления ПОВТОРНОЙ ТРЕВОГИ внутри Monitoring & Rules. Ключом идемпотентности Notifications НЕ является: он одинаков у всех напоминаний одной тревоги и у нового инцидента после RESOLVED" },
-            { "name": "repeat_index", "type": "int", "default": 0, "doc": "0 — первичное оповещение, >0 — напоминание по неподтверждённой тревоге" }
+            { "name": "repeat_index", "type": "int", "default": 0, "doc": "0 — первичное оповещение, >0 — напоминание по неподтверждённой тревоге" },
+            { "name": "offline_reason", "type": ["null", "string"], "default": null, "doc": "Причина тревоги о потере связи (R1.2.5) — StatusReason события device.status.changed, на котором тревога создана: HEARTBEAT_TIMEOUT или NOT_RETURNED_AFTER_MAINTENANCE; null у тревоги по правилу" }
           ]
         },
         {
@@ -1044,6 +1076,7 @@ erDiagram
         timestamp acknowledged_at
         uuid acknowledged_by_user_id
         timestamp resolved_at
+        string offline_reason
     }
     CONTACT_CHANNELS {
         uuid channel_id PK

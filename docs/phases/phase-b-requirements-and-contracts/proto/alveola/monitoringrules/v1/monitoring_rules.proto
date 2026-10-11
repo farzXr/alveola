@@ -307,6 +307,15 @@ message Alert {
 
   reserved 21;
   reserved "trigger_value", "repeat_count";
+
+  // Причина тревоги о потере связи (R1.2.5): HEARTBEAT_TIMEOUT —
+  // признака живости нет дольше порога; NOT_RETURNED_AFTER_MAINTENANCE —
+  // устройство отключилось штатно (перезагрузка, обновление прошивки) и не
+  // вернулось к сроку. Значения — StatusReason события device.status.changed
+  // (deviceruntime.v1), на котором тревога создана; пусто у тревоги по
+  // правилу. Строкой, а не перечнем: перечень принадлежит контракту Device
+  // Runtime, и импорт его в этот пакет связал бы контракты двух сервисов.
+  string offline_reason = 22;
 }
 
 message GetAlertRequest {

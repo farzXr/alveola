@@ -49,10 +49,8 @@ const (
 )
 
 // Reason — причина смены состояния (StatusReason события). Остальные
-// значения перечня — CLEAN_DISCONNECT, NOT_RETURNED_AFTER_MAINTENANCE
-// (события присутствия брокера), CERTIFICATE_REVOKED (сертификаты, R1),
-// TENANT_SUSPENDED, SENSOR_TIMEOUT — появятся с источниками, которые их
-// дают.
+// значения перечня — CERTIFICATE_REVOKED, TENANT_SUSPENDED,
+// SENSOR_TIMEOUT — появятся с источниками, которые их дают.
 type Reason string
 
 // Причины смены состояния.
@@ -68,6 +66,31 @@ const (
 	// наблюдения, открытые тревоги закрываются, новых не будет (10h/02,
 	// bindingChangeRule).
 	ReasonDeviceUnbound Reason = "DEVICE_UNBOUND"
+	// ReasonCleanDisconnect — устройство отключилось штатно (DISCONNECT:
+	// перезагрузка, обновление прошивки; вебхук присутствия брокера,
+	// R1.2.5): OFFLINE без тревоги, но не вне наблюдения — срок возврата
+	// MaintenanceWindow (10h/04, cleanDisconnectRule).
+	ReasonCleanDisconnect Reason = "CLEAN_DISCONNECT"
+	// ReasonNotReturnedAfterMaintenance — штатно отключившееся устройство
+	// не вернулось к сроку: тревога о потере связи с этой причиной.
+	ReasonNotReturnedAfterMaintenance Reason = "NOT_RETURNED_AFTER_MAINTENANCE"
+)
+
+// MaintenanceWindow — срок возврата после штатного отключения (10h/04,
+// cleanDisconnectRule: «плановое отключение и срок возврата (10 минут)»):
+// перезагрузка и обновление прошивки (загрузка образа, самопроверка)
+// укладываются в него с запасом.
+const MaintenanceWindow = 10 * time.Minute
+
+// PresenceKind — событие присутствия в брокере (PresenceEvent
+// 06-data-contracts.md, раздел 3.3; 10h/01, PresenceKind).
+type PresenceKind string
+
+// События присутствия.
+const (
+	PresenceConnected            PresenceKind = "CONNECTED"
+	PresenceDisconnectedClean    PresenceKind = "DISCONNECTED_CLEAN"
+	PresenceDisconnectedAbnormal PresenceKind = "DISCONNECTED_ABNORMAL"
 )
 
 // DeviceRef — устройство и его принадлежность. Организация хранится в

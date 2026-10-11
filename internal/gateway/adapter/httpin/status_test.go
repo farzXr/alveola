@@ -52,24 +52,26 @@ func TestGetDevicesStatus(t *testing.T) {
 	e := newEnv(t)
 	e.role(authz.OrgViewer)
 	tenant, user := uuid.New(), uuid.New()
-	d1, d2, d3, stranger := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	d1, d2, d3, d4, stranger := uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	e.devices.EXPECT().ListDevices(mock.Anything, deviceport.ListDevicesRequest{TenantID: tenant, Page: deviceport.PageRequest{Limit: 200}}).
 		Return(deviceport.ListDevicesResponse{Devices: []deviceport.Device{{DeviceID: d1}, {DeviceID: d2}},
 			Page: deviceport.PageResponse{NextCursor: "p2"}}, nil).Once()
 	e.devices.EXPECT().ListDevices(mock.Anything, deviceport.ListDevicesRequest{TenantID: tenant,
 		Page: deviceport.PageRequest{Cursor: "p2", Limit: 200}}).
-		Return(deviceport.ListDevicesResponse{Devices: []deviceport.Device{{DeviceID: d3}}}, nil).Once()
+		Return(deviceport.ListDevicesResponse{Devices: []deviceport.Device{{DeviceID: d3}, {DeviceID: d4}}}, nil).Once()
 	e.runtime.EXPECT().BatchGetDeviceStatus(mock.Anything, runtimeport.BatchGetDeviceStatusRequest{TenantID: tenant,
-		DeviceIDs: []uuid.UUID{d1, d3}}).
+		DeviceIDs: []uuid.UUID{d1, d3, d4}}).
 		Return(runtimeport.BatchGetDeviceStatusResponse{Items: []runtimeport.DeviceConnectivity{
 			{DeviceID: d1, TenantID: tenant, State: runtimeport.StateOnline, Reason: runtimeport.ReasonReconnect},
 			{DeviceID: d3, TenantID: tenant, State: runtimeport.StateUnknown, Reason: runtimeport.ReasonUnknown},
+			{DeviceID: d4, TenantID: tenant, State: runtimeport.StateOffline, Reason: runtimeport.ReasonNotReturnedAfterMaintenance},
 		}}, nil).Once()
 	status, _, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/devices/status?deviceIds="+
-		d1.String()+","+d3.String()+","+stranger.String(), e.idp.Token(t, user, tenant))
+		d1.String()+","+d3.String()+","+d4.String()+","+stranger.String(), e.idp.Token(t, user, tenant))
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.JSONEq(t, `{"items":[{"deviceId":"`+d1.String()+`","status":"online","reason":"reconnect"},
-		{"deviceId":"`+d3.String()+`","status":"unknown","reason":"unknown"}]}`, string(body))
+		{"deviceId":"`+d3.String()+`","status":"unknown","reason":"unknown"},
+		{"deviceId":"`+d4.String()+`","status":"offline","reason":"notReturnedAfterMaintenance"}]}`, string(body))
 }
 
 // Путь …/devices/status совпадает с шаблоном …/devices/{deviceId}:

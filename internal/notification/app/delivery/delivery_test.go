@@ -64,4 +64,16 @@ func TestArgs_RoundTrip(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &back))
 	assert.Equal(t, a, back.Ref())
 	assert.Contains(t, string(raw), `"alert_id":"`+a.AlertID.String()+`"`, "ключ отмены — на верхнем уровне аргументов")
+	assert.NotContains(t, string(raw), "offline_reason", "у тревоги по правилу причины нет")
+
+	// R1.2.5: причина тревоги о потере связи переживает задание.
+	off := domain.AlertRef{AlertID: uuid.New(), TenantID: uuid.New(), DeviceID: uuid.New(),
+		Kind: domain.AlertKindDeviceOffline, Severity: domain.SeverityWarning, OfflineReason: domain.OfflineNotReturned,
+		TriggeredAt: time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)}
+	raw, err = json.Marshal(delivery.Args{DeliveryID: uuid.New(), TenantID: off.TenantID, AlertID: off.AlertID,
+		Alert: delivery.SnapshotOf(off)})
+	require.NoError(t, err)
+	back = delivery.Args{}
+	require.NoError(t, json.Unmarshal(raw, &back))
+	assert.Equal(t, off, back.Ref())
 }

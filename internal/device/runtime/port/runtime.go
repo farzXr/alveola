@@ -141,6 +141,10 @@ const (
 	ReasonHeartbeatTimeout = domain.ReasonHeartbeatTimeout
 	ReasonReconnect        = domain.ReasonReconnect
 	ReasonDeviceUnbound    = domain.ReasonDeviceUnbound
+	// ReasonCleanDisconnect, ReasonNotReturnedAfterMaintenance — присутствие
+	// в брокере (R1.2.5).
+	ReasonCleanDisconnect             = domain.ReasonCleanDisconnect
+	ReasonNotReturnedAfterMaintenance = domain.ReasonNotReturnedAfterMaintenance
 )
 
 // DeviceConnectivity — сообщение DeviceConnectivity. Нулевое время —

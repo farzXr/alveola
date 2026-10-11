@@ -55,6 +55,11 @@ enum StatusReason {
   STATUS_REASON_CERTIFICATE_REVOKED = 4;
   STATUS_REASON_DEVICE_UNBOUND = 5;
   STATUS_REASON_TENANT_SUSPENDED = 6;
+  // Устройство отключилось штатно (CLEAN_DISCONNECT, вебхук присутствия
+  // брокера) и не вернулось к сроку: без этой причины штатно отключённое
+  // и отказавшее устройство не порождало бы тревоги никогда (R1.2.5;
+  // 06-data-contracts.md, раздел 3.4).
+  STATUS_REASON_NOT_RETURNED_AFTER_MAINTENANCE = 7;
 }
 
 enum CommandKind {

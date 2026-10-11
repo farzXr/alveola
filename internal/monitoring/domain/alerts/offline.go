@@ -26,22 +26,38 @@ const OfflineSeverity = domain.SeverityWarning
 // организации ещё нет — действует умолчание.
 const OfflineRepeatInterval = 60 * time.Minute
 
+// OfflineReason — причина тревоги о потере связи (StatusReason события
+// device.status.changed, на котором она создана; R1.2.5): без неё
+// оповещение «потеря связи» не отличало бы отказ после обновления
+// прошивки от обрыва.
+type OfflineReason string
+
+// Причины тревоги о потере связи.
+const (
+	// OfflineHeartbeatTimeout — признака живости не было дольше порога.
+	OfflineHeartbeatTimeout OfflineReason = "HEARTBEAT_TIMEOUT"
+	// OfflineNotReturned — устройство отключилось штатно (перезагрузка,
+	// обновление прошивки) и не вернулось к сроку.
+	OfflineNotReturned OfflineReason = "NOT_RETURNED_AFTER_MAINTENANCE"
+)
+
 // NewOfflineAlert — тревога о потере связи устройства deviceID
 // организации tenantID (площадка siteID на момент события), обнаруженной
 // в момент at, с идентификатором id и номером события seq. Ключ
 // подавления — с пустым сегментом правила: одна открытая тревога о
 // потере связи на устройство.
-func NewOfflineAlert(id, tenantID, deviceID, siteID uuid.UUID, seq int64, at time.Time) Alert {
+func NewOfflineAlert(id, tenantID, deviceID, siteID uuid.UUID, seq int64, at time.Time, reason OfflineReason) Alert {
 	return Alert{
-		ID:          id,
-		TenantID:    tenantID,
-		DeviceID:    deviceID,
-		SiteID:      siteID,
-		Kind:        KindDeviceOffline,
-		State:       StateFiring,
-		DedupKey:    DedupKey(tenantID, deviceID, uuid.Nil, KindDeviceOffline),
-		Severity:    OfflineSeverity,
-		Seq:         seq,
-		TriggeredAt: at.UTC(),
+		ID:            id,
+		TenantID:      tenantID,
+		DeviceID:      deviceID,
+		SiteID:        siteID,
+		Kind:          KindDeviceOffline,
+		State:         StateFiring,
+		DedupKey:      DedupKey(tenantID, deviceID, uuid.Nil, KindDeviceOffline),
+		Severity:      OfflineSeverity,
+		Seq:           seq,
+		TriggeredAt:   at.UTC(),
+		OfflineReason: reason,
 	}
 }

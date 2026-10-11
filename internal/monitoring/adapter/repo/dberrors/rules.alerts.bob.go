@@ -32,6 +32,13 @@ var AlertErrors = &alertErrors{
 		s:       "alerts_metric_check",
 	},
 
+	ErrCheckAlertsOfflineReasonCheck: &CheckConstraintError{
+		schema:  "rules",
+		table:   "alerts",
+		columns: []string{"offline_reason"},
+		s:       "alerts_offline_reason_check",
+	},
+
 	ErrCheckAlertsOfflineRuleCheck: &CheckConstraintError{
 		schema:  "rules",
 		table:   "alerts",
@@ -97,6 +104,8 @@ type alertErrors struct {
 	ErrCheckAlertsKindCheck *CheckConstraintError
 
 	ErrCheckAlertsMetricCheck *CheckConstraintError
+
+	ErrCheckAlertsOfflineReasonCheck *CheckConstraintError
 
 	ErrCheckAlertsOfflineRuleCheck *CheckConstraintError
 

@@ -25,6 +25,19 @@ describe('describeAlert', () => {
       'Нет связи с устройством',
     );
   });
+
+  it('не вернулось после обслуживания — своя строка (R1.2.5)', () => {
+    expect(
+      describeAlert({
+        ...base,
+        kind: 'deviceOffline',
+        ruleId: null,
+        metric: null,
+        value: null,
+        offlineReason: 'notReturnedAfterMaintenance',
+      }),
+    ).toBe('Устройство не вернулось после перезагрузки или обновления');
+  });
 });
 
 describe('alertQuery', () => {

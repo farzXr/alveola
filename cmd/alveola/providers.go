@@ -22,6 +22,7 @@ import (
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/device/provisioning/adapter/crl"
 	runtimebroker "alveola/internal/device/runtime/adapter/broker"
+	"alveola/internal/device/runtime/adapter/brokerpresence"
 	runtimebus "alveola/internal/device/runtime/adapter/bus"
 	runtimecache "alveola/internal/device/runtime/adapter/cache"
 	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
@@ -472,21 +473,24 @@ func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWr
 }
 
 // newOpsServer — зонды Kubernetes, метрики Prometheus, авторизационный
-// hook брокера MQTT (R0.6.1) и список отзыва сертификатов устройств
-// (R1.1.5). Без трассировки и журнала запросов: зонды
+// hook брокера MQTT (R0.6.1), список отзыва сертификатов устройств
+// (R1.1.5) и вебхук присутствия устройств в брокере (R1.2.5). Без трассировки и журнала запросов: зонды
 // приходят каждые несколько секунд, а hook — на каждую публикацию
 // устройства, и заполнили бы ими Tempo и Loki.
 //
 // Hook — на служебном слушателе, а не на клиентском: его спрашивает
 // только брокер изнутри кластера, и наружу он не публикуется.
 func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, pw httpx.ProblemWriter,
-	hook *brokerauthz.Handler, provisioning Provisioning) OpsServer {
+	hook *brokerauthz.Handler, provisioning Provisioning, runtime *DeviceRuntime) OpsServer {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", health.Liveness())
 	mux.Handle("GET /readyz", health.Readiness())
 	mux.Handle("GET /metrics", tel.MetricsHandler())
 	// Hook брокера (R0.6.1) с проверкой сертификата сессии (R1.1.6).
 	mux.Handle("POST "+brokerauthz.Path, provisioning.Hook(hook, tel.Logger))
+	// Вебхук присутствия брокера (R1.2.5): подключение и отключение
+	// клиентов — тем же путём сети, что hook.
+	mux.Handle("POST "+brokerpresence.Path, brokerpresence.Handler(runtime.Tracker, tel.Logger))
 	if provisioning.CRL != nil {
 		// Список отзыва сертификатов устройств (R1.1.5): его забирает брокер
 		// по адресу crlDistributionPoints сертификата — с того же
@@ -585,7 +589,7 @@ func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *
 	}
 	sweeper := liveness.NewSweeper(store, producer, pool, runtimerepo.BoundDevices{}, clk, logger)
 	sweeper.OnSeed(cmds.RestoreMarks)
-	return &DeviceRuntime{Heartbeats: heartbeats, Acks: acks, Sweeper: sweeper}, nil
+	return &DeviceRuntime{Heartbeats: heartbeats, Acks: acks, Sweeper: sweeper, Tracker: tracker}, nil
 }
 
 // newRuntimeCommands — команды устройствам модуля device/runtime (R1.2.3):

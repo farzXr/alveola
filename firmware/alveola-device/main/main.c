@@ -517,14 +517,14 @@ static void ota_credentials(char **chain_pem, char **key_pem)
 }
 
 /* ota_before_restart — штатное отключение от брокера перед перезагрузкой
- * в новый образ: DISCONNECT, и брокер сообщает «чистое отключение»
- * (R1.2.5), а не обрыв. */
+ * в новый образ (R1.2.5): esp_mqtt_client_stop шлёт DISCONNECT и закрывает
+ * соединение, и брокер сообщает отключение со стороны устройства (normal
+ * или ssl_closed), которое Device Runtime считает штатным — с 10-минутным
+ * сроком возврата, без тревоги. Перезагрузка без закрытия соединения
+ * выглядела бы для брокера потерей связи (keepalive_timeout). */
 static void ota_before_restart(void)
 {
     xSemaphoreTake(mqtt_lock, portMAX_DELAY);
-    if (mqtt != NULL) {
-        esp_mqtt_client_disconnect(mqtt);
-    }
     mqtt_stop();
     xSemaphoreGive(mqtt_lock);
 }

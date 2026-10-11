@@ -5,8 +5,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -75,4 +79,101 @@ func TestServe_US310_DeviceStatusOnline(t *testing.T) {
 	require.NoError(t, json.Unmarshal(payload, &ev))
 	assert.Equal(t, "ONLINE", ev["status"])
 	assert.Equal(t, orgID, ev["tenant_id"])
+}
+
+// R1.2.5, FR-23 сквозь EMQX и serve: правило device_presence брокера
+// вызывает вебхук присутствия служебного слушателя. Подключение
+// привязанного устройства — ONLINE без единого признака живости;
+// вытеснение брокером (kicked, как и обрыв по keepalive_timeout)
+// состояния не меняет; DISCONNECT с закрытием соединения сразу за ним
+// (так закрывает ESP-MQTT прошивки перед перезагрузкой в новый образ,
+// брокер называет это ssl_closed) — OFFLINE с причиной cleanDisconnect и
+// без тревоги. Клиент — MQTT 3.1.1, как ESP-MQTT по умолчанию. Переход в
+// notReturnedAfterMaintenance через 10 минут и тревогу по нему проверяют
+// поддельными часами тесты модулей (internal/device/runtime/app/liveness,
+// internal/monitoring/adapter/bus).
+func TestServe_R125_CleanDisconnect(t *testing.T) {
+	broker := testkit.EMQX(t)
+	a, base := startApp(t)
+	ops, err := url.Parse("http://" + a.ops)
+	require.NoError(t, err)
+	broker.Presence(t, httputil.NewSingleHostReverseProxy(ops))
+	orgID, token := createOrgWithToken(t, a, base, uuid.New())
+	devices := base + "/api/v1/organizations/" + orgID + "/devices"
+	status, body := bearer(t, http.MethodGet, devices, token, "")
+	require.Equal(t, http.StatusOK, status, body)
+	var out strings.Builder
+	require.NoError(t, run(context.Background(), []string{"device", "register", "--tenant", orgID, "--serial", "R125-" + uuid.NewString()[:6]}, &out))
+	deviceID := field(t, out.String(), "device_id")
+	state := func() map[string]any {
+		status, body := bearer(t, http.MethodGet, devices+"/"+deviceID+"/status", token, "")
+		require.Equal(t, http.StatusOK, status, body)
+		var st map[string]any
+		require.NoError(t, json.Unmarshal([]byte(body), &st))
+		return st
+	}
+	connect := func() net.Conn {
+		conn := broker.DialDevice(t, deviceID)
+		connectMQTT311(t, conn, deviceID)
+		return conn
+	}
+
+	// Устройство Device Runtime узнаёт по событию привязки: подключение до
+	// него вебхук пропускает — тогда подключение повторяется.
+	var conn net.Conn
+	require.Eventually(t, func() bool {
+		if conn != nil {
+			_ = conn.Close() //nolint:errcheck // повтор попытки
+		}
+		conn = connect()
+		for range 10 {
+			if state()["status"] == "online" {
+				return true
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		return false
+	}, 30*time.Second, 100*time.Millisecond, "подключение — в сети без признака живости")
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodDelete, broker.DashboardURL+"/api/v5/clients/"+deviceID, nil)
+	require.NoError(t, err)
+	req.SetBasicAuth(broker.APIKey, broker.APISecret)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
+	_ = conn.Close() //nolint:errcheck // соединение уже закрыто брокером
+	time.Sleep(2 * time.Second)
+	assert.Equal(t, "online", state()["status"], "вытеснение брокером состояния не меняет — решает порог признака живости")
+
+	conn = connect()
+	_, err = conn.Write([]byte{0xE0, 0x00}) // DISCONNECT: тип 14, без тела
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	var st map[string]any
+	require.Eventually(t, func() bool { st = state(); return st["status"] == "offline" },
+		15*time.Second, 300*time.Millisecond, "штатное отключение — offline сразу, без порога")
+	assert.Equal(t, "cleanDisconnect", st["reason"])
+
+	status, body = bearer(t, http.MethodGet, base+"/api/v1/organizations/"+orgID+"/alerts?deviceId="+deviceID, token, "")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.JSONEq(t, `{"items":[]}`, body, "штатное отключение тревоги не порождает")
+}
+
+// connectMQTT311 — CONNECT MQTT 3.1.1 (чистая сессия, keepalive 30 с) с
+// идентификатором клиента — UUID в текстовом виде (36 байт) и ожидание
+// CONNACK с кодом 0.
+func connectMQTT311(t *testing.T, conn net.Conn, clientID string) {
+	t.Helper()
+	const idLen = 36
+	require.Len(t, clientID, idLen)
+	body := append([]byte{0, 4, 'M', 'Q', 'T', 'T', 4, 0x02, 0, 30, 0, idLen}, clientID...)
+	_, err := conn.Write(append([]byte{0x10, 12 + idLen}, body...))
+	require.NoError(t, err)
+	ack := make([]byte, 4)
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(10*time.Second)))
+	_, err = io.ReadFull(conn, ack)
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x20, 0x02, 0x00, 0x00}, ack, "CONNACK: соединение принято")
+	require.NoError(t, conn.SetReadDeadline(time.Time{}))
 }

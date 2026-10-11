@@ -51,6 +51,8 @@ var (
 	seedSource string
 	//go:embed remove.lua
 	removeSource string
+	//go:embed presence.lua
+	presenceSource string
 
 	heartbeatScript = redis.NewScript(heartbeatSource)
 	sweepScript     = redis.NewScript(sweepSource)
@@ -58,6 +60,7 @@ var (
 	trackScript     = redis.NewScript(trackSource)
 	seedScript      = redis.NewScript(seedSource)
 	removeScript    = redis.NewScript(removeSource)
+	presenceScript  = redis.NewScript(presenceSource)
 )
 
 // RedisStatusStore — liveness.Store на Redis.
@@ -142,11 +145,11 @@ func (s *RedisStatusStore) ClaimExpired(ctx context.Context, shard int, now time
 	if err != nil {
 		return nil, fmt.Errorf("runtime: отбор просроченных в Redis: %w", err)
 	}
-	if len(res)%5 != 0 {
+	if len(res)%6 != 0 {
 		return nil, fmt.Errorf("runtime: неожиданный ответ сценария отбора: %v", res)
 	}
-	out := make([]domain.Transition, 0, len(res)/5)
-	for i := 0; i < len(res); i += 5 {
+	out := make([]domain.Transition, 0, len(res)/6)
+	for i := 0; i < len(res); i += 6 {
 		id, idErr := uuid.Parse(res[i])
 		tenant, tErr := uuid.Parse(res[i+2])
 		if err := errors.Join(idErr, tErr); err != nil {
@@ -156,7 +159,7 @@ func (s *RedisStatusStore) ClaimExpired(ctx context.Context, shard int, now time
 			Ref:        domain.DeviceRef{DeviceID: id, TenantID: tenant, SiteID: parseSite(res[i+3])},
 			From:       domain.Status(res[i+1]),
 			To:         domain.StatusOffline,
-			Reason:     domain.ReasonHeartbeatTimeout,
+			Reason:     domain.Reason(res[i+5]),
 			LastSeenAt: fromMillis(res[i+4]),
 			ChangedAt:  time.UnixMilli(now.UnixMilli()).UTC(),
 		})
@@ -170,15 +173,55 @@ func (s *RedisStatusStore) ClaimExpired(ctx context.Context, shard int, now time
 // индексе со сроком признака уже есть.
 func (s *RedisStatusStore) Requeue(ctx context.Context, t domain.Transition) error {
 	deadline := t.ChangedAt.UnixMilli()
-	if t.To == domain.StatusOnline {
+	prevReason := ""
+	switch {
+	case t.To == domain.StatusOnline, t.Reason == domain.ReasonCleanDisconnect:
+		// Переход в ONLINE и штатное отключение (R1.2.5) — прежний срок
+		// признака живости: устройство было на связи.
 		deadline = t.LastSeenAt.Add(domain.HeartbeatTimeout).UnixMilli()
+	case t.Reason == domain.ReasonNotReturnedAfterMaintenance:
+		// OFFLINE → OFFLINE: возвращается причина штатного отключения, срок
+		// — уже истёкший, и следующий обход повторит переход.
+		prevReason = string(domain.ReasonCleanDisconnect)
 	}
 	err := requeueScript.Run(ctx, s.c, keys(t.Ref.DeviceID), t.Ref.DeviceID.String(), string(t.To),
-		strconv.FormatInt(t.ChangedAt.UnixMilli(), 10), string(t.From), deadline).Err()
+		strconv.FormatInt(t.ChangedAt.UnixMilli(), 10), string(t.From), deadline, prevReason).Err()
 	if err != nil {
 		return fmt.Errorf("runtime: возврат перехода в Redis: %w", err)
 	}
 	return nil
+}
+
+// CleanDisconnect — liveness.Store (R1.2.5).
+func (s *RedisStatusStore) CleanDisconnect(ctx context.Context, id uuid.UUID, at time.Time, window time.Duration) (domain.Transition, bool, bool, error) {
+	at = time.UnixMilli(at.UnixMilli()).UTC()
+	res, err := presenceScript.Run(ctx, s.c, keys(id), id.String(), at.UnixMilli(), at.Add(window).UnixMilli()).Slice()
+	if err != nil {
+		return domain.Transition{}, false, false, fmt.Errorf("runtime: штатное отключение в Redis: %w", err)
+	}
+	code, _ := res[0].(int64) //nolint:errcheck // сценарий возвращает целое первым элементом
+	switch code {
+	case 0:
+		return domain.Transition{}, false, false, nil
+	case 2:
+		return domain.Transition{}, false, true, nil
+	}
+	if len(res) != 5 {
+		return domain.Transition{}, false, false, fmt.Errorf("runtime: неожиданный ответ сценария отключения: %v", res)
+	}
+	prev, _ := res[1].(string)   //nolint:errcheck // строка сценария
+	tenant, _ := res[2].(string) //nolint:errcheck // строка сценария
+	siteID, _ := res[3].(string) //nolint:errcheck // строка сценария
+	last, _ := res[4].(string)   //nolint:errcheck // строка сценария
+	tenantID, err := uuid.Parse(tenant)
+	if err != nil {
+		return domain.Transition{}, false, false, fmt.Errorf("runtime: организация в записи устройства: %w", err)
+	}
+	return domain.Transition{
+		Ref:  domain.DeviceRef{DeviceID: id, TenantID: tenantID, SiteID: parseSite(siteID)},
+		From: domain.Status(prev), To: domain.StatusOffline, Reason: domain.ReasonCleanDisconnect,
+		LastSeenAt: fromMillis(last), ChangedAt: at,
+	}, true, true, nil
 }
 
 // Track — liveness.Store.

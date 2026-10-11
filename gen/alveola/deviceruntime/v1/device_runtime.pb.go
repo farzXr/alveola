@@ -91,6 +91,11 @@ const (
 	StatusReason_STATUS_REASON_CERTIFICATE_REVOKED StatusReason = 4
 	StatusReason_STATUS_REASON_DEVICE_UNBOUND      StatusReason = 5
 	StatusReason_STATUS_REASON_TENANT_SUSPENDED    StatusReason = 6
+	// Устройство отключилось штатно (CLEAN_DISCONNECT, вебхук присутствия
+	// брокера) и не вернулось к сроку: без этой причины штатно отключённое
+	// и отказавшее устройство не порождало бы тревоги никогда (R1.2.5;
+	// 06-data-contracts.md, раздел 3.4).
+	StatusReason_STATUS_REASON_NOT_RETURNED_AFTER_MAINTENANCE StatusReason = 7
 )
 
 // Enum value maps for StatusReason.
@@ -103,15 +108,17 @@ var (
 		4: "STATUS_REASON_CERTIFICATE_REVOKED",
 		5: "STATUS_REASON_DEVICE_UNBOUND",
 		6: "STATUS_REASON_TENANT_SUSPENDED",
+		7: "STATUS_REASON_NOT_RETURNED_AFTER_MAINTENANCE",
 	}
 	StatusReason_value = map[string]int32{
-		"STATUS_REASON_UNSPECIFIED":         0,
-		"STATUS_REASON_HEARTBEAT_TIMEOUT":   1,
-		"STATUS_REASON_CLEAN_DISCONNECT":    2,
-		"STATUS_REASON_RECONNECT":           3,
-		"STATUS_REASON_CERTIFICATE_REVOKED": 4,
-		"STATUS_REASON_DEVICE_UNBOUND":      5,
-		"STATUS_REASON_TENANT_SUSPENDED":    6,
+		"STATUS_REASON_UNSPECIFIED":                    0,
+		"STATUS_REASON_HEARTBEAT_TIMEOUT":              1,
+		"STATUS_REASON_CLEAN_DISCONNECT":               2,
+		"STATUS_REASON_RECONNECT":                      3,
+		"STATUS_REASON_CERTIFICATE_REVOKED":            4,
+		"STATUS_REASON_DEVICE_UNBOUND":                 5,
+		"STATUS_REASON_TENANT_SUSPENDED":               6,
+		"STATUS_REASON_NOT_RETURNED_AFTER_MAINTENANCE": 7,
 	}
 )
 
@@ -1128,7 +1135,7 @@ const file_alveola_deviceruntime_v1_device_runtime_proto_rawDesc = "" +
 	"\x1eCONNECTIVITY_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19CONNECTIVITY_STATE_ONLINE\x10\x01\x12\x1e\n" +
 	"\x1aCONNECTIVITY_STATE_OFFLINE\x10\x02\x12\x1e\n" +
-	"\x1aCONNECTIVITY_STATE_UNKNOWN\x10\x03*\x80\x02\n" +
+	"\x1aCONNECTIVITY_STATE_UNKNOWN\x10\x03*\xb2\x02\n" +
 	"\fStatusReason\x12\x1d\n" +
 	"\x19STATUS_REASON_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fSTATUS_REASON_HEARTBEAT_TIMEOUT\x10\x01\x12\"\n" +
@@ -1136,7 +1143,8 @@ const file_alveola_deviceruntime_v1_device_runtime_proto_rawDesc = "" +
 	"\x17STATUS_REASON_RECONNECT\x10\x03\x12%\n" +
 	"!STATUS_REASON_CERTIFICATE_REVOKED\x10\x04\x12 \n" +
 	"\x1cSTATUS_REASON_DEVICE_UNBOUND\x10\x05\x12\"\n" +
-	"\x1eSTATUS_REASON_TENANT_SUSPENDED\x10\x06*\x93\x01\n" +
+	"\x1eSTATUS_REASON_TENANT_SUSPENDED\x10\x06\x120\n" +
+	",STATUS_REASON_NOT_RETURNED_AFTER_MAINTENANCE\x10\a*\x93\x01\n" +
 	"\vCommandKind\x12\x1c\n" +
 	"\x18COMMAND_KIND_UNSPECIFIED\x10\x00\x12'\n" +
 	"#COMMAND_KIND_SET_TELEMETRY_INTERVAL\x10\x01\x12$\n" +

@@ -61,6 +61,10 @@ spec:
             # (networkPolicy.brokerHookFrom).
             - name: EMQX_AUTHORIZATION__SOURCES__1__URL
               value: http://alveola:9090/broker/authz
+            # Вебхук присутствия (R1.2.5): тот же служебный слушатель,
+            # POST /broker/presence; путь задан действием в emqx.conf.
+            - name: EMQX_CONNECTORS__HTTP__ALVEOLA_PRESENCE__URL
+              value: http://alveola:9090
             # Сертификаты слушателя устройств (R1.1.4) — из каталогов томов,
             # а не файлами через subPath: файл subPath kubelet не обновляет,
             # и продлённый cert-manager сертификат (или новый набор доверия)

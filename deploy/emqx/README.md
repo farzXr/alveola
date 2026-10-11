@@ -90,6 +90,31 @@ MD5 сертификата; отозванный, истёкший или чуж
 продолжается, а штатный отказ отбрасывает конвейер, повторяющий ту же
 проверку.
 
+## Вебхук присутствия (R1.2.5)
+
+Правило `device_presence` движка правил выбирает события
+`$events/client_connected` и `$events/client_disconnected` и действием
+`http:alveola_presence` (коннектор `alveola_presence`) отправляет их на тот
+же служебный слушатель приложения: `POST /broker/presence`
+(`internal/device/runtime/adapter/brokerpresence`). Device Runtime считает
+подключение признаком живости, а отключение, закрытое самим устройством
+(`normal`, `ssl_closed`, `tcp_closed`), — штатным: состояние «нет связи» с
+причиной `CLEAN_DISCONNECT` без тревоги и 10 минут на возврат, после них —
+`NOT_RETURNED_AFTER_MAINTENANCE` и тревога. Ответ 503 (Redis недоступен)
+брокер повторяет из буфера действия; счётчики — `actions.http.alveola_presence`
+в `GET /api/v5/actions` брокера.
+
+| Окружение | Адрес коннектора | Где задан |
+|---|---|---|
+| dev | `http://host.docker.internal:9090` | `emqx.conf` |
+| тесты (`testkit.EMQX`) | сервер теста; обработчик — `EMQXBroker.Presence` | `EMQX_CONNECTORS__HTTP__ALVEOLA_PRESENCE__URL` |
+| staging | `http://alveola:9090` | `EMQX_CONNECTORS__HTTP__ALVEOLA_PRESENCE__URL` (`deploy/staging/emqx.yaml`) |
+
+Служебный слушатель не проверяет, кто вызывает вебхук, — как и
+авторизационный hook: вход на порт ограничивает NetworkPolicy чарта
+(`networkPolicy.brokerHookFrom`). В dev порт 9090 открыт на машине
+разработчика.
+
 ## Подключение тестового устройства вручную
 
 ```sh

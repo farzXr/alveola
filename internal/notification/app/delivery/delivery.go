@@ -143,13 +143,16 @@ type AlertSnapshot struct {
 	Threshold   float64   `json:"threshold"`
 	TriggeredAt time.Time `json:"triggered_at"`
 	RepeatIndex int32     `json:"repeat_index"`
+	// OfflineReason — R1.2.5; omitempty: задания, поставленные до выпуска,
+	// разбираются как прежде.
+	OfflineReason string `json:"offline_reason,omitempty"`
 }
 
 // SnapshotOf — снимок тревоги a.
 func SnapshotOf(a domain.AlertRef) AlertSnapshot {
 	return AlertSnapshot{DeviceID: a.DeviceID, SiteID: a.SiteID, Kind: string(a.Kind), Severity: string(a.Severity),
 		Metric: string(a.Metric), Value: a.Value, Threshold: a.Threshold, TriggeredAt: a.TriggeredAt.UTC(),
-		RepeatIndex: a.RepeatIndex}
+		RepeatIndex: a.RepeatIndex, OfflineReason: string(a.OfflineReason)}
 }
 
 // Ref — тревога задания a.
@@ -157,7 +160,8 @@ func (a Args) Ref() domain.AlertRef {
 	s := a.Alert
 	return domain.AlertRef{AlertID: a.AlertID, TenantID: a.TenantID, DeviceID: s.DeviceID, SiteID: s.SiteID,
 		Kind: domain.AlertKind(s.Kind), Severity: domain.Severity(s.Severity), Metric: domain.Metric(s.Metric),
-		Value: s.Value, Threshold: s.Threshold, TriggeredAt: s.TriggeredAt, RepeatIndex: s.RepeatIndex}
+		Value: s.Value, Threshold: s.Threshold, TriggeredAt: s.TriggeredAt, RepeatIndex: s.RepeatIndex,
+		OfflineReason: domain.OfflineReason(s.OfflineReason)}
 }
 
 // Приоритеты river: 1 — наивысший (river выбирает задания очереди в

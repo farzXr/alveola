@@ -52,6 +52,9 @@ type DeviceRuntime struct {
 	// Acks — подписчик подтверждений команд (R1.2.3).
 	Acks    *runtimemqtt.AckSubscriber
 	Sweeper *liveness.Sweeper
+	// Tracker — сигналы состояния связи: вебхук присутствия брокера на
+	// служебном слушателе (R1.2.5).
+	Tracker *liveness.Tracker
 }
 
 // Run выполняет циклы до отмены ctx.

@@ -368,6 +368,16 @@ func (s *Service) onRecoveryConfirmed(ctx context.Context, tx pgx.Tx, rule domai
 // частичный индекс); возвращается false. at — момент обнаружения
 // (changed_at события).
 func (s *Service) OnDeviceOffline(ctx context.Context, tenantID, deviceID, siteID uuid.UUID, at time.Time) (domainalerts.Alert, bool, error) {
+	return s.OnDeviceOfflineReason(ctx, tenantID, deviceID, siteID, at, domainalerts.OfflineHeartbeatTimeout)
+}
+
+// OnDeviceOfflineReason — тревога о потере связи с причиной reason
+// (R1.2.5): HEARTBEAT_TIMEOUT — признака живости нет дольше порога,
+// NOT_RETURNED_AFTER_MAINTENANCE — устройство отключилось штатно и не
+// вернулось к сроку. В остальном — как OnDeviceOffline: одна открытая
+// тревога о потере связи на устройство, какой бы ни была причина.
+func (s *Service) OnDeviceOfflineReason(ctx context.Context, tenantID, deviceID, siteID uuid.UUID, at time.Time,
+	reason domainalerts.OfflineReason) (domainalerts.Alert, bool, error) {
 	var (
 		created domainalerts.Alert
 		ok      bool
@@ -389,7 +399,7 @@ func (s *Service) OnDeviceOffline(ctx context.Context, tenantID, deviceID, siteI
 		if err != nil {
 			return fmt.Errorf("monitoring: идентификатор тревоги: %w", err)
 		}
-		a := domainalerts.NewOfflineAlert(id, tenantID, deviceID, siteID, seq, at)
+		a := domainalerts.NewOfflineAlert(id, tenantID, deviceID, siteID, seq, at, reason)
 		inserted, err := s.alerts.InsertOpen(ctx, tx, a)
 		if err != nil || !inserted {
 			return err

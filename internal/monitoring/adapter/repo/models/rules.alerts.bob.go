@@ -41,6 +41,7 @@ type Alert struct {
 	AcknowledgedAt       sql.Null[time.Time] `db:"acknowledged_at" `
 	AcknowledgedByUserID sql.Null[uuid.UUID] `db:"acknowledged_by_user_id" `
 	ResolvedAt           sql.Null[time.Time] `db:"resolved_at" `
+	OfflineReason        sql.Null[string]    `db:"offline_reason" `
 }
 
 // AlertSlice is an alias for a slice of pointers to Alert.
@@ -55,7 +56,7 @@ type AlertsQuery = *psql.ViewQuery[*Alert, AlertSlice]
 
 func buildAlertColumns(tableName string) alertColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"alert_id", "tenant_id", "device_id", "site_id", "rule_id", "kind", "state", "resolution", "dedup_key", "severity", "metric", "value", "threshold", "seq", "repeat_index", "triggered_at", "acknowledged_at", "acknowledged_by_user_id", "resolved_at",
+		"alert_id", "tenant_id", "device_id", "site_id", "rule_id", "kind", "state", "resolution", "dedup_key", "severity", "metric", "value", "threshold", "seq", "repeat_index", "triggered_at", "acknowledged_at", "acknowledged_by_user_id", "resolved_at", "offline_reason",
 	)
 
 	if tableName != "" {
@@ -84,6 +85,7 @@ func buildAlertColumns(tableName string) alertColumns {
 		AcknowledgedAt:       buildAlertColumn(tableName, "acknowledged_at"),
 		AcknowledgedByUserID: buildAlertColumn(tableName, "acknowledged_by_user_id"),
 		ResolvedAt:           buildAlertColumn(tableName, "resolved_at"),
+		OfflineReason:        buildAlertColumn(tableName, "offline_reason"),
 	}
 }
 
@@ -109,6 +111,7 @@ type alertColumns struct {
 	AcknowledgedAt       alertColumn
 	AcknowledgedByUserID alertColumn
 	ResolvedAt           alertColumn
+	OfflineReason        alertColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -173,10 +176,11 @@ type AlertSetter struct {
 	AcknowledgedAt       *sql.Null[time.Time] `db:"acknowledged_at" `
 	AcknowledgedByUserID *sql.Null[uuid.UUID] `db:"acknowledged_by_user_id" `
 	ResolvedAt           *sql.Null[time.Time] `db:"resolved_at" `
+	OfflineReason        *sql.Null[string]    `db:"offline_reason" `
 }
 
 func (s AlertSetter) SetColumns() []string {
-	vals := make([]string, 0, 19)
+	vals := make([]string, 0, 20)
 	if s.AlertID != nil {
 		vals = append(vals, "alert_id")
 	}
@@ -233,6 +237,9 @@ func (s AlertSetter) SetColumns() []string {
 	}
 	if s.ResolvedAt != nil {
 		vals = append(vals, "resolved_at")
+	}
+	if s.OfflineReason != nil {
+		vals = append(vals, "offline_reason")
 	}
 	return vals
 }
@@ -396,6 +403,15 @@ func (s AlertSetter) Overwrite(t *Alert) {
 				return *new(sql.Null[time.Time])
 			}
 			v := s.ResolvedAt
+			return *v
+		}()
+	}
+	if s.OfflineReason != nil {
+		t.OfflineReason = func() sql.Null[string] {
+			if s.OfflineReason == nil {
+				return *new(sql.Null[string])
+			}
+			v := s.OfflineReason
 			return *v
 		}()
 	}
@@ -606,6 +622,17 @@ func (s *AlertSetter) Apply(q *dialect.InsertQuery) {
 				v := s.ResolvedAt
 				return *v
 			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.OfflineReason == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[string] {
+				if s.OfflineReason == nil {
+					return *new(sql.Null[string])
+				}
+				v := s.OfflineReason
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -614,7 +641,7 @@ func (s AlertSetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s AlertSetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 19)
+	exprs := make([]bob.Expression, 0, 20)
 
 	if s.AlertID != nil {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -749,6 +776,13 @@ func (s AlertSetter) Expressions(prefix ...string) []bob.Expression {
 		}})
 	}
 
+	if s.OfflineReason != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "offline_reason")...),
+			psql.Arg(s.OfflineReason),
+		}})
+	}
+
 	return exprs
 }
 
@@ -759,7 +793,7 @@ func alertScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, func(
 		idx int
 		dst func(o *Alert) any
 	}
-	targets := make([]target, 0, 19)
+	targets := make([]target, 0, 20)
 	for i, col := range cols {
 		switch col {
 		case "alert_id":
@@ -800,6 +834,8 @@ func alertScanMapper(ctx context.Context, cols []string) (scan.BeforeFunc, func(
 			targets = append(targets, target{i, func(o *Alert) any { return &o.AcknowledgedByUserID }})
 		case "resolved_at":
 			targets = append(targets, target{i, func(o *Alert) any { return &o.ResolvedAt }})
+		case "offline_reason":
+			targets = append(targets, target{i, func(o *Alert) any { return &o.OfflineReason }})
 		}
 	}
 
@@ -1095,6 +1131,7 @@ type alertWhere[Q psql.Filterable] struct {
 	AcknowledgedAt       psql.WhereNullMod[Q, time.Time]
 	AcknowledgedByUserID psql.WhereNullMod[Q, uuid.UUID]
 	ResolvedAt           psql.WhereNullMod[Q, time.Time]
+	OfflineReason        psql.WhereNullMod[Q, string]
 }
 
 func (alertWhere[Q]) AliasedAs(alias string) alertWhere[Q] {
@@ -1123,5 +1160,6 @@ func buildAlertWhere[Q psql.Filterable](cols alertColumns) alertWhere[Q] {
 		AcknowledgedAt:       psql.WhereNull[Q, time.Time](cols.AcknowledgedAt.Expression),
 		AcknowledgedByUserID: psql.WhereNull[Q, uuid.UUID](cols.AcknowledgedByUserID.Expression),
 		ResolvedAt:           psql.WhereNull[Q, time.Time](cols.ResolvedAt.Expression),
+		OfflineReason:        psql.WhereNull[Q, string](cols.OfflineReason.Expression),
 	}
 }

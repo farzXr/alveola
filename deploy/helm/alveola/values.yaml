@@ -149,8 +149,9 @@ networkPolicy:
         matchLabels:
           kubernetes.io/metadata.name: observability
   # Источник запросов авторизационного hook (POST /broker/authz на
-  # служебном порту, R0.6.1) — поды брокера EMQX своего пространства
-  # имён (deploy/staging/emqx.yaml).
+  # служебном порту, R0.6.1) и вебхука присутствия (POST /broker/presence,
+  # R1.2.5) — поды брокера EMQX своего пространства имён
+  # (deploy/staging/emqx.yaml).
   brokerHookFrom:
     - podSelector:
         matchLabels:

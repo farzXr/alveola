@@ -53,7 +53,7 @@ func TestNewID(t *testing.T) {
 
 // Тревога о потере связи — без правила, метрики, значения и порога, с
 // ключом подавления с пустым сегментом правила (одна открытая на
-// устройство).
+// устройство) и причиной (R1.2.5).
 func TestNewOfflineAlert(t *testing.T) {
 	t.Parallel()
 	id, tenant, device, site := uuid.New(), uuid.New(), uuid.New(), uuid.New()
@@ -61,6 +61,6 @@ func TestNewOfflineAlert(t *testing.T) {
 	assert.Equal(t, Alert{
 		ID: id, TenantID: tenant, DeviceID: device, SiteID: site, Kind: KindDeviceOffline, State: StateFiring,
 		DedupKey: tenant.String() + ":" + device.String() + "::DEVICE_OFFLINE", Severity: domain.SeverityWarning,
-		Seq: 5, TriggeredAt: at.UTC(),
-	}, NewOfflineAlert(id, tenant, device, site, 5, at))
+		Seq: 5, TriggeredAt: at.UTC(), OfflineReason: OfflineNotReturned,
+	}, NewOfflineAlert(id, tenant, device, site, 5, at, OfflineNotReturned))
 }

@@ -328,7 +328,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning)
+	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning, deviceRuntime)
 	app := &App{
 		Logger:              logger,
 		Health:              health,

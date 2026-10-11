@@ -639,6 +639,8 @@ func TestMonitoring_US505_OfflineAlertLifecycle(t *testing.T) {
 	assert.Nil(t, ev.Payload.Value)
 	assert.Equal(t, tenant.String()+":"+device.String()+"::DEVICE_OFFLINE", ev.Payload.DedupKey)
 	assert.Equal(t, byte(7), byte(ev.AlertID.Version()), "собственный alert_id, присвоенный M&R")
+	require.NotNil(t, ev.Payload.OfflineReason)
+	assert.Equal(t, "HEARTBEAT_TIMEOUT", *ev.Payload.OfflineReason)
 
 	acked, err := e.svc.AcknowledgeAlert(t.Context(), port.AcknowledgeAlertRequest{AlertID: ev.AlertID, TenantID: tenant,
 		AcknowledgedByUserID: uuid.New()})
@@ -656,6 +658,48 @@ func TestMonitoring_US505_OfflineAlertLifecycle(t *testing.T) {
 	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonHeartbeatTimeout)
 	e.waitStatuses(t, 5)
 	assert.Equal(t, 2, e.count(t, tenant, `SELECT count(*) FROM rules.alerts`), "новая потеря связи — новая тревога")
+}
+
+// R1.2.5 (FR-23, FR-19b): штатное отключение (OFFLINE / CLEAN_DISCONNECT)
+// тревоги не создаёт; не вернувшееся к сроку устройство (OFFLINE /
+// NOT_RETURNED_AFTER_MAINTENANCE) — тревога о потере связи с этой
+// причиной в таблице, в событии AlertTriggered и в тревоге, прочитанной
+// при подтверждении; возврат
+// (RECONNECT) закрывает её. Открытую тревогу штатное отключение не
+// закрывает.
+func TestMonitoring_NotReturnedAfterMaintenance(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device, other := uuid.New(), uuid.New(), uuid.New()
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonCleanDisconnect)
+	e.waitStatuses(t, 1)
+	assert.Equal(t, 0, e.count(t, tenant, `SELECT count(*) FROM rules.alerts`), "штатное отключение — без тревоги")
+
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonNotReturnedAfterMaintenance)
+	e.waitStatuses(t, 2)
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts
+		WHERE kind = 'DEVICE_OFFLINE' AND state = 'FIRING' AND offline_reason = 'NOT_RETURNED_AFTER_MAINTENANCE'`))
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertTriggered)) == 1 },
+		10*time.Second, 100*time.Millisecond)
+	ev, err := msgbus.Decode[port.AlertTriggeredEvent](e.eventsOf(port.EventTypeAlertTriggered)[0])
+	require.NoError(t, err)
+	assert.Equal(t, port.AlertKindDeviceOffline, ev.Payload.Kind)
+	require.NotNil(t, ev.Payload.OfflineReason)
+	assert.Equal(t, "NOT_RETURNED_AFTER_MAINTENANCE", *ev.Payload.OfflineReason)
+	acked, err := e.svc.AcknowledgeAlert(t.Context(), port.AcknowledgeAlertRequest{AlertID: ev.AlertID, TenantID: tenant,
+		AcknowledgedByUserID: uuid.New()})
+	require.NoError(t, err)
+	assert.Equal(t, port.OfflineNotReturned, acked.Alert.OfflineReason, "причина читается из таблицы")
+
+	e.status(t, tenant, device, runtimeport.StateOnline, runtimeport.ReasonReconnect)
+	e.waitStatuses(t, 3)
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'RESOLVED' AND resolution = 'DEVICE_ONLINE'`))
+
+	e.status(t, tenant, other, runtimeport.StateOffline, runtimeport.ReasonHeartbeatTimeout)
+	e.status(t, tenant, other, runtimeport.StateOffline, runtimeport.ReasonCleanDisconnect)
+	e.waitStatuses(t, 5)
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE device_id = $1 AND state = 'FIRING'
+		AND offline_reason = 'HEARTBEAT_TIMEOUT'`, other), "открытая тревога штатным отключением не закрывается")
 }
 
 // Отвязка устройства (OFFLINE / DEVICE_UNBOUND, 06, раздел 3.4) закрывает

@@ -75,6 +75,11 @@ type AlertTriggered struct {
 	DedupKey string `json:"dedup_key"`
 	// RepeatIndex — 0 — первичное оповещение, >0 — напоминание (R0.7.4).
 	RepeatIndex int32 `json:"repeat_index"`
+	// OfflineReason — причина тревоги о потере связи (R1.2.5):
+	// HEARTBEAT_TIMEOUT или NOT_RETURNED_AFTER_MAINTENANCE; nil у тревоги
+	// по правилу. Поле добавлено в конец с умолчанием null — совместимо
+	// (06-data-contracts.md, раздел 6.1).
+	OfflineReason *string `json:"offline_reason"`
 }
 
 // AlertStateChangedEvent — тело события alerts.events с вариантом

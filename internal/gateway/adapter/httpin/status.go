@@ -117,8 +117,10 @@ var connectivityState = map[runtimeport.ConnectivityState]api.DeviceStatusStatus
 }
 
 var statusReason = map[runtimeport.StatusReason]api.DeviceStatusReason{
-	runtimeport.ReasonHeartbeatTimeout: api.DeviceStatusReasonHeartbeatTimeout,
-	runtimeport.ReasonReconnect:        api.DeviceStatusReasonReconnect,
-	runtimeport.ReasonDeviceUnbound:    api.DeviceStatusReasonDeviceUnbound,
-	runtimeport.ReasonUnknown:          api.DeviceStatusReasonUnknown,
+	runtimeport.ReasonHeartbeatTimeout:            api.DeviceStatusReasonHeartbeatTimeout,
+	runtimeport.ReasonReconnect:                   api.DeviceStatusReasonReconnect,
+	runtimeport.ReasonDeviceUnbound:               api.DeviceStatusReasonDeviceUnbound,
+	runtimeport.ReasonUnknown:                     api.DeviceStatusReasonUnknown,
+	runtimeport.ReasonCleanDisconnect:             api.DeviceStatusReasonCleanDisconnect,
+	runtimeport.ReasonNotReturnedAfterMaintenance: api.DeviceStatusReasonNotReturnedAfterMaintenance,
 }

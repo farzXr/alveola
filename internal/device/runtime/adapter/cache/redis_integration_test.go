@@ -241,3 +241,96 @@ func TestTrackRemoveRequeue(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 }
+
+// Штатное отключение (R1.2.5): OFFLINE с причиной CLEAN_DISCONNECT и
+// сроком возврата; повтор и опоздавшее событие (признак моложе) ничего не
+// меняют; признак, принятый не позже отключения, срок не отменяет; не
+// вернувшееся к сроку устройство обход переводит OFFLINE → OFFLINE с
+// причиной NOT_RETURNED_AFTER_MAINTENANCE, а признак после — ONLINE.
+func TestCleanDisconnect(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t)
+	ctx := t.Context()
+	ref := domain.DeviceRef{DeviceID: uuid.New(), TenantID: uuid.New(), SiteID: uuid.New()}
+	shard := domain.ShardOf(ref.DeviceID)
+
+	_, changed, tracked, err := s.CleanDisconnect(ctx, ref.DeviceID, t0, domain.MaintenanceWindow)
+	require.NoError(t, err)
+	assert.False(t, tracked || changed, "непривязанное устройство не отслеживается")
+
+	require.NoError(t, s.Track(ctx, ref))
+	_, _, _, err = s.Heartbeat(ctx, ref.DeviceID, t0, domain.HeartbeatTimeout)
+	require.NoError(t, err)
+	_, changed, tracked, err = s.CleanDisconnect(ctx, ref.DeviceID, t0.Add(-time.Second), domain.MaintenanceWindow)
+	require.NoError(t, err)
+	assert.True(t, tracked)
+	assert.False(t, changed, "признак живости моложе отключения — событие опоздало")
+
+	off := t0.Add(10 * time.Second)
+	tr, changed, tracked, err := s.CleanDisconnect(ctx, ref.DeviceID, off, domain.MaintenanceWindow)
+	require.NoError(t, err)
+	require.True(t, tracked)
+	require.True(t, changed)
+	assert.Equal(t, domain.Transition{Ref: ref, From: domain.StatusOnline, To: domain.StatusOffline,
+		Reason: domain.ReasonCleanDisconnect, LastSeenAt: t0, ChangedAt: off}, tr)
+	_, changed, _, err = s.CleanDisconnect(ctx, ref.DeviceID, off, domain.MaintenanceWindow)
+	require.NoError(t, err)
+	assert.False(t, changed, "повтор события ничего не меняет")
+
+	_, changed, _, err = s.Heartbeat(ctx, ref.DeviceID, off, domain.HeartbeatTimeout)
+	require.NoError(t, err)
+	assert.False(t, changed, "признак, принятый не позже отключения, — задержанный в пути")
+	got, err := s.ClaimExpired(ctx, shard, t0.Add(domain.HeartbeatTimeout+time.Minute), 10)
+	require.NoError(t, err)
+	assert.Empty(t, got, "срок признака живости штатно отключённое устройство не переводит")
+
+	deadline := off.Add(domain.MaintenanceWindow)
+	got, err = s.ClaimExpired(ctx, shard, deadline, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, domain.Transition{Ref: ref, From: domain.StatusOffline, To: domain.StatusOffline,
+		Reason: domain.ReasonNotReturnedAfterMaintenance, LastSeenAt: t0, ChangedAt: deadline}, got[0])
+
+	// Возврат перехода (событие не опубликовано): следующий обход
+	// повторяет его с той же причиной.
+	require.NoError(t, s.Requeue(ctx, got[0]))
+	again, err := s.ClaimExpired(ctx, shard, deadline.Add(time.Second), 10)
+	require.NoError(t, err)
+	require.Len(t, again, 1)
+	assert.Equal(t, domain.ReasonNotReturnedAfterMaintenance, again[0].Reason)
+	none, err := s.ClaimExpired(ctx, shard, deadline.Add(time.Hour), 10)
+	require.NoError(t, err)
+	assert.Empty(t, none, "после перехода устройство вне индекса до признака живости")
+
+	back := deadline.Add(time.Minute)
+	tr, changed, _, err = s.Heartbeat(ctx, ref.DeviceID, back, domain.HeartbeatTimeout)
+	require.NoError(t, err)
+	require.True(t, changed)
+	assert.Equal(t, domain.Transition{Ref: ref, From: domain.StatusOffline, To: domain.StatusOnline,
+		Reason: domain.ReasonReconnect, LastSeenAt: back, ChangedAt: back}, tr)
+}
+
+// Возврат штатного отключения (событие не опубликовано) восстанавливает
+// прежнее состояние со сроком признака живости: обход переводит
+// устройство по HEARTBEAT_TIMEOUT, а не снимает его с наблюдения.
+func TestCleanDisconnect_Requeue(t *testing.T) {
+	t.Parallel()
+	s, _ := newStore(t)
+	ctx := t.Context()
+	ref := domain.DeviceRef{DeviceID: uuid.New(), TenantID: uuid.New()}
+	require.NoError(t, s.Track(ctx, ref))
+	_, _, _, err := s.Heartbeat(ctx, ref.DeviceID, t0, domain.HeartbeatTimeout)
+	require.NoError(t, err)
+	tr, changed, _, err := s.CleanDisconnect(ctx, ref.DeviceID, t0.Add(time.Second), domain.MaintenanceWindow)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.NoError(t, s.Requeue(ctx, tr))
+	l, _, err := s.Get(ctx, ref.DeviceID)
+	require.NoError(t, err)
+	assert.Equal(t, domain.StatusOnline, l.Status)
+
+	got, err := s.ClaimExpired(ctx, domain.ShardOf(ref.DeviceID), t0.Add(domain.HeartbeatTimeout), 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, domain.ReasonHeartbeatTimeout, got[0].Reason)
+}

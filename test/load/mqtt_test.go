@@ -81,6 +81,17 @@ func runDevice(ctx context.Context, broker *url.URL, d loadDevice, tlsCfg *tls.C
 		OnConnectionUp: func(*autopaho.ConnectionManager, *paho.Connack) {
 			once.Do(func() { rec.connected.Add(1); connected.Done() })
 		},
+		// Замолкшее устройство пропадает без DISCONNECT — как при потере
+		// питания или сети. Штатное отключение с R1.2.5 — уход на
+		// обслуживание без тревоги о потере связи (10h/01, cleanVsAbnormal),
+		// а NFR-PERF-3 измеряет именно потерю связи по порогу признака
+		// живости.
+		DisconnectPacketBuilder: func() *paho.Disconnect {
+			if d.silent {
+				return nil
+			}
+			return &paho.Disconnect{ReasonCode: 0}
+		},
 		ClientConfig: paho.ClientConfig{ClientID: d.ID},
 	})
 	if err != nil {
@@ -89,6 +100,9 @@ func runDevice(ctx context.Context, broker *url.URL, d loadDevice, tlsCfg *tls.C
 		return
 	}
 	defer func() {
+		if d.silent {
+			return // соединение уже брошено без DISCONNECT (DisconnectPacketBuilder)
+		}
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_ = cm.Disconnect(dctx) //nolint:errcheck // остановка устройства

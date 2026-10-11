@@ -115,6 +115,27 @@ func (e AlertMetric) Valid() bool {
 	}
 }
 
+// Defines values for AlertOfflineReason.
+const (
+	AlertOfflineReasonHeartbeatTimeout            AlertOfflineReason = "heartbeatTimeout"
+	AlertOfflineReasonLessThannil                 AlertOfflineReason = "<nil>"
+	AlertOfflineReasonNotReturnedAfterMaintenance AlertOfflineReason = "notReturnedAfterMaintenance"
+)
+
+// Valid indicates whether the value is a known member of the AlertOfflineReason enum.
+func (e AlertOfflineReason) Valid() bool {
+	switch e {
+	case AlertOfflineReasonHeartbeatTimeout:
+		return true
+	case AlertOfflineReasonLessThannil:
+		return true
+	case AlertOfflineReasonNotReturnedAfterMaintenance:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AlertResolution.
 const (
 	AlertResolutionDeviceOnline      AlertResolution = "deviceOnline"
@@ -519,13 +540,14 @@ func (e DeviceScopedRuleSeverity) Valid() bool {
 
 // Defines values for DeviceStatusReason.
 const (
-	DeviceStatusReasonCertificateRevoked DeviceStatusReason = "certificateRevoked"
-	DeviceStatusReasonCleanDisconnect    DeviceStatusReason = "cleanDisconnect"
-	DeviceStatusReasonDeviceUnbound      DeviceStatusReason = "deviceUnbound"
-	DeviceStatusReasonHeartbeatTimeout   DeviceStatusReason = "heartbeatTimeout"
-	DeviceStatusReasonReconnect          DeviceStatusReason = "reconnect"
-	DeviceStatusReasonTenantSuspended    DeviceStatusReason = "tenantSuspended"
-	DeviceStatusReasonUnknown            DeviceStatusReason = "unknown"
+	DeviceStatusReasonCertificateRevoked          DeviceStatusReason = "certificateRevoked"
+	DeviceStatusReasonCleanDisconnect             DeviceStatusReason = "cleanDisconnect"
+	DeviceStatusReasonDeviceUnbound               DeviceStatusReason = "deviceUnbound"
+	DeviceStatusReasonHeartbeatTimeout            DeviceStatusReason = "heartbeatTimeout"
+	DeviceStatusReasonNotReturnedAfterMaintenance DeviceStatusReason = "notReturnedAfterMaintenance"
+	DeviceStatusReasonReconnect                   DeviceStatusReason = "reconnect"
+	DeviceStatusReasonTenantSuspended             DeviceStatusReason = "tenantSuspended"
+	DeviceStatusReasonUnknown                     DeviceStatusReason = "unknown"
 )
 
 // Valid indicates whether the value is a known member of the DeviceStatusReason enum.
@@ -538,6 +560,8 @@ func (e DeviceStatusReason) Valid() bool {
 	case DeviceStatusReasonDeviceUnbound:
 		return true
 	case DeviceStatusReasonHeartbeatTimeout:
+		return true
+	case DeviceStatusReasonNotReturnedAfterMaintenance:
 		return true
 	case DeviceStatusReasonReconnect:
 		return true
@@ -2152,6 +2176,9 @@ type Alert struct {
 	// Metric Метрика правила — снимок на момент срабатывания. Хранится в самой тревоге: правило может быть изменено или удалено, и тогда восстановить её по ruleId невозможно.
 	Metric *AlertMetric `json:"metric,omitempty"`
 
+	// OfflineReason Причина тревоги о потере связи (kind = deviceOffline): heartbeatTimeout — устройство перестало отвечать; notReturnedAfterMaintenance — устройство отключилось штатно (перезагрузка, обновление прошивки) и не вернулось. null — у тревоги по правилу (R1.2.5).
+	OfflineReason *AlertOfflineReason `json:"offlineReason,omitempty"`
+
 	// RepeatIndex Номер напоминания: 0 — первичное оповещение. Пара (id, repeatIndex) является ключом идемпотентности доставки.
 	RepeatIndex int `json:"repeatIndex"`
 
@@ -2181,6 +2208,9 @@ type AlertKind string
 
 // AlertMetric Метрика правила — снимок на момент срабатывания. Хранится в самой тревоге: правило может быть изменено или удалено, и тогда восстановить её по ruleId невозможно.
 type AlertMetric string
+
+// AlertOfflineReason Причина тревоги о потере связи (kind = deviceOffline): heartbeatTimeout — устройство перестало отвечать; notReturnedAfterMaintenance — устройство отключилось штатно (перезагрузка, обновление прошивки) и не вернулось. null — у тревоги по правилу (R1.2.5).
+type AlertOfflineReason string
 
 // AlertResolution Заполняется при переходе в resolved
 type AlertResolution string
@@ -2488,16 +2518,18 @@ type DeviceScopedRuleSeverity string
 
 // DeviceStatus defines model for DeviceStatus.
 type DeviceStatus struct {
-	DeviceId   openapi_types.UUID  `json:"deviceId"`
-	LastSeenAt *time.Time          `json:"lastSeenAt,omitempty"`
-	Reason     *DeviceStatusReason `json:"reason,omitempty"`
-	SiteId     *openapi_types.UUID `json:"siteId,omitempty"`
+	DeviceId   openapi_types.UUID `json:"deviceId"`
+	LastSeenAt *time.Time         `json:"lastSeenAt,omitempty"`
+
+	// Reason cleanDisconnect — устройство отключилось штатно (перезагрузка, обновление прошивки), тревоги нет; notReturnedAfterMaintenance — штатно отключившееся устройство не вернулось за 10 минут, тревога о потере связи создана (R1.2.5).
+	Reason *DeviceStatusReason `json:"reason,omitempty"`
+	SiteId *openapi_types.UUID `json:"siteId,omitempty"`
 
 	// Status unknown — состояние не определено: устройство ни разу не подключалось либо индекс присутствия был утрачен и ещё не засеян заново. Перечень из двух значений заставлял выдавать offline вместо «неизвестно», то есть утверждать больше, чем известно; при этом сам компонент состояние unknown различал.
 	Status DeviceStatusStatus `json:"status"`
 }
 
-// DeviceStatusReason defines model for DeviceStatus.Reason.
+// DeviceStatusReason cleanDisconnect — устройство отключилось штатно (перезагрузка, обновление прошивки), тревоги нет; notReturnedAfterMaintenance — штатно отключившееся устройство не вернулось за 10 минут, тревога о потере связи создана (R1.2.5).
 type DeviceStatusReason string
 
 // DeviceStatusStatus unknown — состояние не определено: устройство ни разу не подключалось либо индекс присутствия был утрачен и ещё не засеян заново. Перечень из двух значений заставлял выдавать offline вместо «неизвестно», то есть утверждать больше, чем известно; при этом сам компонент состояние unknown различал.

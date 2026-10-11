@@ -88,6 +88,15 @@ const (
 	ResolutionRuleDeleted       = domainalerts.ResolutionRuleDeleted
 )
 
+// OfflineReason — причина тревоги о потере связи (R1.2.5).
+type OfflineReason = domainalerts.OfflineReason
+
+// Значения OfflineReason.
+const (
+	OfflineHeartbeatTimeout = domainalerts.OfflineHeartbeatTimeout
+	OfflineNotReturned      = domainalerts.OfflineNotReturned
+)
+
 // ActorType — тип актора перехода тревоги (AlertStateChanged.actor_type).
 type ActorType = domainalerts.ActorType
 

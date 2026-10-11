@@ -13,6 +13,7 @@ import (
 	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/domain"
+	domainalerts "alveola/internal/monitoring/domain/alerts"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
 	ingestionport "alveola/internal/telemetry/ingestion/port"
@@ -132,6 +133,10 @@ func (c *Consumers) HandleReading(ctx context.Context, e msgbus.Event) error {
 // в объёме событий, которые Device Runtime публикует на R0 (R0.5.5):
 //
 //   - OFFLINE, HEARTBEAT_TIMEOUT — тревога о потере связи (FR-23, US-505);
+//   - OFFLINE, NOT_RETURNED_AFTER_MAINTENANCE — та же тревога с этой
+//     причиной: устройство отключилось штатно (обновление прошивки) и не
+//     вернулось к сроку (R1.2.5); OFFLINE, CLEAN_DISCONNECT — без тревоги,
+//     открытая не закрывается (10c/06, reasonPolicy);
 //   - ONLINE, RECONNECT — закрытие тревоги о потере связи (DEVICE_ONLINE);
 //   - OFFLINE, DEVICE_UNBOUND — закрытие всех открытых тревог устройства
 //     (DEVICE_UNBOUND) и сброс состояния оценки его правил;
@@ -151,7 +156,8 @@ func (c *Consumers) HandleStatus(ctx context.Context, e msgbus.Event) error {
 		return msgbus.Defect(msgbus.FailureSchemaInvalid, errTenantMismatch)
 	}
 	switch {
-	case v.Status == runtimeport.StateOffline && v.Reason == runtimeport.ReasonHeartbeatTimeout:
+	case v.Status == runtimeport.StateOffline && (v.Reason == runtimeport.ReasonHeartbeatTimeout ||
+		v.Reason == runtimeport.ReasonNotReturnedAfterMaintenance):
 		site := uuid.Nil
 		if v.SiteID != nil {
 			site = *v.SiteID
@@ -160,7 +166,7 @@ func (c *Consumers) HandleStatus(ctx context.Context, e msgbus.Event) error {
 		if at.IsZero() {
 			at = c.clock.Now()
 		}
-		_, _, err = c.alerts.OnDeviceOffline(ctx, v.TenantID, v.DeviceID, site, at)
+		_, _, err = c.alerts.OnDeviceOfflineReason(ctx, v.TenantID, v.DeviceID, site, at, domainalerts.OfflineReason(v.Reason))
 	case v.Status == runtimeport.StateOnline && v.Reason == runtimeport.ReasonReconnect:
 		_, err = c.alerts.OnDeviceOnline(ctx, v.TenantID, v.DeviceID)
 	case v.Reason == runtimeport.ReasonDeviceUnbound:

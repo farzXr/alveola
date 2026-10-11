@@ -1731,8 +1731,11 @@ export interface components {
              * @enum {string}
              */
             status: "online" | "offline" | "unknown";
-            /** @enum {string} */
-            reason?: "heartbeatTimeout" | "cleanDisconnect" | "reconnect" | "certificateRevoked" | "deviceUnbound" | "tenantSuspended" | "unknown";
+            /**
+             * @description cleanDisconnect — устройство отключилось штатно (перезагрузка, обновление прошивки), тревоги нет; notReturnedAfterMaintenance — штатно отключившееся устройство не вернулось за 10 минут, тревога о потере связи создана (R1.2.5).
+             * @enum {string}
+             */
+            reason?: "heartbeatTimeout" | "cleanDisconnect" | "notReturnedAfterMaintenance" | "reconnect" | "certificateRevoked" | "deviceUnbound" | "tenantSuspended" | "unknown";
             /** Format: date-time */
             lastSeenAt?: string | null;
             /** Format: uuid */
@@ -1924,6 +1927,11 @@ export interface components {
             resolvedAt?: string | null;
             /** Format: uuid */
             resolvedByUserId?: string | null;
+            /**
+             * @description Причина тревоги о потере связи (kind = deviceOffline): heartbeatTimeout — устройство перестало отвечать; notReturnedAfterMaintenance — устройство отключилось штатно (перезагрузка, обновление прошивки) и не вернулось. null — у тревоги по правилу (R1.2.5).
+             * @enum {string|null}
+             */
+            offlineReason?: "heartbeatTimeout" | "notReturnedAfterMaintenance" | null;
         };
         AlertList: {
             items: components["schemas"]["Alert"][];

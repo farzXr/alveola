@@ -137,6 +137,14 @@ const (
 	MetricAQI          Metric = "AQI"
 )
 
+// OfflineReason — причина тревоги о потере связи (AlertTriggered.offline_reason,
+// R1.2.5).
+type OfflineReason string
+
+// OfflineNotReturned — устройство отключилось штатно (перезагрузка,
+// обновление прошивки) и не вернулось к сроку; иначе — HEARTBEAT_TIMEOUT.
+const OfflineNotReturned OfflineReason = "NOT_RETURNED_AFTER_MAINTENANCE"
+
 // AlertRef — тревога, о которой оповещают (C4 L4 10d/01, AlertRef).
 // alert_id приходит на вход и здесь не создаётся (FR-22c).
 type AlertRef struct {
@@ -150,10 +158,13 @@ type AlertRef struct {
 	Severity Severity
 	// Metric, Value, Threshold — снимки на момент срабатывания; у тревоги
 	// без правила (потеря связи) Metric пуст.
-	Metric      Metric
-	Value       float64
-	Threshold   float64
-	TriggeredAt time.Time
+	Metric    Metric
+	Value     float64
+	Threshold float64
+	// OfflineReason — причина тревоги о потере связи; пусто у тревоги по
+	// правилу.
+	OfflineReason OfflineReason
+	TriggeredAt   time.Time
 	// RepeatIndex — 0 — первичное оповещение, >0 — напоминание.
 	RepeatIndex int32
 	// Seq — номер события внутри тревоги (SeqGuard, R0.8.4).

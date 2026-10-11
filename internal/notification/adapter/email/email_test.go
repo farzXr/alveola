@@ -89,6 +89,13 @@ func TestRender_RepeatAndOffline(t *testing.T) {
 	assert.Equal(t, "[Alveola] Критическая тревога: потеря связи с устройством", subject)
 	assert.NotContains(t, text, "Показатель:", "у тревоги без правила нет метрики")
 	assert.Contains(t, text, "Площадка:     "+off.SiteID.String())
+
+	// R1.2.5: штатно отключившееся устройство не вернулось — тема говорит
+	// об этом, а не о «потере связи».
+	off.OfflineReason = domain.OfflineNotReturned
+	subject, _, err = set.Render(KindAlertTriggered, newAlertData(off, "http://localhost:8000"))
+	require.NoError(t, err)
+	assert.Equal(t, "[Alveola] Критическая тревога: устройство не вернулось после перезагрузки или обновления", subject)
 }
 
 // Значение из float32 показания печатается с одним знаком: 1367.6 в

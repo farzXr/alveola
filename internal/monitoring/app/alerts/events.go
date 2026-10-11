@@ -73,6 +73,10 @@ func TriggeredEvent(a domainalerts.Alert) port.AlertTriggeredEvent {
 		rule, metric, value, threshold := a.RuleID, string(a.Metric), a.Value, a.Threshold
 		payload.RuleID, payload.Metric, payload.Value, payload.Threshold = &rule, &metric, &value, &threshold
 	}
+	if a.OfflineReason != "" {
+		reason := string(a.OfflineReason)
+		payload.OfflineReason = &reason
+	}
 	return port.AlertTriggeredEvent{
 		AlertID:    a.ID,
 		TenantID:   a.TenantID,
