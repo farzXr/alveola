@@ -2,7 +2,9 @@
 --
 -- Выполняется суперпользователем через psql — в dev из
 -- deploy/postgres/initdb.sh при первом старте контейнера, в тестах из
--- internal/platform/testkit, в кластере задачей Helm (R0.3.9):
+-- internal/platform/testkit. В кластере те же пользователи и права
+-- создаёт CloudNativePG по deploy/staging/postgres.yaml (R0.3.9):
+-- изменение здесь повторяется там.
 --
 --   psql -v ON_ERROR_STOP=1 -v owner_password=... -v app_password=... \
 --        -d postgres -f bootstrap.sql

@@ -1,0 +1,96 @@
+{{- /*
+Миграции схем до выката (11-cicd-and-environments.md, раздел 3.1;
+00-conventions.md, раздел 10.2): alveola migrate up (PostgreSQL, от
+владельца схем) и alveola migrate clickhouse up — тем же бинарём и
+кодом, что в dev и CI.
+
+Хук Helm pre-install/pre-upgrade: helm upgrade (конвейер, R0.3.9) не
+обновляет Deployment, пока задача не завершилась успешно, — выкат кода на
+непримененную схему хуже, чем отсутствие выката. ArgoCD (12-deployment-
+plan.md, раздел 2) переводит эти хуки Helm в фазу PreSync сам; аннотация
+argocd.argoproj.io/hook записана явно, чтобы переход на ArgoCD не менял
+чарт. goose отслеживает применённые версии, поэтому повторный запуск
+безопасен.
+
+Хук создаётся раньше остальных ресурсов выпуска (в первой установке —
+раньше ServiceAccount чарта), поэтому учётная запись — default пространства
+имён, без токена в поде.
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "alveola.fullname" . }}-migrate
+  labels:
+    {{- include "alveola.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    # Успешная задача удаляется, отказавшая остаётся для разбора
+    # (kubectl logs job/alveola-migrate) до следующей попытки выката.
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  # Повторы — перезапуском контейнера в ТОМ ЖЕ поде (restartPolicy:
+  # OnFailure ниже): соединение нового пода отвергается, пока сетевой
+  # плагин не применил к его адресу разрешающую политику (проверено на
+  # k3s: «connection refused» в первые секунды). Новый под на каждую
+  # попытку получал бы новый адрес и ту же задержку. Ошибка самой
+  # миграции повторяется во всех попытках (goose идемпотентен) и выкат
+  # блокирует.
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        {{- include "alveola.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: OnFailure
+      # Без переменных ссылок на сервисы: Kubernetes добавил бы в окружение
+      # ALVEOLA_PG_RW_SERVICE_HOST, ALVEOLA_SERVICE_PORT и т. п. (сервисы
+      # alveola-pg-rw, alveola), а неизвестный ключ ALVEOLA_* — ошибка
+      # загрузки конфигурации (00-conventions.md, раздел 5).
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      # Контейнеры инициализации выполняются по порядку: ClickHouse
+      # мигрирует только после успешной миграции PostgreSQL.
+      initContainers:
+        - name: migrate-postgres
+          image: {{ include "alveola.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate", "up"]
+          env:
+            {{- include "alveola.configEnv" . | trim | nindent 12 }}
+          envFrom:
+            # ALVEOLA_PG__MIGRATE_DSN (владелец схем alveola_owner),
+            # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD.
+            - secretRef:
+                name: {{ .Values.secrets.migrate }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          securityContext:
+            {{- include "alveola.containerSecurityContext" . | nindent 12 }}
+      containers:
+        - name: migrate-clickhouse
+          image: {{ include "alveola.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate", "clickhouse", "up"]
+          env:
+            {{- include "alveola.configEnv" . | trim | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.migrate }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          securityContext:
+            {{- include "alveola.containerSecurityContext" . | nindent 12 }}

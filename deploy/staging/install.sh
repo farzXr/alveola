@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+#
+# Хранилища, брокер и SMTP-заглушка staging (R0.3.9): операторы
+# CloudNativePG и Altinity, секреты, ConfigMap брокера и манифесты
+# deploy/staging. Выполняет администратор кластера с административным
+# kubeconfig (R0.0.4, шаг 4) — у конвейера нет прав на CRD и
+# кластерные ресурсы. Повторный запуск безопасен: существующие секреты
+# не перезаписываются, манифесты применяются заново.
+#
+# Использование:
+#   KUBECONFIG=~/.kube/alveola-staging.yaml \
+#   STAGING_DEVICE_CIDRS=203.0.113.0/24 \
+#     deploy/staging/install.sh
+#
+# Переменные:
+#   NAMESPACE             пространство имён приложения (alveola, R0.0.4)
+#   STAGING_DEVICE_CIDRS  сети тестовых устройств через запятую: только
+#                         им открыт слушатель устройств 1883 (на R0 —
+#                         без TLS); пусто — балансировщик без ограничения
+#                         источников, с предупреждением
+#   SKIP_OPERATORS=1      не ставить операторы (уже стоят)
+
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+NS="${NAMESPACE:-alveola}"
+CNPG_VERSION="1.30.1"
+ALTINITY_VERSION="0.27.4"
+
+log() { printf '==> %s\n' "$*" >&2; }
+
+kubectl get namespace "$NS" >/dev/null
+
+# --- 1. Операторы (кластерные ресурсы) ---------------------------------
+if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
+    log "CloudNativePG $CNPG_VERSION"
+    # server-side: объём CRD превышает предел аннотации client-side apply.
+    kubectl apply --server-side --force-conflicts -f \
+        "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v${CNPG_VERSION}/cnpg-${CNPG_VERSION}.yaml"
+    kubectl -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=300s
+
+    log "Altinity ClickHouse Operator $ALTINITY_VERSION"
+    kubectl apply -f \
+        "https://raw.githubusercontent.com/Altinity/clickhouse-operator/release-${ALTINITY_VERSION}/deploy/operator/clickhouse-operator-install-bundle.yaml"
+    kubectl -n kube-system rollout status deployment/clickhouse-operator --timeout=300s
+fi
+
+# --- 2. Секреты ----------------------------------------------------------
+# Пароли создаются здесь и в репозиторий не попадают. Существующий секрет
+# не перезаписывается: смена пароля — отдельная процедура (13-runbook.md).
+secret_exists() { kubectl -n "$NS" get secret "$1" >/dev/null 2>&1; }
+secret_value() { kubectl -n "$NS" get secret "$1" -o "jsonpath={.data.$2}" | base64 -d; }
+rand() { openssl rand -hex 24; }
+
+if ! secret_exists alveola-pg-owner; then
+    log "секрет alveola-pg-owner"
+    kubectl -n "$NS" create secret generic alveola-pg-owner --type=kubernetes.io/basic-auth \
+        --from-literal=username=alveola_owner --from-literal=password="$(rand)"
+fi
+if ! secret_exists alveola-pg-app; then
+    log "секрет alveola-pg-app"
+    kubectl -n "$NS" create secret generic alveola-pg-app --type=kubernetes.io/basic-auth \
+        --from-literal=username=alveola --from-literal=password="$(rand)"
+fi
+if ! secret_exists alveola-ch; then
+    log "секрет alveola-ch"
+    kubectl -n "$NS" create secret generic alveola-ch --from-literal=password="$(rand)"
+fi
+if ! secret_exists redis; then
+    log "секрет redis"
+    kubectl -n "$NS" create secret generic redis --from-literal=password="$(rand)"
+fi
+if ! secret_exists emqx; then
+    log "секрет emqx"
+    tmp="$(mktemp)"
+    trap 'rm -f "$tmp"' EXIT
+    printf 'user_id,password,is_superuser\nalveola-ingestion,%s,false\n' "$(rand)" > "$tmp"
+    kubectl -n "$NS" create secret generic emqx \
+        --from-literal=node-cookie="$(rand)" \
+        --from-literal=dashboard-password="$(rand)" \
+        --from-literal=device-token-secret="$(rand)" \
+        --from-file=auth-bootstrap.csv="$tmp"
+fi
+
+# Секреты приложения собираются из секретов хранилищ: пароль задаётся в
+# одном месте. TLS к PostgreSQL CloudNativePG включает сам (sslmode=require).
+owner_pw="$(secret_value alveola-pg-owner password)"
+app_pw="$(secret_value alveola-pg-app password)"
+ch_pw="$(secret_value alveola-ch password)"
+mqtt_pw="$(secret_value emqx auth-bootstrap\\.csv | awk -F, '$1 == "alveola-ingestion" {print $2}')"
+token_secret="$(secret_value emqx device-token-secret)"
+pg_host="alveola-pg-rw.${NS}.svc"
+
+if ! secret_exists alveola-app; then
+    log "секрет alveola-app"
+    # ALVEOLA_MQTT__DEVICE_TOKEN_SECRET — для выпуска токенов тестовых
+    # устройств подкомандой alveola device token (kubectl exec); с
+    # R1.1.4 устройства получают сертификаты, и ключ удаляется.
+    kubectl -n "$NS" create secret generic alveola-app \
+        --from-literal=ALVEOLA_PG__DSN="postgres://alveola:${app_pw}@${pg_host}:5432/alveola?sslmode=require" \
+        --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw" \
+        --from-literal=ALVEOLA_MQTT__PASSWORD="$mqtt_pw" \
+        --from-literal=ALVEOLA_MQTT__DEVICE_TOKEN_SECRET="$token_secret" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(openssl rand -base64 32)"
+fi
+if ! secret_exists alveola-migrate; then
+    log "секрет alveola-migrate"
+    owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"
+    kubectl -n "$NS" create secret generic alveola-migrate \
+        --from-literal=ALVEOLA_PG__MIGRATE_DSN="$owner_dsn" \
+        --from-literal=ALVEOLA_PG__DSN="$owner_dsn" \
+        --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
+fi
+
+# --- 3. Конфигурация брокера — из deploy/emqx, как в dev и тестах --------
+log "ConfigMap emqx-config"
+kubectl -n "$NS" create configmap emqx-config \
+    --from-file=emqx.conf="$ROOT/deploy/emqx/emqx.conf" \
+    --from-file=acl.conf="$ROOT/deploy/emqx/acl.conf" \
+    --dry-run=client -o yaml | kubectl apply -f -
+
+# --- 4. Манифесты -------------------------------------------------------
+log "манифесты deploy/staging"
+kubectl apply -k "$ROOT/deploy/staging"
+
+# Перезапуск брокера при смене конфигурации: хеш файлов — в аннотации
+# шаблона пода (смена ConfigMap сама под не перезапускает).
+config_sha="$(cat "$ROOT/deploy/emqx/emqx.conf" "$ROOT/deploy/emqx/acl.conf" | openssl dgst -sha256 | awk '{print $NF}')"
+kubectl -n "$NS" patch statefulset emqx --type merge \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${config_sha}\"}}}}}"
+
+if [[ -n "${STAGING_DEVICE_CIDRS:-}" ]]; then
+    ranges="$(printf '"%s",' ${STAGING_DEVICE_CIDRS//,/ })"
+    kubectl -n "$NS" patch service emqx-devices --type merge \
+        -p "{\"spec\":{\"loadBalancerSourceRanges\":[${ranges%,}]}}"
+else
+    log "ВНИМАНИЕ: STAGING_DEVICE_CIDRS не задан — слушатель устройств 1883 (без TLS на R0) открыт любому адресу"
+fi
+
+# --- 5. Готовность -------------------------------------------------------
+log "ожидание готовности"
+kubectl -n "$NS" wait cluster.postgresql.cnpg.io/alveola-pg --for=condition=Ready --timeout=600s
+kubectl -n "$NS" rollout status statefulset/emqx --timeout=300s
+kubectl -n "$NS" rollout status statefulset/redis --timeout=300s
+kubectl -n "$NS" rollout status deployment/mailpit --timeout=300s
+for _ in $(seq 1 60); do
+    status="$(kubectl -n "$NS" get chi alveola -o jsonpath='{.status.status}' 2>/dev/null || true)"
+    [[ "$status" == "Completed" ]] && break
+    sleep 5
+done
+[[ "$status" == "Completed" ]] || { echo "ClickHouseInstallation alveola не готов: ${status:-нет статуса}" >&2; exit 1; }
+kubectl -n "$NS" rollout status statefulset/chi-alveola-alveola-0-0 --timeout=300s
+log "готово: хранилища staging работают; приложение — helm upgrade --install (R0.3.9, раздел 3)"

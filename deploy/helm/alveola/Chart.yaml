@@ -1,0 +1,16 @@
+# Helm-чарт монолита Alveola на R0–R1 (00-conventions.md, раздел 2;
+# 12-deployment-plan.md, раздел 2). Один процесс — все модули домена
+# (go-module-structure.md, раздел 1); на R2 чарт заменяют чарты сервисов.
+#
+# Хранилища и брокер в чарт не входят: их ставит администратор кластера
+# (deploy/staging, R0.3.9), а у конвейера нет прав на CRD операторов и
+# пространства имён (R0.0.4, шаг 7).
+apiVersion: v2
+name: alveola
+description: Модульный монолит Alveola (R0–R1)
+type: application
+version: 0.1.0
+# Версия приложения — тег образа; конвейер задаёт его при выкате
+# (--set image.tag=<SHA коммита>), значение здесь — только для helm lint.
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"

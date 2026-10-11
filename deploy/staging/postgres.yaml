@@ -1,0 +1,71 @@
+# PostgreSQL staging — CloudNativePG (решение ОВ-9, 01-decisions.md):
+# оператор, а не чарт с зашитым в него образом. Один экземпляр — «по
+# одному узлу на кластерный компонент» (11-cicd-and-environments.md,
+# раздел 4); в prod (R0.10.5) — instances: 2 (главный и реплика).
+#
+# Пользователи входа — те же, что создаёт deploy/postgres/bootstrap.sql в
+# dev и тестах (00-conventions.md, раздел 10.1): alveola_owner — владелец
+# базы и схем (миграции, CREATEROLE), alveola — процесс приложения.
+# Пароли — Secret alveola-pg-owner и alveola-pg-app (install.sh).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: alveola-pg
+spec:
+  instances: 1
+  # 17 — 13a-technology-stack.md, раздел 2.2 (как postgres:17-alpine в
+  # dev и тестах); minimal — без расширений: миграции их не используют.
+  imageName: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie
+  # Суперпользователь по сети недоступен: приложению и миграциям он не
+  # нужен (ни одна роль не обходит RLS, tenant-isolation.md, раздел 3).
+  enableSuperuserAccess: false
+  storage:
+    size: 20Gi
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+  bootstrap:
+    initdb:
+      database: alveola
+      owner: alveola_owner
+      secret:
+        name: alveola-pg-owner
+      encoding: UTF8
+      # Остальное из bootstrap.sql: подключаться к базе могут только
+      # владелец и приложение. Роль alveola создаётся здесь без входа —
+      # вход и пароль ей выдаёт spec.managed.roles ниже (оператор
+      # применяет их после инициализации).
+      postInitApplicationSQL:
+        - REVOKE ALL ON DATABASE alveola FROM PUBLIC
+        - CREATE ROLE alveola NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT
+        - GRANT CONNECT, TEMPORARY ON DATABASE alveola TO alveola
+  managed:
+    roles:
+      # CREATEROLE нужен миграции R0.2.4: она создаёт групповые роли и
+      # выдаёт их пользователю alveola.
+      - name: alveola_owner
+        ensure: present
+        login: true
+        createrole: true
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: true
+        passwordSecret:
+          name: alveola-pg-owner
+      - name: alveola
+        ensure: present
+        login: true
+        createrole: false
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: true
+        passwordSecret:
+          name: alveola-pg-app

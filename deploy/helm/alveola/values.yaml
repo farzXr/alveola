@@ -1,0 +1,112 @@
+# Значения по умолчанию — профиль пилотного prod (R0–R1). Окружение
+# переопределяет их своим файлом: values-staging.yaml (R0.3.9),
+# values-prod.yaml (R0.10.5).
+
+image:
+  # Реестр — R0.0.3; тег — полный SHA коммита, задаётся при выкате
+  # (--set image.tag=...). latest запрещён шаблоном.
+  repository: cr.selcloud.ru/alveola/alveola
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Секрет забора образов в пространстве имён приложения (R0.0.4, шаг 6).
+imagePullSecrets:
+  - name: registry-pull
+
+# Две реплики монолита (14-pricing-model.md, раздел 8.1; R0.3.9): отказ
+# одной не останавливает приём и оценку правил.
+replicaCount: 2
+
+# required — реплики только на разных узлах (11-cicd, раздел 4.2);
+# preferred — по возможности (кластер из одного узла: локальная проверка).
+podAntiAffinity: required
+
+# Ресурсы пода: запросы и пределы заданы всегда (11-cicd, раздел 4.2).
+# Профиль prod: прикладной контур R0–R1 — 4 vCPU и 8 ГБ на две реплики
+# (14-pricing-model.md, раздел 8.1).
+resources:
+  requests:
+    cpu: 1000m
+    memory: 2Gi
+  limits:
+    cpu: 2000m
+    memory: 4Gi
+
+migrate:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+# Секреты Kubernetes, которые создаёт администратор (R1 — OpenBao и
+# External Secrets Operator, 11-cicd, раздел 5.2). Ключи — имена
+# переменных ALVEOLA_*.
+secrets:
+  # Процесс serve: ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD,
+  # ALVEOLA_MQTT__PASSWORD, ALVEOLA_CRYPTO__MASTER_KEY,
+  # ALVEOLA_SMTP__PASSWORD (если релей требует входа).
+  app: alveola-app
+  # Задача миграций: ALVEOLA_PG__MIGRATE_DSN, ALVEOLA_PG__DSN,
+  # ALVEOLA_CH__PASSWORD. Отдельный Secret: DSN владельца схем процессу
+  # serve не выдаётся (config.PG.MigrateDSN).
+  migrate: alveola-migrate
+
+# Конфигурация приложения без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>
+# (00-conventions.md, раздел 5). Не указанные ключи берутся по умолчанию
+# из кода.
+config:
+  app:
+    env: prod
+  log:
+    level: info
+    format: json
+  http:
+    public_base_url: https://api.alveola.ru
+    # Сети Ingress-контроллера, которым доверяется X-Forwarded-For.
+    trusted_proxies: []
+  pg:
+    max_conns: 20
+  ch:
+    addr: clickhouse-alveola:9000
+    database: telemetry
+    user: alveola
+  mqtt:
+    broker_url: mqtt://emqx:1884
+    username: alveola-ingestion
+  smtp:
+    addr: smtp.alveola.ru:587
+    from: noreply@alveola.ru
+    tls: starttls
+    alert_recipient: alerts@alveola.ru
+  oidc:
+    issuer_url: https://auth.alveola.ru/realms/alveola
+    client_id: alveola-bff
+    platform_issuer_url: https://auth.alveola.ru/realms/alveola-platform
+    platform_client_id: alveola-support
+  otel:
+    endpoint: ""
+
+networkPolicy:
+  enabled: true
+  # Источники запросов клиентского API — Ingress-контроллер.
+  httpFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  # Источники опроса метрик — Prometheus.
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+  # Исходящие вне пространства имён (правила NetworkPolicyEgressRule).
+  extraEgress: []
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+  annotations: {}

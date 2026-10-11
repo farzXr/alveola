@@ -1,0 +1,14 @@
+# Добровольное вытеснение (обновление узла, drain) не останавливает
+# обе реплики сразу.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "alveola.fullname" . }}
+  labels:
+    {{- include "alveola.labels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "alveola.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server

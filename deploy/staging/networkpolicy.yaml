@@ -1,0 +1,112 @@
+# Сетевые политики хранилищ и брокера staging (12-deployment-plan.md,
+# раздел 1.1: по умолчанию в пространстве имён запрещено всё, разрешения
+# — явно). Политику подов приложения задаёт чарт (deploy/helm/alveola).
+#
+# Входящие в пространство имён — только перечисленные ниже; исходящие не
+# ограничены здесь: хранилищам наружу ходить незачем, а операторам и
+# балансировщику ответы идут по установленным соединениям.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+# Приложение (serve и задача миграций) → хранилища, брокер, SMTP.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-to-postgres
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: alveola-pg
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+        # Реплики между собой (prod: instances: 2).
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    # Оператор CloudNativePG опрашивает менеджер экземпляра.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+      ports:
+        - port: 8000
+        - port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-to-clickhouse
+spec:
+  podSelector:
+    matchLabels:
+      clickhouse.altinity.com/chi: alveola
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 9000
+    # Оператор Altinity проверяет узел и применяет схему по HTTP.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 8123
+        - port: 9000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-emqx
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: emqx
+  policyTypes: ["Ingress"]
+  ingress:
+    # Слушатель сервисов — только подписчик конвейера приёма.
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 1884
+    # Слушатель устройств — от балансировщика; источники ограничены на
+    # самом балансировщике (loadBalancerSourceRanges), здесь адрес
+    # клиента после балансировщика неизвестен заранее.
+    - ports:
+        - port: 1883
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-to-redis-mailpit
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["redis", "mailpit"]
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 6379
+        - port: 1025

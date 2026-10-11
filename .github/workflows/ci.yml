@@ -61,8 +61,9 @@ jobs:
             "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/plantuml-${PLANTUML_VERSION}.jar"
           echo "PLANTUML_JAR=$RUNNER_TEMP/plantuml.jar" >> "$GITHUB_ENV"
       - name: Инструменты
-        run: make tool-golangci-lint tool-actionlint
-      - name: golangci-lint, depguard, buf lint, spectral, скрипты комплекта, диаграммы, actionlint
+        run: make tool-golangci-lint tool-actionlint tool-helm tool-kubeconform
+      # kubectl (kubectl kustomize в lint-helm) на раннерах ubuntu уже есть.
+      - name: golangci-lint, depguard, buf lint, spectral, скрипты комплекта, диаграммы, actionlint, helm
         run: make lint
 
   secrets:
@@ -321,3 +322,41 @@ jobs:
           password: ${{ secrets.REGISTRY_PASSWORD }}
       - name: docker push
         run: make push
+
+  deploy-staging:
+    name: Выкат в staging
+    # Автоматически при слиянии в main (11-cicd-and-environments.md,
+    # раздел 3): тот же образ, что опубликован заданием publish. Миграции —
+    # хук чарта до обновления Deployment (R0.3.9).
+    if: github.event_name == 'push'
+    needs: [publish]
+    runs-on: ubuntu-24.04
+    # Окружение GitHub staging и его секрет KUBE_CONFIG — R0.0.4, шаг 7:
+    # kubeconfig учётной записи ci-deployer с Role только в пространстве
+    # имён alveola и без чтения Secret (выпуски Helm — в ConfigMap,
+    # HELM_DRIVER в Makefile).
+    environment: staging
+    concurrency:
+      # Выкаты не идут параллельно и не отменяют друг друга: прерванный
+      # helm upgrade оставил бы выпуск в состоянии pending-upgrade.
+      group: deploy-staging
+      cancel-in-progress: false
+    env:
+      IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/alveola
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make tool-helm
+      - name: kubeconfig staging
+        env:
+          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/kube"
+          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
+          chmod 600 "$RUNNER_TEMP/kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
+      - name: helm upgrade --install
+        run: make deploy-staging

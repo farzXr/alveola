@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "alveola.fullname" . }}
+  labels:
+    {{- include "alveola.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "alveola.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+  ports:
+    # Клиентский API и BFF; наружу — через Ingress (ingress.enabled).
+    - name: http
+      port: 8000
+      targetPort: http
+    # Служебный: метрики для Prometheus. Наружу не публикуется.
+    - name: ops
+      port: 9090
+      targetPort: ops
+  # Порт консоли поддержки (8001) Service не публикует: отдельный
+  # периметр с внутренним Ingress и VPN — R1.4 (T-71).

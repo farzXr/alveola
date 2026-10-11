@@ -1,0 +1,153 @@
+# EMQX staging — один узел (решение ОВ-8: 5.8.6), конфигурация — тот же
+# deploy/emqx, что в dev и тестах (R0.3.3): слушатель устройств 1883
+# (токен JWT, ACL, ограничение частоты) и слушатель сервисов 1884.
+#
+# Почему не официальный чарт emqx/emqx: он кладёт переменные emqxConfig в
+# ConfigMap (секрет токенов устройств и пароль панели оказались бы в
+# ConfigMap — дефект по 11-cicd-and-environments.md, раздел 5.1), а его
+# Service не публикует слушатель сервисов 1884. Кластер из трёх узлов
+# (R2.0.x) — EMQX Operator.
+#
+# ConfigMap emqx-config (emqx.conf, acl.conf) создаёт install.sh из
+# deploy/emqx; Secret emqx — тоже он.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: emqx
+  labels:
+    app.kubernetes.io/name: emqx
+spec:
+  serviceName: emqx-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: emqx
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: emqx
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: emqx
+          image: emqx/emqx:5.8.6
+          env:
+            # Имя узла и cookie — для одного узла; с кластером (R2.0.x)
+            # имя выводится из DNS пода.
+            - name: EMQX_NODE__NAME
+              value: emqx@127.0.0.1
+            - name: EMQX_NODE__COOKIE
+              valueFrom:
+                secretKeyRef: {name: emqx, key: node-cookie}
+            - name: EMQX_DASHBOARD__DEFAULT_USERNAME
+              value: admin
+            - name: EMQX_DASHBOARD__DEFAULT_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: emqx, key: dashboard-password}
+            # Секрет HMAC токенов устройств — тот же, что
+            # ALVEOLA_MQTT__DEVICE_TOKEN_SECRET (R0.3.3).
+            - name: EMQX_LISTENERS__TCP__DEFAULT__AUTHENTICATION__1__SECRET
+              valueFrom:
+                secretKeyRef: {name: emqx, key: device-token-secret}
+          ports:
+            - {name: mqtt, containerPort: 1883}
+            - {name: mqtt-internal, containerPort: 1884}
+            - {name: dashboard, containerPort: 18083}
+          readinessProbe:
+            tcpSocket: {port: mqtt-internal}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /status, port: dashboard}
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          # Корневая ФС только для чтения: брокер пишет данные (том data),
+          # журнал и временные файлы — отдельные тома.
+          volumeMounts:
+            - {name: log, mountPath: /opt/emqx/log}
+            - {name: tmp, mountPath: /tmp}
+            - {name: config, mountPath: /opt/emqx/etc/emqx.conf, subPath: emqx.conf, readOnly: true}
+            - {name: config, mountPath: /opt/emqx/etc/acl.conf, subPath: acl.conf, readOnly: true}
+            # Учётная запись подписчика конвейера приёма (слушатель 1884)
+            # с паролем staging — Secret, а не deploy/emqx/auth-bootstrap.csv
+            # с паролем dev.
+            - {name: auth, mountPath: /opt/emqx/etc/auth-bootstrap.csv, subPath: auth-bootstrap.csv, readOnly: true}
+            - {name: data, mountPath: /opt/emqx/data}
+      volumes:
+        - name: log
+          emptyDir: {sizeLimit: 256Mi}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+        - name: config
+          configMap: {name: emqx-config}
+        - name: auth
+          secret: {secretName: emqx, items: [{key: auth-bootstrap.csv, path: auth-bootstrap.csv}]}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Слушатель сервисов (1884) и панель — только внутри кластера.
+apiVersion: v1
+kind: Service
+metadata:
+  name: emqx
+  labels:
+    app.kubernetes.io/name: emqx
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: emqx
+  ports:
+    - {name: mqtt-internal, port: 1884, targetPort: mqtt-internal}
+    - {name: mqtt, port: 1883, targetPort: mqtt}
+    - {name: dashboard, port: 18083, targetPort: dashboard}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: emqx-headless
+  labels:
+    app.kubernetes.io/name: emqx
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: emqx
+  ports:
+    - {name: mqtt, port: 1883}
+---
+# Слушатель устройств (1883) — наружу, балансировщиком уровня 4
+# (12-deployment-plan.md, раздел 1.2). На R0 — без TLS: токен устройства
+# идёт открытым текстом, поэтому доступ ограничен сетями тестовых
+# устройств (loadBalancerSourceRanges — install.sh, переменная
+# STAGING_DEVICE_CIDRS). С R1.1.4 — слушатель 8883 с mTLS, и 1883
+# закрывается.
+apiVersion: v1
+kind: Service
+metadata:
+  name: emqx-devices
+  labels:
+    app.kubernetes.io/name: emqx
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: emqx
+  ports:
+    - {name: mqtt, port: 1883, targetPort: mqtt}

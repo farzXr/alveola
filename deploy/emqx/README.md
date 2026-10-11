@@ -3,7 +3,7 @@
 Конфигурация брокера EMQX 5.8.6 (решение ОВ-8) тестового контура R0
 (задача R0.3.3). Одни и те же файлы использует локальное окружение
 (`deploy/compose`), интеграционные тесты (`internal/platform/testkit`,
-`testkit.EMQX`) и `staging` (Helm, R0.3.9).
+`testkit.EMQX`) и `staging` (`deploy/staging/install.sh`: ConfigMap из этих файлов, R0.3.9).
 
 | Файл | Куда монтируется | Назначение |
 |---|---|---|

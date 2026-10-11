@@ -1,0 +1,138 @@
+{{- /*
+Процесс alveola serve: клиентский API (8000), консоль поддержки (8001),
+служебный слушатель (9090: /healthz, /readyz, /metrics).
+
+Выкат — RollingUpdate с maxUnavailable: 0 (R0.3.9): новая реплика
+поднимается и становится готовой до остановки старой. Синее-зелёное
+развёртывание монолита-потребителя (11-cicd-and-environments.md,
+раздел 3.2) — задача R0.10.5.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "alveola.fullname" . }}
+  labels:
+    {{- include "alveola.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  replicas: {{ .Values.replicaCount }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "alveola.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        {{- include "alveola.labels" . | nindent 8 }}
+        app.kubernetes.io/component: server
+      annotations:
+        # Prometheus кластера опрашивает служебный порт (R0.3.8:
+        # alveola_pipeline_alert_latency_seconds и остальные метрики).
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: {{ include "alveola.fullname" . }}
+      # Без переменных ссылок на сервисы: Kubernetes добавил бы в окружение
+      # ALVEOLA_PG_RW_SERVICE_HOST, ALVEOLA_SERVICE_PORT и т. п. (сервисы
+      # alveola-pg-rw, alveola), а неизвестный ключ ALVEOLA_* — ошибка
+      # загрузки конфигурации (00-conventions.md, раздел 5).
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Больше http.shutdown_timeout (20 с) с запасом на preStop: запросы
+      # в полёте завершаются до SIGKILL.
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      {{- if eq .Values.podAntiAffinity "required" }}
+      # Реплики на разных узлах (11-cicd-and-environments.md, раздел 4.2):
+      # отказ узла не останавливает конвейер приёма и оценку правил.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: kubernetes.io/hostname
+              labelSelector:
+                matchLabels:
+                  {{- include "alveola.selectorLabels" . | nindent 18 }}
+                  app.kubernetes.io/component: server
+      {{- else }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "alveola.selectorLabels" . | nindent 20 }}
+                    app.kubernetes.io/component: server
+      {{- end }}
+      containers:
+        - name: alveola
+          image: {{ include "alveola.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: support
+              containerPort: 8001
+            - name: ops
+              containerPort: 9090
+          env:
+            # Идентификатор экземпляра — имя пода: у каждой реплики свой
+            # идентификатор клиента MQTT (R0.3.4) и своя метка журналов.
+            - name: ALVEOLA_APP__INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- include "alveola.configEnv" . | trim | nindent 12 }}
+          envFrom:
+            # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD, ALVEOLA_MQTT__PASSWORD,
+            # ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_SMTP__PASSWORD: Secret
+            # создаёт администратор (deploy/staging/README.md); DSN
+            # владельца схем процессу serve не выдаётся.
+            - secretRef:
+                name: {{ .Values.secrets.app }}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: ops
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: ops
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            # /readyz проверяет PostgreSQL и снимается при остановке
+            # (R0.2.3): балансировщик перестаёт направлять запросы.
+            httpGet:
+              path: /readyz
+              port: ops
+            periodSeconds: 5
+            failureThreshold: 2
+          lifecycle:
+            # Пауза до SIGTERM: пока kube-proxy и Ingress убирают под из
+            # балансировки, новые запросы ещё приходят и обслуживаются.
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- include "alveola.containerSecurityContext" . | nindent 12 }}

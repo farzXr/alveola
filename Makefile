@@ -60,6 +60,8 @@ OSV_SCANNER_VERSION   := v2.6.0
 GOSEC_VERSION         := v2.29.0
 ACTIONLINT_VERSION    := v1.7.12
 SYFT_VERSION          := v1.54.0
+HELM_VERSION          := v4.3.0
+KUBECONFORM_VERSION   := v0.7.0
 
 TOOL_golangci-lint := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 TOOL_gitleaks      := github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION)
@@ -68,9 +70,24 @@ TOOL_osv-scanner   := github.com/google/osv-scanner/v2/cmd/osv-scanner@$(OSV_SCA
 TOOL_gosec         := github.com/securego/gosec/v2/cmd/gosec@$(GOSEC_VERSION)
 TOOL_actionlint    := github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 TOOL_syft          := github.com/anchore/syft/cmd/syft@$(SYFT_VERSION)
-GO_TOOLS := golangci-lint gitleaks govulncheck osv-scanner gosec actionlint syft
+TOOL_helm          := helm.sh/helm/v4/cmd/helm@$(HELM_VERSION)
+TOOL_kubeconform   := github.com/yannh/kubeconform/cmd/kubeconform@$(KUBECONFORM_VERSION)
+GO_TOOLS := golangci-lint gitleaks govulncheck osv-scanner gosec actionlint syft helm kubeconform
 
 GOLANGCI_LINT ?= golangci-lint
+HELM          ?= helm
+KUBECONFORM   ?= kubeconform
+
+# Чарт монолита и окружение staging (R0.3.9). Версия Kubernetes проверки
+# схем — нижняя граница кластеров Selectel (R0.0.4).
+HELM_CHART      := deploy/helm/alveola
+HELM_NAMESPACE  := alveola
+K8S_VERSION     := 1.34.0
+# Схемы CRD операторов (CloudNativePG, Altinity) — из каталога datree:
+# в стандартном наборе kubeconform их нет.
+KUBECONFORM_FLAGS := -strict -summary -kubernetes-version $(K8S_VERSION) \
+	-schema-location default \
+	-schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 
 # Инструменты на Node.js запускаются через npx с закреплённой версией:
 # корневой package.json принадлежит монорепозиторию клиента (R0.9.1), и
@@ -206,7 +223,7 @@ gen-check: gen ## Сгенерированный код совпадает с к
 # --- Шаг 1. Lint -------------------------------------------------------
 
 .PHONY: lint
-lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci ## Шаг 1: все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm ## Шаг 1: все статические проверки
 
 .PHONY: lint-go
 lint-go: ## golangci-lint, включая depguard (границы модулей)
@@ -248,6 +265,14 @@ lint-diagrams: ## Разбор и полный рендеринг диаграм
 .PHONY: lint-ci
 lint-ci: ## actionlint по описаниям конвейера .github/workflows
 	actionlint
+
+.PHONY: lint-helm
+lint-helm: ## helm lint и схемы Kubernetes чарта (staging) и манифестов deploy/staging (kubeconform)
+	@# Тег образа обязателен шаблоном; для проверки — любой, кроме latest.
+	$(HELM) lint $(HELM_CHART) -f $(HELM_CHART)/values-staging.yaml --set image.tag=lint
+	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-staging.yaml \
+		--set image.tag=lint | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+	kubectl kustomize deploy/staging | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 
 # --- Шаг 2. Secrets ----------------------------------------------------
 
@@ -320,6 +345,24 @@ sbom: ## Шаг 8: перечень состава образа (CycloneDX) в d
 push: ## Опубликовать образ в реестр (вход — docker login заранее)
 	docker push $(IMAGE):$(IMAGE_TAG)
 
+# --- Выкат (R0.3.9) -----------------------------------------------------
+
+# Выпуски Helm — в ConfigMap, а не в Secret (хранилище Helm по умолчанию):
+# учётной записи конвейера ci-deployer чтение Secret запрещено (R0.0.4,
+# шаг 7), а выпуск этого чарта секретов не содержит — чарт только
+# ссылается на Secret, которые создаёт install.sh. helm, вызванный
+# вручную, должен получить ту же переменную, иначе выпуска «не видит».
+export HELM_DRIVER ?= configmap
+
+.PHONY: deploy-staging
+deploy-staging: ## Выкат чарта в staging: helm upgrade --install, образ $(IMAGE):$(IMAGE_TAG) (KUBECONFIG — кластер staging)
+	@# Миграции — хук pre-upgrade чарта; отказ хука или неготовность
+	@# подов откатывает выпуск к предыдущему (--rollback-on-failure).
+	$(HELM) upgrade --install alveola $(HELM_CHART) -n $(HELM_NAMESPACE) \
+		-f $(HELM_CHART)/values-staging.yaml \
+		--set image.repository=$(IMAGE) --set image.tag=$(IMAGE_TAG) \
+		--wait --rollback-on-failure --timeout 10m --history-max 10
+
 # --- Шаг 10. Security scan ---------------------------------------------
 
 .PHONY: sec
@@ -334,8 +377,9 @@ sec-image: ## Trivy по образу: уязвимости HIGH и CRITICAL с 
 	$(TRIVY) image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed $(IMAGE):$(IMAGE_TAG)
 
 .PHONY: sec-config
-sec-config: ## Trivy по описаниям инфраструктуры (Dockerfile, далее Helm)
-	$(TRIVY) config --exit-code 1 --severity HIGH,CRITICAL --skip-dirs docs .
+sec-config: ## Trivy по описаниям инфраструктуры (Dockerfile, чарт, deploy/staging)
+	@# Тег образа обязателен шаблоном чарта: без него Trivy пропустил бы чарт.
+	$(TRIVY) config --exit-code 1 --severity HIGH,CRITICAL --skip-dirs docs --helm-set image.tag=trivy-scan .
 
 # --- Шаг 13. Clients (R0.9.1) -------------------------------------------
 #
