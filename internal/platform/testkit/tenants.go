@@ -27,6 +27,9 @@ type Tenant struct {
 	Probes []uuid.UUID
 	// AuditIDs — записи audit.audit_log о действиях над организацией (R0.2.7).
 	AuditIDs []uuid.UUID
+	// OutboxIDs — неопубликованные записи исходящей таблицы-образца
+	// testkit.outbox (R0.2.8): на них проверяется строка И-3 реестра.
+	OutboxIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -36,8 +39,9 @@ type Tenants struct {
 
 // TwoTenants создаёт в базе db две организации, tenant-A и tenant-B, с
 // ресурсами каждая (10-test-strategy.md, раздел 5, шаг 1; 00-conventions.md,
-// раздел 12): строки таблицы-образца testkit.tenant_probe и записи
-// журнала аудита audit.audit_log. Задача, добавляющая таблицу
+// раздел 12): строки таблицы-образца testkit.tenant_probe, записи
+// исходящей таблицы-образца testkit.outbox и записи журнала аудита
+// audit.audit_log. Задача, добавляющая таблицу
 // организации, дополняет Tenant её идентификаторами и эту функцию — их
 // созданием.
 //
@@ -95,6 +99,20 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		}
 		tenant.Probes = append(tenant.Probes, id)
 	}
+
+	// Запись outbox — тем же путём, что outbox.Writer.Enqueue: рабочая
+	// роль в транзакции с контекстом организации. Пакет outbox фикстуре
+	// недоступен: он импортирует pg, а тесты pg импортируют testkit.
+	outboxID := uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO testkit.outbox (id, tenant_id, relation_key, kind, topic, event_type,
+		                            payload, created_at)
+		VALUES ($1, $2, $3, 'DOMAIN_EVENT', 'testkit.fixture.v1', 'alveola.testkit.v1.Fixture',
+		        '{}', now())`,
+		outboxID, tenant.ID, tenant.ID.String()); err != nil {
+		return err
+	}
+	tenant.OutboxIDs = append(tenant.OutboxIDs, outboxID)
 
 	// Журнал аудита пишет только роль alveola_audit_writer (pg.AuditPool);
 	// модели Bob модуля admin фикстуре недоступны по правилам depguard,

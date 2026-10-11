@@ -20,6 +20,11 @@ psql:
   shared_schema: public
   # Идентификаторы — github.com/google/uuid (00-conventions.md, раздел 6).
   uuid_pkg: google
+  # Исходящая таблица-образец testkit.outbox (R0.2.8) моделей не получает:
+  # пакет platform/outbox работает с таблицей любой схемы и пишет запросы
+  # SQL-строкой (имя схемы — параметр), а фикстура вставляет строку так же.
+  except:
+    testkit.outbox:
 
 # Без псевдонима имя модели получает префикс схемы (TestkitTenantProbe):
 # так Bob различает одноимённые таблицы разных схем. В одном файле

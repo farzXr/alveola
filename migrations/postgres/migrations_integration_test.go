@@ -43,19 +43,31 @@ func TestRun_StatusAndIdempotentUp(t *testing.T) {
 }
 
 // Миграция журнала аудита откат отвергает: down не удаляет журнал
-// (NFR-AUD-1), и все миграции остаются применёнными.
+// (NFR-AUD-1). Миграции после неё откатываются по одной, пока откат не
+// дойдёт до журнала; сама она и все предшествующие остаются применёнными.
 func TestRun_DownRefusedForAuditLog(t *testing.T) {
 	t.Parallel()
 	db := testkit.PostgresDatabase(t)
 	var out bytes.Buffer
 
-	err := pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandDown, &out)
+	var err error
+	for range 100 { // больше, чем миграций: цикл кончается ошибкой отката
+		if err = pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandDown, &out); err != nil {
+			break
+		}
+	}
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "журнал аудита не удаляется откатом миграции")
 
 	out.Reset()
 	require.NoError(t, pgmigrations.Run(t.Context(), db.OwnerDSN, pgmigrations.CommandStatus, &out))
-	assert.NotContains(t, out.String(), "не применена")
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		// Номер миграции — до первого подчёркивания; номера одной длины
+		// сравниваются как строки.
+		if version, _, _ := strings.Cut(line, "_"); version <= "0020701" {
+			assert.NotContains(t, line, "не применена", "миграция до журнала аудита включительно применена")
+		}
+	}
 }
 
 // Схема platform существует, её USAGE есть у рабочей роли и нет у PUBLIC;

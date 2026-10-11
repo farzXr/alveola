@@ -40,7 +40,9 @@ type registryRow struct {
 var registry = []registryRow{
 	{ID: "И-1", Role: pg.RoleBinder, Tables: []string{"devices.devices"}},
 	{ID: "И-2", Role: pg.RolePlatformAdmin, Present: devicesFunctionsPresent},
-	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox"}},
+	// testkit.outbox — исходящая таблица-образец, созданная той же
+	// функцией platform.create_outbox, что и таблицы модулей (R0.2.8).
+	{ID: "И-3", Role: pg.RoleOutboxPublisher, Tables: []string{"tenants.outbox", "devices.outbox", "rules.outbox", "testkit.outbox"}, Check: checkOutboxPublisher},
 	{ID: "И-4", Role: pg.RoleValidator, Tables: []string{"devices.devices"}},
 	{ID: "И-5", Role: pg.RoleInvitationReader, Tables: []string{"tenants.invitations"}},
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants"}},
@@ -212,4 +214,91 @@ func checkAuditReader(t *testing.T, e *env) {
 		assert.ElementsMatch(t, e.tenants.A.AuditIDs, ids)
 		return nil
 	}))
+}
+
+// checkOutboxPublisher — И-3 (TC-NFR-SEC7-02): публикатор читает записи
+// всех организаций и меняет только колонки аренды; изменение тела,
+// вставка и удаление отклоняются. Рабочая роль только добавляет записи
+// своей организации и не читает таблицу. Проверяется на образце
+// testkit.outbox; у каждой существующей таблицы модуля — тот же шаблон
+// защиты, что у образца (таблицы создаёт одна функция).
+func checkOutboxPublisher(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+
+	// И-3 tenant-isolation.md: чтение записей разных организаций.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleOutboxPublisher, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id FROM testkit.outbox`)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		want := append(slices.Clone(e.tenants.A.OutboxIDs), e.tenants.B.OutboxIDs...)
+		assert.ElementsMatch(t, want, ids, "публикатор видит записи обеих организаций")
+
+		// Колонки аренды и отметки изменяются.
+		_, err = tx.Exec(ctx, `
+			UPDATE testkit.outbox
+			SET locked_until = now(), attempts = attempts + 1, last_error = 'x', published_at = now()
+			WHERE id = $1`, e.tenants.A.OutboxIDs[0])
+		return err
+	}))
+
+	for _, stmt := range []string{
+		`UPDATE testkit.outbox SET payload = '{"x":1}'`,
+		`UPDATE testkit.outbox SET tenant_id = gen_random_uuid()`,
+		`INSERT INTO testkit.outbox (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
+		 VALUES (gen_random_uuid(), gen_random_uuid(), 'k', 'DOMAIN_EVENT', 't', 'e', '{}', now())`,
+		`DELETE FROM testkit.outbox`,
+	} {
+		// И-3 tenant-isolation.md: операция за пределами прав публикатора.
+		err := e.pool.InSystemTx(ctx, pg.RoleOutboxPublisher, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "публикатор: %s", stmt)
+	}
+
+	// Рабочая роль: чтение отклоняется правами, запись чужой организации —
+	// политикой WITH CHECK, своей — проходит.
+	err := e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT 1 FROM testkit.outbox`)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "рабочая роль читает outbox")
+	insert := func(tenant uuid.UUID) error {
+		return e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO testkit.outbox (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
+				VALUES (gen_random_uuid(), $1, 'k', 'DOMAIN_EVENT', 't', 'e', '{}', now())`, tenant)
+			return err
+		})
+	}
+	assert.NoError(t, insert(e.tenants.A.ID), "запись своей организации")
+	assert.Equal(t, "42501", pgCode(insert(e.tenants.B.ID)), "запись чужой организации")
+
+	// Таблицы модулей защищены тем же шаблоном, что образец.
+	reference := policiesOf(t, e, "testkit.outbox")
+	require.Len(t, reference, 3, "политики образца: tenant_isolation, publisher_read, publisher_lease")
+	for _, table := range []string{"tenants.outbox", "devices.outbox", "rules.outbox"} {
+		var exists bool
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists))
+		if !exists {
+			continue
+		}
+		assert.Equal(t, reference, policiesOf(t, e, table), "%s: политики отличаются от шаблона", table)
+	}
+}
+
+// policiesOf — политики таблицы в виде «имя:команда:роли».
+func policiesOf(t *testing.T, e *env, table string) []string {
+	t.Helper()
+	rows, err := e.admin.Query(t.Context(), `
+		SELECT polname || ':' || polcmd::text || ':' || array_to_string(polroles::regrole[], ',')
+		FROM pg_policy WHERE polrelid = $1::regclass ORDER BY 1`, table)
+	require.NoError(t, err)
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	return out
 }

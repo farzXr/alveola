@@ -2,7 +2,7 @@ package testkit
 
 import (
 	"context"
-	_ "embed" // таблица-образец изоляции
+	_ "embed" // таблицы-образцы изоляции и outbox
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +26,14 @@ import (
 //
 //go:embed sql/tenant_probe.sql
 var tenantProbeSQL string
+
+// testkitOutboxSQL создаёт исходящую таблицу-образец testkit.outbox
+// функцией platform.create_outbox (R0.2.8) — той же, которой миграции
+// модулей создают свои outbox. Выполняется после tenantProbeSQL: схема
+// testkit создаётся там.
+//
+//go:embed sql/testkit_outbox.sql
+var testkitOutboxSQL string
 
 // Учётные данные тестового сервера. Пароли пользователей входа
 // передаются в deploy/postgres/bootstrap.sql так же, как в dev и в
@@ -148,7 +156,8 @@ func startPostgres() (*pgServer, error) {
 }
 
 // prepareTemplate применяет миграции к шаблону один раз на контейнер —
-// от владельца схем, как в dev и в кластере, — и создаёт таблицу-образец.
+// от владельца схем, как в dev и в кластере, — и создаёт таблицы-образцы
+// (sql/*.sql в порядке имён — тот же порядок, что в scripts/gen-db.sh).
 // Каждая база теста клонируется уже со схемой, групповые роли общие для
 // кластера. Соединения с шаблоном закрываются до первого клонирования:
 // CREATE DATABASE ... TEMPLATE отказывает, если у шаблона есть сеансы.
@@ -162,8 +171,13 @@ func (s *pgServer) prepareTemplate(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, conn.Close(context.WithoutCancel(ctx))) }()
-	if _, err := conn.Exec(ctx, tenantProbeSQL); err != nil {
-		return fmt.Errorf("таблица-образец: %w", err)
+	for _, q := range []struct{ name, sql string }{
+		{"tenant_probe.sql", tenantProbeSQL},
+		{"testkit_outbox.sql", testkitOutboxSQL},
+	} {
+		if _, err := conn.Exec(ctx, q.sql); err != nil {
+			return fmt.Errorf("таблица-образец %s: %w", q.name, err)
+		}
 	}
 	return nil
 }
