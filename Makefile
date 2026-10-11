@@ -405,7 +405,7 @@ test-isolation: ## Шаг 12: обязательный набор изоляци
 	$(GO) test -race -tags=isolation ./test/isolation/...
 
 .PHONY: mutate-isolation
-mutate-isolation: ## Шаг 12: мутации четырёх точек (RLS, SQL-предикат, Gateway, движок авторизации) обязаны ронять набор изоляции
+mutate-isolation: ## Шаг 12: мутации четырёх точек (RLS, SQL-предикат, Gateway, движок авторизации) и слоя площадок обязаны ронять набор изоляции
 	GO=$(GO) bash scripts/mutate-isolation.sh
 
 # --- E2E (R0.10.2) ------------------------------------------------------

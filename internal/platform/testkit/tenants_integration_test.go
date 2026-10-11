@@ -82,3 +82,35 @@ func TestTwoTenants(t *testing.T) {
 		assert.Equal(t, 1, n, "%s: пустая площадка", tenant.Name)
 	}
 }
+
+// Слой площадок (R1.3.10): вторая площадка, закреплённые устройства с
+// тревогами, проекция площадок и участник только с ролью на site-A1 —
+// строки видны суперпользователю, у участника нет роли организации.
+func TestSiteLayer(t *testing.T) {
+	t.Parallel()
+	db := testkit.PostgresDatabase(t)
+	tt := testkit.TwoTenants(t, db)
+	s := testkit.SiteLayer(t, db, tt.A)
+	assert.Equal(t, tt.A.SiteIDs[0], s.SiteA1)
+	assert.Equal(t, tt.A.DeviceIDs[0], s.Unassigned)
+
+	admin, err := pgx.Connect(t.Context(), db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+	var n int
+	require.NoError(t, admin.QueryRow(t.Context(), `
+		SELECT count(*) FROM devices.devices WHERE tenant_id = $1 AND (device_id, site_id) IN (($2, $3), ($4, $5))`,
+		tt.A.ID, s.DeviceA1, s.SiteA1, s.DeviceA2, s.SiteA2).Scan(&n))
+	assert.Equal(t, 2, n)
+	require.NoError(t, admin.QueryRow(t.Context(), `
+		SELECT count(*) FROM rules.alerts WHERE alert_id = $1 AND site_id = $2`, s.AlertA2, s.SiteA2).Scan(&n))
+	assert.Equal(t, 1, n)
+	var role *string
+	require.NoError(t, admin.QueryRow(t.Context(), `SELECT org_role FROM tenants.users WHERE user_id = $1`, s.SiteUser).
+		Scan(&role))
+	assert.Nil(t, role, "роли уровня организации нет")
+	require.NoError(t, admin.QueryRow(t.Context(), `
+		SELECT count(*) FROM tenants.user_site_roles WHERE user_id = $1 AND site_id = $2 AND role = 'OPERATOR'`,
+		s.SiteUser, s.SiteA1).Scan(&n))
+	assert.Equal(t, 1, n)
+}

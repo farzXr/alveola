@@ -57,6 +57,17 @@
 #   authz-grant — право организации выдаётся любой роли → наблюдатель
 #             отвязывает устройство (TC-FR51-01: 403 держит только движок).
 #
+# Слой площадок внутри организации (R1.3.10; шаги 10–11):
+#   authz-site — право площадки выдаётся по любой роли на любой площадке
+#             (не по площадке ресурса) → шаг 10: пользователь site-A1
+#             читает устройство site-A2;
+#   gateway-site-filter — перечни Gateway не сужают отбор областью
+#             действия роли площадки → шаг 10: в перечне устройств
+#             пользователя site-A1 — устройства site-A2 и нераспределённые;
+#   recipients-scope — отбор получателей оповещения не учитывает
+#             область действия → шаг 11: пользователь site-A1 получает
+#             оповещение о тревоге site-A2.
+#
 # Использование: scripts/mutate-isolation.sh [имя мутации...]
 # (make mutate-isolation — все мутации; с именами — только названные).
 # Нужен Docker.
@@ -112,6 +123,9 @@ MUTATIONS=(
     "authz-org|internal/platform/authz/embedded.go|slurp|s/\n\t\tif r\.ID != s\.TenantID\.String\(\) \{\n\t\t\treturn false, nil\n\t\t\}//|TestStep7_AuthzLayer|СЛОЙ AUTHZ"
     "authz-device|internal/platform/authz/embedded.go|slurp|s/(e\.locators\.Device, s, r\)\n\t\tif) err != nil \x7c\x7c !found \{/\$1 _ = found; err != nil {/|TestStep7_AuthzLayer|СЛОЙ AUTHZ"
     "authz-grant|internal/platform/authz/embedded.go|slurp|s/return role != \"\" && slices\.Contains\(orgPermissions\[p\], role\)/return role != \"\"/|TestStep7_TC_FR51_01|TC-FR51-01"
+    "authz-site|internal/platform/authz/embedded.go|slurp|s/siteGrants\(roles\.Sites\[place\.SiteID\], base\)/len(roles.Sites) > 0/g|TestStep10|ИЗОЛЯЦИЯ ПЛОЩАДОК НАРУШЕНА"
+    "gateway-site-filter|internal/gateway/adapter/httpin/access.go|slurp|s/\tif sc\.OrgWide \{\n\t\treturn requested, unassigned, true/\tif true {\n\t\treturn requested, unassigned, true/|TestStep10|ИЗОЛЯЦИЯ ПЛОЩАДОК НАРУШЕНА"
+    "recipients-scope|internal/notification/app/recipients/recipients.go|slurp|s/if !allowed\[m\.UserID\] \{/if false \&\& !allowed[m.UserID] {/|TestStep11|ОПОВЕЩЕНИЕ ВНЕ ОБЛАСТИ ДЕЙСТВИЯ"
 )
 
 survived=0
