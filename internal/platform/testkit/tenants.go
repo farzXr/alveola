@@ -39,8 +39,9 @@ type Tenants struct {
 
 // TwoTenants создаёт в базе db две организации, tenant-A и tenant-B, с
 // ресурсами каждая (10-test-strategy.md, раздел 5, шаг 1; 00-conventions.md,
-// раздел 12): строки таблицы-образца testkit.tenant_probe, записи
-// исходящей таблицы-образца testkit.outbox и записи журнала аудита
+// раздел 12): строка реестра организаций tenants.tenants (R0.3.1),
+// строки таблицы-образца testkit.tenant_probe, записи исходящей
+// таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
 // организации, дополняет Tenant её идентификаторами и эту функцию — их
 // созданием.
@@ -85,6 +86,16 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		}
 	}()
 	if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenant.ID.String()); err != nil {
+		return err
+	}
+	// Строка реестра организаций (R0.3.1). Модели модуля tenant фикстуре
+	// недоступны по правилам depguard (platform не импортирует модули),
+	// поэтому — SQL-строкой с теми же значениями, что даёт служебное
+	// создание организации на пробном тарифе.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO tenants.tenants (tenant_id, name, plan, status, trial_ends_at)
+		VALUES ($1, $2, 'TRIAL', 'TRIAL', now() + interval '14 days')`,
+		tenant.ID, tenant.Name); err != nil {
 		return err
 	}
 	exec := bobpgx.NewTx(tx, nil)

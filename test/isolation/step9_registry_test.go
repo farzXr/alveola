@@ -26,8 +26,11 @@ type registryRow struct {
 	// Tables — таблицы, на которые роли допустимо иметь права. Права на
 	// любую другую таблицу — нарушение правила 2 реестра.
 	Tables []string
-	// Present сообщает, существуют ли объекты строки; nil — существует
-	// хотя бы одна из Tables.
+	// Present сообщает, существуют ли объекты строки; nil — роли выдано
+	// право хотя бы на одну из Tables либо на них есть политика для роли.
+	// Признак — права и политики роли, а не существование таблицы: одна
+	// таблица обслуживает несколько строк (devices.devices — И-1, И-4,
+	// И-8), а создаёт её задача только одной из них (R0.3.2 — И-4).
 	Present func(ctx context.Context, conn *pgx.Conn) (bool, error)
 	// Check — проверка строки: разрешённая операция выполняется, любая
 	// за пределами политики или прав — отклоняется. Добавляется задачей,
@@ -68,15 +71,21 @@ func (r registryRow) present(t *testing.T, e *env) bool {
 		require.NoError(t, err)
 		return ok
 	}
-	for _, table := range r.Tables {
-		var exists bool
-		require.NoError(t, e.admin.QueryRow(t.Context(),
-			`SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists))
-		if exists {
-			return true
-		}
-	}
-	return false
+	var granted bool
+	require.NoError(t, e.admin.QueryRow(t.Context(), `
+		SELECT EXISTS (
+		    SELECT 1 FROM information_schema.role_table_grants
+		    WHERE grantee = $1 AND table_schema || '.' || table_name = ANY ($2)
+		    UNION ALL
+		    SELECT 1 FROM information_schema.column_privileges
+		    WHERE grantee = $1 AND table_schema || '.' || table_name = ANY ($2)
+		    UNION ALL
+		    SELECT 1 FROM pg_policy p
+		    JOIN pg_class c ON c.oid = p.polrelid
+		    JOIN pg_namespace n ON n.oid = c.relnamespace
+		    WHERE $1::regrole = ANY (p.polroles) AND n.nspname || '.' || c.relname = ANY ($2))`,
+		string(r.Role), r.Tables).Scan(&granted))
+	return granted
 }
 
 // Реестр в наборе совпадает с перечнем ролей в коде (pg.SystemRoles) и с

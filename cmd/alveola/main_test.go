@@ -35,3 +35,10 @@ func TestRun_MigrateUsage(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "alveola migrate up|down|status")
 }
+
+func TestRun_TenantUsage(t *testing.T) {
+	t.Parallel()
+	err := run(t.Context(), []string{"tenant"}, &bytes.Buffer{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "alveola tenant create --name")
+}

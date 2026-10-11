@@ -1,0 +1,186 @@
+//go:build integration
+
+package app_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/config"
+	"alveola/internal/platform/pg"
+	"alveola/internal/platform/testkit"
+	"alveola/internal/tenant/adapter/repo"
+	"alveola/internal/tenant/app"
+	"alveola/internal/tenant/domain"
+	"alveola/internal/tenant/port"
+)
+
+type env struct {
+	db    testkit.PostgresDB
+	pool  *pg.Pool
+	clock *clock.Fake
+	svc   *app.Service
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	db := testkit.PostgresDatabase(t)
+	pool, closePool, err := pg.New(t.Context(), config.PG{DSN: config.Secret(db.AppDSN), MaxConns: 4})
+	require.NoError(t, err)
+	t.Cleanup(closePool)
+	clk := clock.NewFake(time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC))
+	return &env{
+		db:    db,
+		pool:  pool,
+		clock: clk,
+		svc:   app.New(pool, repo.NewTenantRepo(), domain.DefaultPlanCatalog(), clk),
+	}
+}
+
+// Результат задачи R0.3.1: организация создаётся служебной командой и
+// существует в схеме tenants под RLS.
+func TestCreateTenant_PersistsUnderRLS(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+
+	created, err := e.svc.CreateTenant(ctx, port.CreateTenantRequest{Name: "Школа № 5"})
+	require.NoError(t, err)
+	tn := created.Tenant
+	assert.Equal(t, byte(7), byte(tn.TenantID.Version()), "идентификатор — UUIDv7")
+	assert.Equal(t, port.PlanTrial, tn.Plan, "тариф по умолчанию — PLAN_TRIAL")
+	assert.Equal(t, port.StatusTrial, tn.Status)
+	assert.Equal(t, e.clock.Now().Add(14*24*time.Hour), tn.TrialEndsAt)
+
+	got, err := e.svc.GetTenant(ctx, port.GetTenantRequest{TenantID: tn.TenantID})
+	require.NoError(t, err)
+	assert.Equal(t, tn, got.Tenant)
+
+	// Строка видна только в контексте своей организации: без контекста и
+	// в контексте другой организации выборка пуста.
+	require.NoError(t, e.pool.InTenantTx(ctx, uuid.New(), func(tx pgx.Tx) error {
+		var n int
+		require.NoError(t, tx.QueryRow(ctx, `SELECT count(*) FROM tenants.tenants`).Scan(&n))
+		assert.Zero(t, n, "в контексте другой организации строка не видна")
+		return nil
+	}))
+	require.NoError(t, e.pool.InPlatformTx(ctx, func(tx pgx.Tx) error {
+		var n int
+		require.NoError(t, tx.QueryRow(ctx, `SELECT count(*) FROM tenants.tenants`).Scan(&n))
+		assert.Zero(t, n, "без контекста организации строки не видны")
+		return nil
+	}))
+}
+
+// Чужая и несуществующая организация неразличимы: NotFound (FR-51).
+func TestGetTenant_UnknownIsNotFound(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	_, err := e.svc.GetTenant(t.Context(), port.GetTenantRequest{TenantID: uuid.New()})
+	require.ErrorIs(t, err, domain.ErrTenantNotFound)
+	assert.True(t, apperr.Is(err, apperr.NotFound))
+
+	_, err = e.svc.GetPlanLimits(t.Context(), port.GetPlanLimitsRequest{TenantID: uuid.New()})
+	assert.True(t, apperr.Is(err, apperr.NotFound))
+
+	_, err = e.svc.GetTenant(t.Context(), port.GetTenantRequest{})
+	assert.True(t, apperr.Is(err, apperr.Invalid), "пустой идентификатор — ошибка входа")
+}
+
+func TestCreateTenant_InvalidInput(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	_, err := e.svc.CreateTenant(t.Context(), port.CreateTenantRequest{Name: " "})
+	require.ErrorIs(t, err, domain.ErrInvalidName)
+	assert.True(t, apperr.Is(err, apperr.Invalid))
+	require.Len(t, apperr.ViolationsOf(err), 1)
+	assert.Equal(t, "/name", apperr.ViolationsOf(err)[0].Pointer)
+
+	_, err = e.svc.CreateTenant(t.Context(), port.CreateTenantRequest{Name: "x", Plan: "GOLD"})
+	require.ErrorIs(t, err, domain.ErrUnknownPlan)
+	assert.True(t, apperr.Is(err, apperr.Invalid))
+}
+
+// GetPlanLimits отдаёт пределы тарифа; неистёкшее расширение их
+// перекрывает, истёкшее — нет (срок сравнивается с часами сервиса).
+func TestGetPlanLimits_TariffAndOverride(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+
+	created, err := e.svc.CreateTenant(ctx, port.CreateTenantRequest{Name: "Завод", Plan: port.PlanBasic})
+	require.NoError(t, err)
+	id := created.Tenant.TenantID
+	assert.Equal(t, port.StatusActive, created.Tenant.Status)
+
+	limits, err := e.svc.GetPlanLimits(ctx, port.GetPlanLimitsRequest{TenantID: id})
+	require.NoError(t, err)
+	assert.Equal(t, port.GetPlanLimitsResponse{
+		Plan: port.PlanBasic, DeviceLimit: 10, RulesPerDeviceLimit: 3, UserLimit: 5, SiteLimit: 1,
+		HistoryRetentionDays: 90, AvailableChannels: []port.Channel{port.ChannelEmail, port.ChannelPush},
+	}, limits)
+
+	// Расширение устанавливает консоль поддержки (SetCustomLimitOverride,
+	// R1); здесь — прямой записью суперпользователем.
+	expires := e.clock.Now().Add(24 * time.Hour)
+	admin, err := pgx.Connect(ctx, e.db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+	_, err = admin.Exec(ctx, `
+		UPDATE tenants.tenants
+		SET custom_limit_override = jsonb_build_object(
+		    'device_limit', 40, 'history_retention_days', 180, 'reason_code', 'PILOT',
+		    'granted_by', jsonb_build_object('type', 'PLATFORM_OPERATOR', 'id', 'op-1'),
+		    'expires_at', $2::timestamptz)
+		WHERE tenant_id = $1`, id, expires)
+	require.NoError(t, err)
+
+	limits, err = e.svc.GetPlanLimits(ctx, port.GetPlanLimitsRequest{TenantID: id})
+	require.NoError(t, err)
+	assert.True(t, limits.LimitsOverridden)
+	assert.Equal(t, expires, limits.OverrideExpiresAt)
+	assert.Equal(t, int32(40), limits.DeviceLimit)
+	assert.Equal(t, int32(180), limits.HistoryRetentionDays)
+	assert.Equal(t, int32(5), limits.UserLimit, "не переопределённый предел — из тарифа")
+
+	e.clock.Advance(25 * time.Hour)
+	limits, err = e.svc.GetPlanLimits(ctx, port.GetPlanLimitsRequest{TenantID: id})
+	require.NoError(t, err)
+	assert.False(t, limits.LimitsOverridden, "истёкшее расширение не действует")
+	assert.Equal(t, int32(10), limits.DeviceLimit)
+}
+
+// Ограничения таблицы отвергают противоречивую строку даже в обход
+// прикладного слоя: пробный тариф без даты окончания.
+func TestTenantsTable_Constraints(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	id := uuid.New()
+	err := e.pool.InTenantTx(ctx, id, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO tenants.tenants (tenant_id, name, plan, status)
+			VALUES ($1, 'x', 'TRIAL', 'TRIAL')`, id)
+		return err
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "tenants_trial_ends_check")
+
+	// Строка другой организации отвергается политикой WITH CHECK.
+	err = e.pool.InTenantTx(ctx, id, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO tenants.tenants (tenant_id, name, plan, status)
+			VALUES ($1, 'x', 'BASIC', 'ACTIVE')`, uuid.New())
+		return err
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "row-level security")
+}

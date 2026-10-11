@@ -1,0 +1,36 @@
+# Модели Bob схемы tenants (модуль tenant) — make gen-db (R0.3.1).
+# Строка подключения передаётся переменной PSQL_DSN из scripts/gen-db.sh.
+# Пояснения к параметрам — internal/platform/testkit/bobgen.yaml.
+
+psql:
+  driver: github.com/jackc/pgx/v5/stdlib
+  schemas:
+    - tenants
+  shared_schema: public
+  uuid_pkg: google
+  # Исходящая таблица tenants.outbox моделей не получает: в неё пишет
+  # platform/outbox SQL-строкой (имя схемы — параметр), R0.2.8.
+  except:
+    tenants.outbox:
+
+aliases:
+  tenants.tenants:
+    up_singular: Tenant
+    up_plural: Tenants
+    down_singular: tenant
+    down_plural: tenants
+
+type_system: database/sql
+
+plugins_preset: none
+plugins:
+  enums:
+    disabled: false
+  models:
+    disabled: false
+  where:
+    disabled: false
+  dberrors:
+    disabled: false
+
+no_tests: true
