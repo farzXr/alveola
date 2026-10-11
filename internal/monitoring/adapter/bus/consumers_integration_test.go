@@ -80,7 +80,8 @@ func newEnv(t *testing.T) *env {
 	events, err := b.Publisher(outbox.Table("rules"))
 	require.NoError(t, err)
 	r := repo.New()
-	consumers, err := bus.New(alerts.New(pool, r, r, r, events, clk), clk, sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)))
+	consumers, err := bus.New(alerts.New(alerts.Deps{Pool: pool, Rules: r, States: r, Alerts: r, Events: events, Clock: clk}), clk,
+		sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)))
 	require.NoError(t, err)
 	for _, s := range consumers.Subscriptions() {
 		require.NoError(t, b.Subscribe(s))

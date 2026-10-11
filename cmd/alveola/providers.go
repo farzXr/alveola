@@ -44,10 +44,12 @@ import (
 	"alveola/internal/identity/app/recovery"
 	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
+	monitoringjobs "alveola/internal/monitoring/adapter/jobs"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
 	monitoringapp "alveola/internal/monitoring/app"
 	"alveola/internal/monitoring/app/alertquery"
 	monitoringalerts "alveola/internal/monitoring/app/alerts"
+	monitoringrepeat "alveola/internal/monitoring/app/repeat"
 	monitoringrules "alveola/internal/monitoring/app/rules"
 	monitoringport "alveola/internal/monitoring/port"
 	notificationbus "alveola/internal/notification/adapter/bus"
@@ -616,17 +618,35 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driv
 // rulesOutbox — исходящая таблица модуля monitoring (0030501_rules_schema.sql).
 const rulesOutbox = outbox.Table("rules")
 
+// newMonitoringJobs — очередь заданий модуля monitoring в схеме rules
+// (решение Р-3, R0.7.4): напоминания по неподтверждённым тревогам.
+// Таблицы — Go-миграция 0030502_rules_river.go (R0.3.5).
+func newMonitoringJobs(pool *pg.Pool, logger *slog.Logger) (*MonitoringJobs, error) {
+	c, err := jobs.New(pool, jobs.Config{Schema: "rules", Logger: logger})
+	if err != nil {
+		return nil, err
+	}
+	return &MonitoringJobs{c}, nil
+}
+
 // newAlertLifecycle — оценка показаний и жизненный цикл тревог модуля
 // Monitoring & Rules (R0.3.5, R0.7.3): один экземпляр на процесс для
 // подписчика показаний и для закрытия тревог удалённого правила
-// (newMonitoringRules). События тревог — в rules.outbox.
-func newAlertLifecycle(pool *pg.Pool, bus *inproc.Bus, clk clock.Clock) (*monitoringalerts.Service, error) {
+// (newMonitoringRules). События тревог — в rules.outbox; напоминания —
+// задания очереди rules (R0.7.4), исполнитель регистрируется здесь, до
+// запуска очереди.
+func newAlertLifecycle(pool *pg.Pool, bus *inproc.Bus, q *MonitoringJobs, clk clock.Clock) (*monitoringalerts.Service, error) {
 	events, err := bus.Publisher(rulesOutbox)
 	if err != nil {
 		return nil, err
 	}
 	repo := monitoringrepo.New()
-	return monitoringalerts.New(pool, repo, repo, repo, events, clk), nil
+	svc := monitoringalerts.New(monitoringalerts.Deps{Pool: pool, Rules: repo, States: repo, Alerts: repo, Events: events,
+		Reminders: monitoringrepeat.New(q.Client, clk), Clock: clk})
+	if err := monitoringjobs.Register(q.Client, svc); err != nil {
+		return nil, err
+	}
+	return svc, nil
 }
 
 // newMonitoring собирает модуль Monitoring & Rules (R0.3.5): оценка

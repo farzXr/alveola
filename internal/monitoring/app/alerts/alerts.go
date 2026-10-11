@@ -9,13 +9,14 @@
 // записью: отказ между ними давал бы тревогу без оповещения.
 //
 // Объём: срабатывание с подавлением повтора (R0.3.5, R0.7.3), закрытие
-// тревог удалённого правила (R0.7.3). Напоминания — R0.7.4,
-// подтверждение — R0.7.5, закрытие по возврату — R0.7.6, тревога о
+// тревог удалённого правила (R0.7.3), напоминания (R0.7.4).
+// Подтверждение — R0.7.5, закрытие по возврату — R0.7.6, тревога о
 // потере связи — R0.7.7.
 package alerts
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -49,6 +50,10 @@ type Reading struct {
 // правила устройства по той же метрике (FR-21c) — с площадками (R1).
 type RuleSource interface {
 	DeviceRules(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) ([]domain.Rule, error)
+	// RepeatInterval — период напоминания правила ruleID (текущий, а не
+	// на момент срабатывания: изменение периода действует на следующее
+	// напоминание); false — правила нет (удалено).
+	RepeatInterval(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) (time.Duration, bool, error)
 }
 
 // StateStore — состояние оценки (10c/08). Отсутствие строки — NORMAL.
@@ -76,22 +81,49 @@ type AlertRepository interface {
 	// SaveLifecycle записывает состояние, подтверждение, закрытие, номер
 	// события и номер повтора тревоги.
 	SaveLifecycle(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) error
+	// LockAlert — тревога с блокировкой строки до конца транзакции; нет
+	// — ErrAlertNotFound.
+	LockAlert(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domainalerts.Alert, error)
 }
+
+// Reminders — планирование напоминаний (app/repeat.Scheduler; 10c/09,
+// RepeatScheduler) в транзакции изменения тревоги.
+type Reminders interface {
+	Schedule(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, after time.Duration) error
+}
+
+// ErrAlertNotFound — тревоги нет (или она другой организации).
+var ErrAlertNotFound = errors.New("monitoring: тревога не найдена")
 
 // Service — оценка показаний и жизненный цикл тревоги (10c/09,
 // LifecycleManager).
 type Service struct {
-	pool   *pg.Pool
-	rules  RuleSource
-	states StateStore
-	alerts AlertRepository
-	events msgbus.Publisher
-	clock  clock.Clock
+	pool      *pg.Pool
+	rules     RuleSource
+	states    StateStore
+	alerts    AlertRepository
+	events    msgbus.Publisher
+	reminders Reminders
+	clock     clock.Clock
 }
 
-// New собирает сервис. events — публикатор исходящей таблицы rules.outbox.
-func New(pool *pg.Pool, rules RuleSource, states StateStore, alerts AlertRepository, events msgbus.Publisher, clk clock.Clock) *Service {
-	return &Service{pool: pool, rules: rules, states: states, alerts: alerts, events: events, clock: clk}
+// Deps — зависимости сервиса. Events — публикатор исходящей таблицы
+// rules.outbox; Reminders — планировщик напоминаний (nil — напоминания не
+// планируются: тестам, которые их не проверяют, очередь river не нужна).
+type Deps struct {
+	Pool      *pg.Pool
+	Rules     RuleSource
+	States    StateStore
+	Alerts    AlertRepository
+	Events    msgbus.Publisher
+	Reminders Reminders
+	Clock     clock.Clock
+}
+
+// New собирает сервис.
+func New(d Deps) *Service {
+	return &Service{pool: d.Pool, rules: d.Rules, states: d.States, alerts: d.Alerts, events: d.Events,
+		reminders: d.Reminders, clock: d.Clock}
 }
 
 // Evaluate оценивает показание r по правилам устройства и возвращает
@@ -198,7 +230,85 @@ func (s *Service) onBreachConfirmed(ctx context.Context, tx pgx.Tx, rule domain.
 	if err := s.publishTriggered(ctx, tx, a); err != nil {
 		return domainalerts.Alert{}, false, err
 	}
+	// Первое напоминание — через период правила (10c/00: «запланированы
+	// повторы раз в repeat_interval»), в той же транзакции.
+	if err := s.schedule(ctx, tx, a, rule.RepeatInterval); err != nil {
+		return domainalerts.Alert{}, false, err
+	}
 	return a, true, nil
+}
+
+// schedule ставит напоминание по тревоге a через after (0 — не ставит).
+func (s *Service) schedule(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, after time.Duration) error {
+	if s.reminders == nil {
+		return nil
+	}
+	return s.reminders.Schedule(ctx, tx, a, after)
+}
+
+// Remind — напоминание по тревоге alertID организации tenantID, задание с
+// номером повтора expected (10c/11, workFlow). В ОДНОЙ транзакции:
+//
+//  1. строка тревоги блокируется (SELECT … FOR UPDATE) — подтверждение,
+//     зафиксированное раньше, задание видит; подтверждение позже ждёт
+//     его окончания (10c/11, lockRule: проверка состояния работает только
+//     под блокировкой);
+//  2. тревога не в FIRING (подтверждена, закрыта) или номер повтора ушёл
+//     вперёд (задание устарело) — ничего не отправляется;
+//  3. номер повтора +1, новый seq, AlertTriggered с repeat_index > 0;
+//  4. следующее напоминание — через текущий период правила;
+//  5. complete — завершение задания river в той же транзакции: отказ
+//     после фиксации не даёт второго напоминания с тем же номером.
+//
+// Тревоги нет (организация удалена, строка недоступна) — задание
+// завершается без напоминания.
+func (s *Service) Remind(ctx context.Context, tenantID, alertID uuid.UUID, expected int32, complete func(pgx.Tx) error) error {
+	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		a, err := s.alerts.LockAlert(ctx, tx, alertID)
+		if errors.Is(err, ErrAlertNotFound) {
+			return complete(tx)
+		}
+		if err != nil {
+			return err
+		}
+		if a.RepeatIndex != expected || a.RegisterRepeat() != nil {
+			return complete(tx)
+		}
+		interval, err := s.repeatInterval(ctx, tx, a)
+		if err != nil {
+			return err
+		}
+		seq, err := s.alerts.NextSeq(ctx, tx)
+		if err != nil {
+			return err
+		}
+		a.Seq = seq
+		if err := s.alerts.SaveLifecycle(ctx, tx, a); err != nil {
+			return err
+		}
+		if err := s.publishTriggered(ctx, tx, a); err != nil {
+			return err
+		}
+		if err := s.schedule(ctx, tx, a, interval); err != nil {
+			return err
+		}
+		return complete(tx)
+	})
+	if err != nil {
+		return fmt.Errorf("monitoring: напоминание по тревоге: %w", err)
+	}
+	return nil
+}
+
+// repeatInterval — период следующего напоминания по тревоге a: текущий
+// период правила; правила нет — напоминаний больше нет (его открытые
+// тревоги закрывает удаление, R0.7.3).
+func (s *Service) repeatInterval(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) (time.Duration, error) {
+	interval, ok, err := s.rules.RepeatInterval(ctx, tx, a.RuleID)
+	if err != nil || !ok {
+		return 0, err
+	}
+	return interval, nil
 }
 
 // CloseRuleAlerts закрывает открытые тревоги удалённого правила ruleID

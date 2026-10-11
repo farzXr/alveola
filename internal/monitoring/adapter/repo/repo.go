@@ -232,6 +232,33 @@ func (Repo) FindOpenByDedupKey(ctx context.Context, tx pgx.Tx, key string) (*dom
 	return &a, nil
 }
 
+// LockAlert — тревога с блокировкой строки (alerts.AlertRepository).
+func (Repo) LockAlert(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domainalerts.Alert, error) {
+	a, err := scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM rules.alerts WHERE alert_id = $1 FOR UPDATE`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domainalerts.Alert{}, alerts.ErrAlertNotFound
+	}
+	if err != nil {
+		return domainalerts.Alert{}, fmt.Errorf("rules.alerts: блокировка тревоги: %w", err)
+	}
+	return a, nil
+}
+
+// RepeatInterval — период напоминания не удалённого правила
+// (alerts.RuleSource); false — правила нет.
+func (Repo) RepeatInterval(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) (time.Duration, bool, error) {
+	var sec int32
+	err := tx.QueryRow(ctx, `
+		SELECT repeat_interval_sec FROM rules.rules WHERE rule_id = $1 AND deleted_at IS NULL`, ruleID).Scan(&sec)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("rules.rules: период напоминания: %w", err)
+	}
+	return time.Duration(sec) * time.Second, true, nil
+}
+
 // LockOpenByRule — открытые тревоги правила с блокировкой строк
 // (alerts.AlertRepository).
 func (Repo) LockOpenByRule(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) ([]domainalerts.Alert, error) {

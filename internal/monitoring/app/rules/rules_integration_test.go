@@ -84,7 +84,8 @@ func newEnv(t *testing.T) *env {
 	r := repo.New()
 	events, err := inproc.OutboxPublisher(outbox.Table("rules"), e.clock)
 	require.NoError(t, err)
-	e.m = rules.New(pool, r, devices, limits, alerts.New(pool, r, r, r, events, e.clock), e.clock)
+	e.m = rules.New(pool, r, devices, limits, alerts.New(alerts.Deps{Pool: pool, Rules: r, States: r, Alerts: r, Events: events,
+		Clock: e.clock}), e.clock)
 	return e
 }
 

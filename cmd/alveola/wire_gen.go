@@ -82,7 +82,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	alertsService, err := newAlertLifecycle(pool, bus, clock)
+	monitoringJobs, err := newMonitoringJobs(pool, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	alertsService, err := newAlertLifecycle(pool, bus, monitoringJobs, clock)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -262,6 +270,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		DeviceTenantStatus: tenantStatus,
 		SchedulerRetention: busTenantStatus,
 		TenantJobs:         tenantJobs,
+		MonitoringJobs:     monitoringJobs,
 		Recovery:           recoveryService,
 		Runtime:            deviceRuntime,
 		Public:             publicServer,

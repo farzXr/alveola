@@ -72,7 +72,8 @@ func newGateway(t *testing.T) *gateway {
 	repo := monitoringrepo.New()
 	events, err := inproc.OutboxPublisher(outbox.Table("rules"), clock.System{})
 	require.NoError(t, err)
-	lifecycle := alerts.New(e.pool, repo, repo, repo, events, clock.System{})
+	lifecycle := alerts.New(alerts.Deps{Pool: e.pool, Rules: repo, States: repo, Alerts: repo, Events: events,
+		Clock: clock.System{}})
 	monitoring := monitoringapp.New(rules.New(e.pool, repo, devices, tenants, lifecycle, clock.System{}),
 		alertquery.New(e.pool, repo))
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)

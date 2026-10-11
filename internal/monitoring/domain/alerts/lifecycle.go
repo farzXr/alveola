@@ -30,6 +30,10 @@ var (
 	// ErrAlreadyResolved — тревога закрыта: подтверждать и закрывать
 	// нечего.
 	ErrAlreadyResolved = errors.New("monitoring: тревога уже закрыта")
+	// ErrNotFiring — напоминание возможно только по неподтверждённой
+	// открытой тревоге (FIRING): подтверждение прекращает напоминания
+	// (FR-29), закрытие — тоже.
+	ErrNotFiring = errors.New("monitoring: тревога не в состоянии FIRING")
 )
 
 // IsOpen сообщает, что тревога открыта (FIRING или ACKNOWLEDGED) — ровно
@@ -62,6 +66,17 @@ func (a *Alert) Resolve(r Resolution, at time.Time) error {
 		return ErrAlreadyResolved
 	}
 	a.State, a.Resolution, a.ResolvedAt = StateResolved, r, at.UTC()
+	return nil
+}
+
+// RegisterRepeat отмечает очередное напоминание (00-domain-model.puml,
+// Alert.RegisterRepeat; решение Р-3): номер повтора увеличивается на 1.
+// Только из FIRING — иначе ErrNotFiring, и номер не меняется.
+func (a *Alert) RegisterRepeat() error {
+	if a.State != StateFiring {
+		return ErrNotFiring
+	}
+	a.RepeatIndex++
 	return nil
 }
 

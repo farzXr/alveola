@@ -36,6 +36,10 @@ type OpsServer struct{ *httpx.Server }
 // их по типу.
 type TenantJobs struct{ *jobs.Client }
 
+// MonitoringJobs — очередь заданий модуля monitoring (схема rules,
+// R0.7.4): напоминания по неподтверждённым тревогам.
+type MonitoringJobs struct{ *jobs.Client }
+
 // DeviceRuntime — фоновые циклы модуля device/runtime (R0.5.5):
 // подписчик признаков живости и обход индекса присутствия с засевом.
 // Подписка на device.binding.changed — у шины.
@@ -88,6 +92,8 @@ type App struct {
 	// TenantJobs — задания модуля tenant: окончание пробного периода
 	// (R0.4.4).
 	TenantJobs *TenantJobs
+	// MonitoringJobs — задания модуля monitoring: напоминания (R0.7.4).
+	MonitoringJobs *MonitoringJobs
 	// Recovery — очередь восстановления доступа модуля identity (R0.4.5).
 	Recovery *recovery.Service
 	// Runtime — состояние связи устройств (R0.5.5).
@@ -130,6 +136,11 @@ func (a *App) Run(ctx context.Context) error {
 	// Задания модуля tenant (окончание пробного периода). При остановке
 	// дожидаются выполняемых заданий (не дольше 10 с).
 	g.Go(func() error { return a.TenantJobs.Run(gctx) })
+
+	// Напоминания по неподтверждённым тревогам (R0.7.4). Выполняемое
+	// напоминание при остановке завершается (не дольше 10 с): его эффект и
+	// отметка о завершении — одна транзакция.
+	g.Go(func() error { return a.MonitoringJobs.Run(gctx) })
 
 	// Восстановление доступа: письма Keycloak по запросам из очереди.
 	g.Go(func() error { return a.Recovery.Run(gctx) })

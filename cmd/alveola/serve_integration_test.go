@@ -192,7 +192,9 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	hook, err := newBrokerAuthz(validator, tel)
 	require.NoError(t, err)
-	lifecycle, err := newAlertLifecycle(pool, bus, newClock())
+	monitoringJobs, err := newMonitoringJobs(pool, tel.Logger)
+	require.NoError(t, err)
+	lifecycle, err := newAlertLifecycle(pool, bus, monitoringJobs, newClock())
 	require.NoError(t, err)
 	monitoring, err := newMonitoring(lifecycle, bus, newClock(), tel)
 	require.NoError(t, err)
@@ -205,18 +207,19 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	runtime, err := newDeviceRuntime(cfg, pool, bus, newRuntimeStore(rdb), newClock(), tel.Logger)
 	require.NoError(t, err)
 	app := &App{
-		Logger:     tel.Logger,
-		Health:     health,
-		DB:         pool,
-		Bus:        bus,
-		Ingestion:  ingestion,
-		Monitoring: monitoring,
-		TenantJobs: tenantJobs,
-		Recovery:   newRecovery(cfg, kc, tel.Logger),
-		Runtime:    runtime,
-		Public:     PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
-		Support:    support,
-		Ops:        newOpsServer(cfg, tel, health, pw, hook),
+		Logger:         tel.Logger,
+		Health:         health,
+		DB:             pool,
+		Bus:            bus,
+		Ingestion:      ingestion,
+		Monitoring:     monitoring,
+		TenantJobs:     tenantJobs,
+		MonitoringJobs: monitoringJobs,
+		Recovery:       newRecovery(cfg, kc, tel.Logger),
+		Runtime:        runtime,
+		Public:         PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
+		Support:        support,
+		Ops:            newOpsServer(cfg, tel, health, pw, hook),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)

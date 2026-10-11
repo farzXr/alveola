@@ -52,3 +52,19 @@ func TestDecide(t *testing.T) {
 		assert.Equal(t, want, Decide(&Alert{State: state}), state)
 	}
 }
+
+// Напоминание — только по неподтверждённой открытой тревоге (Р-3, FR-29):
+// номер повтора растёт на 1; у подтверждённой и закрытой — ErrNotFiring,
+// номер не меняется.
+func TestAlert_RegisterRepeat(t *testing.T) {
+	t.Parallel()
+	a := Alert{State: StateFiring}
+	require.NoError(t, a.RegisterRepeat())
+	require.NoError(t, a.RegisterRepeat())
+	assert.Equal(t, int32(2), a.RepeatIndex)
+	for _, st := range []State{StateAcknowledged, StateResolved} {
+		b := Alert{State: st, RepeatIndex: 2}
+		assert.ErrorIs(t, b.RegisterRepeat(), ErrNotFiring, st)
+		assert.Equal(t, int32(2), b.RepeatIndex)
+	}
+}

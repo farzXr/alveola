@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
 	"alveola/internal/platform/pg"
 )
@@ -169,6 +170,19 @@ func (c *Client) Enqueue(ctx context.Context, tx pgx.Tx, args JobArgs, opts *Ins
 // EnqueueAt ставит задание, которое выполнится не раньше at.
 func (c *Client) EnqueueAt(ctx context.Context, tx pgx.Tx, args JobArgs, at time.Time) error {
 	return c.Enqueue(ctx, tx, args, &InsertOpts{ScheduledAt: at})
+}
+
+// CompleteTx завершает выполняемое задание job в транзакции tx — той
+// же, что и его доменный эффект (river.JobCompleteTx; 10c/11, workFlow,
+// шаг 6). Без этого отказ между фиксацией эффекта и отметкой river о
+// завершении даёт повторное выполнение задания — например, второе
+// напоминание с тем же номером повтора (R0.7.4). Вызывается только из
+// исполнителя задания: клиент river берётся из контекста Work.
+func CompleteTx[T JobArgs](ctx context.Context, tx pgx.Tx, job *Job[T]) error {
+	if _, err := river.JobCompleteTx[*riverpgxv5.Driver](ctx, tx, job); err != nil {
+		return fmt.Errorf("jobs: завершение задания %s в транзакции: %w", job.Kind, err)
+	}
+	return nil
 }
 
 // Run выполняет задания до отмены ctx, затем останавливается мягко:
