@@ -67,3 +67,25 @@ export async function unwrap<R extends { data?: unknown; error?: unknown; respon
   }
   return result.data as SuccessData<R>;
 }
+
+/**
+ * Нарушения по полям из ответа 422 validation-failed (схема
+ * ValidationProblem): указатель JSON Pointer без начального «/» → текст
+ * нарушения. Форма показывает текст под своим полем: «/ownerEmail» →
+ * ключ ownerEmail, «/thresholds/0/value» → thresholds/0/value. Для любой
+ * другой ошибки — пустой объект: форма показывает её общим сообщением.
+ * Если на одно поле пришло несколько нарушений, остаётся первое.
+ */
+export function fieldErrors(error: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!(error instanceof ApiError) || !error.is('https://api.alveola.ru/problems/validation-failed')) return out;
+  // Problem — базовая схема; поле errors есть у тела ValidationProblem,
+  // и isProblem сохранил его вместе с остальным телом ответа.
+  const errors = (error.problem as Partial<ValidationProblem>).errors;
+  if (!Array.isArray(errors)) return out;
+  for (const e of errors) {
+    const key = e.pointer.replace(/^\//, '');
+    out[key] ??= e.detail;
+  }
+  return out;
+}

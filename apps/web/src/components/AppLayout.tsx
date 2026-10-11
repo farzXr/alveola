@@ -4,6 +4,8 @@ import { useDisclosure } from '@mantine/hooks';
 import { Link, Outlet, useMatch } from 'react-router';
 import { PATHS } from '../paths.ts';
 import { useCurrentUser } from '../session.ts';
+import { EmailVerificationBanner } from './EmailVerificationBanner.tsx';
+import { LogoutButton } from './LogoutButton.tsx';
 
 interface NavItem {
   to: string;
@@ -51,9 +53,12 @@ export function AppLayout() {
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Меню" />
             <Title order={3}>Alveola</Title>
           </Group>
-          <Text size="sm" c="dimmed">
-            {user.organizationName ?? user.email}
-          </Text>
+          <Group gap="sm" wrap="nowrap">
+            <Text size="sm" c="dimmed" visibleFrom="xs">
+              {user.organizationName ?? user.email}
+            </Text>
+            <LogoutButton />
+          </Group>
         </Group>
       </AppShell.Header>
       <AppShell.Navbar p="xs" component="nav" aria-label="Разделы">
@@ -62,6 +67,7 @@ export function AppLayout() {
         ))}
       </AppShell.Navbar>
       <AppShell.Main>
+        <EmailVerificationBanner />
         <Outlet />
       </AppShell.Main>
     </AppShell>

@@ -3,6 +3,10 @@
 // ссылок.
 export const PATHS = {
   login: '/login',
+  /** Регистрация организации пользователем без организации (R0.9.2). */
+  register: '/register',
+  /** Восстановление доступа (R0.9.2). */
+  passwordReset: '/password-reset',
   dashboard: '/',
   devices: '/devices',
   rules: '/rules',

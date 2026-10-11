@@ -16,6 +16,7 @@ export {
 } from './client.ts';
 export {
   ApiError,
+  fieldErrors,
   isProblem,
   isUnauthorized,
   unwrap,
