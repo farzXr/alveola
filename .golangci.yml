@@ -28,6 +28,13 @@ version: "2"
 run:
   timeout: 5m
   tests: true
+  # Файлы с тегами сборки проверяются наравне с остальными: без тегов
+  # линтер не видит интеграционные, изоляционные и сквозные тесты
+  # (00-conventions.md, раздел 12).
+  build-tags:
+    - integration
+    - isolation
+    - e2e
 
 linters:
   enable:

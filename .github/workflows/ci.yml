@@ -199,7 +199,21 @@ jobs:
       - name: Trivy по описаниям инфраструктуры
         run: make sec-config
 
-  # Шаг 11 (Integration: testcontainers) — задача R0.1.6.
+  integration:
+    name: 11. Integration
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # Docker на стандартных раннерах уже есть; testcontainers поднимает
+      # PostgreSQL, ClickHouse, Redis, EMQX и Keycloak сам. Kafka,
+      # RabbitMQ и движок авторизации из списка шага 11 добавляются в
+      # testkit вместе с компонентами (R2).
+      - name: go test -race -tags=integration
+        run: make test-integration
+
   # Шаг 12 (Tenant isolation: обязательный набор изоляционных тестов) —
   # задача R0.2.6; блокирует выпуск без исключений (BR-4).
   # Шаг 13 (Clients: генерация клиента из спецификации, сборка веб- и
@@ -210,7 +224,7 @@ jobs:
     # Единственная обязательная проверка в правиле защиты ветки:
     # проваленное или пропущенное задание из needs делает её красной.
     if: always()
-    needs: [lint, secrets, test, contracts, migrations, deps, image, security]
+    needs: [lint, secrets, test, contracts, migrations, deps, image, security, integration]
     runs-on: ubuntu-24.04
     steps:
       - name: Все шаги конвейера успешны

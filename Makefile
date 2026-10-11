@@ -213,6 +213,12 @@ secrets: ## Шаг 2: gitleaks по всей истории изменений
 test: ## Шаг 3: модульные тесты с детектором состязаний
 	$(GO) test -race ./...
 
+# --- Шаг 11. Integration ----------------------------------------------
+
+.PHONY: test-integration
+test-integration: ## Шаг 11: модульные и интеграционные тесты (testcontainers, нужен Docker)
+	$(GO) test -race -tags=integration ./...
+
 # --- Шаг 4. Contract tests ---------------------------------------------
 
 .PHONY: contracts-check
@@ -272,7 +278,7 @@ sec-config: ## Trivy по описаниям инфраструктуры (Docke
 # --- Всё сразу ---------------------------------------------------------
 
 .PHONY: ci
-ci: lint secrets test contracts-check migrations-lint vuln build sbom sec ## Локальный прогон шагов CI в порядке конвейера
+ci: lint secrets test contracts-check migrations-lint vuln build sbom sec test-integration ## Локальный прогон шагов CI в порядке конвейера
 
 .PHONY: clean
 clean: ## Удалить собранные файлы и отчёты

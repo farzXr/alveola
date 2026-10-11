@@ -1,0 +1,217 @@
+package testkit
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/testcontainers/testcontainers-go"
+	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
+)
+
+// Учётные данные тестового сервера. Пароли пользователей входа
+// передаются в deploy/postgres/bootstrap.sql так же, как в dev и в
+// кластере.
+const (
+	pgSuperUser     = "postgres"
+	pgSuperPassword = "postgres"
+	pgOwnerUser     = "alveola_owner"
+	pgOwnerPassword = "alveola_owner"
+	pgAppUser       = "alveola"
+	pgAppPassword   = "alveola"
+	// pgTemplateDB — база, созданная bootstrap.sql. Из неё клонируется
+	// база каждого теста. К шаблону никто не подключается: CREATE
+	// DATABASE ... TEMPLATE отказывает, если у шаблона есть сеансы.
+	pgTemplateDB = "alveola"
+)
+
+// PostgresDB — база PostgreSQL, выделенная одному тесту.
+type PostgresDB struct {
+	// Name — имя базы.
+	Name string
+	// AppDSN — пользователь приложения alveola (конфигурация pg.dsn).
+	AppDSN string
+	// OwnerDSN — владелец схем alveola_owner, от которого выполняются
+	// миграции (конфигурация pg.migrate_dsn).
+	OwnerDSN string
+	// AdminDSN — суперпользователь контейнера. Только для проверок
+	// самого теста (например, чтение pg_roles); код приложения с ним не
+	// работает.
+	AdminDSN string
+}
+
+type pgServer struct {
+	container *tcpostgres.PostgresContainer
+	host      string
+	port      string
+	seq       atomic.Int64
+}
+
+var pgStart = sync.OnceValues(startPostgres)
+
+// Postgres возвращает DSN пользователя приложения alveola к свежей базе,
+// созданной для этого теста из шаблона. База удаляется по завершении
+// теста.
+func Postgres(t testing.TB) string {
+	t.Helper()
+	return PostgresDatabase(t).AppDSN
+}
+
+// PostgresDatabase — то же, что Postgres, но со всеми DSN базы: для
+// миграций нужен владелец схем, для проверок — суперпользователь.
+func PostgresDatabase(t testing.TB) PostgresDB {
+	t.Helper()
+	srv, err := pgStart()
+	if err != nil {
+		t.Fatalf("testkit: запуск PostgreSQL: %v", err)
+	}
+	db, err := srv.createDatabase(t.Context())
+	if err != nil {
+		t.Fatalf("testkit: создание базы PostgreSQL: %v", err)
+	}
+	t.Cleanup(func() {
+		// t.Context() к этому моменту отменён: удаление — со своим.
+		ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+		defer cancel()
+		if err := srv.dropDatabase(ctx, db.Name); err != nil {
+			t.Errorf("testkit: удаление базы %s: %v", db.Name, err)
+		}
+	})
+	return db
+}
+
+func startPostgres() (*pgServer, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+	defer cancel()
+
+	root, err := repoRoot()
+	if err != nil {
+		return nil, err
+	}
+
+	c, err := tcpostgres.Run(ctx, PostgresImage,
+		tcpostgres.WithDatabase("postgres"),
+		tcpostgres.WithUsername(pgSuperUser),
+		tcpostgres.WithPassword(pgSuperPassword),
+		tcpostgres.BasicWaitStrategies(),
+		// Тот же скрипт, что в dev (deploy/postgres/initdb.sh) и в
+		// кластере: расхождение пользователей между тестом и
+		// эксплуатацией — ровно то, что набор изоляции обязан ловить.
+		testcontainers.WithFiles(testcontainers.ContainerFile{
+			HostFilePath:      filepath.Join(root, "deploy", "postgres", "bootstrap.sql"),
+			ContainerFilePath: "/alveola/bootstrap.sql",
+			FileMode:          0o644,
+		}),
+	)
+	if c != nil {
+		registerStop(func(context.Context) error { return testcontainers.TerminateContainer(c) })
+	}
+	if err != nil {
+		return nil, fmt.Errorf("контейнер %s: %w", PostgresImage, err)
+	}
+
+	if err := runBootstrap(ctx, c); err != nil {
+		return nil, err
+	}
+
+	host, err := c.Host(ctx)
+	if err != nil {
+		return nil, err
+	}
+	port, err := c.MappedPort(ctx, "5432/tcp")
+	if err != nil {
+		return nil, err
+	}
+	return &pgServer{container: c, host: host, port: port.Port()}, nil
+}
+
+// runBootstrap выполняет bootstrap.sql внутри контейнера через psql:
+// скрипт использует переменные psql и \gexec, поэтому выполнить его
+// драйвером нельзя.
+func runBootstrap(ctx context.Context, c *tcpostgres.PostgresContainer) error {
+	code, out, err := c.Exec(ctx, []string{
+		"psql", "-v", "ON_ERROR_STOP=1",
+		"-U", pgSuperUser, "-d", "postgres",
+		"-v", "owner_password=" + pgOwnerPassword,
+		"-v", "app_password=" + pgAppPassword,
+		"-f", "/alveola/bootstrap.sql",
+	})
+	if err != nil {
+		return fmt.Errorf("bootstrap.sql: %w", err)
+	}
+	output, err := io.ReadAll(out)
+	if err != nil {
+		return fmt.Errorf("bootstrap.sql: чтение вывода psql: %w", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("bootstrap.sql: psql завершился с кодом %d: %s", code, output)
+	}
+	return nil
+}
+
+func (s *pgServer) dsn(user, password, db string) string {
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(user, password),
+		Host:     net.JoinHostPort(s.host, s.port),
+		Path:     "/" + db,
+		RawQuery: "sslmode=disable",
+	}
+	return u.String()
+}
+
+func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error) {
+	name := fmt.Sprintf("test_%d", s.seq.Add(1))
+
+	conn, err := pgx.Connect(ctx, s.dsn(pgSuperUser, pgSuperPassword, "postgres"))
+	if err != nil {
+		return PostgresDB{}, err
+	}
+	// WithoutCancel: соединение закрывается и тогда, когда ctx уже отменён.
+	defer func() { err = errors.Join(err, conn.Close(context.WithoutCancel(ctx))) }()
+
+	ident := pgx.Identifier{name}.Sanitize()
+	// Права на базу (datacl) шаблоном не копируются: у клона CONNECT
+	// снова выдан PUBLIC. Поэтому права из bootstrap.sql повторяются для
+	// каждой базы — иначе тест проверял бы более слабую конфигурацию, чем
+	// работает в dev и в кластере.
+	stmts := []string{
+		fmt.Sprintf("CREATE DATABASE %s TEMPLATE %s OWNER %s",
+			ident, pgx.Identifier{pgTemplateDB}.Sanitize(), pgx.Identifier{pgOwnerUser}.Sanitize()),
+		fmt.Sprintf("REVOKE ALL ON DATABASE %s FROM PUBLIC", ident),
+		fmt.Sprintf("GRANT CONNECT, TEMPORARY ON DATABASE %s TO %s", ident, pgx.Identifier{pgAppUser}.Sanitize()),
+	}
+	for _, q := range stmts {
+		if _, err := conn.Exec(ctx, q); err != nil {
+			return PostgresDB{}, fmt.Errorf("%s: %w", q, err)
+		}
+	}
+
+	return PostgresDB{
+		Name:     name,
+		AppDSN:   s.dsn(pgAppUser, pgAppPassword, name),
+		OwnerDSN: s.dsn(pgOwnerUser, pgOwnerPassword, name),
+		AdminDSN: s.dsn(pgSuperUser, pgSuperPassword, name),
+	}, nil
+}
+
+func (s *pgServer) dropDatabase(ctx context.Context, name string) (err error) {
+	conn, err := pgx.Connect(ctx, s.dsn(pgSuperUser, pgSuperPassword, "postgres"))
+	if err != nil {
+		return err
+	}
+	// WithoutCancel: соединение закрывается и тогда, когда ctx уже отменён.
+	defer func() { err = errors.Join(err, conn.Close(context.WithoutCancel(ctx))) }()
+	// WITH (FORCE) закрывает сеансы, которые тест не закрыл сам (пул,
+	// забытый в обработчике ошибки), — иначе DROP ждал бы их вечно.
+	_, err = conn.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", pgx.Identifier{name}.Sanitize()))
+	return err
+}
