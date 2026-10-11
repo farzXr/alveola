@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,15 +14,24 @@ import (
 // раздел 2.2). На R0–R1 его реализует internal/telemetry/aggregation/app
 // внутри процесса, на R2 — gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы: история (R0.6.6), выгрузка,
-// удаление данных организации и пересчёт агрегатов (R1) добавят задачи,
-// которые их реализуют.
+// Объявлены только реализованные методы: выгрузку, удаление данных
+// организации и пересчёт агрегатов (R1) добавят задачи, которые их
+// реализуют.
 type TelemetryAggregation interface {
 	// GetLatestReadings — последнее показание каждого устройства
 	// организации (FR-25a). Показания других организаций не возвращаются
 	// ни при каком перечне устройств: предикат по организации в запросе
 	// к ClickHouse обязателен (RLS там нет, 10i README).
 	GetLatestReadings(ctx context.Context, req GetLatestReadingsRequest) (GetLatestReadingsResponse, error)
+	// GetHistory — история показаний устройства за период с выбранным
+	// разрешением (FR-25; R0.6.6). Разрешение не понижается молча: окно
+	// шире допустимого либо точек больше MaxPoints — ошибка вида
+	// apperr.BadRequest с допустимым разрешением и шириной окна
+	// (apperr.WindowOf). Начало окна старше срока хранения тарифа —
+	// AvailableFrom. Принадлежность устройства организации проверяет
+	// вызывающий (Gateway, право device.view); запрос к ClickHouse всё
+	// равно несёт предикат по организации.
+	GetHistory(ctx context.Context, req GetHistoryRequest) (GetHistoryResponse, error)
 	// UpdateRetention — новый срок хранения существующих показаний
 	// организации при смене тарифа (решение Р-7): retention_days
 	// переписывается в показаниях и агрегатах, после чего время жизни
@@ -32,9 +42,27 @@ type TelemetryAggregation interface {
 // Перечисления и сообщения контракта объявлены в domain и доступны
 // через порт псевдонимами: другие модули импортируют только port.
 type (
-	Metric        = domain.Metric
-	RawPoint      = domain.RawPoint
-	LatestReading = domain.LatestReading
+	Metric         = domain.Metric
+	RawPoint       = domain.RawPoint
+	LatestReading  = domain.LatestReading
+	Resolution     = domain.Resolution
+	AggregatePoint = domain.AggregatePoint
+	AggregateValue = domain.AggregateValue
+)
+
+// Значения перечисления Resolution.
+const (
+	ResolutionRaw  = domain.ResolutionRaw
+	ResolutionHour = domain.ResolutionHour
+	ResolutionDay  = domain.ResolutionDay
+)
+
+// Пределы запроса истории.
+const (
+	MaxRawWindow     = domain.MaxRawWindow
+	MaxHourWindow    = domain.MaxHourWindow
+	DefaultMaxPoints = domain.DefaultMaxPoints
+	MaxMaxPoints     = domain.MaxMaxPoints
 )
 
 // Значения перечисления Metric.
@@ -85,4 +113,38 @@ type UpdateRetentionResponse struct {
 	// MaterializationStarted — пересчёт времени жизни запущен и
 	// выполняется асинхронно; false — менять было нечего.
 	MaterializationStarted bool
+}
+
+// TimeRange — alveola.common.v1.TimeRange: полуоткрытый интервал
+// [From, To).
+type TimeRange struct {
+	From time.Time
+	To   time.Time
+}
+
+// GetHistoryRequest — сообщение GetHistoryRequest.
+type GetHistoryRequest struct {
+	TenantID   uuid.UUID
+	DeviceID   uuid.UUID
+	Range      TimeRange
+	Resolution Resolution
+	// MaxPoints — предел числа точек; 0 — DefaultMaxPoints.
+	MaxPoints int32
+}
+
+// GetHistoryResponse — сообщение GetHistoryResponse. Заполнен ровно один
+// из рядов: Raw для ResolutionRaw, Aggregated — для часов и суток.
+type GetHistoryResponse struct {
+	DeviceID   uuid.UUID
+	Resolution Resolution
+	// AQIFormulaVersions — версии методики, встреченные в окне, по
+	// возрастанию; пустой ряд — пустой перечень.
+	AQIFormulaVersions []int32
+	// Comparable — false, если окно охватывает больше одной версии.
+	Comparable bool
+	// AvailableFrom — начало периода, доступного по тарифу; нулевое — не
+	// заполняется (окно в пределах срока и ряд не пуст).
+	AvailableFrom time.Time
+	Raw           []RawPoint
+	Aggregated    []AggregatePoint
 }

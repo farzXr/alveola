@@ -116,6 +116,21 @@ func TestOverQuota(t *testing.T) {
 	assert.False(t, ok)
 }
 
+// TooWide — BadRequest с допустимым окном истории и пояснением (R0.6.6);
+// у прочих ошибок окна нет.
+func TestTooWide(t *testing.T) {
+	t.Parallel()
+	w := Window{AllowedResolution: "hour", MaxWindow: 24 * time.Hour}
+	err := fmt.Errorf("обёртка: %w", TooWide(w, nil, "окно не шире 24 ч"))
+	assert.Equal(t, BadRequest, KindOf(err))
+	got, ok := WindowOf(err)
+	require.True(t, ok)
+	assert.Equal(t, w, got)
+	assert.Equal(t, "окно не шире 24 ч", DetailOf(err))
+	_, ok = WindowOf(Wrap(BadRequest, errors.New("x")))
+	assert.False(t, ok)
+}
+
 func TestLimited(t *testing.T) {
 	t.Parallel()
 	reset := time.Date(2026, 10, 3, 12, 15, 0, 0, time.UTC)

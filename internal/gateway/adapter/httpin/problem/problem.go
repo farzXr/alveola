@@ -44,6 +44,11 @@ type Problem struct {
 	// Quota — исчерпанный предел тарифа (схема QuotaProblem): только у
 	// quota-exceeded (FR-11a, R0.4.11).
 	Quota *Quota `json:"quota,omitempty"`
+	// AllowedResolution, MaxWindowSeconds — допустимое окно истории (схема
+	// HistoryRangeProblem): только у bad-request запроса истории (FR-25,
+	// R0.6.6) — клиент перезапрашивает, а не угадывает.
+	AllowedResolution string `json:"allowedResolution,omitempty"`
+	MaxWindowSeconds  int64  `json:"maxWindowSeconds,omitempty"`
 }
 
 // Quota — поле quota схемы QuotaProblem: ресурс, занятое и предел.
@@ -128,6 +133,10 @@ func (m *Mapper) Build(r *http.Request, err error) Problem {
 	}
 	if q, ok := apperr.QuotaOf(err); ok && kind == apperr.QuotaExceeded {
 		p.Quota = &Quota{Resource: q.Resource, Current: q.Current, Limit: q.Limit}
+	}
+	if w, ok := apperr.WindowOf(err); ok && kind == apperr.BadRequest {
+		p.AllowedResolution = w.AllowedResolution
+		p.MaxWindowSeconds = int64(w.MaxWindow.Seconds())
 	}
 	for _, v := range apperr.ViolationsOf(err) {
 		p.Errors = append(p.Errors, FieldError{Pointer: v.Pointer, Detail: v.Detail, Code: v.Code})

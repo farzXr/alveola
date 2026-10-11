@@ -131,6 +131,19 @@ type Error struct {
 	// (R0.5.3). Gateway выводит его в заголовки ответа 429 Retry-After и
 	// X-RateLimit-* (контракт, ответ TooManyRequests).
 	RateLimit *RateLimit
+	// Window — допустимое окно запроса истории; только для BadRequest
+	// (FR-25, R0.6.6). Gateway выводит его в поля allowedResolution и
+	// maxWindowSeconds ответа 400 (схема HistoryRangeProblem).
+	Window *Window
+}
+
+// Window — отказ по ширине окна истории: наиболее подробное разрешение,
+// в которое запрошенное окно укладывается, и наибольшая ширина окна
+// запрошенного разрешения. Разрешение — значение перечня контракта (raw,
+// hour, day).
+type Window struct {
+	AllowedResolution string
+	MaxWindow         time.Duration
 }
 
 // RateLimit — состояние ограничения частоты для заголовков ответа:
@@ -219,6 +232,26 @@ func QuotaOf(err error) (Quota, bool) {
 		return *e.Quota, true
 	}
 	return Quota{}, false
+}
+
+// TooWide — ошибка вида BadRequest: окно запроса истории шире
+// допустимого (FR-25: разрешение не понижается молча, отказ указывает
+// допустимое). Причина err — для журнала, detail — для клиента.
+func TooWide(w Window, err error, detail string) error {
+	if err == nil {
+		err = errors.New("окно запроса шире допустимого")
+	}
+	return &Error{Kind: BadRequest, Err: err, Detail: detail, Window: &w}
+}
+
+// WindowOf возвращает допустимое окно из ближайшего *Error; false — его
+// нет.
+func WindowOf(err error) (Window, bool) {
+	var e *Error
+	if errors.As(err, &e) && e.Window != nil {
+		return *e.Window, true
+	}
+	return Window{}, false
 }
 
 // Limited — ошибка вида RateLimited: превышено ограничение частоты rl,

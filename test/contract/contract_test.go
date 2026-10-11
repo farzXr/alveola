@@ -125,6 +125,28 @@ func TestSchemathesis(t *testing.T) {
 					AQIFormulaVersion: 1}},
 			}}, nil
 		}).Maybe()
+	// История (R0.6.6): сырые точки для raw, агрегаты для hour и day —
+	// разные схемы ответа (oneOf); окно шире 24 ч у raw — 400 с допустимым
+	// разрешением (HistoryRangeProblem), как у модуля.
+	agg.EXPECT().GetHistory(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req port.GetHistoryRequest) (port.GetHistoryResponse, error) {
+			if req.Resolution == port.ResolutionRaw && req.Range.To.Sub(req.Range.From) > port.MaxRawWindow {
+				return port.GetHistoryResponse{}, apperr.TooWide(apperr.Window{AllowedResolution: "hour",
+					MaxWindow: port.MaxRawWindow}, nil, "Для разрешения raw окно не шире 24 ч.")
+			}
+			out := port.GetHistoryResponse{DeviceID: req.DeviceID, Resolution: req.Resolution,
+				AQIFormulaVersions: []int32{2}, Comparable: true}
+			at := req.Range.From.UTC().Truncate(time.Hour)
+			if req.Resolution == port.ResolutionRaw {
+				out.Raw = []port.RawPoint{{ObservedAt: req.Range.From.UTC(), CO2PPM: 800, TemperatureC: 22, HumidityPct: 45,
+					AQI: 50, AQIDominantMetric: port.MetricCO2PPM, AQIFormulaVersion: 2}}
+				return out, nil
+			}
+			out.Aggregated = []port.AggregatePoint{{BucketStart: at, Samples: 120, AQIFormulaVersion: 2,
+				CO2PPM: port.AggregateValue{Avg: 900, Max: 1200}, TemperatureC: port.AggregateValue{Avg: 22, Max: 23},
+				HumidityPct: port.AggregateValue{Avg: 45, Max: 50}, AQI: port.AggregateValue{Avg: 75, Max: 125}}}
+			return out, nil
+		}).Maybe()
 	tenants := tenantmocks.NewTenant(t)
 	tenants.EXPECT().GetTenant(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error) {

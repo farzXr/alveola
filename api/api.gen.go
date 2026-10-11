@@ -570,6 +570,90 @@ func (e DeviceStatusStatus) Valid() bool {
 	}
 }
 
+// Defines values for HistoryRangeProblemAllowedResolution.
+const (
+	HistoryRangeProblemAllowedResolutionDay  HistoryRangeProblemAllowedResolution = "day"
+	HistoryRangeProblemAllowedResolutionHour HistoryRangeProblemAllowedResolution = "hour"
+	HistoryRangeProblemAllowedResolutionRaw  HistoryRangeProblemAllowedResolution = "raw"
+)
+
+// Valid indicates whether the value is a known member of the HistoryRangeProblemAllowedResolution enum.
+func (e HistoryRangeProblemAllowedResolution) Valid() bool {
+	switch e {
+	case HistoryRangeProblemAllowedResolutionDay:
+		return true
+	case HistoryRangeProblemAllowedResolutionHour:
+		return true
+	case HistoryRangeProblemAllowedResolutionRaw:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HistoryRangeProblemType.
+const (
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable       HistoryRangeProblemType = "https://api.alveola.ru/problems/authz-unavailable"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsbadRequest             HistoryRangeProblemType = "https://api.alveola.ru/problems/bad-request"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsclaimLocked            HistoryRangeProblemType = "https://api.alveola.ru/problems/claim-locked"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsconflict               HistoryRangeProblemType = "https://api.alveola.ru/problems/conflict"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsdowngradeBlocked       HistoryRangeProblemType = "https://api.alveola.ru/problems/downgrade-blocked"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsforbidden              HistoryRangeProblemType = "https://api.alveola.ru/problems/forbidden"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsinternal               HistoryRangeProblemType = "https://api.alveola.ru/problems/internal"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsnotFound               HistoryRangeProblemType = "https://api.alveola.ru/problems/not-found"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable HistoryRangeProblemType = "https://api.alveola.ru/problems/plan-feature-unavailable"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed     HistoryRangeProblemType = "https://api.alveola.ru/problems/precondition-failed"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded          HistoryRangeProblemType = "https://api.alveola.ru/problems/quota-exceeded"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsrateLimited            HistoryRangeProblemType = "https://api.alveola.ru/problems/rate-limited"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemssiteNotEmpty           HistoryRangeProblemType = "https://api.alveola.ru/problems/site-not-empty"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemstenantBlocked          HistoryRangeProblemType = "https://api.alveola.ru/problems/tenant-blocked"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemstenantSuspended        HistoryRangeProblemType = "https://api.alveola.ru/problems/tenant-suspended"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsunauthorized           HistoryRangeProblemType = "https://api.alveola.ru/problems/unauthorized"
+	HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsvalidationFailed       HistoryRangeProblemType = "https://api.alveola.ru/problems/validation-failed"
+)
+
+// Valid indicates whether the value is a known member of the HistoryRangeProblemType enum.
+func (e HistoryRangeProblemType) Valid() bool {
+	switch e {
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsbadRequest:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsclaimLocked:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsconflict:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsdowngradeBlocked:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsforbidden:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsinternal:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsnotFound:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsrateLimited:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemssiteNotEmpty:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemstenantBlocked:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemstenantSuspended:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsunauthorized:
+		return true
+	case HistoryRangeProblemTypeHttpsapiAlveolaRuproblemsvalidationFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InvitationStatus.
 const (
 	InvitationStatusAccepted InvitationStatus = "accepted"
@@ -2413,6 +2497,31 @@ type DeviceUnbindResult struct {
 	Device    Device `json:"device"`
 }
 
+// HistoryRangeProblem Ответ 400 запроса истории (getTelemetryHistory): окно шире допустимого для разрешения либо точек больше maxPoints. Разрешение не понижается сервером молча (FR-25); поля называют допустимое разрешение для запрошенного окна и наибольшую ширину окна запрошенного разрешения, чтобы клиент перезапросил, не разбирая detail. У прочих ответов 400 этих полей нет.
+type HistoryRangeProblem struct {
+	// AllowedResolution Наиболее подробное разрешение, в которое укладывается запрошенное окно
+	AllowedResolution *HistoryRangeProblemAllowedResolution `json:"allowedResolution,omitempty"`
+
+	// Detail Пояснение для человека. Для ответа 404 текст одинаков во всех неразличимых случаях (FR-51).
+	Detail   *string `json:"detail,omitempty"`
+	Instance *string `json:"instance,omitempty"`
+
+	// MaxWindowSeconds Наибольшая ширина окна (to − from) для запрошенного разрешения, секунды
+	MaxWindowSeconds *int   `json:"maxWindowSeconds,omitempty"`
+	Status           int    `json:"status"`
+	Title            string `json:"title"`
+
+	// TraceId Идентификатор трассировки для обращения в поддержку
+	TraceId *string                 `json:"traceId,omitempty"`
+	Type    HistoryRangeProblemType `json:"type"`
+}
+
+// HistoryRangeProblemAllowedResolution Наиболее подробное разрешение, в которое укладывается запрошенное окно
+type HistoryRangeProblemAllowedResolution string
+
+// HistoryRangeProblemType defines model for HistoryRangeProblem.Type.
+type HistoryRangeProblemType string
+
 // Invitation defines model for Invitation.
 type Invitation struct {
 	Email     openapi_types.Email `json:"email"`
@@ -2930,7 +3039,7 @@ type SupportOrganizationList struct {
 
 // TelemetryHistory defines model for TelemetryHistory.
 type TelemetryHistory struct {
-	// AqiFormulaVersions Версии методики расчёта, встреченные в запрошенном окне. Массив, а не скаляр: окно может охватывать смену методики, и тогда одно значение его не описывает. Версия указывается также на каждой точке (06-data-contracts.md, раздел 5.4).
+	// AqiFormulaVersions Версии методики расчёта, встреченные в запрошенном окне. Массив, а не скаляр: окно может охватывать смену методики, и тогда одно значение его не описывает. Версия указывается также на каждой точке (06-data-contracts.md, раздел 5.4). Пустое окно — пустой массив: версий в нём нет.
 	AqiFormulaVersions []int `json:"aqiFormulaVersions"`
 
 	// AvailableFrom Начало периода, фактически доступного по тарифу. Заполняется, если запрошенное начало окна старше срока хранения: пустой ряд без этого поля неотличим от «данных не было».
@@ -13312,7 +13421,7 @@ func (response GetTelemetryHistory200JSONResponse) VisitGetTelemetryHistoryRespo
 	return err
 }
 
-type GetTelemetryHistory400ApplicationProblemPlusJSONResponse Problem
+type GetTelemetryHistory400ApplicationProblemPlusJSONResponse HistoryRangeProblem
 
 func (response GetTelemetryHistory400ApplicationProblemPlusJSONResponse) VisitGetTelemetryHistoryResponse(w http.ResponseWriter) error {
 

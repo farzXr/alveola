@@ -173,7 +173,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	tenant := newTenants(appService)
-	telemetryAggregation := newTelemetryAggregation(conn)
+	telemetryAggregation := newTelemetryAggregation(conn, tenant, clock)
 	busTenantStatus, err := newSchedulerRetention(tenant, telemetryAggregation, bus, logger)
 	if err != nil {
 		cleanup4()

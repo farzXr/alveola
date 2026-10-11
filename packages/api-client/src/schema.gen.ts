@@ -1369,6 +1369,16 @@ export interface components {
                 limit: number;
             };
         };
+        /** @description Ответ 400 запроса истории (getTelemetryHistory): окно шире допустимого для разрешения либо точек больше maxPoints. Разрешение не понижается сервером молча (FR-25); поля называют допустимое разрешение для запрошенного окна и наибольшую ширину окна запрошенного разрешения, чтобы клиент перезапросил, не разбирая detail. У прочих ответов 400 этих полей нет. */
+        HistoryRangeProblem: components["schemas"]["Problem"] & {
+            /**
+             * @description Наиболее подробное разрешение, в которое укладывается запрошенное окно
+             * @enum {string}
+             */
+            allowedResolution?: "raw" | "hour" | "day";
+            /** @description Наибольшая ширина окна (to − from) для запрошенного разрешения, секунды */
+            maxWindowSeconds?: number;
+        };
         ValidationProblem: components["schemas"]["Problem"] & {
             errors: {
                 /**
@@ -1636,7 +1646,7 @@ export interface components {
             deviceId: string;
             /** @enum {string} */
             resolution: "raw" | "hour" | "day";
-            /** @description Версии методики расчёта, встреченные в запрошенном окне. Массив, а не скаляр: окно может охватывать смену методики, и тогда одно значение его не описывает. Версия указывается также на каждой точке (06-data-contracts.md, раздел 5.4). */
+            /** @description Версии методики расчёта, встреченные в запрошенном окне. Массив, а не скаляр: окно может охватывать смену методики, и тогда одно значение его не описывает. Версия указывается также на каждой точке (06-data-contracts.md, раздел 5.4). Пустое окно — пустой массив: версий в нём нет. */
             aqiFormulaVersions: number[];
             /** @description false, если окно охватывает более одной версии методики: точки в этом случае сопоставимы не полностью, и интерфейс отмечает границу смены. */
             comparable?: boolean;
@@ -3108,13 +3118,13 @@ export interface operations {
                     "application/json": components["schemas"]["TelemetryHistory"];
                 };
             };
-            /** @description Ширина окна превышает допустимую для выбранного разрешения либо число точек превышает maxPoints. Тело содержит допустимое разрешение и допустимую ширину окна, чтобы клиент мог перезапросить, а не угадывать. */
+            /** @description Ширина окна превышает допустимую для выбранного разрешения либо число точек превышает maxPoints. Тело содержит допустимое разрешение и допустимую ширину окна, чтобы клиент мог перезапросить, а не угадывать. Неразбираемый параметр и окно с from не раньше to — тот же код без этих полей. */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["HistoryRangeProblem"];
                 };
             };
             401: components["responses"]["Unauthorized"];

@@ -159,6 +159,15 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 include-operation-id = "getDeviceStatus"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# История показаний (R0.6.6): организация из токена теста; порт
+# Telemetry Aggregation — мок (сырые точки для raw, агрегаты для hour и
+# day, окно raw шире 24 ч — 400 HistoryRangeProblem); устройство находится
+# в организации. Выбор разрешения, срок хранения и ClickHouse проверяют
+# интеграционные тесты модуля (TC-FR25-01…03).
+[[operations]]
+include-operation-id = "getTelemetryHistory"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
 #
 # Путь /organizations/{orgId}/devices/status совпадает с шаблоном
 # /organizations/{orgId}/devices/{deviceId}, у которого объявлены PATCH и

@@ -70,6 +70,7 @@ import (
 	schedulerretention "alveola/internal/scheduler/app/retention"
 	"alveola/internal/telemetry/aggregation/adapter/chquery"
 	aggregationapp "alveola/internal/telemetry/aggregation/app"
+	aggregationhistory "alveola/internal/telemetry/aggregation/app/history"
 	aggregationlatest "alveola/internal/telemetry/aggregation/app/latest"
 	aggregationlifecycle "alveola/internal/telemetry/aggregation/app/lifecycle"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
@@ -165,10 +166,12 @@ func apiStack(mux *http.ServeMux, cfg config.Config, tel *otel.Telemetry, pw htt
 func newAuthenticator(cfg config.Config) (*authn.Authenticator, error) { return authn.New(cfg.OIDC) }
 
 // newTelemetryAggregation — порт модуля telemetry/aggregation: текущие
-// показания из ClickHouse (R0.3.7) и смена срока хранения (R0.6.5).
-func newTelemetryAggregation(conn driver.Conn) aggregationport.TelemetryAggregation {
+// показания из ClickHouse (R0.3.7), смена срока хранения (R0.6.5) и
+// история (R0.6.6; срок хранения тарифа — из порта Tenant Management).
+func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, clk clock.Clock) aggregationport.TelemetryAggregation {
 	reader := chquery.New(conn)
-	return aggregationapp.New(aggregationlatest.New(reader), aggregationlifecycle.New(reader))
+	return aggregationapp.New(aggregationlatest.New(reader), aggregationhistory.New(reader, tenants, clk),
+		aggregationlifecycle.New(reader))
 }
 
 // newRedis — клиент Redis: серверные сессии BFF (R0.4.2), далее ключи

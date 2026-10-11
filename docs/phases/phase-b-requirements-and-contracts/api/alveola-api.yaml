@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.10"
+  version: "1.3.11"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -882,10 +882,11 @@ paths:
             Ширина окна превышает допустимую для выбранного разрешения либо
             число точек превышает maxPoints. Тело содержит допустимое
             разрешение и допустимую ширину окна, чтобы клиент мог
-            перезапросить, а не угадывать.
+            перезапросить, а не угадывать. Неразбираемый параметр и окно
+            с from не раньше to — тот же код без этих полей.
           content:
             application/problem+json:
-              schema: { $ref: '#/components/schemas/Problem' }
+              schema: { $ref: '#/components/schemas/HistoryRangeProblem' }
         '404': { $ref: '#/components/responses/NotFound' }
 
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -3203,6 +3204,27 @@ components:
                   type: integer
                   description: Предел тарифа с учётом индивидуального расширения (FR-45)
 
+    HistoryRangeProblem:
+      description: >
+        Ответ 400 запроса истории (getTelemetryHistory): окно шире
+        допустимого для разрешения либо точек больше maxPoints. Разрешение
+        не понижается сервером молча (FR-25); поля называют допустимое
+        разрешение для запрошенного окна и наибольшую ширину окна
+        запрошенного разрешения, чтобы клиент перезапросил, не разбирая
+        detail. У прочих ответов 400 этих полей нет.
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            allowedResolution:
+              type: string
+              enum: [raw, hour, day]
+              description: Наиболее подробное разрешение, в которое укладывается запрошенное окно
+            maxWindowSeconds:
+              type: integer
+              minimum: 1
+              description: Наибольшая ширина окна (to − from) для запрошенного разрешения, секунды
+
     ValidationProblem:
       allOf:
         - $ref: '#/components/schemas/Problem'
@@ -3642,12 +3664,12 @@ components:
         aqiFormulaVersions:
           type: array
           items: { type: integer }
-          minItems: 1
           description: >
             Версии методики расчёта, встреченные в запрошенном окне.
             Массив, а не скаляр: окно может охватывать смену методики, и
             тогда одно значение его не описывает. Версия указывается
             также на каждой точке (06-data-contracts.md, раздел 5.4).
+            Пустое окно — пустой массив: версий в нём нет.
         comparable:
           type: boolean
           description: >
@@ -4311,3 +4333,12 @@ components:
 #       передать (10f/08, newClaimCodeRule). Ответ 409 — тот же
 #       Idempotency-Key с другим запросом либо повтор, пока первая попытка
 #       выполняется, как у revokeInvitation в v1.3.4 (R0.5.4).
+#
+# v1.3.11 getTelemetryHistory: ответ 400 со схемой HistoryRangeProblem —
+#       Problem с полями allowedResolution и maxWindowSeconds. Описание
+#       ответа обещало «допустимое разрешение и допустимую ширину окна,
+#       чтобы клиент мог перезапросить, а не угадывать», а каталог
+#       Problem запрещает разбирать detail (так же, как QuotaProblem в
+#       v1.3.6). TelemetryHistory.aqiFormulaVersions: снято minItems: 1 —
+#       версий методики в пустом окне нет, а пустой ответ с availableFrom
+#       обязателен (FR-25, TC-FR25-02) (R0.6.6).

@@ -22,6 +22,63 @@ func (_m *TelemetryAggregation) EXPECT() *TelemetryAggregation_Expecter {
 	return &TelemetryAggregation_Expecter{mock: &_m.Mock}
 }
 
+// GetHistory provides a mock function with given fields: ctx, req
+func (_m *TelemetryAggregation) GetHistory(ctx context.Context, req port.GetHistoryRequest) (port.GetHistoryResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetHistory")
+	}
+
+	var r0 port.GetHistoryResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetHistoryRequest) (port.GetHistoryResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetHistoryRequest) port.GetHistoryResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetHistoryResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetHistoryRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// TelemetryAggregation_GetHistory_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetHistory'
+type TelemetryAggregation_GetHistory_Call struct {
+	*mock.Call
+}
+
+// GetHistory is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetHistoryRequest
+func (_e *TelemetryAggregation_Expecter) GetHistory(ctx interface{}, req interface{}) *TelemetryAggregation_GetHistory_Call {
+	return &TelemetryAggregation_GetHistory_Call{Call: _e.mock.On("GetHistory", ctx, req)}
+}
+
+func (_c *TelemetryAggregation_GetHistory_Call) Run(run func(ctx context.Context, req port.GetHistoryRequest)) *TelemetryAggregation_GetHistory_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetHistoryRequest))
+	})
+	return _c
+}
+
+func (_c *TelemetryAggregation_GetHistory_Call) Return(_a0 port.GetHistoryResponse, _a1 error) *TelemetryAggregation_GetHistory_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *TelemetryAggregation_GetHistory_Call) RunAndReturn(run func(context.Context, port.GetHistoryRequest) (port.GetHistoryResponse, error)) *TelemetryAggregation_GetHistory_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // GetLatestReadings provides a mock function with given fields: ctx, req
 func (_m *TelemetryAggregation) GetLatestReadings(ctx context.Context, req port.GetLatestReadingsRequest) (port.GetLatestReadingsResponse, error) {
 	ret := _m.Called(ctx, req)

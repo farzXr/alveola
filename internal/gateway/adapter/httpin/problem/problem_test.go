@@ -90,6 +90,25 @@ func TestMapper_QuotaExceeded(t *testing.T) {
 	assert.Nil(t, plain.Quota, "у прочих 429 поля quota нет")
 }
 
+// Окно истории шире допустимого (R0.6.6): 400 bad-request с полями
+// allowedResolution и maxWindowSeconds (схема HistoryRangeProblem) и
+// пояснением; у прочих 400 этих полей нет.
+func TestMapper_HistoryWindow(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	rec, p := write(t, m, newRequest(t), apperr.TooWide(apperr.Window{AllowedResolution: "day", MaxWindow: 90 * 24 * time.Hour},
+		errors.New("x"), "Для разрешения hour окно не шире 90 сут."))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, TypeBase+"bad-request", p.Type)
+	assert.Equal(t, "Для разрешения hour окно не шире 90 сут.", p.Detail)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	assert.JSONEq(t, `"day"`, string(raw["allowedResolution"]))
+	assert.JSONEq(t, `7776000`, string(raw["maxWindowSeconds"]))
+	rec, _ = write(t, m, newRequest(t), apperr.Wrap(apperr.BadRequest, errors.New("x")))
+	assert.NotContains(t, rec.Body.String(), "allowedResolution", "у прочих 400 полей окна нет")
+}
+
 // Текст внутренней ошибки остаётся в журнале и не уходит клиенту;
 // ошибка без вида — 500.
 func TestMapper_InternalIsLoggedNotExposed(t *testing.T) {
