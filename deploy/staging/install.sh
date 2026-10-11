@@ -55,7 +55,8 @@
 #                         device-issuing.password (пароль ключа),
 #                         device-ca.pem, factory-ca.pem, provisioner.pub.json,
 #                         server-ca.crt и server-ca.key (центр серверов,
-#                         R1.1.2);
+#                         R1.1.2), provisioner.key.json (ключ провизионера,
+#                         R1.1.3);
 #                         обязателен при первом запуске, затем — только для
 #                         смены материала (сертификаты обновляются, секрет
 #                         ключа step-ca не перезаписывается — 13-runbook.md,
@@ -397,6 +398,14 @@ if ! secret_exists server-ca; then
     log "секрет server-ca"
     kubectl -n "$NS" create secret tls server-ca \
         --cert="$PKI_DIR/server-ca.crt" --key="$PKI_DIR/server-ca.key"
+fi
+# Ключ провизионера step-ca (R1.1.3): им приложение подписывает
+# одноразовые токены выпуска и отзыва; открытая часть — в ca.json.
+if ! secret_exists step-ca-provisioner; then
+    : "${PKI_DIR:?PKI_DIR обязателен при первом запуске: ключ провизионера (provisioner.key.json)}"
+    log "секрет step-ca-provisioner"
+    kubectl -n "$NS" create secret generic step-ca-provisioner \
+        --from-file=provisioner.key.json="$PKI_DIR/provisioner.key.json"
 fi
 log "ConfigMap step-ca-templates"
 kubectl -n "$NS" create configmap step-ca-templates \

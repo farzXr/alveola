@@ -182,3 +182,9 @@ provisioning:
   host: ""
   tlsSecret: device-endpoint-tls
   pkiConfigMap: device-pki
+  # Выпуск операционных сертификатов (R1.1.3): API step-ca (имя — в его
+  # dnsNames), Secret с ключом провизионера JWK (install.sh из каталога
+  # процедуры PKI_DIR), слушатель устройств брокера в ответе bootstrap.
+  caURL: https://step-ca:9000
+  provisionerSecret: step-ca-provisioner
+  mqttURL: ""

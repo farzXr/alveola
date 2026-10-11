@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"alveola/internal/device/provisioning/domain"
+	"alveola/internal/device/provisioning/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/ratelimit"
@@ -41,6 +42,8 @@ var (
 
 // Options — зависимости точки входа.
 type Options struct {
+	// Provisioning — порт выпуска сертификатов (R1.1.3).
+	Provisioning port.DeviceProvisioning
 	// Trust — наборы доверия: какой иерархией выпущен сертификат клиента.
 	Trust *Trust
 	// Limiter — ограничение частоты; nil — без ограничения.
@@ -50,19 +53,17 @@ type Options struct {
 	Logger   *slog.Logger
 }
 
-// Handler — маршруты точки входа. Операции отвечают 404 not-found, пока
-// их не реализуют задачи R1.1.3 (bootstrapDevice) и R1.1.6
-// (rotateDeviceCertificate), — как нереализованные операции Gateway
-// (00-conventions.md, раздел 14). Проверки иерархии сертификата и
-// ограничение частоты действуют уже сейчас: они — свойство точки входа, а
-// не операции.
+// Handler — маршруты точки входа: первичный выпуск (bootstrapDevice,
+// R1.1.3); ротация (rotateDeviceCertificate) отвечает 404 not-found, пока
+// её не реализует R1.1.6, — как нереализованные операции Gateway
+// (00-conventions.md, раздел 14).
 func Handler(opts Options) http.Handler {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
 	s := &server{opts: opts}
 	mux := http.NewServeMux()
-	mux.Handle(BootstrapPattern, s.requireChain(ChainFactory, s.limitBootstrap(s.notImplemented("bootstrapDevice"))))
+	mux.Handle(BootstrapPattern, s.requireChain(ChainFactory, s.limitBootstrap(http.HandlerFunc(s.bootstrap))))
 	mux.Handle(RotatePattern, s.requireChain(ChainOperational, s.notImplemented("rotateDeviceCertificate")))
 	return mux
 }

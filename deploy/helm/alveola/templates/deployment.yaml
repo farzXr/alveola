@@ -150,6 +150,13 @@ spec:
             - {name: ALVEOLA_PROVISIONING__FACTORY_CA_FILE, value: /etc/alveola/pki/factory-ca.pem}
             - {name: ALVEOLA_PROVISIONING__DEVICE_CA_FILE, value: /etc/alveola/pki/device-ca.pem}
             - {name: ALVEOLA_PROVISIONING__PROXY_PROTOCOL, value: "true"}
+            # Выпуск сертификатов (R1.1.3): step-ca пространства имён
+            # (deploy/staging/step-ca.yaml), корень устройств — проверка его
+            # TLS, ключ провизионера — Secret step-ca-provisioner.
+            - {name: ALVEOLA_PROVISIONING__CA_URL, value: {{ $root.Values.provisioning.caURL | quote }}}
+            - {name: ALVEOLA_PROVISIONING__CA_ROOT_FILE, value: /etc/alveola/pki/device-root.crt}
+            - {name: ALVEOLA_PROVISIONING__CA_PROVISIONER_KEY_FILE, value: /etc/alveola/provisioner/provisioner.key.json}
+            - {name: ALVEOLA_PROVISIONING__MQTT_URL, value: {{ required "provisioning.mqttURL обязателен" $root.Values.provisioning.mqttURL | quote }}}
             {{- end }}
           envFrom:
             # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD, ALVEOLA_MQTT__PASSWORD,
@@ -192,6 +199,7 @@ spec:
           volumeMounts:
             - {name: device-tls, mountPath: /etc/alveola/device-tls, readOnly: true}
             - {name: device-pki, mountPath: /etc/alveola/pki, readOnly: true}
+            - {name: provisioner, mountPath: /etc/alveola/provisioner, readOnly: true}
       volumes:
         - name: device-tls
           secret: {secretName: {{ $root.Values.provisioning.tlsSecret }}}
@@ -201,5 +209,11 @@ spec:
             items:
               - {key: factory-ca.pem, path: factory-ca.pem}
               - {key: device-ca.pem, path: device-ca.pem}
+              - {key: device-root.crt, path: device-root.crt}
+        - name: provisioner
+          secret:
+            secretName: {{ $root.Values.provisioning.provisionerSecret }}
+            items:
+              - {key: provisioner.key.json, path: provisioner.key.json}
           {{- end }}
 {{- end }}

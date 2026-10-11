@@ -8,9 +8,16 @@ import (
 	"path/filepath"
 
 	provisioninghttp "alveola/internal/device/provisioning/adapter/httpin"
+	provisioningrepo "alveola/internal/device/provisioning/adapter/repo"
+	"alveola/internal/device/provisioning/adapter/stepca"
+	provisioningapp "alveola/internal/device/provisioning/app"
+	"alveola/internal/device/provisioning/app/pki"
+	provisioningport "alveola/internal/device/provisioning/port"
+	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/otel"
+	"alveola/internal/platform/pg"
 	"alveola/internal/platform/ratelimit"
 )
 
@@ -45,7 +52,7 @@ func (d DeviceServer) Addr() string {
 // запуске: в загрузке конфигурации их нет (задача миграций файлов PKI не
 // монтирует).
 func newDeviceServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter,
-	limiter *ratelimit.Limiter) (DeviceServer, error) {
+	limiter *ratelimit.Limiter, provisioning provisioningport.DeviceProvisioning) (DeviceServer, error) {
 	p := cfg.Provisioning
 	if p.Addr == "" {
 		tel.Logger.Info("точка входа устройств выключена: provisioning.addr не задан")
@@ -81,7 +88,7 @@ func newDeviceServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	}
 	mux := http.NewServeMux()
 	mux.Handle(provisioninghttp.BaseURL+"/", provisioninghttp.Handler(provisioninghttp.Options{
-		Trust: trust, Limiter: limiter, Problems: pw, Logger: tel.Logger,
+		Provisioning: provisioning, Trust: trust, Limiter: limiter, Problems: pw, Logger: tel.Logger,
 	}))
 	// Адрес клиента — адрес соединения (после протокола PROXY):
 	// X-Forwarded-For здесь не ставит никто, и доверять ему нельзя.
@@ -93,4 +100,32 @@ func newDeviceServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 		httpx.AccessLog(tel.Logger),
 	)
 	return DeviceServer{httpx.NewServer("device", p.Addr, h, cfg.HTTP, tel.Logger, opts...)}, nil
+}
+
+// newProvisioning — модуль device/provisioning (R1.1.3): выпуск
+// операционных сертификатов удостоверяющим центром step-ca от имени
+// провизионера JWK, реестр devices.device_certificates (строка И-10).
+// Без точки входа устройств (provisioning.addr пуст) модуль не нужен —
+// nil. Корень и ключ провизионера читаются здесь: ошибка — отказ запуска,
+// а не отказ первого выпуска.
+func newProvisioning(cfg config.Config, pool *pg.Pool, clk clock.Clock,
+	tel *otel.Telemetry) (provisioningport.DeviceProvisioning, error) {
+	p := cfg.Provisioning
+	if p.Addr == "" {
+		return nil, nil
+	}
+	root, err := os.ReadFile(filepath.Clean(p.CARootFile))
+	if err != nil {
+		return nil, fmt.Errorf("provisioning.ca_root_file: %w", err)
+	}
+	key, err := os.ReadFile(filepath.Clean(p.CAProvisionerKeyFile))
+	if err != nil {
+		return nil, fmt.Errorf("provisioning.ca_provisioner_key_file: %w", err)
+	}
+	client, err := stepca.New(stepca.Config{URL: p.CAURL, RootPEM: root, Provisioner: p.CAProvisioner, Key: string(key), Clock: clk})
+	if err != nil {
+		return nil, err
+	}
+	issuer := pki.NewIssuer(pool, provisioningrepo.Certificates{}, stepca.NewAuthority(client), p.CertificateTTL, clk, tel.Logger)
+	return provisioningapp.New(issuer, p.MQTTURL), nil
 }

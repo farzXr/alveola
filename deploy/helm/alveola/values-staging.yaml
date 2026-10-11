@@ -74,4 +74,6 @@ networkPolicy:
 # Traefik, как у api.
 provisioning:
   enabled: true
+  # Слушатель устройств брокера (R1.1.4: mTLS на 8883) — в ответе bootstrap.
+  mqttURL: mqtts://mqtt.staging.alveola.ru:8883
   host: device.staging.alveola.ru

@@ -3229,7 +3229,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            /** @description Заводской сертификат недействителен или отозван */
+            /** @description Заводской сертификат недействителен для выпуска: не заводской иерархии, не по профилю либо устройства с этими идентификатором и серийным номером нет в реестре. */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3238,7 +3238,24 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            409: components["responses"]["IdempotencyConflict"];
+            /** @description Устройство заблокировано платформой либо заводской сертификат в перечне запрещённых: по нему выпущен сертификат, отозванный после компрометации (08-threat-model…, T-18c; 10f/01). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Повторный выпуск для привязанного устройства, уже получавшего сертификат: у похищенного устройства есть и заводской ключ, и повторный выпуск вернул бы его к публикации в организацию владельца. Выпуск — после сброса поддержкой (TC-FR13-03). Либо тот же Idempotency-Key с другим запросом или повтор, пока первая попытка выполняется (05-api-contracts-overview.md, раздел 2.9). Повтор запроса с тем же ключом после завершения первой попытки (ответ потерян) — не повторный выпуск: он получает тот же сертификат, 200. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             422: components["responses"]["ValidationProblem"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];

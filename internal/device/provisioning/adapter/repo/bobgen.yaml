@@ -1,0 +1,39 @@
+# Модели Bob реестра сертификатов devices.device_certificates (модуль
+# device/provisioning) — make gen-db (R1.1.3). Строка подключения —
+# переменная PSQL_DSN из scripts/gen-db.sh. Пояснения к параметрам —
+# internal/platform/testkit/bobgen.yaml.
+#
+# Схема devices — Shared Kernel двух модулей (00-conventions.md, раздел
+# 2.1): таблицу DEVICE_CERTIFICATES пишет только этот модуль, остальные
+# таблицы схемы — device/identity (его bobgen.yaml её исключает).
+
+psql:
+  driver: github.com/jackc/pgx/v5/stdlib
+  schemas:
+    - devices
+  shared_schema: public
+  uuid_pkg: google
+  only:
+    devices.device_certificates:
+
+aliases:
+  devices.device_certificates:
+    up_singular: DeviceCertificate
+    up_plural: DeviceCertificates
+    down_singular: deviceCertificate
+    down_plural: deviceCertificates
+
+type_system: database/sql
+
+plugins_preset: none
+plugins:
+  enums:
+    disabled: false
+  models:
+    disabled: false
+  where:
+    disabled: false
+  dberrors:
+    disabled: false
+
+no_tests: true

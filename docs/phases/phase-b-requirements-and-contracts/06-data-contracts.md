@@ -35,7 +35,8 @@
 | Интервал передачи телеметрии, запрошенный | `Device.requestedTelemetryIntervalSec` | `requested_telemetry_interval_sec` | `DEVICES.requested_telemetry_interval_sec` |
 | Интервал передачи телеметрии, подтверждённый устройством | `Device.reportedTelemetryIntervalSec` | `reported_telemetry_interval_sec` | `DEVICES.reported_telemetry_interval_sec` |
 | Причина подавления уведомления | `NotificationDelivery.suppressionReason` | `suppression_reason` | `NOTIFICATION_DELIVERIES.suppression_reason` |
-| Версия привязки устройства | `Device.bindingGeneration` | `binding_generation` | `DEVICES.binding_generation` |
+| Версия привязки устройства | `Device.bindingGeneration` | `binding_generation` | `DEVICE_CERTIFICATES.fingerprint_sha256`, `public_key_sha256`, `certificate_pem` | Отпечаток — **заводского** сертификата, по которому выпущен операционный: по нему проверяется перечень запрещённых при повторном выпуске (запрещён заводской сертификат, по которому выпущен сертификат, отозванный как `COMPROMISED`; T-18c). Хеш открытого ключа запроса и сам выпущенный сертификат (с цепочкой, открытые данные): повтор выпуска с тем же ключом после потери ответа возвращает тот же сертификат, а ротация отличает новый ключ от прежнего (FR-17c). `status` — `CertificateState` контракта (`ISSUED`, `ACTIVE`, `PENDING_SUPERSEDE`, `REVOKED`, `EXPIRED`), `revocation_reason` — `RevocationReason`; «заменён при ротации» — `REVOKED` с причиной `SUPERSEDED` (R1.1.3) |
+| `DEVICES.binding_generation` |
 | Срок хранения телеметрии | `retentionDays` | `retention_days` | `retention_days` |
 
 Правило преобразования: REST — `camelCase`, gRPC и SQL — `snake_case`,
@@ -931,6 +932,8 @@ erDiagram
         uuid device_id FK
         string serial_hex UK
         string fingerprint_sha256
+        string public_key_sha256
+        string certificate_pem
         string status
         string revocation_reason
         timestamp issued_at

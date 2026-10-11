@@ -28,6 +28,11 @@ packages:
   alveola/internal/device/identity/port:
     interfaces:
       DeviceRegistry:
+  # Порт выпуска сертификатов (R1.1.3): точка входа устройств проверяется
+  # без центра и базы.
+  alveola/internal/device/provisioning/port:
+    interfaces:
+      DeviceProvisioning:
   # Порт Device Runtime (R0.5.5): состояние связи в обработчиках Gateway
   # проверяется без Redis.
   alveola/internal/device/runtime/port:

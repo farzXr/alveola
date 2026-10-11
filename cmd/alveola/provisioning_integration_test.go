@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -10,6 +11,8 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"net/http"
@@ -19,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,16 +31,22 @@ import (
 )
 
 // setDeviceEnv включает точку входа устройств (R1.1.2) с PKI теста и
-// возвращает её адрес.
+// выпуск сертификатов step-ca теста (R1.1.3) и возвращает адрес точки
+// входа.
 func setDeviceEnv(t *testing.T) string {
 	t.Helper()
 	p := testkit.PKI(t)
+	ca := testkit.StepCA(t)
 	addr := freeAddr(t)
 	t.Setenv("ALVEOLA_PROVISIONING__ADDR", addr)
 	t.Setenv("ALVEOLA_PROVISIONING__CERT_FILE", p.File(testkit.PKIFileServerCert))
 	t.Setenv("ALVEOLA_PROVISIONING__KEY_FILE", p.File(testkit.PKIFileServerKey))
 	t.Setenv("ALVEOLA_PROVISIONING__FACTORY_CA_FILE", p.File(testkit.PKIFileFactoryCA))
 	t.Setenv("ALVEOLA_PROVISIONING__DEVICE_CA_FILE", p.File(testkit.PKIFileDeviceCA))
+	t.Setenv("ALVEOLA_PROVISIONING__CA_URL", ca.URL)
+	t.Setenv("ALVEOLA_PROVISIONING__CA_ROOT_FILE", ca.RootFile)
+	t.Setenv("ALVEOLA_PROVISIONING__CA_PROVISIONER_KEY_FILE", p.File(testkit.PKIFileProvisionerKey))
+	t.Setenv("ALVEOLA_PROVISIONING__MQTT_URL", "mqtts://localhost:8883")
 	return addr
 }
 
@@ -108,10 +118,31 @@ func devicePost(t *testing.T, addr, path string, cert *tls.Certificate, body str
 	return resp.StatusCode, string(b), err
 }
 
+// provisionDevice заносит непривязанное устройство в реестр (как загрузка
+// партии) и возвращает идентификатор и серийный номер.
+func provisionDevice(t *testing.T, a addrs) (uuid.UUID, string) {
+	t.Helper()
+	id := uuid.New()
+	serial := "ALV-S-" + id.String()[:13]
+	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
+	_, err = conn.Exec(t.Context(), `INSERT INTO devices.devices (device_id, serial_number, status) VALUES ($1, $2, 'PROVISIONED')`,
+		id, serial)
+	require.NoError(t, err)
+	return id, serial
+}
+
+// bootstrapBody — тело bootstrapDevice: запрос на сертификат (PEM) в
+// base64 (format: byte контракта).
+func bootstrapBody(csr []byte) string {
+	return `{"csr":"` + base64.StdEncoding.EncodeToString(csr) + `"}`
+}
+
 // Точка входа устройств (R1.1.2) — отдельный слушатель serve: без
 // сертификата клиента соединение не устанавливается, токен не нужен и не
 // проверяется; первичный выпуск — только по заводскому сертификату
-// (операционный — 401); сама операция до R1.1.3 отвечает 404.
+// (операционный — 401).
 func TestServe_DeviceEndpoint(t *testing.T) {
 	a, device := startAppWithDevices(t)
 
@@ -119,20 +150,70 @@ func TestServe_DeviceEndpoint(t *testing.T) {
 	require.Error(t, err, "без сертификата клиента")
 
 	id := uuid.New()
-	factory := factoryTLS(t, id, "ALV-E-"+id.String()[:8])
-	status, body, err := devicePost(t, device, "/devices/bootstrap", &factory, `{}`)
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusNotFound, status, body)
-	assert.Contains(t, body, "not-found")
-
 	operational := testkit.PKI(t).DeviceCert(t, id.String())
-	status, body, err = devicePost(t, device, "/devices/bootstrap", &operational, `{}`)
+	status, body, err := devicePost(t, device, "/devices/bootstrap", &operational, `{}`)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusUnauthorized, status, body)
 
-	// Клиентский слушатель операций сервера device не обслуживает
-	// сертификатом: на нём bootstrap — нереализованная операция Gateway.
+	// Клиентский слушатель операций сервера device не обслуживает.
 	code, err := get(t.Context(), "http://"+a.public+"/api/v1/devices/bootstrap")
 	require.NoError(t, err)
 	assert.NotEqual(t, http.StatusOK, code)
+}
+
+// US-301 (первая часть), FR-13, через serve: устройство при первом
+// включении предъявляет заводской сертификат и запрос на сертификат на
+// свой ключ и получает операционный сертификат с CN = device_id, срок ≤ 90
+// суток, цепочкой до корня устройств, топиками и адресом брокера; повтор
+// с тем же ключом — тот же сертификат.
+func TestServe_US301_Bootstrap(t *testing.T) {
+	a, device := startAppWithDevices(t)
+	id, serial := provisionDevice(t, a)
+	factory := factoryTLS(t, id, serial)
+	key, csr := deviceKey(t, id)
+
+	status, body, err := devicePost(t, device, "/devices/bootstrap", &factory, bootstrapBody(csr))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, body)
+	var res struct {
+		DeviceID               string    `json:"deviceId"`
+		OperationalCertificate string    `json:"operationalCertificate"`
+		ExpiresAt              time.Time `json:"expiresAt"`
+		MQTTEndpoint           string    `json:"mqttEndpoint"`
+		TelemetryTopic         string    `json:"telemetryTopic"`
+		CommandTopic           string    `json:"commandTopic"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &res))
+	assert.Equal(t, id.String(), res.DeviceID)
+	assert.Equal(t, "devices/"+id.String()+"/telemetry", res.TelemetryTopic)
+	assert.Equal(t, "devices/"+id.String()+"/commands", res.CommandTopic)
+	assert.Equal(t, "mqtts://localhost:8883", res.MQTTEndpoint)
+
+	block, rest := pem.Decode([]byte(res.OperationalCertificate))
+	require.NotNil(t, block)
+	cert, err := x509.ParseCertificate(block.Bytes)
+	require.NoError(t, err)
+	inter, _ := pem.Decode(rest)
+	require.NotNil(t, inter, "промежуточный центр в цепочке")
+	issuing, err := x509.ParseCertificate(inter.Bytes)
+	require.NoError(t, err)
+	assert.Equal(t, id.String(), cert.Subject.CommonName)
+	pub, ok := key.Public().(interface{ Equal(crypto.PublicKey) bool })
+	require.True(t, ok)
+	assert.True(t, pub.Equal(cert.PublicKey), "сертификат выпущен на ключ устройства")
+	assert.LessOrEqual(t, time.Until(cert.NotAfter), 90*24*time.Hour)
+	pool := x509.NewCertPool()
+	pool.AddCert(issuing)
+	_, err = cert.Verify(x509.VerifyOptions{Roots: testkit.PKI(t).DevicePool(), Intermediates: pool,
+		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+	require.NoError(t, err)
+
+	status, body, err = devicePost(t, device, "/devices/bootstrap", &factory, bootstrapBody(csr))
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status, body)
+	var again struct {
+		OperationalCertificate string `json:"operationalCertificate"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(body), &again))
+	assert.Equal(t, res.OperationalCertificate, again.OperationalCertificate, "повтор с тем же ключом — тот же сертификат")
 }

@@ -288,7 +288,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	deviceServer, err := newDeviceServer(cfg, telemetry, problemWriter, limiter)
+	deviceProvisioning, err := newProvisioning(cfg, pool, clock, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	deviceServer, err := newDeviceServer(cfg, telemetry, problemWriter, limiter, deviceProvisioning)
 	if err != nil {
 		cleanup4()
 		cleanup3()

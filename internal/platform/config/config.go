@@ -313,6 +313,23 @@ type Provisioning struct {
 	// балансировщика из сетей http.trusted_proxies (Traefik с пропуском
 	// TLS): без него адрес клиента — адрес пода балансировщика.
 	ProxyProtocol bool `koanf:"proxy_protocol"`
+	// CAURL — API удостоверяющего центра устройств step-ca (R1.1.3):
+	// https://step-ca:9000. Имя адреса — в dnsNames центра.
+	CAURL string `koanf:"ca_url" validate:"required_with=Addr,omitempty,url"`
+	// CARootFile — корень устройств: им проверяется сертификат TLS центра.
+	CARootFile string `koanf:"ca_root_file" validate:"required_with=Addr"`
+	// CAProvisioner — имя провизионера JWK (deploy/step-ca/ca.json).
+	CAProvisioner string `koanf:"ca_provisioner" validate:"required"`
+	// CAProvisionerKeyFile — закрытый ключ провизионера, JWK в JSON
+	// (deploy/pki/pki.sh provisioner): файл из Secret step-ca-provisioner,
+	// как сертификат сервера, — в dev его порождает make dev-pki.
+	CAProvisionerKeyFile string `koanf:"ca_provisioner_key_file" validate:"required_with=Addr"`
+	// CertificateTTL — срок операционного сертификата: не больше 90 суток
+	// (FR-17c; claims провизионера — тот же предел).
+	CertificateTTL time.Duration `koanf:"certificate_ttl" validate:"gt=0,lte=2160h"`
+	// MQTTURL — слушатель устройств брокера, который получает устройство в
+	// ответе bootstrap (mqttEndpoint): mqtts://mqtt.alveola.ru:8883.
+	MQTTURL string `koanf:"mqtt_url" validate:"required_with=Addr,omitempty,url"`
 }
 
 // CH — ClickHouse, хранилище телеметрии (13a-technology-stack.md, раздел
@@ -406,6 +423,10 @@ func defaults() map[string]any {
 		"keycloak_admin.base_url":  "http://localhost:8180",
 		"keycloak_admin.realm":     "alveola",
 		"keycloak_admin.client_id": "alveola-admin",
+		// Точка входа устройств (R1.1.3): провизионер deploy/step-ca/ca.json,
+		// срок сертификата — верхняя граница FR-17c.
+		"provisioning.ca_provisioner":  "alveola-provisioning",
+		"provisioning.certificate_ttl": "2160h",
 	}
 }
 

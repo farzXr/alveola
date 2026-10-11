@@ -9,7 +9,9 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"log/slog"
@@ -28,10 +30,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/pires/go-proxyproto"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
 	"alveola/internal/device/provisioning/adapter/httpin"
 	"alveola/internal/device/provisioning/domain"
+	"alveola/internal/device/provisioning/port"
+	"alveola/internal/device/provisioning/port/mocks"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/httpx"
@@ -79,6 +84,9 @@ type endpoint struct {
 	addr    string
 	limiter *limiter
 	pki     *testkit.TestPKI
+	// port — порт выпуска; по умолчанию отвечает успехом на любой запрос
+	// (Maybe): тесты точки входа проверяют её, а не выпуск.
+	port *mocks.DeviceProvisioning
 }
 
 // start поднимает точку входа на 127.0.0.1:0 тем же путём, что serve:
@@ -98,9 +106,10 @@ func start(t *testing.T, certFile, keyFile string, wrap func(net.Listener) net.L
 	cfg, err := httpin.ServerTLS(certFile, keyFile, trust)
 	require.NoError(t, err)
 	l := &limiter{}
+	prov := mocks.NewDeviceProvisioning(t)
 	mux := http.NewServeMux()
-	mux.Handle(httpin.BaseURL+"/", httpin.Handler(httpin.Options{Trust: trust, Limiter: l, Problems: problems,
-		Logger: slog.New(slog.DiscardHandler)}))
+	mux.Handle(httpin.BaseURL+"/", httpin.Handler(httpin.Options{Provisioning: prov, Trust: trust, Limiter: l,
+		Problems: problems, Logger: slog.New(slog.DiscardHandler)}))
 	opts := []httpx.ServerOption{httpx.WithTLS(cfg)}
 	if wrap != nil {
 		opts = append(opts, httpx.WithListener(wrap))
@@ -117,7 +126,25 @@ func start(t *testing.T, certFile, keyFile string, wrap func(net.Listener) net.L
 	case err := <-done:
 		t.Fatalf("точка входа: %v", err)
 	}
-	return &endpoint{addr: srv.Addr(), limiter: l, pki: p}
+	return &endpoint{addr: srv.Addr(), limiter: l, pki: p, port: prov}
+}
+
+// issued — успешный ответ порта выпуска.
+func issued(req port.IssueCertificateRequest) port.IssueCertificateResponse {
+	id := req.DeviceID.String()
+	return port.IssueCertificateResponse{DeviceID: req.DeviceID, OperationalCertificatePEM: "PEM",
+		MQTTEndpoint: "mqtts://mqtt.example:8883", ExpiresAt: time.Now().Add(time.Hour),
+		TelemetryTopic: "devices/" + id + "/telemetry", HeartbeatTopic: "devices/" + id + "/heartbeat",
+		CommandTopic: "devices/" + id + "/commands", CommandAckTopic: "devices/" + id + "/commands/ack",
+		HeartbeatIntervalSec: 30, CertificateSerialHex: "ab"}
+}
+
+// issueAny — порт отвечает успехом на любой запрос.
+func (e *endpoint) issueAny() {
+	e.port.EXPECT().IssueCertificate(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req port.IssueCertificateRequest) (port.IssueCertificateResponse, error) {
+			return issued(req), nil
+		}).Maybe()
 }
 
 // factoryCert — заводской сертификат устройства с цепочкой заводского
@@ -145,8 +172,18 @@ type reply struct {
 	Header     http.Header
 }
 
-// post — запрос операции; dial — своё установление соединения (PROXY).
+// post — запрос операции с телом bootstrapBody и ключом идемпотентности;
+// dial — своё установление соединения (PROXY).
 func (e *endpoint) post(t *testing.T, cfg *tls.Config, path string, dial func(ctx context.Context) (net.Conn, error)) (reply, error) {
+	t.Helper()
+	return e.do(t, cfg, path, bootstrapBody, uuid.NewString(), dial)
+}
+
+// bootstrapBody — тело с непустым запросом на сертификат (содержимое
+// проверяет порт выпуска, здесь он подменён).
+var bootstrapBody = `{"csr":"` + base64.StdEncoding.EncodeToString([]byte("-----BEGIN CERTIFICATE REQUEST-----")) + `"}`
+
+func (e *endpoint) do(t *testing.T, cfg *tls.Config, path, body, key string, dial func(ctx context.Context) (net.Conn, error)) (reply, error) {
 	t.Helper()
 	tr := &http.Transport{TLSClientConfig: cfg}
 	if dial != nil {
@@ -164,8 +201,11 @@ func (e *endpoint) post(t *testing.T, cfg *tls.Config, path string, dial func(ct
 		}
 	}
 	defer tr.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+e.addr+path, strings.NewReader(`{}`))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+e.addr+path, strings.NewReader(body))
 	require.NoError(t, err)
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
 	resp, err := (&http.Client{Transport: tr, Timeout: 10 * time.Second}).Do(req)
 	if err != nil {
 		return reply{}, err
@@ -201,10 +241,11 @@ func TestEndpoint_TC_NFR_SEC1_01_CertificateRequired(t *testing.T) {
 }
 
 // Первичный выпуск — только по заводскому сертификату, ротация — только
-// по операционному; чужая иерархия — 401. Сами операции до R1.1.3 и
-// R1.1.6 отвечают 404 (нереализованная операция).
+// по операционному; чужая иерархия — 401. Ротация до R1.1.6 отвечает 404
+// (нереализованная операция).
 func TestEndpoint_ChainPerOperation(t *testing.T) {
 	e := start(t, "", "", nil)
+	e.issueAny()
 	id := uuid.New()
 	factory := factoryCert(t, e.pki, id)
 	operational := e.pki.DeviceCert(t, id.String())
@@ -215,7 +256,7 @@ func TestEndpoint_ChainPerOperation(t *testing.T) {
 		path string
 		want int
 	}{
-		{"bootstrap по заводскому", factory, bootstrap, http.StatusNotFound},
+		{"bootstrap по заводскому", factory, bootstrap, http.StatusOK},
 		{"bootstrap по операционному", operational, bootstrap, http.StatusUnauthorized},
 		{"ротация по заводскому", factory, rotate, http.StatusUnauthorized},
 		{"ротация по операционному", operational, rotate, http.StatusNotFound},
@@ -233,6 +274,7 @@ func TestEndpoint_ChainPerOperation(t *testing.T) {
 // адреса соединения; отказ — 429 с Retry-After.
 func TestEndpoint_BootstrapRateLimit(t *testing.T) {
 	e := start(t, "", "", nil)
+	e.issueAny()
 	factory := factoryCert(t, e.pki, uuid.New())
 	_, err := e.post(t, e.clientTLS(factory), bootstrap, nil)
 	require.NoError(t, err)
@@ -288,11 +330,12 @@ func TestEndpoint_ProxyProtocol(t *testing.T) {
 	trusted, err := httpin.ProxyListener([]netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
 	require.NoError(t, err)
 	e := start(t, "", "", trusted)
+	e.issueAny()
 	factory := factoryCert(t, e.pki, uuid.New())
 
 	resp, err := e.post(t, e.clientTLS(factory), bootstrap, proxyDial(e.addr, "203.0.113.7"))
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, e.limiter.taken(), "bootstrap:network:203.0.113.0/24")
 
 	_, err = e.post(t, e.clientTLS(factory), bootstrap, proxyDial(e.addr, ""))
@@ -301,11 +344,12 @@ func TestEndpoint_ProxyProtocol(t *testing.T) {
 	untrusted, err := httpin.ProxyListener([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
 	require.NoError(t, err)
 	u := start(t, "", "", untrusted)
+	u.issueAny()
 	_, err = u.post(t, u.clientTLS(factory), bootstrap, proxyDial(u.addr, "203.0.113.7"))
 	require.Error(t, err, "заголовок от недоверенной сети — отказ")
 	resp, err = u.post(t, u.clientTLS(factory), bootstrap, proxyDial(u.addr, ""))
 	require.NoError(t, err)
-	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, u.limiter.taken(), "bootstrap:network:127.0.0.0/24")
 
 	_, err = httpin.ProxyListener(nil)
@@ -333,6 +377,7 @@ func TestEndpoint_ServerCertificateReload(t *testing.T) {
 	}
 	writeServerCert("first")
 	e := start(t, certFile, keyFile, nil)
+	e.issueAny()
 	serverCN := func() string {
 		c, err := (&tls.Dialer{Config: e.clientTLS(factoryCert(t, p, uuid.New()))}).DialContext(t.Context(), "tcp", e.addr)
 		require.NoError(t, err)
@@ -348,3 +393,87 @@ func TestEndpoint_ServerCertificateReload(t *testing.T) {
 }
 
 func big1() *big.Int { return big.NewInt(1) }
+
+// TC-FR13-02 (точка входа): идентичность устройства для выпуска — из
+// заводского сертификата соединения (device_id, серийный номер,
+// отпечаток), а не из тела; ответ — DeviceBootstrapResponse контракта.
+func TestBootstrap_TC_FR13_02_IdentityFromCertificate(t *testing.T) {
+	e := start(t, "", "", nil)
+	id := uuid.New()
+	factory := factoryCert(t, e.pki, id)
+	e.port.EXPECT().IssueCertificate(mock.Anything, mock.MatchedBy(func(req port.IssueCertificateRequest) bool {
+		return req.DeviceID == id && req.SerialNumber == factory.Leaf.Subject.SerialNumber &&
+			req.FactoryCertFingerprintSHA256 == sha256.Sum256(factory.Leaf.Raw) &&
+			string(req.CSR) == "-----BEGIN CERTIFICATE REQUEST-----"
+	})).RunAndReturn(func(_ context.Context, req port.IssueCertificateRequest) (port.IssueCertificateResponse, error) {
+		return issued(req), nil
+	}).Once()
+
+	body, status := e.json(t, factory, bootstrapBody, uuid.NewString())
+	require.Equal(t, http.StatusOK, status, body)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &out))
+	assert.Equal(t, id.String(), out["deviceId"])
+	assert.Equal(t, "PEM", out["operationalCertificate"])
+	assert.Equal(t, "devices/"+id.String()+"/telemetry", out["telemetryTopic"])
+	assert.Equal(t, "devices/"+id.String()+"/commands/ack", out["commandAckTopic"])
+	assert.InDelta(t, 30, out["heartbeatIntervalSec"], 0)
+	assert.Equal(t, "mqtts://mqtt.example:8883", out["mqttEndpoint"])
+}
+
+// Разбор запроса: без Idempotency-Key и с неразбираемым телом — 400, без
+// запроса на сертификат — 422; порт не вызывается.
+func TestBootstrap_RequestValidation(t *testing.T) {
+	e := start(t, "", "", nil)
+	factory := factoryCert(t, e.pki, uuid.New())
+	for name, c := range map[string]struct {
+		body, key string
+		want      int
+	}{
+		"без Idempotency-Key":       {bootstrapBody, "", http.StatusBadRequest},
+		"Idempotency-Key не UUID":   {bootstrapBody, "key-1", http.StatusBadRequest},
+		"тело не JSON":              {"csr", uuid.NewString(), http.StatusBadRequest},
+		"csr не base64":             {`{"csr":"не base64"}`, uuid.NewString(), http.StatusBadRequest},
+		"без запроса на сертификат": {`{}`, uuid.NewString(), http.StatusUnprocessableEntity},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, status := e.json(t, factory, c.body, c.key)
+			assert.Equal(t, c.want, status)
+		})
+	}
+}
+
+// Отказы порта выпуска передаются клиенту по виду apperr: 401, 403, 409,
+// 422, 503 (ответы bootstrapDevice контракта).
+func TestBootstrap_PortErrors(t *testing.T) {
+	e := start(t, "", "", nil)
+	factory := factoryCert(t, e.pki, uuid.New())
+	for _, kind := range []apperr.Kind{apperr.Unauthenticated, apperr.Forbidden, apperr.Conflict, apperr.Invalid,
+		apperr.Unavailable} {
+		t.Run(kind.String(), func(t *testing.T) {
+			e.port.EXPECT().IssueCertificate(mock.Anything, mock.Anything).
+				Return(port.IssueCertificateResponse{}, apperr.New(kind, "отказ")).Once()
+			_, status := e.json(t, factory, bootstrapBody, uuid.NewString())
+			assert.Equal(t, kind.HTTPStatus(), status)
+		})
+	}
+}
+
+// json — запрос bootstrap с телом body и ключом key; тело и код ответа.
+func (e *endpoint) json(t *testing.T, cert tls.Certificate, body, key string) (string, int) {
+	t.Helper()
+	cfg := e.clientTLS(cert)
+	tr := &http.Transport{TLSClientConfig: cfg}
+	defer tr.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+e.addr+bootstrap, strings.NewReader(body))
+	require.NoError(t, err)
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	resp, err := (&http.Client{Transport: tr, Timeout: 10 * time.Second}).Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close() //nolint:errcheck // тело прочитано
+	b, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return string(b), resp.StatusCode
+}

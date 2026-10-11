@@ -43,7 +43,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все девять строк реестра в порядке И-1…И-9.
+// registry — все строки реестра в порядке И-1…И-10.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -61,6 +61,9 @@ var registry = []registryRow{
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
 	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}, Check: checkLivenessSeeder},
 	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
+	// devices.device_certificates — реестр операционных сертификатов
+	// (R1.1.3): выпуск без контекста организации.
+	{ID: "И-10", Role: pg.RoleProvisioner, Tables: []string{"devices.devices", "devices.device_certificates"}, Check: checkProvisioner},
 }
 
 // devicesFunctionsPresent — И-2 работает через функции SECURITY DEFINER
@@ -154,7 +157,7 @@ func TestStep9_ServiceAccessRegistry(t *testing.T) {
 
 			// Операция за пределами прав отклоняется: таблица организации,
 			// не входящая в строку реестра.
-			// И-1…И-9 tenant-isolation.md: проверка отказа служебной роли.
+			// И-1…И-10 tenant-isolation.md: проверка отказа служебной роли.
 			err = e.pool.InSystemTx(t.Context(), row.Role, func(tx pgx.Tx) error {
 				_, err := tx.Exec(t.Context(), `SELECT count(*) FROM testkit.tenant_probe`)
 				return err
@@ -843,4 +846,81 @@ func checkLivenessSeeder(t *testing.T, e *env) {
 	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"device_id", "tenant_id", "site_id", "status"}, columns, "И-8: колоночные права роли засева")
+}
+
+// checkProvisioner — И-10 (R1.1.3): роль выпуска сертификатов читает
+// четыре колонки реестра устройств любой организации (выпуск идёт без
+// контекста: устройство может быть ещё не привязано) и пишет только реестр
+// сертификатов — вставка выпущенного и отметка отзыва. Метаданные
+// устройства, его изменение, коды привязки, исходящая таблица и прочие
+// колонки сертификата ей недоступны; рабочей роли реестр сертификатов
+// недоступен вовсе.
+func checkProvisioner(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	device := e.tenants.A.DeviceIDs[0]
+	certID := uuid.New()
+
+	// И-10 tenant-isolation.md: устройства обеих организаций и запись реестра.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleProvisioner, func(tx pgx.Tx) error {
+		for _, tenant := range []testkit.Tenant{e.tenants.A, e.tenants.B} {
+			var got uuid.UUID
+			require.NoError(t, tx.QueryRow(ctx, `
+				SELECT tenant_id FROM devices.devices WHERE device_id = $1`, tenant.DeviceIDs[0]).Scan(&got))
+			assert.Equal(t, tenant.ID, got, "организация устройства %s", tenant.Name)
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO devices.device_certificates (certificate_id, device_id, serial_hex, fingerprint_sha256,
+			    public_key_sha256, certificate_pem, status, issued_at, expires_at)
+			VALUES ($1, $2, 'abc1', repeat('a', 64), repeat('b', 64), 'PEM', 'ISSUED', now(), now() + interval '1 day')`,
+			certID, device)
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, `
+			UPDATE devices.device_certificates SET status = 'REVOKED', revocation_reason = 'SUPERSEDED', revoked_at = now()
+			WHERE certificate_id = $1`, certID)
+		require.NoError(t, err)
+		return nil
+	}))
+
+	for _, stmt := range []string{
+		`SELECT room FROM devices.devices`,
+		`SELECT retention_days FROM devices.devices`,
+		`SELECT * FROM devices.devices`,
+		`UPDATE devices.devices SET status = 'BLOCKED'`,
+		`INSERT INTO devices.devices (device_id, serial_number, status) VALUES (gen_random_uuid(), 'x', 'PROVISIONED')`,
+		`UPDATE devices.device_certificates SET certificate_pem = 'x'`,
+		`DELETE FROM devices.device_certificates`,
+		`SELECT count(*) FROM devices.device_claims`,
+		`SELECT count(*) FROM devices.outbox`,
+	} {
+		// И-10 tenant-isolation.md: операция за пределами прав роли выпуска.
+		err := e.pool.InSystemTx(ctx, pg.RoleProvisioner, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-10: роли выпуска доступно: %s", stmt)
+	}
+
+	// Рабочая роль реестр сертификатов не видит вовсе.
+	err := e.pool.InTenantTx(ctx, e.tenants.A.ID, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `SELECT count(*) FROM devices.device_certificates`)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "рабочей роли доступен реестр сертификатов")
+
+	rows, err := e.admin.Query(ctx, `
+		SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'alveola_provisioner' AND table_schema = 'devices' AND table_name = 'devices'
+		  AND privilege_type = 'SELECT'`)
+	require.NoError(t, err)
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"device_id", "serial_number", "status", "tenant_id"}, columns,
+		"И-10: колоночные права роли выпуска")
+
+	var cmd string
+	require.NoError(t, e.admin.QueryRow(ctx, `
+		SELECT polcmd::text FROM pg_policy
+		WHERE polrelid = 'devices.devices'::regclass AND 'alveola_provisioner'::regrole = ANY (polroles)`).Scan(&cmd))
+	assert.Equal(t, "r", cmd, "И-10: политика роли выпуска — FOR SELECT")
 }

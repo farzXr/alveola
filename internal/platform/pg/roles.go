@@ -2,8 +2,9 @@ package pg
 
 // SystemRole — служебная роль реестра служебных доступов
 // (tenant-isolation.md, раздел 5). Роли создаёт миграция
-// 0020401_platform_roles.sql; пользователь alveola входит в них без
-// наследования (WITH INHERIT FALSE, SET TRUE).
+// 0020401_platform_roles.sql (И-10 — 1010301_devices_certificates.sql);
+// пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
+// SET TRUE).
 type SystemRole string
 
 // Роли реестра. Номер строки реестра — в комментарии; он же указывается
@@ -28,9 +29,12 @@ const (
 	RoleLivenessSeeder SystemRole = "alveola_liveness_seeder"
 	// RoleAuditReader — И-9: чтение журнала аудита поперёк организаций (FR-35).
 	RoleAuditReader SystemRole = "alveola_audit_reader"
+	// RoleProvisioner — И-10: выпуск операционного сертификата устройства
+	// (FR-13, R1.1.3); роль создаёт 1010301_devices_certificates.sql.
+	RoleProvisioner SystemRole = "alveola_provisioner"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-9.
+// SystemRoles — все роли реестра в порядке строк И-1…И-10.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -41,6 +45,7 @@ var SystemRoles = []SystemRole{
 	RoleDLQWriter,
 	RoleLivenessSeeder,
 	RoleAuditReader,
+	RoleProvisioner,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики

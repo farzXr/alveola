@@ -169,12 +169,20 @@ func TestRun_AccountEmailsSealed(t *testing.T) {
 	db := testkit.PostgresDatabase(t)
 	ctx := t.Context()
 	var out bytes.Buffer
-	for range 3 { // 0100805, 0100804, 0100803 — до переноса
-		require.NoError(t, pgmigrations.Run(ctx, db.OwnerDSN, pgmigrations.CommandDown, &out))
-	}
 	admin, err := pgx.Connect(ctx, db.AdminDSN)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+	// Откат до переноса (0100803): все миграции после 0100802 — их число
+	// растёт с задачами (R1.1.3 добавила 1010301), поэтому — по номеру
+	// версии, а не фиксированным числом шагов.
+	for {
+		var current int64
+		require.NoError(t, admin.QueryRow(ctx, `SELECT max(version_id) FROM goose_db_version`).Scan(&current))
+		if current <= 100802 {
+			break
+		}
+		require.NoError(t, pgmigrations.Run(ctx, db.OwnerDSN, pgmigrations.CommandDown, &out))
+	}
 	tenant, user, invitation := uuid.New(), uuid.New(), uuid.New()
 	for _, ins := range []struct {
 		query string
