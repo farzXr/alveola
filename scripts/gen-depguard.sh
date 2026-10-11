@@ -35,46 +35,82 @@ MODE="${1:-gen}"
 # скрипте: список в скрипте — тот же ручной перечень, ради устранения
 # которого скрипт и написан.
 #
-# Модулем считается каталог первого уровня в internal/, кроме platform
-# (общая инфраструктура) и gateway (он импортирует порты всех модулей по
-# построению и внутренностей не касается).
+# Модулем считается каталог internal/<m> или internal/<группа>/<m>, в
+# котором есть хотя бы один из слоёв port, domain, app, adapter. Второй
+# уровень нужен для вложенных модулей (device/provisioning,
+# telemetry/ingestion): они полноправные модули, и правило зависимостей
+# действует между ними так же, как между модулями верхнего уровня
+# (go-module-structure.md, раздел 1). Каталог группировки (device,
+# telemetry) сам слоёв не содержит и модулем не считается.
+#
+# Исключены platform (общая инфраструктура) и gateway (он импортирует
+# порты всех модулей по построению и внутренностей не касается).
 # ---------------------------------------------------------------------
+LAYERS=(port domain app adapter)
+
+has_layers() {
+    local d="$1" l
+    for l in "${LAYERS[@]}"; do
+        [[ -d "$d/$l" ]] && return 0
+    done
+    return 1
+}
+
 modules() {
     if [[ ! -d "$ROOT/internal" ]]; then
         # Реализации ещё нет: раскладка берётся из документа, который
-        # её задаёт. Это позволяет проверять скрипт до начала разработки.
-        printf '%s\n' admin device identity monitoring notification scheduler telemetry tenant
+        # её задаёт (00-conventions.md, раздел 2.1). Это позволяет
+        # проверять скрипт до начала разработки.
+        printf '%s\n' admin device/identity device/provisioning device/runtime \
+            identity monitoring notification scheduler \
+            telemetry/aggregation telemetry/ingestion tenant
         return
     fi
+    local d name sub
     # basename вместо find -printf: последний есть только в GNU find,
     # а разработка ведётся и на macOS.
     for d in "$ROOT"/internal/*/; do
-        [[ -d "$d" ]] || continue
-        basename "$d"
-    done | grep -Ev '^(platform|gateway)$' | sort
+        d="${d%/}"
+        name="$(basename "$d")"
+        [[ "$name" == platform || "$name" == gateway ]] && continue
+        if has_layers "$d"; then
+            echo "$name"
+            continue
+        fi
+        for sub in "$d"/*/; do
+            [[ -d "$sub" ]] || continue
+            sub="${sub%/}"
+            has_layers "$sub" && echo "$name/$(basename "$sub")"
+        done
+    done | LC_ALL=C sort
 }
 
 # Внутренними считаются все подкаталоги модуля, кроме port: именно port
 # и является его публичной границей.
+#
+# Отступ блока — восемь пробелов: правила лежат по пути
+# linters.settings.depguard.rules (формат конфигурации golangci-lint v2).
+# Имя правила — путь модуля с «-» вместо «/»: device-provisioning-internals.
 block_for() {
     local m="$1"
+    local rule="${m//\//-}"
     cat <<EOF
-      ${m}-internals:
-        files:
-          - '**/internal/**'
-          - '!**/internal/${m}/**'
-        deny:
-          - pkg: alveola/internal/${m}/app
-            desc: >
-              Внутренности модуля ${m} недоступны извне. Разрешён только
-              alveola/internal/${m}/port.
-          - pkg: alveola/internal/${m}/domain
-            desc: >
-              То же для доменного слоя ${m}.
-          - pkg: alveola/internal/${m}/adapter
-            desc: >
-              То же для адаптеров ${m}. Подстановка реализации
-              выполняется в cmd/, а не импортом адаптера потребителем.
+        ${rule}-internals:
+          files:
+            - '**/internal/**'
+            - '!**/internal/${m}/**'
+          deny:
+            - pkg: alveola/internal/${m}/app
+              desc: >
+                Внутренности модуля ${m} недоступны извне. Разрешён только
+                alveola/internal/${m}/port.
+            - pkg: alveola/internal/${m}/domain
+              desc: >
+                То же для доменного слоя ${m}.
+            - pkg: alveola/internal/${m}/adapter
+              desc: >
+                То же для адаптеров ${m}. Подстановка реализации
+                выполняется в cmd/, а не импортом адаптера потребителем.
 EOF
 }
 
@@ -87,10 +123,10 @@ generate() {
 }
 
 case "$MODE" in
-gen)
+gen | --gen)
     generate
     ;;
-write)
+--write | write)
     if [[ ! -f "$CONFIG" ]]; then
         echo "нет файла $CONFIG" >&2
         exit 1
