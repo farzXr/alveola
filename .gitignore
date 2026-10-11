@@ -22,3 +22,6 @@ docs/diagrams/**/*.png
 # Покрытие и профили
 /coverage.*
 *.prof
+
+# Отчёты проверок и перечень состава образа (make vuln, make sbom)
+/dist/

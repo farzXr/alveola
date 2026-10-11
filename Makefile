@@ -12,15 +12,13 @@ SHELL := bash
 
 GO      ?= go
 BIN_DIR := bin
+# Отчёты проверок и перечень состава образа (в .gitignore).
+DIST_DIR := dist
 
 # Инструменты, установленные через go install, лежат в GOPATH/bin; путь
 # добавляется в PATH рецептов, чтобы цели работали и без настройки
 # оболочки.
 export PATH := $(shell $(GO) env GOPATH)/bin:$(PATH)
-
-# golangci-lint — отдельный бинарь, не go tool (00-conventions.md,
-# раздел 3.1). Версия закреплена в цели tools (R0.1.5).
-GOLANGCI_LINT ?= golangci-lint
 
 # Версия сборки: тег или сокращённый хеш коммита; вне git — dev.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -36,9 +34,79 @@ PROTO_DIR     := $(CONTRACTS_DIR)/proto
 COMPOSE_FILE_PATH := deploy/compose/docker-compose.yml
 COMPOSE := docker compose -f $(COMPOSE_FILE_PATH) $(if $(wildcard .env),--env-file .env,)
 
+# Образ (шаг 8). В CI имя — $(REGISTRY_URL)/alveola/alveola, тег — полный
+# SHA коммита; тег latest не используется (R0.0.3).
+IMAGE     ?= alveola
+IMAGE_TAG ?= $(VERSION)
+
+# ---------------------------------------------------------------------
+# Внешние инструменты проверок и их версии.
+#
+# Генераторы кода закреплены директивой tool в go.mod и вызываются через
+# go tool (00-conventions.md, раздел 3.1). Линтеры и сканеры ниже туда не
+# входят: их зависимости смешались бы с зависимостями приложения в
+# go.sum, а golangci-lint прямо не рекомендует такую установку. Они
+# ставятся go install в GOPATH/bin (make tools) — версии здесь, в одном
+# месте, и одинаковы локально и в CI.
+#
+# golangci-lint ставится из исходников, а не готовым бинарём: линтер,
+# собранный более старой версией Go, чем указана в go.mod (go 1.27),
+# отказывается анализировать модуль.
+# ---------------------------------------------------------------------
+GOLANGCI_LINT_VERSION := v2.13.2
+GITLEAKS_VERSION      := v8.30.1
+GOVULNCHECK_VERSION   := v1.8.0
+OSV_SCANNER_VERSION   := v2.6.0
+GOSEC_VERSION         := v2.29.0
+ACTIONLINT_VERSION    := v1.7.12
+SYFT_VERSION          := v1.54.0
+
+TOOL_golangci-lint := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+TOOL_gitleaks      := github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION)
+TOOL_govulncheck   := golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+TOOL_osv-scanner   := github.com/google/osv-scanner/v2/cmd/osv-scanner@$(OSV_SCANNER_VERSION)
+TOOL_gosec         := github.com/securego/gosec/v2/cmd/gosec@$(GOSEC_VERSION)
+TOOL_actionlint    := github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+TOOL_syft          := github.com/anchore/syft/cmd/syft@$(SYFT_VERSION)
+GO_TOOLS := golangci-lint gitleaks govulncheck osv-scanner gosec actionlint syft
+
+GOLANGCI_LINT ?= golangci-lint
+
+# Инструменты на Node.js запускаются через npx с закреплённой версией:
+# отдельный package.json в корне появится с монорепозиторием клиента
+# (R0.9.1), и смешивать с ним линтеры CI незачем.
+SPECTRAL ?= npx --yes @stoplight/spectral-cli@6.17.0
+SQUAWK   ?= npx --yes squawk-cli@2.66.0
+
+# Trivy — готовый бинарь официального установщика (make tool-trivy):
+# сборка из исходников занимает минуты и тянет сотни модулей. Локально
+# подойдёт и brew install trivy той же минорной версии.
+TRIVY         ?= trivy
+TRIVY_VERSION := v0.75.0
+
+# Ревизия, с которой сравниваются контракты (buf breaking) и миграции.
+# Локально — ветка main; в CI задаётся базовая ветка запроса на слияние.
+BASE_REF ?= main
+
 .PHONY: help
 help: ## Показать список целей
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_%-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+# --- Инструменты -------------------------------------------------------
+
+.PHONY: tools
+tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
+
+.PHONY: tool-trivy
+tool-trivy: ## Установить Trivy $(TRIVY_VERSION) официальным установщиком в GOPATH/bin
+	curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+		| sh -s -- -b "$$($(GO) env GOPATH)/bin" $(TRIVY_VERSION)
+
+tool-%: ## Установить один инструмент: make tool-golangci-lint
+	@test -n "$(TOOL_$*)" || { echo "неизвестный инструмент: $*" >&2; exit 1; }
+	$(GO) install $(TOOL_$*)
+
+# --- Сборка и окружение ------------------------------------------------
 
 .PHONY: bin
 bin: ## Собрать исполняемый файл bin/alveola (статически, без CGO)
@@ -59,6 +127,8 @@ down: ## Остановить локальное окружение и удал�
 .PHONY: ps
 ps: ## Состояние сервисов локального окружения
 	$(COMPOSE) ps
+
+# --- Кодогенерация -----------------------------------------------------
 
 .PHONY: gen
 gen: gen-api gen-proto ## Вся кодогенерация (повторный запуск не даёт диффа)
@@ -85,11 +155,16 @@ gen-check: gen ## Сгенерированный код совпадает с к
 	fi; \
 	echo "сгенерированный код соответствует контрактам"
 
+# --- Шаг 1. Lint -------------------------------------------------------
+
 .PHONY: lint
-lint: lint-go lint-boundaries ## Все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci ## Шаг 1: все статические проверки
 
 .PHONY: lint-go
 lint-go: ## golangci-lint, включая depguard (границы модулей)
+	@# config verify сверяет .golangci.yml со схемой v2: ключ в старом
+	@# месте (linters-settings) при обычном запуске молча игнорируется.
+	$(GOLANGCI_LINT) config verify
 	$(GOLANGCI_LINT) run ./...
 
 .PHONY: lint-boundaries
@@ -101,6 +176,104 @@ lint-boundaries: ## Блоки depguard против раскладки internal
 depguard: ## Перепорождить блоки depguard после изменения раскладки internal/
 	bash scripts/gen-depguard.sh --write
 
+.PHONY: lint-proto
+lint-proto: ## buf lint по контрактам gRPC
+	$(GO) tool buf lint $(PROTO_DIR)
+
+.PHONY: lint-openapi
+lint-openapi: ## spectral по alveola-api.yaml (блокируют только ошибки)
+	$(SPECTRAL) lint --ruleset .spectral.yaml --fail-severity error --display-only-failures $(OPENAPI_SPEC)
+
+.PHONY: lint-docs
+lint-docs: ## Скрипты проверки комплекта: OpenAPI, proto, трассируемость, диаграммы
+	python3 scripts/check-openapi.py
+	python3 scripts/check-proto.py
+	python3 scripts/check-traceability.py
+	python3 scripts/check-puml.py
+
+.PHONY: lint-diagrams
+lint-diagrams: ## Разбор и полный рендеринг диаграмм PlantUML с поиском следов ошибок
+	bash scripts/render-diagrams.sh --check
+	bash scripts/render-diagrams.sh
+	bash scripts/check-rendered-diagrams.sh
+
+.PHONY: lint-ci
+lint-ci: ## actionlint по описаниям конвейера .github/workflows
+	actionlint
+
+# --- Шаг 2. Secrets ----------------------------------------------------
+
+.PHONY: secrets
+secrets: ## Шаг 2: gitleaks по всей истории изменений
+	gitleaks git --redact --no-banner .
+
+# --- Шаг 3. Unit tests -------------------------------------------------
+
+.PHONY: test
+test: ## Шаг 3: модульные тесты с детектором состязаний
+	$(GO) test -race ./...
+
+# --- Шаг 4. Contract tests ---------------------------------------------
+
+.PHONY: contracts-check
+contracts-check: gen-check proto-breaking ## Шаг 4: совместимость контрактов и сверка сгенерированного кода
+
+.PHONY: proto-breaking
+proto-breaking: ## buf breaking против $(BASE_REF)
+	$(GO) tool buf breaking $(PROTO_DIR) --against '.git#ref=$(BASE_REF),subdir=$(PROTO_DIR)'
+
+# --- Шаг 6. Migration lint ---------------------------------------------
+
+.PHONY: migrations-lint
+migrations-lint: ## Шаг 6: squawk по миграциям; применённые миграции не изменены
+	SQUAWK="$(SQUAWK)" MIGRATIONS_BASE="$(BASE_REF)" bash scripts/lint-migrations.sh
+
+# --- Шаг 7. Dependency scan --------------------------------------------
+
+.PHONY: vuln
+vuln: ## Шаг 7: govulncheck и osv-scanner (порог CVSS 7.0)
+	govulncheck ./...
+	@mkdir -p $(DIST_DIR)
+	osv-scanner scan source --format json --output-file $(DIST_DIR)/osv.json --recursive . || true
+	python3 scripts/osv-gate.py $(DIST_DIR)/osv.json
+
+# --- Шаг 8. Build ------------------------------------------------------
+
+.PHONY: build
+build: ## Шаг 8: собрать образ $(IMAGE):$(IMAGE_TAG)
+	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE):$(IMAGE_TAG) .
+
+.PHONY: sbom
+sbom: ## Шаг 8: перечень состава образа (CycloneDX) в dist/
+	@mkdir -p $(DIST_DIR)
+	syft scan docker:$(IMAGE):$(IMAGE_TAG) -o cyclonedx-json=$(DIST_DIR)/sbom.cdx.json
+
+.PHONY: push
+push: ## Опубликовать образ в реестр (вход — docker login заранее)
+	docker push $(IMAGE):$(IMAGE_TAG)
+
+# --- Шаг 10. Security scan ---------------------------------------------
+
+.PHONY: sec
+sec: sec-code sec-image sec-config ## Шаг 10: gosec, Trivy по образу и по описаниям инфраструктуры
+
+.PHONY: sec-code
+sec-code: ## gosec по коду (порождённый код исключён)
+	gosec -quiet -exclude-generated ./...
+
+.PHONY: sec-image
+sec-image: ## Trivy по образу: уязвимости HIGH и CRITICAL с исправлением блокируют
+	$(TRIVY) image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed $(IMAGE):$(IMAGE_TAG)
+
+.PHONY: sec-config
+sec-config: ## Trivy по описаниям инфраструктуры (Dockerfile, далее Helm)
+	$(TRIVY) config --exit-code 1 --severity HIGH,CRITICAL --skip-dirs docs .
+
+# --- Всё сразу ---------------------------------------------------------
+
+.PHONY: ci
+ci: lint secrets test contracts-check migrations-lint vuln build sbom sec ## Локальный прогон шагов CI в порядке конвейера
+
 .PHONY: clean
-clean: ## Удалить собранные файлы
-	rm -rf $(BIN_DIR)
+clean: ## Удалить собранные файлы и отчёты
+	rm -rf $(BIN_DIR) $(DIST_DIR)

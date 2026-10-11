@@ -1,0 +1,253 @@
+# Конвейер CI (11-cicd-and-environments.md, раздел 2) на каждый запрос
+# на слияние в main и на каждое слияние.
+#
+# Каждый шаг вызывает цель Makefile, а не команду напрямую: файл
+# описывает только окружение (версии Go, Node.js, Java) и порядок, поэтому
+# перенос на другую систему CI сводится к переписыванию этого файла
+# (решение ОВ-11, 01-decisions.md). Версии линтеров и сканеров закреплены
+# в Makefile (make tools).
+#
+# Нумерация заданий совпадает с нумерацией шагов раздела 2. Шаги, которых
+# здесь ещё нет, добавляют задачи, указанные в комментариях на их месте.
+#
+# Слияние блокирует правило защиты ветки main, требующее успешного
+# задания «CI passed» (см. задачу R0.1.5, раздел 3): оно зависит от всех
+# остальных, поэтому новый шаг достаточно добавить в его needs.
+
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Ревизия, с которой сравниваются контракты (buf breaking) и миграции:
+  # для запроса на слияние — базовая ветка, для слияния в main —
+  # предыдущее состояние main.
+  BASE_REF: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+  # Версия PlantUML, на которой проверен комплект (README.md, «Диаграммы»).
+  PLANTUML_VERSION: 1.2026.8
+
+jobs:
+  lint:
+    name: 1. Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Graphviz и PlantUML
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends graphviz
+          curl -sSfL -o "$RUNNER_TEMP/plantuml.jar" \
+            "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/plantuml-${PLANTUML_VERSION}.jar"
+          echo "PLANTUML_JAR=$RUNNER_TEMP/plantuml.jar" >> "$GITHUB_ENV"
+      - name: Инструменты
+        run: make tool-golangci-lint tool-actionlint
+      - name: golangci-lint, depguard, buf lint, spectral, скрипты комплекта, диаграммы, actionlint
+        run: make lint
+
+  secrets:
+    name: 2. Secrets
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # gitleaks проверяет всю историю, а не только последний коммит:
+          # секрет, удалённый следующим коммитом, остаётся в истории.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make tool-gitleaks
+      - name: gitleaks
+        run: make secrets
+
+  test:
+    name: 3. Unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: go test -race
+        run: make test
+
+  contracts:
+    name: 4. Contract tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # buf breaking читает базовую ревизию из локального .git.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: buf breaking и сверка сгенерированного кода с контрактами
+        run: make contracts-check BASE_REF="$BASE_REF"
+      # Schemathesis против реализации появляется вместе с первым
+      # эндпоинтом — задача R0.3.7.
+
+  # Шаг 5 (Schema check: совместимость схем Avro против реестра в режиме
+  # FULL_TRANSITIVE) появляется вместе с реестром схем — задача R2.2.3.
+
+  migrations:
+    name: 6. Migration lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Проверка «применённая миграция не изменена» сравнивает с
+          # базовой ревизией.
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: squawk
+        run: make migrations-lint BASE_REF="$BASE_REF"
+
+  deps:
+    name: 7. Dependency scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make tool-govulncheck tool-osv-scanner
+      - name: govulncheck и osv-scanner
+        run: make vuln
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: osv-report
+          path: dist/osv.json
+          if-no-files-found: ignore
+
+  image:
+    name: 8. Build · 10. Image scan
+    runs-on: ubuntu-24.04
+    env:
+      # Имя образа — контракт R0.0.3: <REGISTRY_URL>/alveola/alveola:<SHA>,
+      # тег latest не используется. В запросе на слияние из ответвления
+      # секретов нет, и образ собирается под локальным именем.
+      IMAGE: ${{ secrets.REGISTRY_URL != '' && format('{0}/alveola/alveola', secrets.REGISTRY_URL) || 'alveola' }}
+      IMAGE_TAG: ${{ github.sha }}
+      VERSION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make tool-syft tool-trivy
+      - name: Сборка образа
+        run: make build
+      - name: Перечень состава образа
+        run: make sbom
+      - name: Trivy по образу
+        run: make sec-image
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom
+          path: dist/sbom.cdx.json
+      - name: Образ для публикации
+        if: github.event_name == 'push'
+        run: |
+          mkdir -p dist
+          docker save "$IMAGE:$IMAGE_TAG" | gzip > dist/image.tar.gz
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: dist/image.tar.gz
+          retention-days: 1
+
+  # Шаг 9 (Sign: подпись образа cosign и проверка подписи политикой
+  # допуска кластера) — задача R1.8.1.
+
+  security:
+    name: 10. Security scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make tool-gosec tool-trivy
+      - name: gosec
+        run: make sec-code
+      - name: Trivy по описаниям инфраструктуры
+        run: make sec-config
+
+  # Шаг 11 (Integration: testcontainers) — задача R0.1.6.
+  # Шаг 12 (Tenant isolation: обязательный набор изоляционных тестов) —
+  # задача R0.2.6; блокирует выпуск без исключений (BR-4).
+  # Шаг 13 (Clients: генерация клиента из спецификации, сборка веб- и
+  # мобильного приложений) — задача R0.9.1.
+
+  ci-passed:
+    name: CI passed
+    # Единственная обязательная проверка в правиле защиты ветки:
+    # проваленное или пропущенное задание из needs делает её красной.
+    if: always()
+    needs: [lint, secrets, test, contracts, migrations, deps, image, security]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Все шаги конвейера успешны
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "результаты: $RESULTS"
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then
+              echo "есть непрошедший шаг" >&2
+              exit 1
+            fi
+          done
+
+  publish:
+    name: Публикация образа
+    # Только после слияния в main и только если пройдены все шаги:
+    # в реестр попадает тот самый образ, который проверил Trivy.
+    if: github.event_name == 'push'
+    needs: [ci-passed]
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/alveola
+      IMAGE_TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+          path: dist
+      - name: Загрузка образа
+        run: gunzip -c dist/image.tar.gz | docker load
+      - name: Вход в реестр
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ secrets.REGISTRY_URL }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+      - name: docker push
+        run: make push

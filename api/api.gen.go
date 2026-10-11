@@ -1958,7 +1958,7 @@ type Alert struct {
 	Threshold   *float32  `json:"threshold,omitempty"`
 	TriggeredAt time.Time `json:"triggeredAt"`
 
-	// Value Измеренное значение
+	// Value Измеренное значение, вызвавшее срабатывание
 	Value *float32 `json:"value,omitempty"`
 }
 

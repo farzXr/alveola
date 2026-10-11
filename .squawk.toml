@@ -1,0 +1,12 @@
+# Настройки squawk — линтера миграций PostgreSQL (решение ОВ-4,
+# 01-decisions.md). Запускается из scripts/lint-migrations.sh.
+
+# Версия сервера определяет, какие операции безопасны: например,
+# добавление колонки со значением по умолчанию без переписывания таблицы
+# — с PostgreSQL 11.
+pg_version = "17.0"
+
+# goose выполняет каждую миграцию в транзакции (если в файле нет
+# «-- +goose NO TRANSACTION»), и squawk учитывает это в правилах о
+# блокировках и CREATE INDEX CONCURRENTLY.
+assume_in_transaction = true

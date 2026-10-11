@@ -1,0 +1,10 @@
+# Набор правил spectral для alveola-api.yaml (шаг 1 конвейера,
+# 11-cicd-and-environments.md, раздел 2). Запуск — make lint-openapi.
+#
+# Встроенный набор spectral:oas проверяет спецификацию по схеме
+# OpenAPI 3.1 и общим правилам. Блокируют слияние только ошибки
+# (--fail-severity error); предупреждения выводятся для сведения.
+# Проверки, специфичные для проекта (operationId, обязательные ответы,
+# ключи идемпотентности), выполняет scripts/check-openapi.py.
+extends:
+  - spectral:oas
