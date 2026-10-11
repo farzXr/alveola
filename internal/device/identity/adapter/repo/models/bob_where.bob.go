@@ -17,11 +17,14 @@ var (
 )
 
 func Where[Q psql.Filterable]() struct {
-	Devices deviceWhere[Q]
+	DeviceClaims deviceClaimWhere[Q]
+	Devices      deviceWhere[Q]
 } {
 	return struct {
-		Devices deviceWhere[Q]
+		DeviceClaims deviceClaimWhere[Q]
+		Devices      deviceWhere[Q]
 	}{
-		Devices: buildDeviceWhere[Q](Devices.Columns),
+		DeviceClaims: buildDeviceClaimWhere[Q](DeviceClaims.Columns),
+		Devices:      buildDeviceWhere[Q](Devices.Columns),
 	}
 }

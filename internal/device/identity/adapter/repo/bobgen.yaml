@@ -3,9 +3,11 @@
 # Пояснения к параметрам — internal/platform/testkit/bobgen.yaml.
 #
 # Схема devices — Shared Kernel двух модулей (00-conventions.md, раздел
-# 2.1): DEVICE_CLAIMS и DEVICE_CERTIFICATES пишет модуль
-# device/provisioning и порождает свои модели в своём adapter/repo, когда
-# эти таблицы появятся (R0.5.1, R1.1.x); тогда они исключаются здесь.
+# 2.1). Коды привязки DEVICE_CLAIMS принадлежат этому модулю (R0.5.1):
+# код погашается в транзакции привязки и перевыпускается в транзакции
+# отвязки, а транзакция через границу модулей невыразима. Таблицу
+# DEVICE_CERTIFICATES пишет модуль device/provisioning и порождает её
+# модели в своём adapter/repo (R1.1.x); тогда она исключается здесь.
 
 psql:
   driver: github.com/jackc/pgx/v5/stdlib
@@ -23,6 +25,11 @@ aliases:
     up_plural: Devices
     down_singular: device
     down_plural: devices
+  devices.device_claims:
+    up_singular: DeviceClaim
+    up_plural: DeviceClaims
+    down_singular: deviceClaim
+    down_plural: deviceClaims
 
 type_system: database/sql
 

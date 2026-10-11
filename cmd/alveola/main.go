@@ -7,7 +7,7 @@
 //	alveola [serve]                  запустить слушатели HTTP (по умолчанию)
 //	alveola migrate [clickhouse] up|down|status  миграции PostgreSQL либо ClickHouse
 //	alveola tenant create|show       служебные операции над организациями (R0.3.1)
-//	alveola device register|resolve|token  служебные операции над устройствами (R0.3.2, R0.3.3)
+//	alveola device import|register|resolve|token  служебные операции над устройствами (R0.3.2, R0.3.3, R0.5.1)
 //	alveola version                  напечатать версию сборки
 //
 // main отделён от run, чтобы os.Exit не выполнялся в области видимости

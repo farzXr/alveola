@@ -6,6 +6,7 @@ package models
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"io"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 	"github.com/stephenafamo/bob/dialect/psql/sm"
 	"github.com/stephenafamo/bob/dialect/psql/um"
 	"github.com/stephenafamo/bob/expr"
+	"github.com/stephenafamo/bob/mods"
+	"github.com/stephenafamo/bob/types/pgtypes"
 	"github.com/stephenafamo/scan"
 )
 
@@ -36,6 +39,8 @@ type Device struct {
 	ProvisionedAt                 time.Time           `db:"provisioned_at" `
 	BoundAt                       sql.Null[time.Time] `db:"bound_at" `
 	UnboundAt                     sql.Null[time.Time] `db:"unbound_at" `
+
+	R deviceR `db:"-" `
 }
 
 // DeviceSlice is an alias for a slice of pointers to Device.
@@ -47,6 +52,20 @@ var Devices = psql.NewTablex[*Device, DeviceSlice, *DeviceSetter]("devices", "de
 
 // DevicesQuery is a query on the devices table
 type DevicesQuery = *psql.ViewQuery[*Device, DeviceSlice]
+
+// deviceR is where relationships are stored.
+type deviceR struct {
+	DeviceClaim *DeviceClaim // devices.device_claims.device_claims_device_id_fkey
+	// Loaded reports whether each relationship has been loaded.
+	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
+	// and to-one Attach/Insert operations. To-many Attach/Insert operations leave it unchanged.
+	Loaded deviceRLoaded `db:"-" `
+}
+
+// deviceRLoaded tracks which relationships on Device have been loaded.
+type deviceRLoaded struct {
+	DeviceClaim bool // devices.device_claims.device_claims_device_id_fkey
+}
 
 func buildDeviceColumns(tableName string) deviceColumns {
 	columnsExpr := expr.NewColumnsExpr(
@@ -702,6 +721,7 @@ func (o *Device) Update(ctx context.Context, exec bob.Executor, s *DeviceSetter)
 		return err
 	}
 
+	o.R = v.R
 	*o = *v
 
 	return nil
@@ -721,7 +741,7 @@ func (o *Device) Reload(ctx context.Context, exec bob.Executor) error {
 	if err != nil {
 		return err
 	}
-
+	o2.R = o.R
 	*o = *o2
 
 	return nil
@@ -778,7 +798,7 @@ func (o DeviceSlice) copyMatchingRows(from ...*Device) {
 		if !ok {
 			continue
 		}
-
+		new.R = old.R
 		o[i] = new
 	}
 }
@@ -902,6 +922,87 @@ func (o DeviceSlice) ReloadAll(ctx context.Context, exec bob.Executor) error {
 	return nil
 }
 
+// DeviceClaim starts a query for related objects on devices.device_claims
+func (o *Device) DeviceClaim(mods ...bob.Mod[*dialect.SelectQuery]) DeviceClaimsQuery {
+	return DeviceClaims.Query(append(mods,
+		sm.Where(DeviceClaims.Columns.DeviceID.EQ(psql.Arg(o.DeviceID))),
+	)...)
+}
+
+func (os DeviceSlice) DeviceClaim(mods ...bob.Mod[*dialect.SelectQuery]) DeviceClaimsQuery {
+	pkDeviceID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		pkDeviceID = append(pkDeviceID, o.DeviceID)
+	}
+	PKArgExpr := psql.Any(psql.Cast(psql.Arg(pkDeviceID), "uuid[]"))
+
+	return DeviceClaims.Query(append(mods,
+		sm.Where(DeviceClaims.Columns.DeviceID.EQ(PKArgExpr)),
+	)...)
+}
+
+func insertDeviceDeviceClaim0(ctx context.Context, exec bob.Executor, deviceClaim1 *DeviceClaimSetter, device0 *Device) (*DeviceClaim, error) {
+	deviceClaim1.DeviceID = func() *uuid.UUID { return &device0.DeviceID }()
+
+	ret, err := DeviceClaims.Insert(deviceClaim1).One(ctx, exec)
+	if err != nil {
+		return ret, fmt.Errorf("insertDeviceDeviceClaim0: %w", err)
+	}
+
+	return ret, nil
+}
+
+func attachDeviceDeviceClaim0(ctx context.Context, exec bob.Executor, count int, deviceClaim1 *DeviceClaim, device0 *Device) (*DeviceClaim, error) {
+	setter := &DeviceClaimSetter{
+		DeviceID: func() *uuid.UUID { return &device0.DeviceID }(),
+	}
+
+	err := deviceClaim1.Update(ctx, exec, setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachDeviceDeviceClaim0: %w", err)
+	}
+
+	return deviceClaim1, nil
+}
+
+func (device0 *Device) InsertDeviceClaim(ctx context.Context, exec bob.Executor, related *DeviceClaimSetter) error {
+	var err error
+
+	deviceClaim1, err := insertDeviceDeviceClaim0(ctx, exec, related, device0)
+	if err != nil {
+		return err
+	}
+
+	device0.R.DeviceClaim = deviceClaim1
+	device0.R.Loaded.DeviceClaim = true
+
+	deviceClaim1.R.Device = device0
+	deviceClaim1.R.Loaded.Device = true
+
+	return nil
+}
+
+func (device0 *Device) AttachDeviceClaim(ctx context.Context, exec bob.Executor, deviceClaim1 *DeviceClaim) error {
+	var err error
+
+	_, err = attachDeviceDeviceClaim0(ctx, exec, 1, deviceClaim1, device0)
+	if err != nil {
+		return err
+	}
+
+	device0.R.DeviceClaim = deviceClaim1
+	device0.R.Loaded.DeviceClaim = true
+
+	deviceClaim1.R.Device = device0
+	deviceClaim1.R.Loaded.Device = true
+
+	return nil
+}
+
 type deviceWhere[Q psql.Filterable] struct {
 	cols                          deviceColumns
 	DeviceID                      psql.WhereMod[Q, uuid.UUID]
@@ -918,6 +1019,7 @@ type deviceWhere[Q psql.Filterable] struct {
 	ProvisionedAt                 psql.WhereMod[Q, time.Time]
 	BoundAt                       psql.WhereNullMod[Q, time.Time]
 	UnboundAt                     psql.WhereNullMod[Q, time.Time]
+	R                             deviceWhereR[Q]
 }
 
 func (deviceWhere[Q]) AliasedAs(alias string) deviceWhere[Q] {
@@ -941,5 +1043,27 @@ func buildDeviceWhere[Q psql.Filterable](cols deviceColumns) deviceWhere[Q] {
 		ProvisionedAt:                 psql.Where[Q, time.Time](cols.ProvisionedAt.Expression),
 		BoundAt:                       psql.WhereNull[Q, time.Time](cols.BoundAt.Expression),
 		UnboundAt:                     psql.WhereNull[Q, time.Time](cols.UnboundAt.Expression),
+		R:                             deviceWhereR[Q]{cols: cols},
 	}
+}
+
+// deviceWhereR holds the relationship-based filters of
+// deviceWhere under the R namespace — mirroring the model's
+// R struct — so they cannot collide with column-based filter fields.
+type deviceWhereR[Q psql.Filterable] struct {
+	cols deviceColumns
+}
+
+// HasDeviceClaim filters parents that have a matching DeviceClaim using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to DeviceClaims).
+func (w deviceWhereR[Q]) HasDeviceClaim(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(DeviceClaims.NameExpr()),
+		sm.Where(DeviceClaims.Columns.DeviceID.EQ(w.cols.DeviceID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
 }

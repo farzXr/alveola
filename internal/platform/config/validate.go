@@ -36,6 +36,9 @@ func newValidator() *validator.Validate {
 	if err := v.RegisterValidation("aes256key", isAES256Key); err != nil {
 		panic(err) // то же
 	}
+	if err := v.RegisterValidation("hmac256key", isHMAC256Key); err != nil {
+		panic(err) // то же
+	}
 	if err := v.RegisterValidation("ch_identifier", isCHIdentifier); err != nil {
 		panic(err) // то же
 	}
@@ -59,6 +62,14 @@ func isListenAddr(fl validator.FieldLevel) bool {
 func isAES256Key(fl validator.FieldLevel) bool {
 	key, err := base64.StdEncoding.DecodeString(fl.Field().String())
 	return err == nil && len(key) == 32
+}
+
+// isHMAC256Key принимает ключ HMAC-SHA256 в base64: не короче 32 байт
+// после декодирования. Ключ короче размера выхода хеш-функции снижает
+// стойкость имитовставки (RFC 2104, раздел 3); длиннее — допустим.
+func isHMAC256Key(fl validator.FieldLevel) bool {
+	key, err := base64.StdEncoding.DecodeString(fl.Field().String())
+	return err == nil && len(key) >= 32
 }
 
 // chIdentifier — имя базы ClickHouse без кавычек: оно подставляется в
@@ -174,6 +185,8 @@ func describe(fe validator.FieldError) string {
 		return "ожидается адрес электронной почты"
 	case "aes256key":
 		return "ожидается ключ AES-256: 32 байта в base64 (openssl rand -base64 32)"
+	case "hmac256key":
+		return "ожидается ключ HMAC-SHA256: не меньше 32 байт в base64 (openssl rand -base64 32)"
 	default:
 		if fe.Param() != "" {
 			return "нарушено правило " + fe.Tag() + "=" + fe.Param()

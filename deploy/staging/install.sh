@@ -139,6 +139,9 @@ ensure_key alveola-app ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-clie
 ensure_key alveola-app ALVEOLA_REDIS__PASSWORD "$(secret_value redis password)"
 # Административный API Keycloak (R0.4.3): секрет клиента alveola-admin.
 ensure_key alveola-app ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET "$(secret_value keycloak-clients admin)"
+# Ключ имитовставки кодов привязки устройств (R0.5.1). Создаётся один раз:
+# смена ключа делает недействительными все выпущенные коды.
+ensure_key alveola-app ALVEOLA_CRYPTO__HMAC_KEY "$(openssl rand -base64 32)"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"

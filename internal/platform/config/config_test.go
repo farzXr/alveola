@@ -143,6 +143,8 @@ func TestLoad_FailFast(t *testing.T) {
 			"ALVEOLA_OIDC__PLATFORM_ISSUER_URL=http://kc/realms/a", "ALVEOLA_OIDC__PLATFORM_CLIENT_ID=p"}, true, "oidc.platform_issuer_url: не должно совпадать с IssuerURL"},
 		{"ключ шифрования не base64", []string{"ALVEOLA_CRYPTO__MASTER_KEY=не-ключ"}, true, "crypto.master_key: ожидается ключ AES-256"},
 		{"ключ шифрования короче 32 байт", []string{"ALVEOLA_CRYPTO__MASTER_KEY=AAAAAAAAAAAAAAAAAAAAAA=="}, true, "crypto.master_key: ожидается ключ AES-256"},
+		{"ключ имитовставки не base64", []string{"ALVEOLA_CRYPTO__HMAC_KEY=не-ключ"}, true, "crypto.hmac_key: ожидается ключ HMAC-SHA256"},
+		{"ключ имитовставки короче 32 байт", []string{"ALVEOLA_CRYPTO__HMAC_KEY=AAAAAAAAAAAAAAAAAAAAAA=="}, true, "crypto.hmac_key: ожидается ключ HMAC-SHA256"},
 		{"секрет токенов устройств короче 32 байт", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_SECRET=short"}, true, "mqtt.device_token_secret: длина не меньше 32"},
 		{"нулевой срок токена устройства", []string{"ALVEOLA_MQTT__DEVICE_TOKEN_TTL=0s"}, true, "mqtt.device_token_ttl: должно быть больше 0"},
 		{"адрес брокера не URL", []string{"ALVEOLA_MQTT__BROKER_URL=брокер"}, true, "mqtt.broker_url: ожидается абсолютный URL"},
@@ -221,6 +223,7 @@ func TestLoad_EnvExample(t *testing.T) {
 	cfg, err := load(func() []string { return kv })
 	require.NoError(t, err)
 	assert.NotEmpty(t, cfg.Crypto.MasterKey.Reveal())
+	assert.NotEmpty(t, cfg.Crypto.HMACKey.Reveal())
 	assert.NotEmpty(t, cfg.OIDC.IssuerURL)
 	assert.NotEmpty(t, cfg.OIDC.PlatformIssuerURL)
 	assert.NotEmpty(t, cfg.MQTT.DeviceTokenSecret.Reveal())

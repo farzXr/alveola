@@ -66,6 +66,8 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_PG__MIGRATE_DSN", db.OwnerDSN)
 	// Ключ dev из .env.example (R0.2.10).
 	t.Setenv("ALVEOLA_CRYPTO__MASTER_KEY", "YWx2ZW9sYS1kZXYta2V5LW5vdC1mb3ItcHJvZC11c2U=") // gitleaks:allow
+	// Ключ имитовставки кодов привязки dev из .env.example (R0.5.1).
+	t.Setenv("ALVEOLA_CRYPTO__HMAC_KEY", "YWx2ZW9sYS1kZXYtaG1hYy1rZXktbm90LWZvci1wcm9k") // gitleaks:allow
 	// Хранилище телеметрии и брокер (R0.3.4): база ClickHouse на тест,
 	// брокер общий для пакета. Идентификатор клиента MQTT уникален: брокер
 	// разрывает прежнее подключение с тем же идентификатором.

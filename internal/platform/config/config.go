@@ -133,6 +133,15 @@ type Crypto struct {
 	// подкоманде migrate не выдаётся, поэтому здесь не обязателен.
 	// Ключ dev — в .env.example; в кластере — из Secret Kubernetes.
 	MasterKey Secret `koanf:"master_key" validate:"omitempty,aes256key"`
+	// HMACKey — ключ имитовставки HMAC-SHA256, не короче 32 байт в base64
+	// (R0.5.1): коды привязки устройств хранятся только в виде
+	// имитовставки с этим ключом (FR-14b; 06-data-contracts.md, раздел
+	// 4.1: claim_code_hmac). Без ключа копия базы не позволяет подобрать
+	// код перебором. Нужен процессу serve (привязка) и подкоманде
+	// alveola device import; проверяется при их сборке
+	// (crypto.MACFromConfig). Смена ключа делает недействительными все
+	// выпущенные коды — их перевыпуск (ResetClaimCode) обязателен.
+	HMACKey Secret `koanf:"hmac_key" validate:"omitempty,hmac256key"`
 }
 
 // OIDC — области Keycloak, токены которых принимает платформа

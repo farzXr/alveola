@@ -12,11 +12,13 @@ import (
 
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
+	"alveola/internal/device/identity/app/batch"
 	"alveola/internal/device/identity/app/registry"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/device/provisioning/app/token"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
@@ -28,6 +30,7 @@ const devicesOutbox = outbox.Table("devices")
 
 // deviceUsage — справка служебной подкоманды device.
 const deviceUsage = `использование:
+  alveola device import --file <партия.csv> [--out <коды.csv>]
   alveola device register --tenant <tenant_id> --serial <серийный номер> [--id <device_id>]
   alveola device resolve --id <device_id>
   alveola device token --id <device_id>`
@@ -37,6 +40,9 @@ const deviceUsage = `использование:
 type deviceCLI struct {
 	registry *registry.Service
 	devices  deviceport.DeviceRegistry
+	// batch — загрузка партии (R0.5.1); nil, если crypto.hmac_key не
+	// задан.
+	batch *batch.Service
 	// tokens — издатель токенов устройств; nil, если
 	// mqtt.device_token_secret не задан.
 	tokens *token.Service
@@ -44,11 +50,16 @@ type deviceCLI struct {
 
 // deviceCmd — служебные операции над реестром устройств (R0.3.2).
 //
+// import заносит партию устройств непривязанными, с кодами привязки,
+// хранимыми только в виде имитовставки (R0.5.1): так устройства попадают
+// в реестр для привязки по коду (R0.5.2).
+//
 // register заносит устройство в реестр сразу привязанным к организации —
 // без кода привязки и сертификата. Это служебная операция ТЕСТОВОГО
-// контура: до загрузки партии с кодами (R0.5.1), привязки по коду
-// (R0.5.2) и сертификатов (R1.1.x) иначе невозможно провести показание
-// тестового устройства через конвейер (R0.3.4–R0.3.10).
+// контура (R0.3.4–R0.3.10). С R0.5.1 штатный путь устройства — import и
+// привязка по коду администратором организации (R0.5.2); register
+// остаётся для сквозных тестов и симулятора, которым код привязки не
+// нужен, и проверяет тот же предел устройств тарифа.
 //
 // resolve вызывает порт port.DeviceRegistry.ResolveDevice тем же путём,
 // что конвейер приёма, — для ручной проверки строки И-4.
@@ -70,7 +81,7 @@ func deviceCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	defer cleanup()
-	cli, err := newDeviceCLI(pool, cfg.MQTT, clock.System{})
+	cli, err := newDeviceCLI(pool, cfg, clock.System{})
 	if err != nil {
 		return err
 	}
@@ -79,8 +90,9 @@ func deviceCmd(ctx context.Context, args []string, stdout io.Writer) error {
 
 // newDeviceCLI собирает модуль: события привязки записываются в
 // devices.outbox, а подписчикам их передаёт шина процесса serve
-// (inproc.OutboxPublisher).
-func newDeviceCLI(pool *pg.Pool, mqtt config.MQTT, clk clock.Clock) (deviceCLI, error) {
+// (inproc.OutboxPublisher). Загрузка партии собирается, только если задан
+// ключ имитовставки crypto.hmac_key: остальным операциям он не нужен.
+func newDeviceCLI(pool *pg.Pool, cfg config.Config, clk clock.Clock) (deviceCLI, error) {
 	events, err := inproc.OutboxPublisher(devicesOutbox, clk)
 	if err != nil {
 		return deviceCLI{}, err
@@ -94,8 +106,15 @@ func newDeviceCLI(pool *pg.Pool, mqtt config.MQTT, clk clock.Clock) (deviceCLI, 
 		registry: registry.New(pool, repo, tenants, events, clk),
 		devices:  deviceapp.New(pool, repo),
 	}
-	if secret := mqtt.DeviceTokenSecret.Reveal(); secret != "" {
-		if cli.tokens, err = token.New([]byte(secret), mqtt.DeviceTokenTTL, clk); err != nil {
+	if cfg.Crypto.HMACKey.Reveal() != "" {
+		mac, err := crypto.MACFromConfig(cfg.Crypto)
+		if err != nil {
+			return deviceCLI{}, err
+		}
+		cli.batch = batch.New(pool, repo, mac, clk)
+	}
+	if secret := cfg.MQTT.DeviceTokenSecret.Reveal(); secret != "" {
+		if cli.tokens, err = token.New([]byte(secret), cfg.MQTT.DeviceTokenTTL, clk); err != nil {
 			return deviceCLI{}, err
 		}
 	}
@@ -104,6 +123,8 @@ func newDeviceCLI(pool *pg.Pool, mqtt config.MQTT, clk clock.Clock) (deviceCLI, 
 
 func runDeviceCmd(ctx context.Context, cli deviceCLI, args []string, stdout io.Writer) error {
 	switch args[0] {
+	case "import":
+		return importDevices(ctx, cli.batch, args[1:], stdout)
 	case "register":
 		fs := flag.NewFlagSet("device register", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)

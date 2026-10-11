@@ -16,6 +16,7 @@ import (
 
 	"alveola/internal/device/identity/adapter/repo"
 	"alveola/internal/device/identity/app"
+	"alveola/internal/device/identity/app/batch"
 	"alveola/internal/device/identity/app/registry"
 	"alveola/internal/device/identity/app/tenantstatus"
 	"alveola/internal/device/identity/domain"
@@ -23,6 +24,7 @@ import (
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
@@ -41,6 +43,9 @@ type env struct {
 	registry *registry.Service
 	devices  port.DeviceRegistry
 	status   *tenantstatus.Service
+	// mac, batch — имитовставка кодов привязки и загрузка партии (R0.5.1).
+	mac   *crypto.MAC
+	batch *batch.Service
 }
 
 // newEnv — база с фикстурой двух организаций; модуль tenant заменён
@@ -72,11 +77,15 @@ func newEnv(t *testing.T) *env {
 	events, err := inproc.OutboxPublisher(outbox.Table("devices"), clk)
 	require.NoError(t, err)
 	r := repo.NewDeviceRepo()
+	mac, err := crypto.NewMAC([]byte("test-hmac-key-0123456789abcdef-32"))
+	require.NoError(t, err)
 	return &env{
 		db: db, tenants: tenants, pool: pool, admin: admin,
 		registry: registry.New(pool, r, tenantPort, events, clk),
 		devices:  app.New(pool, r),
 		status:   tenantstatus.New(pool, r),
+		mac:      mac,
+		batch:    batch.New(pool, r, mac, clk),
 	}
 }
 

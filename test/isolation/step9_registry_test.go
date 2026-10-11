@@ -45,7 +45,9 @@ type registryRow struct {
 
 // registry — все девять строк реестра в порядке И-1…И-9.
 var registry = []registryRow{
-	{ID: "И-1", Role: pg.RoleBinder, Tables: []string{"devices.devices"}},
+	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
+	// гасит привязка, а заносит загрузка партии.
+	{ID: "И-1", Role: pg.RoleBinder, Tables: []string{"devices.devices", "devices.device_claims"}, Check: checkBinder},
 	{ID: "И-2", Role: pg.RolePlatformAdmin, Present: devicesFunctionsPresent},
 	// testkit.outbox — исходящая таблица-образец, созданная той же
 	// функцией platform.create_outbox, что и таблицы модулей (R0.2.8).
@@ -564,4 +566,56 @@ func checkInvitationReader(t *testing.T, e *env) {
 		SELECT polcmd::text FROM pg_policy
 		WHERE polrelid = 'tenants.invitations'::regclass AND 'alveola_invitation_reader'::regrole = ANY(polroles)`).Scan(&cmd))
 	assert.Equal(t, "r", cmd, "И-5: политика роли приёма — только чтение")
+}
+
+// checkBinder — И-1 (R0.5.1): роль привязки заносит устройство партии
+// только непривязанным (tenant_id IS NULL, PROVISIONED) и только четыре
+// колонки — организацию, помещение, статус организации ей не задать; код
+// привязки — вставка без чтения. Всё прочее (чтение устройств, изменение,
+// удаление, чтение кодов) отклоняется.
+func checkBinder(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	unbound := uuid.New()
+
+	// И-1 tenant-isolation.md: загрузка партии — непривязанное устройство и код.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleBinder, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO devices.devices (device_id, serial_number, status, provisioned_at)
+			VALUES ($1, 'binder-unbound-1', 'PROVISIONED', now())`, unbound); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			INSERT INTO devices.device_claims (device_id, claim_code_hmac, rotated_at)
+			VALUES ($1, decode(repeat('ab', 32), 'hex'), now())`, unbound)
+		return err
+	}))
+
+	for _, stmt := range []string{
+		`INSERT INTO devices.devices (device_id, serial_number, status, tenant_id) VALUES (gen_random_uuid(), 'binder-x1', 'BOUND', gen_random_uuid())`,
+		`INSERT INTO devices.devices (device_id, serial_number, status) VALUES (gen_random_uuid(), 'binder-x2', 'BOUND')`,
+		`INSERT INTO devices.devices (device_id, serial_number, status, room) VALUES (gen_random_uuid(), 'binder-x3', 'PROVISIONED', 'x')`,
+		`UPDATE devices.devices SET serial_number = 'x'`,
+		`DELETE FROM devices.devices`,
+		`SELECT claim_code_hmac FROM devices.device_claims`,
+		`DELETE FROM devices.device_claims`,
+		`SELECT count(*) FROM devices.outbox`,
+	} {
+		// И-1 tenant-isolation.md: операция за пределами прав роли привязки.
+		err := e.pool.InSystemTx(ctx, pg.RoleBinder, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-1: роли привязки доступно: %s", stmt)
+	}
+
+	rows, err := e.admin.Query(ctx, `
+		SELECT column_name FROM information_schema.column_privileges
+		WHERE grantee = 'alveola_binder' AND table_schema = 'devices' AND table_name = 'devices'
+		  AND privilege_type = 'INSERT'`)
+	require.NoError(t, err)
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"device_id", "serial_number", "status", "provisioned_at"}, columns,
+		"И-1: колонки, которые роль привязки задаёт устройству партии")
 }
