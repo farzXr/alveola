@@ -10,6 +10,7 @@ import (
 	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
 	"alveola/internal/device/runtime/app/liveness"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
+	"alveola/internal/gateway/app/session"
 	identitybus "alveola/internal/identity/adapter/bus"
 	"alveola/internal/identity/app/recovery"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
@@ -27,6 +28,12 @@ type PublicServer struct{ *httpx.Server }
 
 // SupportServer — слушатель консоли поддержки (http.support_addr).
 type SupportServer struct{ *httpx.Server }
+
+// ConsoleSessions — сессии входа в консоль поддержки через BFF (R1.4.1):
+// менеджер области сотрудников, отдельный от сессий веб-клиента. Свой
+// тип: Wire различает компоненты по типу. nil в поле — вход в консоль
+// через BFF выключен (oidc.platform_redirect_url пуст).
+type ConsoleSessions struct{ *session.Manager }
 
 // OpsServer — служебный слушатель: зонды и метрики (http.ops_addr).
 type OpsServer struct{ *httpx.Server }

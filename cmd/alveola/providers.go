@@ -34,6 +34,7 @@ import (
 	runtimeport "alveola/internal/device/runtime/port"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
 	gatewaycache "alveola/internal/gateway/adapter/cache"
+	"alveola/internal/gateway/adapter/consoleui"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/adapter/idem"
@@ -45,6 +46,7 @@ import (
 	"alveola/internal/gateway/app/scope"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/staff"
+	"alveola/internal/gateway/app/support"
 	"alveola/internal/gateway/app/tenantctx"
 	identitybus "alveola/internal/identity/adapter/bus"
 	"alveola/internal/identity/adapter/idp"
@@ -445,6 +447,27 @@ func newSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Ciph
 		session.WithPrincipalHook(profiles.Sync)), nil
 }
 
+// newConsoleSessions — сессии входа в консоль поддержки через BFF
+// (R1.4.1): конфиденциальный клиент alveola-support области сотрудников
+// (oidc.platform_client_secret, platform_redirect_url), каждый вход —
+// свежий, с паролем и одноразовым кодом (oidcclient.NewConsole), сессии —
+// в том же хранилище Redis, что у веб-клиента, но принимают только токены
+// области сотрудников (session.WithRealm). Без
+// oidc.platform_redirect_url вход выключен: консоль принимает только
+// токен сотрудника в заголовке.
+func newConsoleSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Cipher, a *authn.Authenticator,
+	clk clock.Clock, logger *slog.Logger) (ConsoleSessions, error) {
+	if cfg.OIDC.PlatformRedirectURL == "" {
+		return ConsoleSessions{}, nil
+	}
+	exchanger, err := oidcclient.NewConsole(cfg.OIDC, nil)
+	if err != nil {
+		return ConsoleSessions{}, err
+	}
+	return ConsoleSessions{session.NewManager(sessionstore.New(c, cipher), exchanger, a, clk, cfg.Session.TTL, logger,
+		session.WithRealm(authn.RealmPlatform))}, nil
+}
+
 // newBinder — контекст организации запроса с кэшем её состояния
 // (tenantctx, R0.4.2) и подтверждением адреса владельца (R0.4.3).
 func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) *tenantctx.Binder {
@@ -519,18 +542,31 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 
 // newSupportServer — консоль поддержки (/support/**): отдельный
 // слушатель и отдельный периметр с первого релиза (T-71). Операции
-// консоли — только с токеном сотрудника области alveola-platform,
-// подтверждённым вторым фактором не старше 15 минут, и ролью
-// platform:support (staff.Middleware, R0.4.6). Сами операции — с R1.4;
-// до неё отвечают 404 (httpin.Unimplemented). Входа через BFF у консоли
-// на R0 нет: её веб-интерфейс и его вход — R1.4.
+// консоли — только сотруднику области alveola-platform с подтверждённым
+// вторым фактором не старше 15 минут и ролью platform:support
+// (staff.Middleware, R0.4.6): с токеном в заголовке либо с сессией
+// консоли после входа через BFF (R1.4.1; кука __Host-support-sid, вход и
+// выход — /api/v1/auth/* этого же слушателя). Страница консоли — «GET /»
+// (consoleui). Изменяющие операции — с Idempotency-Key (idem.Guard,
+// ключ — сотрудник и ключ клиента). Перечень организаций — R1.4.1;
+// остальные операции консоли отвечают 404, пока их не реализуют задачи
+// R1.4.x.
 func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
-	clk clock.Clock) (SupportServer, error) {
+	clk clock.Clock, sessions ConsoleSessions, rdb redis.UniversalClient, tenants tenantport.Tenant) (SupportServer, error) {
 	mux := http.NewServeMux()
-	httpin.Register(mux, httpin.NewServer(httpin.Deps{}), pw, tel.Logger, httpin.Options{
-		Auth:    staff.Middleware(a, clk, pw),
-		Include: httpin.IsSupport,
+	cookies := session.NewConsoleCookies(cfg.Session)
+	bff := httpin.NewBFF(sessions.Manager, cookies, pw)
+	console := support.New(support.Deps{Tenants: tenants})
+	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: console}), pw, tel.Logger, httpin.Options{
+		Auth: staff.Middleware(a, clk, pw, staff.WithSessions(sessions.Manager, cookies, session.ConsoleOrigins(cfg))),
+		// Ключ идемпотентности сотрудника — без организации (у оператора
+		// её нет): сотрудник и ключ клиента.
+		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
+		Public:      bff.Public(),
+		Custom:      bff.Custom(),
+		Include:     httpin.IsConsole,
 	})
+	mux.Handle("GET /", consoleui.Handler())
 	h, err := apiStack(mux, cfg, tel, pw)
 	if err != nil {
 		return SupportServer{}, err

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Alveola — консоль поддержки</title>
+  <link rel="stylesheet" href="/console.css">
+  <script src="/console.js" defer></script>
+  <script src="/orgs.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Консоль поддержки Alveola</h1>
+    <button type="button" id="logout" hidden>Выйти</button>
+  </header>
+
+  <section id="login" hidden>
+    <p id="login-reason">Вход — учётной записью сотрудника платформы с паролем и одноразовым кодом.</p>
+    <button type="button" id="login-button">Войти</button>
+  </section>
+
+  <p id="error" role="alert" hidden></p>
+
+  <nav id="tabs" hidden>
+    <button type="button" data-tab="orgs" aria-pressed="true">Организации</button>
+  </nav>
+
+  <main>
+    <section id="tab-orgs" data-panel="orgs" hidden>
+      <form id="orgs-filter">
+        <label>Название или идентификатор <input name="query" autocomplete="off"></label>
+        <label>Статус
+          <select name="status">
+            <option value="">любой</option>
+            <option value="pendingVerification">ожидает подтверждения</option>
+            <option value="trial">пробный период</option>
+            <option value="active">активна</option>
+            <option value="pendingPayment">ожидает оплаты</option>
+            <option value="suspendedNonPayment">приостановлена за неоплату</option>
+            <option value="blockedAdmin">заблокирована</option>
+            <option value="pendingDeletion">ожидает удаления</option>
+          </select>
+        </label>
+        <button type="submit">Найти</button>
+      </form>
+      <table id="orgs-table">
+        <thead>
+          <tr>
+            <th>Организация</th><th>Идентификатор</th><th>Тариф</th><th>Статус</th>
+            <th>Устройств</th><th>Пользователей</th><th>Пределы</th><th>Создана</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <button type="button" id="orgs-more" hidden>Показать ещё</button>
+    </section>
+  </main>
+</body>
+</html>

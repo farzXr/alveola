@@ -225,8 +225,6 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	authenticator, err := newAuthenticator(cfg)
 	require.NoError(t, err)
-	support, err := newSupportServer(cfg, tel, pw, authenticator, newClock())
-	require.NoError(t, err)
 	health := httpx.NewHealth()
 	pool, closePool, err := newPool(t.Context(), cfg, health)
 	require.NoError(t, err)
@@ -277,6 +275,8 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	// реализация порта авторизации.
 	az := authz.NewEmbedded(tenants.RoleSource(), authz.Locators{Site: tenants.SiteLocator()})
 	_, err = newNotifications(pool, bus, notificationJobs, email, webPush, contacts, newTenants(tenants), az, newClock(), tel)
+	require.NoError(t, err)
+	support, err := newSupportServer(cfg, tel, pw, authenticator, newClock(), ConsoleSessions{}, rdb, newTenants(tenants))
 	require.NoError(t, err)
 	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
 	require.NoError(t, err)

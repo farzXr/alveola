@@ -164,6 +164,42 @@ func TestCompleteLogin_Rejections(t *testing.T) {
 	})
 }
 
+// Менеджер консоли поддержки (WithRealm(RealmPlatform), R1.4.1)
+// принимает только токены области сотрудников: токен области клиентов
+// после обмена кода — отказ входа без сессии.
+func TestCompleteLogin_PlatformRealm(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		realm authn.Realm
+		ok    bool
+	}{
+		"сотрудник":        {authn.RealmPlatform, true},
+		"область клиентов": {authn.RealmClient, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDeps(t)
+			m := session.NewManager(d.store, d.oidc, d.verifier, d.clock, time.Hour, slog.New(slog.DiscardHandler),
+				session.WithRealm(authn.RealmPlatform))
+			d.store.EXPECT().TakeAuthRequest(mock.Anything, "st").Return(session.AuthRequest{State: "st", ReturnTo: "/"}, nil).Once()
+			d.oidc.EXPECT().Exchange(mock.Anything, "code", mock.Anything, mock.Anything).
+				Return(tokens("x", d.clock.Now().Add(time.Minute)), nil).Once()
+			d.verifier.EXPECT().Verify(mock.Anything, "access-x").
+				Return(authn.Principal{Realm: tc.realm, UserID: uuid.New(), Subject: "operator"}, nil).Once()
+			if tc.ok {
+				d.store.EXPECT().Save(mock.Anything, mock.Anything, time.Hour).Return(nil).Once()
+			}
+			_, p, _, err := m.CompleteLogin(t.Context(), "code", "st")
+			if !tc.ok {
+				assert.True(t, apperr.Is(err, apperr.Unauthenticated))
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, authn.RealmPlatform, p.Realm)
+		})
+	}
+}
+
 // Действующий токен доступа не обновляется; истекающий в ближайшие 30 с —
 // обновляется, сессия перезаписывается без продления, организация — из
 // нового токена.

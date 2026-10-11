@@ -1,8 +1,9 @@
 // Package tenants — сценарии жизненного цикла организации: создание,
 // регистрация с подтверждением адреса владельца, чтение
 // (alveola.tenant.v1.TenantService: CreateTenant, ConfirmOwnerEmail,
-// GetTenant). Переходы статуса по сроку (R0.4.4) и оплате (R3)
-// добавляются сюда же.
+// GetTenant) и перечень организаций консоли поддержки (ListTenants,
+// R1.4.1). Переходы статуса по сроку (R0.4.4) и оплате (R3) добавляются
+// сюда же.
 package tenants
 
 import (
@@ -10,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,7 +39,34 @@ type Repository interface {
 	Current(ctx context.Context, tx pgx.Tx) (domain.Tenant, error)
 	// UpdateStatus сохраняет статус и окончание пробного периода.
 	UpdateStatus(ctx context.Context, tx pgx.Tx, t domain.Tenant) error
+	// Page — организации по отбору f в порядке идентификаторов, не больше
+	// f.Limit. Выполняется под ролью alveola_tenant_scanner (И-6) без
+	// контекста организации: реестр читается поперёк организаций, а
+	// колонки ограничены правами роли.
+	Page(ctx context.Context, tx pgx.Tx, f ListFilter) ([]domain.Tenant, error)
 }
+
+// ListFilter — отбор перечня организаций консоли поддержки (ListTenants).
+type ListFilter struct {
+	// Statuses — статусы; пусто — все.
+	Statuses []domain.Status
+	// ID — организация целиком (запрос — идентификатор); uuid.Nil — нет.
+	ID uuid.UUID
+	// NameLike — часть названия без учёта регистра; пусто — нет.
+	NameLike string
+	// After — организации с идентификатором больше After (курсор).
+	After uuid.UUID
+	Limit int
+}
+
+// errBadCursor — курсор страницы не выдан сервером.
+var errBadCursor = errors.New("tenant: неверный курсор страницы")
+
+// Размер страницы перечня организаций (alveola.common.v1.PageRequest).
+const (
+	defaultPageSize = 50
+	maxPageSize     = 200
+)
 
 // MemberWriter — участники организации (исходящий порт; реализация —
 // internal/tenant/adapter/repo.MemberRepo).
@@ -241,6 +270,66 @@ func (s *Service) GetTenant(ctx context.Context, req port.GetTenantRequest) (por
 		return port.GetTenantResponse{}, NotFound(err)
 	}
 	return port.GetTenantResponse{Tenant: Info(t)}, nil
+}
+
+// ListTenants — организации платформы постранично для консоли поддержки
+// (port.Tenant.ListTenants; FR-32, R1.4.1). Курсор — идентификатор
+// последней организации страницы: идентификаторы UUIDv7 упорядочены по
+// времени создания, и новые организации не сдвигают уже выданные
+// страницы. Запрос, разбираемый как UUID, ищет организацию по
+// идентификатору (оператор вставляет его из обращения), иначе — по части
+// названия.
+func (s *Service) ListTenants(ctx context.Context, req port.ListTenantsRequest) (port.ListTenantsResponse, error) {
+	if strings.TrimSpace(req.SupportOperatorID) == "" {
+		return port.ListTenantsResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/support_operator_id", Detail: "перечень организаций выдаётся только сотруднику поддержки", Code: "required",
+		})
+	}
+	f := ListFilter{Statuses: req.Statuses, Limit: int(req.Limit)}
+	if f.Limit <= 0 {
+		f.Limit = defaultPageSize
+	}
+	f.Limit = min(f.Limit, maxPageSize)
+	if req.Cursor != "" {
+		after, err := uuid.Parse(req.Cursor)
+		if err != nil {
+			// Курсор — параметр запроса, выданный сервером: чужая строка —
+			// неверный запрос (400), а не ошибка значения поля.
+			return port.ListTenantsResponse{}, apperr.Wrap(apperr.BadRequest, errBadCursor)
+		}
+		f.After = after
+	}
+	if q := strings.TrimSpace(req.Query); q != "" {
+		if id, err := uuid.Parse(q); err == nil {
+			f.ID = id
+		} else {
+			f.NameLike = q
+		}
+	}
+	var page []domain.Tenant
+	// И-6 tenant-isolation.md: перечень организаций поперёк организаций —
+	// только колонки реестра, участники и данные организаций роли не видны.
+	err := s.pool.InSystemTx(ctx, pg.RoleTenantScanner, func(tx pgx.Tx) error {
+		// Страница на одну строку больше: по ней видно, есть ли следующая.
+		probe := f
+		probe.Limit = f.Limit + 1
+		var err error
+		page, err = s.repo.Page(ctx, tx, probe)
+		return err
+	})
+	if err != nil {
+		return port.ListTenantsResponse{}, fmt.Errorf("tenant: перечень организаций: %w", err)
+	}
+	var out port.TenantPage
+	if len(page) > f.Limit {
+		page = page[:f.Limit]
+		out.NextCursor = page[len(page)-1].ID.String()
+	}
+	out.Tenants = make([]port.TenantInfo, 0, len(page))
+	for _, t := range page {
+		out.Tenants = append(out.Tenants, Info(t))
+	}
+	return port.ListTenantsResponse{Result: out}, nil
 }
 
 // Info — представление организации в контракте порта.

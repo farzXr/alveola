@@ -131,6 +131,27 @@ func (p *OIDCProvider) Token(t testing.TB, user, tenant uuid.UUID) string {
 	})
 }
 
+// StaffToken — токен доступа сотрудника поддержки sub области
+// alveola-platform, действительный 10 минут: роль platform:support и
+// второй фактор, подтверждённый сейчас (acr = "mfa", amr pwd и otp) — как
+// у токена Keycloak после входа в консоль паролем и одноразовым кодом
+// (R1.4.1). Токены без второго фактора и без роли — Sign.
+func (p *OIDCProvider) StaffToken(t testing.TB, sub string) string {
+	t.Helper()
+	now := time.Now()
+	return p.Sign(t, map[string]any{
+		"iss":          p.Issuer(OIDCPlatformRealm),
+		"sub":          sub,
+		"aud":          OIDCPlatformID,
+		"exp":          now.Add(10 * time.Minute).Unix(),
+		"iat":          now.Unix(),
+		"auth_time":    now.Unix(),
+		"acr":          "mfa",
+		"amr":          []string{"pwd", "otp"},
+		"realm_access": map[string]any{"roles": []string{"platform:support"}},
+	})
+}
+
 // Sign подписывает произвольный набор утверждений ключом поставщика
 // (просроченный токен, чужой адресат).
 func (p *OIDCProvider) Sign(t testing.TB, claims map[string]any) string {

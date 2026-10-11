@@ -8,7 +8,9 @@
 POST /broker/authz, R0.6.1; вебхук присутствия POST /broker/presence,
 R1.2.5), точка входа устройств (8443, R1.1.2) — от
 Traefik; селекторы — values: networkPolicy.*. Порт
-консоли поддержки (8001) не открыт никому до R1.4.
+консоли поддержки (8001) не открыт ни одному поду: консоль открывается
+только через kubectl port-forward (R1.4.1), трафик которого входит в под
+через kubelet и сетевой политикой не ограничивается.
 Исходящие: DNS; поды своего пространства имён (PostgreSQL, ClickHouse,
 EMQX, Redis, SMTP-релей и Keycloak staging); внешние адреса — перечнем
 networkPolicy.extraEgress (почтовый релей, OTel Collector).

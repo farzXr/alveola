@@ -94,6 +94,12 @@ var orgOperations = []operation{
 // межорганизационной границы они не пересекают.
 var operationsWithoutOrg = []string{"GetCurrentUser", "CreateOrganization", "AcceptInvitation"}
 
+// supportOperations — реализованные операции консоли поддержки (R1.4):
+// слушатель консоли, сотрудник платформы действует поперёк организаций
+// по назначению. Периметр консоли (второй фактор, роль, область Keycloak)
+// и фиксация чтений проверяет support_test.go.
+var supportOperations = []string{"SupportListOrganizations"}
+
 // target — путь и тело операции op для ресурсов организации t в маршруте
 // организации org.
 func (op operation) target(org uuid.UUID, t testkit.Tenant) (string, string) {
@@ -140,7 +146,7 @@ func TestStep7_OperationListIsComplete(t *testing.T) {
 			}
 		}
 	}
-	listed := slices.Clone(operationsWithoutOrg)
+	listed := slices.Concat(operationsWithoutOrg, supportOperations)
 	for _, op := range orgOperations {
 		listed = append(listed, op.name)
 	}

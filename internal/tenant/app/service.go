@@ -192,6 +192,11 @@ func (s *Service) GetTenant(ctx context.Context, req port.GetTenantRequest) (por
 	return s.tenants.GetTenant(ctx, req)
 }
 
+// ListTenants — port.Tenant.
+func (s *Service) ListTenants(ctx context.Context, req port.ListTenantsRequest) (port.ListTenantsResponse, error) {
+	return s.tenants.ListTenants(ctx, req)
+}
+
 // GetPlanLimits — port.Tenant.
 func (s *Service) GetPlanLimits(ctx context.Context, req port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error) {
 	return s.quota.GetPlanLimits(ctx, req)

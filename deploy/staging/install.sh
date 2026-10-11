@@ -272,6 +272,8 @@ drop_key emqx device-token-secret
 # (хранилище сессий).
 ensure_key alveola-app ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-clients bff)"
 ensure_key alveola-app ALVEOLA_REDIS__PASSWORD "$(secret_value redis password)"
+# Вход в консоль поддержки через BFF (R1.4.1): секрет клиента alveola-support.
+ensure_key alveola-app ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
 # Административный API Keycloak (R0.4.3): секрет клиента alveola-admin.
 ensure_key alveola-app ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET "$(secret_value keycloak-clients admin)"
 # Ключ имитовставки кодов привязки устройств (R0.5.1). Создаётся один раз:
@@ -331,6 +333,11 @@ fi
 # и секрет клиента: без него alveola migrate отказывает при загрузке
 # конфигурации, и выкат не проходит хук миграций.
 ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-clients bff)"
+# Адрес возврата консоли (oidc.platform_redirect_url, R1.4.1) в том же
+# config требует и секрета клиента alveola-support — у задачи миграций и у
+# публикаторов отношений тоже. Запускать до выката образа R1.4.1.
+ensure_key alveola-migrate ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
+ensure_key alveola-publisher ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
 # Ключи задачи миграций (R0.10.8): миграция 0100803 переносит адреса
 # учётных записей в шифротекст ключом организации и имитовставку — теми же
 # ключами, что у приложения (копии значений alveola-app).

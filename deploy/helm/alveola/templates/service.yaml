@@ -37,8 +37,14 @@ spec:
       port: 8443
       targetPort: device
     {{- end }}
-  # Порт консоли поддержки (8001) Service не публикует: отдельный
-  # периметр с внутренним Ingress и VPN — R1.4 (T-71).
+    # Консоль поддержки (R1.4.1, T-71): наружу НЕ публикуется — ни
+    # Ingress, ни внешнего адреса. Сотрудник открывает её через
+    # kubectl port-forward svc/alveola 8001:8001 (доступ к API кластера по
+    # сертификату — периметр с mTLS, M-69) и входит паролем и
+    # одноразовым кодом; сетевая политика не открывает порт ни одному поду.
+    - name: support
+      port: 8001
+      targetPort: support
 {{- if eq .Values.rollout.strategy "blueGreen" }}
 ---
 apiVersion: v1

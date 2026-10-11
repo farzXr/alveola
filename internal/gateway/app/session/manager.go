@@ -36,6 +36,9 @@ type Manager struct {
 	ttl      time.Duration
 	logger   *slog.Logger
 	hook     PrincipalHook
+	// realm — область, токены которой принимает менеджер: клиентов у BFF
+	// клиентского API, сотрудников у входа в консоль поддержки (R1.4.1).
+	realm authn.Realm
 }
 
 // PrincipalHook вызывается после входа и после обновления токенов, если
@@ -50,10 +53,16 @@ type Option func(*Manager)
 // WithPrincipalHook — хук входа и смены утверждений.
 func WithPrincipalHook(h PrincipalHook) Option { return func(m *Manager) { m.hook = h } }
 
+// WithRealm — область токенов сессий менеджера; по умолчанию —
+// authn.RealmClient. Консоль поддержки (R1.4.1) — authn.RealmPlatform:
+// сессия консоли с токеном области клиентов, как и сессия веб-клиента с
+// токеном сотрудника, отвергается при входе и при каждом разрешении.
+func WithRealm(r authn.Realm) Option { return func(m *Manager) { m.realm = r } }
+
 // NewManager возвращает менеджер сессий со сроком сессии ttl
 // (session.ttl).
 func NewManager(store Store, oidc OIDC, verifier Verifier, clk clock.Clock, ttl time.Duration, logger *slog.Logger, opts ...Option) *Manager {
-	m := &Manager{store: store, oidc: oidc, verifier: verifier, clock: clk, ttl: ttl, logger: logger}
+	m := &Manager{store: store, oidc: oidc, verifier: verifier, clock: clk, ttl: ttl, logger: logger, realm: authn.RealmClient}
 	for _, o := range opts {
 		o(m)
 	}
@@ -69,7 +78,7 @@ var returnToPattern = regexp.MustCompile(`^/([^/\\][^\\]*)?$`)
 var (
 	errBadReturnTo  = errors.New("session: returnTo — не относительный путь")
 	errUnknownState = errors.New("session: неизвестный, истёкший или уже использованный state")
-	errWrongRealm   = errors.New("session: токен не области клиентов")
+	errWrongRealm   = errors.New("session: токен не той области Keycloak")
 )
 
 // BeginLogin сохраняет параметры запроса авторизации и возвращает адрес
@@ -253,14 +262,15 @@ func (m *Manager) EndUser(ctx context.Context, userID uuid.UUID) (int, error) {
 	return n, nil
 }
 
-// principal проверяет токен доступа и требует область клиентов: BFF
-// клиентского API обслуживает только её.
+// principal проверяет токен доступа и требует область менеджера: BFF
+// клиентского API обслуживает только область клиентов, вход в консоль —
+// только область сотрудников (WithRealm).
 func (m *Manager) principal(ctx context.Context, t Tokens) (authn.Principal, error) {
 	p, err := m.verifier.Verify(ctx, t.Access.Reveal())
 	if err != nil {
 		return authn.Principal{}, err
 	}
-	if p.Realm != authn.RealmClient {
+	if p.Realm != m.realm {
 		return authn.Principal{}, apperr.Wrap(apperr.Unauthenticated, errWrongRealm)
 	}
 	return p, nil

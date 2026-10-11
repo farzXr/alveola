@@ -3,6 +3,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"syscall"
@@ -13,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"alveola/api"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/testkit"
 )
@@ -34,9 +37,14 @@ func getWith(t *testing.T, url, token string) (int, http.Header, string) {
 
 // Слушатели собранного приложения (R0.4.6): операции консоли поддержки —
 // только на http.support_addr и только сотруднику с подтверждённым вторым
-// фактором; клиентский слушатель их не обслуживает (T-71).
+// фактором; клиентский слушатель их не обслуживает (T-71). US-701
+// (R1.4.1): сотрудник со вторым фактором видит перечень организаций со
+// статусом и тарифом; страница консоли — на её слушателе.
 func TestServe_SupportListener(t *testing.T) {
 	a := setEnv(t)
+	var out bytes.Buffer
+	require.NoError(t, run(t.Context(), []string{"tenant", "create", "--name", "Школа консоли", "--plan", "basic"}, &out))
+	tenantID := field(t, out.String(), "tenant_id")
 	done := startRun(t, a)
 	defer func() {
 		require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
@@ -67,9 +75,22 @@ func TestServe_SupportListener(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status, body)
 	assert.Contains(t, h.Get("WWW-Authenticate"), `acr_values="mfa", max_age=900`, "требование подтверждения, а не отказ")
 
-	status, _, body = getWith(t, support, staff("mfa"))
-	assert.Equal(t, http.StatusNotFound, status, "проверки пройдены; операции консоли — с R1.4")
-	assert.Contains(t, body, "problems/not-found")
+	status, _, body = getWith(t, support+"?query="+tenantID, staff("mfa"))
+	require.Equal(t, http.StatusOK, status, body)
+	var list api.SupportOrganizationList
+	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	require.Len(t, list.Items, 1)
+	assert.Equal(t, "Школа консоли", list.Items[0].Name)
+	assert.Equal(t, api.SupportOrganizationPlanBasic, list.Items[0].Plan)
+	assert.Equal(t, api.TenantStatusActive, list.Items[0].Status)
+	assert.Equal(t, 0, *list.Items[0].DeviceCount)
+
+	status, h, body = getWith(t, "http://"+a.support+"/", "")
+	assert.Equal(t, http.StatusOK, status)
+	assert.Contains(t, body, "Консоль поддержки")
+	assert.Contains(t, h.Get("Content-Security-Policy"), "script-src 'self'")
+	status, _, _ = getWith(t, "http://"+a.public+"/console.js", "")
+	assert.NotEqual(t, http.StatusOK, status, "страница консоли — не на клиентском слушателе")
 
 	status, _, _ = getWith(t, "http://"+a.public+"/api/v1/support/organizations", staff("mfa"))
 	assert.Equal(t, http.StatusNotFound, status, "клиентский слушатель консоль не обслуживает")

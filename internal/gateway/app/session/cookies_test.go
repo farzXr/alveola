@@ -117,3 +117,29 @@ func TestOrigins(t *testing.T) {
 	cfg.OIDC.RedirectURL = "https://api.alveola.ru/api/v1/auth/callback"
 	assert.Equal(t, []string{"http://localhost:5173", "https://api.alveola.ru"}, session.Origins(cfg))
 }
+
+// Куки консоли поддержки (R1.4.1) называются иначе, чем куки веб-клиента:
+// куки не различают порт, и вход в консоль на том же хосте иначе затёр бы
+// сессию веб-клиента. Без Secure (только dev) — имена без префикса
+// __Host-.
+func TestConsoleCookies(t *testing.T) {
+	t.Parallel()
+	c := session.NewConsoleCookies(config.Session{CookieName: "__Host-sid", TTL: 8 * time.Hour, Secure: true})
+	assert.Equal(t, "__Host-support-sid", c.SessionName)
+	assert.Equal(t, "__Host-support-csrf", c.CSRFName)
+	assert.NotEqual(t, defaultCookies().SessionName, c.SessionName)
+	assert.True(t, c.Secure)
+	dev := session.NewConsoleCookies(config.Session{CookieName: "sid", TTL: time.Hour})
+	assert.Equal(t, "support-sid", dev.SessionName)
+	assert.Equal(t, "support-csrf", dev.CSRFName)
+}
+
+// Источник изменяющих запросов консоли — источник адреса возврата входа
+// в консоль; без него — ни одного (изменяющие запросы с кукой
+// отвергаются).
+func TestConsoleOrigins(t *testing.T) {
+	t.Parallel()
+	cfg := config.Config{OIDC: config.OIDC{PlatformRedirectURL: "http://LOCALHOST:8001/api/v1/auth/callback"}}
+	assert.Equal(t, []string{"http://localhost:8001"}, session.ConsoleOrigins(cfg))
+	assert.Empty(t, session.ConsoleOrigins(config.Config{}))
+}

@@ -33,6 +33,8 @@ import (
 	runtimestatus "alveola/internal/device/runtime/app/status"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
+	"alveola/internal/gateway/app/staff"
+	"alveola/internal/gateway/app/support"
 	"alveola/internal/gateway/app/tenantctx"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
 	monitoringapp "alveola/internal/monitoring/app"
@@ -97,7 +99,10 @@ const (
 // cmd/alveola (providers.go): процесс serve собирается так же.
 type stack struct {
 	*env
-	srv       *httptest.Server
+	srv *httptest.Server
+	// support — слушатель консоли поддержки (R1.4): операции /support/**
+	// со staff.Middleware над теми же модулями.
+	support   *httptest.Server
 	idp       *testkit.OIDCProvider
 	ch        driver.Conn
 	authz     authz.Authorizer
@@ -205,7 +210,35 @@ func newStack(t *testing.T, mode roleMode) *stack {
 	}), pw, logger, httpin.Options{Auth: authn.Middleware(a, pw, authn.RealmClient), Tenant: binder.Middleware(pw)})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &stack{env: e, srv: srv, idp: idp, ch: chConn, authz: decider, devices: registry, tenantSvc: tenants, emails: emails}
+
+	// Консоль поддержки (R1.4.1): свой слушатель, как newSupportServer.
+	supportMux := http.NewServeMux()
+	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: support.New(support.Deps{Tenants: tenants})}), pw, logger,
+		httpin.Options{Auth: staff.Middleware(a, clk, pw), Include: httpin.IsConsole})
+	supportSrv := httptest.NewServer(supportMux)
+	t.Cleanup(supportSrv.Close)
+	return &stack{env: e, srv: srv, support: supportSrv, idp: idp, ch: chConn, authz: decider, devices: registry,
+		tenantSvc: tenants, emails: emails}
+}
+
+// staffCall — запрос к слушателю консоли поддержки с токеном token.
+func (s *stack) staffCall(t *testing.T, token, method, path, body string) response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, s.support.URL+path, strings.NewReader(body))
+	require.NoError(t, err)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+	}
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, resp.Body.Close()) }()
+	out, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return response{status: resp.StatusCode, header: resp.Header, body: out}
 }
 
 // clickHouse — база телеметрии стенда со схемой из migrations/clickhouse.

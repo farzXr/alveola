@@ -171,7 +171,9 @@ type Crypto struct {
 // управляемая область пользователей организаций и отдельная область
 // alveola-platform сотрудников платформы. Вход веб-клиента через BFF
 // (R0.4.2) — конфиденциальный клиент области клиентов: client_secret и
-// redirect_url.
+// redirect_url; вход в консоль поддержки через BFF (R1.4.1) —
+// конфиденциальный клиент области сотрудников: platform_client_secret и
+// platform_redirect_url.
 type OIDC struct {
 	// IssuerURL — издатель области клиентов:
 	// http://localhost:8180/realms/alveola. Пусто — токены области не
@@ -193,6 +195,19 @@ type OIDC struct {
 	// клиенте области. Пусто — вход через BFF выключен: остаётся только
 	// токен в заголовке (bearerAuth).
 	RedirectURL string `koanf:"redirect_url" validate:"required_with=ClientSecret,omitempty,url"`
+	// PlatformClientSecret — секрет клиента platform_client_id
+	// (alveola-support) для входа в консоль поддержки через BFF на её
+	// слушателе (R1.4.1). Совпадает с KC_SUPPORT_CLIENT_SECRET области
+	// alveola-platform.
+	PlatformClientSecret Secret `koanf:"platform_client_secret" validate:"required_with=PlatformRedirectURL"`
+	// PlatformRedirectURL — адрес возврата после входа в консоль:
+	// /api/v1/auth/callback слушателя консоли (http.support_addr), каким
+	// его видит браузер сотрудника, — в dev и в кластере через
+	// kubectl port-forward http://localhost:8001/api/v1/auth/callback.
+	// Зарегистрирован в клиенте alveola-support (KC_SUPPORT_ORIGIN). Пусто
+	// — вход в консоль через BFF выключен: остаётся токен сотрудника в
+	// заголовке.
+	PlatformRedirectURL string `koanf:"platform_redirect_url" validate:"required_with=PlatformClientSecret,omitempty,url"`
 }
 
 // KeycloakAdmin — административный API управляемой области Keycloak

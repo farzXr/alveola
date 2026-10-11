@@ -18,6 +18,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"alveola/internal/gateway/app/session"
+	"alveola/internal/platform/authn"
 	"alveola/internal/platform/config"
 )
 
@@ -34,6 +35,10 @@ type Client struct {
 	secret   config.Secret
 	redirect string
 	http     *http.Client
+	// authParams — дополнительные параметры запроса авторизации: у входа
+	// в консоль поддержки — свежий вход и уровень второго фактора
+	// (NewConsole).
+	authParams url.Values
 
 	mu          sync.Mutex
 	provider    *oidc.Provider
@@ -58,6 +63,34 @@ func New(cfg config.OIDC, httpClient *http.Client) (*Client, error) {
 		secret: cfg.ClientSecret, redirect: cfg.RedirectURL, http: httpClient,
 		retryAfter: 10 * time.Second,
 	}, nil
+}
+
+// NewConsole возвращает клиента входа в консоль поддержки (R1.4.1):
+// конфиденциальный клиент области сотрудников (oidc.platform_issuer_url,
+// platform_client_id, platform_client_secret, platform_redirect_url).
+//
+// Каждый запрос авторизации требует свежего входа с вторым фактором:
+// prompt=login (Keycloak спрашивает пароль и код, даже если сессия
+// области жива) и acr_values=mfa. Подтверждение второго фактора у
+// сотрудника действует 15 минут (authn.StaffPolicy): вход, переиспользующий
+// сессию Keycloak, выдал бы токен с давним auth_time, и консоль сразу
+// потребовала бы повторного подтверждения. Свежий вход даёт полные
+// 15 минут; по их истечении страница консоли снова ведёт на вход.
+func NewConsole(cfg config.OIDC, httpClient *http.Client) (*Client, error) {
+	if cfg.PlatformIssuerURL == "" || cfg.PlatformClientID == "" || cfg.PlatformRedirectURL == "" ||
+		cfg.PlatformClientSecret.Reveal() == "" {
+		return nil, errors.New("oidcclient: для входа в консоль нужны oidc.platform_issuer_url, platform_client_id, " +
+			"platform_client_secret и platform_redirect_url")
+	}
+	c, err := New(config.OIDC{
+		IssuerURL: cfg.PlatformIssuerURL, ClientID: cfg.PlatformClientID,
+		ClientSecret: cfg.PlatformClientSecret, RedirectURL: cfg.PlatformRedirectURL,
+	}, httpClient)
+	if err != nil {
+		return nil, err
+	}
+	c.authParams = url.Values{"prompt": {"login"}, "acr_values": {authn.ACRMFA}}
+	return c, nil
 }
 
 // config возвращает параметры OAuth 2.0, выполняя обнаружение при первом
@@ -107,6 +140,11 @@ func (c *Client) AuthCodeURL(ctx context.Context, state, nonce, challenge, idpHi
 	}
 	if idpHint != "" {
 		opts = append(opts, oauth2.SetAuthURLParam("kc_idp_hint", idpHint))
+	}
+	for k, vs := range c.authParams {
+		for _, v := range vs {
+			opts = append(opts, oauth2.SetAuthURLParam(k, v))
+		}
 	}
 	return cfg.AuthCodeURL(state, opts...), nil
 }

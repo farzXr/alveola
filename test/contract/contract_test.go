@@ -48,6 +48,8 @@ import (
 	"alveola/internal/gateway/adapter/oidcclient"
 	"alveola/internal/gateway/adapter/sessionstore"
 	"alveola/internal/gateway/app/session"
+	"alveola/internal/gateway/app/staff"
+	"alveola/internal/gateway/app/support"
 	"alveola/internal/gateway/app/tenantctx"
 	identityport "alveola/internal/identity/port"
 	identitymocks "alveola/internal/identity/port/mocks"
@@ -89,6 +91,13 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"listNotificationDeliveries", "getPushConfig",
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
 	"listSiteRoles", "grantSiteRole", "revokeSiteRole"}
+
+// supportOperations — реализованные операции консоли поддержки (R1.4):
+// Schemathesis проверяет их отдельным проходом против слушателя консоли
+// (сервер support контракта) с токеном сотрудника со вторым фактором.
+// Задача, реализующая операцию консоли, дописывает её сюда и в
+// schemathesis.toml.
+var supportOperations = []string{"supportListOrganizations"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -635,6 +644,36 @@ func TestSchemathesis(t *testing.T) {
 	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // остановка — Close ниже
 	t.Cleanup(func() { assert.NoError(t, srv.Close()) })
 
+	// Слушатель консоли поддержки (R1.4.1): только маршруты консоли,
+	// staff.Middleware с токеном сотрудника; порт организаций — тот же мок.
+	// Перечень — одна страница из двух организаций со счётчиками.
+	tenants.EXPECT().ListTenants(mock.Anything, mock.Anything).Return(tenantport.ListTenantsResponse{
+		Result: tenantport.TenantPage{Tenants: []tenantport.TenantInfo{
+			{TenantID: tenant, Name: "Школа", Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial, CreatedAt: time.Now().UTC()},
+			{TenantID: uuid.New(), Name: "Офис", Plan: tenantport.PlanPro, Status: tenantport.StatusBlockedAdmin, CreatedAt: time.Now().UTC()},
+		}, NextCursor: "next"},
+	}, nil).Maybe()
+	tenants.EXPECT().GetUsageReport(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req tenantport.GetUsageReportRequest) (tenantport.GetUsageReportResponse, error) {
+			return tenantport.GetUsageReportResponse{Usage: tenantport.UsageReport{TenantID: req.TenantID,
+				Devices: tenantport.Usage{Current: 2, Limit: 5}, Users: tenantport.Usage{Current: 1, Limit: 3}}}, nil
+		}).Maybe()
+	supportLn, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	supportAddr, ok := supportLn.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+	supportPort := supportAddr.Port
+	supportMux := http.NewServeMux()
+	httpin.Register(supportMux, httpin.NewServer(httpin.Deps{Support: support.New(support.Deps{Tenants: tenants})}), pw, logger,
+		httpin.Options{
+			Auth:        staff.Middleware(a, clock.System{}, pw),
+			Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
+			Include:     httpin.IsSupport,
+		})
+	supportSrv := &http.Server{Handler: supportMux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = supportSrv.Serve(supportLn) }() //nolint:errcheck // остановка — Close ниже
+	t.Cleanup(func() { assert.NoError(t, supportSrv.Close()) })
+
 	token := idp.Token(t, uuid.New(), tenant)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
 	defer cancel()
@@ -643,7 +682,7 @@ func TestSchemathesis(t *testing.T) {
 	// старта контейнера, и команда, запущенная при старте, получила бы
 	// «connection refused».
 	c, err := testcontainers.Run(ctx, SchemathesisImage,
-		testcontainers.WithHostPortAccess(hostPort),
+		testcontainers.WithHostPortAccess(hostPort, supportPort),
 		testcontainers.WithEntrypoint("sleep", "600"),
 		testcontainers.WithFiles(
 			testcontainers.ContainerFile{HostFilePath: filepath.Join(root, spec), ContainerFilePath: "/spec/alveola-api.yaml", FileMode: 0o644},
@@ -675,25 +714,37 @@ func TestSchemathesis(t *testing.T) {
 		"positive": {"--mode", "positive"},
 		"negative": {"--mode", "negative", "--exclude-checks", "positive_data_acceptance"},
 	}
-	for _, name := range []string{"positive", "negative"} {
-		cmd := []string{
-			"env", "ALVEOLA_CONTRACT_ORG_ID=" + tenant.String(),
-			"schemathesis", "--no-color", "--config-file", "/spec/schemathesis.toml",
-			"run", "/spec/alveola-api.yaml",
-			"--url", base + httpin.BaseURL,
-			"--header", "Authorization: Bearer " + token,
-			"--max-examples", "50",
+	// Цели: клиентский API с токеном пользователя организации и консоль
+	// поддержки (R1.4.1) с токеном сотрудника — каждая в двух проходах.
+	supportBase := "http://" + testcontainers.HostInternal + ":" + strconv.Itoa(supportPort)
+	targets := []struct {
+		name, url, token string
+		ops              []string
+	}{
+		{"client", base + httpin.BaseURL, token, operations},
+		{"support", supportBase + httpin.BaseURL, idp.StaffToken(t, uuid.NewString()), supportOperations},
+	}
+	for _, target := range targets {
+		for _, name := range []string{"positive", "negative"} {
+			cmd := []string{
+				"env", "ALVEOLA_CONTRACT_ORG_ID=" + tenant.String(),
+				"schemathesis", "--no-color", "--config-file", "/spec/schemathesis.toml",
+				"run", "/spec/alveola-api.yaml",
+				"--url", target.url,
+				"--header", "Authorization: Bearer " + target.token,
+				"--max-examples", "50",
+			}
+			for _, op := range target.ops {
+				cmd = append(cmd, "--include-operation-id", op)
+			}
+			cmd = append(cmd, passes[name]...)
+			code, r, err := c.Exec(ctx, cmd, tcexec.Multiplexed())
+			require.NoError(t, err)
+			out, err := io.ReadAll(r)
+			require.NoError(t, err)
+			t.Logf("%s, проход %s:\n%s", target.name, name, strings.TrimSpace(string(out)))
+			require.Equal(t, 0, code, "%s, проход %s: Schemathesis нашёл расхождения с контрактом (вывод выше)", target.name, name)
+			assert.Contains(t, string(out), "Tested: "+strconv.Itoa(len(target.ops)), target.name+" "+name)
 		}
-		for _, op := range operations {
-			cmd = append(cmd, "--include-operation-id", op)
-		}
-		cmd = append(cmd, passes[name]...)
-		code, r, err := c.Exec(ctx, cmd, tcexec.Multiplexed())
-		require.NoError(t, err)
-		out, err := io.ReadAll(r)
-		require.NoError(t, err)
-		t.Logf("проход %s:\n%s", name, strings.TrimSpace(string(out)))
-		require.Equal(t, 0, code, "проход %s: Schemathesis нашёл расхождения с контрактом (вывод выше)", name)
-		assert.Contains(t, string(out), "Tested: "+strconv.Itoa(len(operations)), name)
 	}
 }

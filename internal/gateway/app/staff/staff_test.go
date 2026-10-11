@@ -103,3 +103,36 @@ func TestStaff_RealmAndRole(t *testing.T) {
 	noMFAnoRole := e.staffToken(t, map[string]any{"acr": "1", "realm_access": map[string]any{"roles": []string{}}})
 	assert.Equal(t, http.StatusUnauthorized, e.do(t, noMFAnoRole).Code, "без второго фактора — требование, а не «нет роли»")
 }
+
+// Выход из консоли (R1.4.1) — только по сессии или токену сотрудника:
+// подтверждение второго фактора старше 15 минут и даже отсутствие роли
+// выходу не мешают, а без токена выхода нет. Прочие маршруты — по полной
+// цепочке.
+func TestStaff_LogoutNeedsOnlyToken(t *testing.T) {
+	t.Parallel()
+	idp := testkit.OIDC(t)
+	a, err := authn.New(idp.Config())
+	require.NoError(t, err)
+	e := &env{idp: idp, clock: clock.NewFake(time.Now())}
+	mw := staff.Middleware(a, e.clock, problem.New(slog.New(slog.DiscardHandler)))
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux := http.NewServeMux()
+	mux.Handle(staff.LogoutPattern, mw(ok))
+	mux.Handle("POST /api/v1/support/organizations/{orgId}/block", mw(ok))
+	post := func(path, token string) int {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, http.NoBody)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	stale := e.staffToken(t, map[string]any{"acr": "mfa"})
+	e.clock.Advance(16 * time.Minute)
+	assert.Equal(t, http.StatusNoContent, post("/api/v1/auth/logout", stale), "устаревшее подтверждение выходу не мешает")
+	assert.Equal(t, http.StatusUnauthorized, post("/api/v1/support/organizations/"+uuid.NewString()+"/block", stale))
+	noRole := e.staffToken(t, map[string]any{"acr": "1", "realm_access": map[string]any{"roles": []string{}}})
+	assert.Equal(t, http.StatusNoContent, post("/api/v1/auth/logout", noRole))
+	assert.Equal(t, http.StatusUnauthorized, post("/api/v1/auth/logout", ""), "без токена и сессии выхода нет")
+}

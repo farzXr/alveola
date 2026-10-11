@@ -19,6 +19,21 @@
 | 09 | [09-platform-health-collector.puml](09-platform-health-collector.puml) | Platform Health Collector | `app/health` |
 | 10 | [10-automated-actor-rejector.puml](10-automated-actor-rejector.puml) | Automated Actor Rejector | `app/guard` |
 
+## На R0–R1: модульный монолит
+
+Отдельного контейнера и gRPC API на R0–R1 нет. Консоль поддержки — свой
+слушатель процесса `serve` (`http.support_addr`, T-71) с входом
+сотрудника через BFF (`oidc.platform_redirect_url`, R1.4.1) и
+минимальной страницей (`internal/gateway/adapter/consoleui`), а
+компоненты этого уровня отображаются так:
+
+| # | Компонент | На R0–R1 |
+|---|---|---|
+| 01 | gRPC API | маршруты `/support/**` Gateway (`httpin.Server`, слушатель консоли) |
+| 02, 10 | Access Guard, Automated Actor Rejector | `staff.Middleware` (область `alveola-platform`, второй фактор, роль `platform:support`) и тип `support.Operator` — без субъекта-сотрудника операция невыразима |
+| 03 | Data Minimization Filter | тип `support.OrganizationSummary` — полей данных организации в нём нет |
+| 04, 05 | Tenant и Device Operations Proxy | методы `support.Console` (`internal/gateway/app/support`) над портами владельцев данных |
+
 ## Три компонента, существующих как ограничения
 
 | # | Ограничивает |

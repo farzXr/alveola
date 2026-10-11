@@ -11,6 +11,7 @@ import (
 	deviceport "alveola/internal/device/identity/port"
 	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/gateway/app/session"
+	"alveola/internal/gateway/app/support"
 	monitoringport "alveola/internal/monitoring/port"
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
@@ -38,6 +39,9 @@ type Server struct {
 	authz      authz.Authorizer
 	sessions   *session.Manager
 	confirmer  Confirmer
+	// support — операции консоли поддержки (R1.4); только на слушателе
+	// консоли.
+	support *support.Console
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -69,6 +73,9 @@ type Deps struct {
 	// Sessions — сессии BFF; nil — вход через BFF выключен.
 	Sessions  *session.Manager
 	Confirmer Confirmer
+	// Support — операции консоли поддержки (R1.4); задаётся только
+	// серверу слушателя консоли (http.support_addr).
+	Support *support.Console
 }
 
 // NewServer собирает обработчики над портами модулей.
@@ -76,5 +83,5 @@ func NewServer(d Deps) *Server {
 	return &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
 		rules: d.Monitoring, notifications: d.Notifications, webPushKey: d.WebPushPublicKey, authz: d.Authz,
 		sessions:  d.Sessions,
-		confirmer: d.Confirmer}
+		confirmer: d.Confirmer, support: d.Support}
 }

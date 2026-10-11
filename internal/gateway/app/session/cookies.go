@@ -46,6 +46,21 @@ func NewCookies(cfg config.Session) Cookies {
 	return Cookies{SessionName: cfg.CookieName, CSRFName: csrf, Secure: cfg.Secure, MaxAge: cfg.TTL}
 }
 
+// NewConsoleCookies — куки сессии консоли поддержки (R1.4.1):
+// __Host-support-sid и __Host-support-csrf (без Secure, только dev, —
+// support-sid и support-csrf). Имена другие, чем у веб-клиента: куки не
+// различают порт, и в dev (http://localhost:5173 и :8001) — как и в
+// кластере, где консоль открывается через kubectl port-forward на
+// localhost, — одинаковое имя дало бы одну куку на оба входа: вход в
+// консоль завершал бы сессию веб-клиента и наоборот.
+func NewConsoleCookies(cfg config.Session) Cookies {
+	c := Cookies{SessionName: "__Host-support-sid", CSRFName: "__Host-support-csrf", Secure: cfg.Secure, MaxAge: cfg.TTL}
+	if !cfg.Secure {
+		c.SessionName, c.CSRFName = "support-sid", "support-csrf"
+	}
+	return c
+}
+
 // Set выставляет куки новой сессии.
 func (c Cookies) Set(w http.ResponseWriter, s Session) {
 	http.SetCookie(w, c.cookie(c.SessionName, s.ID, true, int(c.MaxAge/time.Second)))
@@ -114,6 +129,18 @@ func (c Cookies) CheckCSRF(r *http.Request, s Session, origins []string) error {
 		return errCSRFToken
 	}
 	return nil
+}
+
+// ConsoleOrigins — разрешённые источники изменяющих запросов консоли
+// поддержки с кукой сессии: источник адреса возврата входа в консоль
+// (oidc.platform_redirect_url) — страница консоли раздаётся тем же
+// слушателем (R1.4.1).
+func ConsoleOrigins(cfg config.Config) []string {
+	u, err := url.Parse(cfg.OIDC.PlatformRedirectURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil
+	}
+	return []string{strings.ToLower(u.Scheme + "://" + u.Host)}
 }
 
 // Origins — разрешённые источники изменяющих запросов с кукой сессии:

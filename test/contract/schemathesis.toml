@@ -361,3 +361,16 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "getPushConfig"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Консоль поддержки (R1.4.1): отдельный проход против слушателя консоли
+# (contract_test.go, supportOperations) с токеном сотрудника со вторым
+# фактором. supportListOrganizations — перечень из мока порта организаций
+# (две организации, курсор следующей страницы); действуют все проверки, и
+# отказ без токена (ignored_auth, 401) указан явно: консоль без токена
+# сотрудника не отвечает ничем, кроме 401 (Schemathesis не принимает блок
+# операции без переопределения). Отбор, страницы и роль перебора проверяют
+# интеграционный тест модуля tenant и модульный тест Gateway, вход с MFA —
+# интеграционный тест консоли.
+[[operations]]
+include-operation-id = "supportListOrganizations"
+checks.ignored_auth.enabled = true

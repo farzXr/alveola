@@ -140,6 +140,12 @@ config:
     # Вход веб-клиента через BFF (R0.4.2): адрес возврата — внешний адрес
     # клиентского API, кука сессии принадлежит ему.
     redirect_url: https://api.alveola.ru/api/v1/auth/callback
+    # Вход в консоль поддержки через BFF (R1.4.1): консоль открывается
+    # через kubectl port-forward на localhost:8001 (Service, порт support) —
+    # адрес возврата у всех окружений один и совпадает с KC_SUPPORT_ORIGIN
+    # области alveola-platform (умолчание файла области). Секрет клиента
+    # alveola-support — ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET (install.sh).
+    platform_redirect_url: http://localhost:8001/api/v1/auth/callback
   # Хранилище сессий BFF (R0.4.2); пароль — Secret приложения.
   redis:
     addr: redis:6379

@@ -171,6 +171,8 @@ func TestLoad_FailFast(t *testing.T) {
 		{"кука __Host- без Secure", []string{"ALVEOLA_SESSION__SECURE=false"}, true, "session.cookie_name: имя с префиксом __Host- требует session.secure=true"},
 		{"адрес возврата без секрета", []string{"ALVEOLA_OIDC__REDIRECT_URL=http://localhost:5173/api/v1/auth/callback"}, true, "oidc.client_secret: обязательное значение, если задано RedirectURL"},
 		{"секрет без адреса возврата", []string{"ALVEOLA_OIDC__CLIENT_SECRET=s"}, true, "oidc.redirect_url: обязательное значение, если задано ClientSecret"},
+		{"адрес возврата консоли без секрета", []string{"ALVEOLA_OIDC__PLATFORM_REDIRECT_URL=http://localhost:8001/api/v1/auth/callback"}, true, "oidc.platform_client_secret: обязательное значение, если задано PlatformRedirectURL"},
+		{"секрет консоли без адреса возврата", []string{"ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET=s"}, true, "oidc.platform_redirect_url: обязательное значение, если задано PlatformClientSecret"},
 		{"адрес Keycloak не URL", []string{"ALVEOLA_KEYCLOAK_ADMIN__BASE_URL=keycloak"}, true, "keycloak_admin.base_url: ожидается абсолютный URL"},
 		{"ключ VAPID без закрытого и контакта", []string{"ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY=BIYS"}, true, "webpush: vapid_public_key, vapid_private_key и subject задаются вместе"},
 		{"контакт VAPID не mailto/https", []string{"ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY=a", "ALVEOLA_WEBPUSH__VAPID_PRIVATE_KEY=b",
@@ -281,6 +283,8 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.Equal(t, "localhost:1025", cfg.SMTP.Addr)
 	assert.NotEmpty(t, cfg.OIDC.ClientSecret.Reveal())
 	assert.Equal(t, "http://localhost:5173/api/v1/auth/callback", cfg.OIDC.RedirectURL, "вход через прокси Vite")
+	assert.NotEmpty(t, cfg.OIDC.PlatformClientSecret.Reveal())
+	assert.Equal(t, "http://localhost:8001/api/v1/auth/callback", cfg.OIDC.PlatformRedirectURL, "консоль — на своём слушателе")
 	assert.Equal(t, "localhost:6379", cfg.Redis.Addr)
 	assert.NotEmpty(t, cfg.KeycloakAdmin.ClientSecret.Reveal())
 	assert.NotEmpty(t, cfg.WebPush.VAPIDPublicKey, "канал push включён в dev (R0.8.6)")

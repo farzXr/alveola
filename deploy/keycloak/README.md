@@ -79,10 +79,10 @@ realm на всех клиентов, с брокерингом корпорат
 | `KC_SMTP_HOST`, `KC_SMTP_PORT`, `KC_SMTP_FROM` | SMTP писем областей | Mailpit | Mailpit staging |
 | `KC_SMTP_AUTH`, `KC_SMTP_USER`, `KC_SMTP_PASSWORD`, `KC_SMTP_STARTTLS` | Вход и STARTTLS почтового релея (R0.10.5) | `false`, пусто | `false` (Mailpit); prod — `true`, вход из секрета `smtp` (`deploy/prod`) |
 | `KC_BFF_CLIENT_SECRET` | секрет `alveola-bff` (= `oidc.client_secret`) | `.env` | Secret `keycloak-clients` |
-| `KC_SUPPORT_CLIENT_SECRET` | секрет `alveola-support` (вход в консоль поддержки через BFF — R1.4) | `.env` | то же |
+| `KC_SUPPORT_CLIENT_SECRET` | секрет `alveola-support` (= `oidc.platform_client_secret`, вход в консоль поддержки через BFF — R1.4.1) | `.env` | то же |
 | `KC_ADMIN_CLIENT_SECRET` | секрет `alveola-admin` (= `keycloak_admin.client_secret`) | `.env` | то же |
 | `KC_BFF_WEB_ORIGIN` | источник веб-клиента: адреса возврата и Web Origins `alveola-bff` | `http://localhost:5173` | `https://api.staging.alveola.ru` |
-| `KC_SUPPORT_ORIGIN` | источник консоли поддержки (R1.4) | `http://localhost:8001` | — |
+| `KC_SUPPORT_ORIGIN` | источник консоли поддержки: адреса возврата и Web Origins `alveola-support` (R1.4.1) | `http://localhost:8001` | то же умолчание: консоль открывается через `kubectl port-forward svc/alveola 8001:8001` и наружу не публикуется (T-71) |
 
 ## Изменение области
 

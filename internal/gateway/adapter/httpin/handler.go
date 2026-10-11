@@ -58,6 +58,20 @@ type Options struct {
 // контракта обслуживает только их.
 func IsSupport(pattern string) bool { return strings.Contains(pattern, " "+BaseURL+"/support/") }
 
+// IsConsole — маршрут слушателя консоли поддержки: операции /support/**
+// и вход, возврат и выход BFF (startLogin, completeLogin, logout) — у
+// консоли свой вход сотрудника через BFF (R1.4.1) на её слушателе, с
+// теми же путями, что у веб-клиента, но другой областью Keycloak и
+// другой кукой.
+func IsConsole(pattern string) bool {
+	switch pattern {
+	case http.MethodGet + " " + BaseURL + "/auth/login", http.MethodGet + " " + BaseURL + "/auth/callback",
+		http.MethodPost + " " + BaseURL + "/auth/logout":
+		return true
+	}
+	return IsSupport(pattern)
+}
+
 // IsDevice — операция сервера device контракта (bootstrapDevice,
 // rotateDeviceCertificate, R1.1.2–R1.1.6; обновление прошивки
 // /devices/firmware/**, R1.2.1): её обслуживает точка входа устройств с

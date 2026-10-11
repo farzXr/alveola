@@ -36,6 +36,14 @@ type Tenant interface {
 	// GetTenant возвращает организацию. Чужая и несуществующая
 	// организация неразличимы: apperr.NotFound (FR-51).
 	GetTenant(ctx context.Context, req GetTenantRequest) (GetTenantResponse, error)
+	// ListTenants — организации платформы постранично в порядке
+	// идентификаторов для консоли поддержки (FR-32, US-701; R1.4.1): только
+	// метаданные реестра — название, тариф, статус, дата создания, — без
+	// участников и данных организации (BR-25). Перебор поперёк организаций
+	// — под ролью alveola_tenant_scanner (строка И-6 реестра служебных
+	// доступов). Вызывающий — только Gateway консоли поддержки: без
+	// SupportOperatorID — apperr.Invalid.
+	ListTenants(ctx context.Context, req ListTenantsRequest) (ListTenantsResponse, error)
 	// GetPlanLimits возвращает ЭФФЕКТИВНЫЕ пределы тарифа организации —
 	// с учётом неистёкшего индивидуального расширения (решение Р-11).
 	GetPlanLimits(ctx context.Context, req GetPlanLimitsRequest) (GetPlanLimitsResponse, error)
@@ -243,6 +251,36 @@ type GetTenantRequest struct {
 // GetTenantResponse — alveola.tenant.v1.GetTenantResponse.
 type GetTenantResponse struct {
 	Tenant TenantInfo
+}
+
+// ListTenantsRequest — alveola.tenant.v1.ListTenantsRequest.
+type ListTenantsRequest struct {
+	// SupportOperatorID — сотрудник платформы, запросивший перечень
+	// (обязателен, FR-35): запись чтения в журнал аудита делает Gateway
+	// консоли, а модуль отвергает вызов без оператора — перечень всех
+	// организаций не выдаётся автоматике и клиентскому API.
+	SupportOperatorID string
+	// Statuses — отбор по статусам; пусто — все.
+	Statuses []Status
+	// Query — часть названия без учёта регистра либо идентификатор
+	// организации целиком; пусто — без отбора.
+	Query string
+	// Cursor — непрозрачный курсор страницы (nextCursor предыдущей).
+	Cursor string
+	// Limit — размер страницы: 0 — 50, не больше 200.
+	Limit int32
+}
+
+// TenantPage — alveola.tenant.v1.TenantPage.
+type TenantPage struct {
+	Tenants []TenantInfo
+	// NextCursor — курсор следующей страницы; пусто — страница последняя.
+	NextCursor string
+}
+
+// ListTenantsResponse — alveola.tenant.v1.ListTenantsResponse.
+type ListTenantsResponse struct {
+	Result TenantPage
 }
 
 // ConfirmOwnerEmailRequest — alveola.tenant.v1.ConfirmOwnerEmailRequest.

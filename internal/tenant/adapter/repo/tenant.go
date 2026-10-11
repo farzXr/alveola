@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,6 +19,7 @@ import (
 	"alveola/internal/platform/pg"
 	"alveola/internal/tenant/adapter/repo/models"
 	"alveola/internal/tenant/app"
+	"alveola/internal/tenant/app/tenants"
 	"alveola/internal/tenant/app/trial"
 	"alveola/internal/tenant/domain"
 )
@@ -123,6 +125,63 @@ func (TenantRepo) ExpiredTrials(ctx context.Context, tx pgx.Tx, now time.Time, l
 	}
 	return ids, nil
 }
+
+// Page — tenants.Repository: перечень организаций консоли поддержки
+// (R1.4.1) под ролью alveola_tenant_scanner (И-6). SQL-строкой с явным
+// перечнем колонок — тех, что выданы роли: модель Bob читала бы все,
+// включая индивидуальное расширение пределов. Отбор по названию — ILIKE
+// с экранированием % и _ из запроса: подстрока оператора — текст, а не
+// шаблон.
+func (TenantRepo) Page(ctx context.Context, tx pgx.Tx, f tenants.ListFilter) ([]domain.Tenant, error) {
+	statuses := make([]string, 0, len(f.Statuses))
+	for _, st := range f.Statuses {
+		statuses = append(statuses, string(st))
+	}
+	var id *uuid.UUID
+	if f.ID != uuid.Nil {
+		id = &f.ID
+	}
+	var like *string
+	if f.NameLike != "" {
+		v := "%" + likeEscaper.Replace(f.NameLike) + "%"
+		like = &v
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT tenant_id, name, plan, status, trial_ends_at, created_at
+		FROM tenants.tenants
+		WHERE tenant_id > $1
+		  AND (cardinality($2::text[]) = 0 OR status = ANY ($2))
+		  AND ($3::uuid IS NULL OR tenant_id = $3)
+		  AND ($4::text IS NULL OR name ILIKE $4)
+		ORDER BY tenant_id
+		LIMIT $5`, f.After, statuses, id, like, f.Limit)
+	if err != nil {
+		return nil, fmt.Errorf("tenants.tenants: перечень организаций: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Tenant, error) {
+		var (
+			t            domain.Tenant
+			plan, status string
+			trialEnds    *time.Time
+		)
+		if err := row.Scan(&t.ID, &t.Name, &plan, &status, &trialEnds, &t.CreatedAt); err != nil {
+			return domain.Tenant{}, err
+		}
+		t.Plan, t.Status, t.CreatedAt = domain.Plan(plan), domain.Status(status), t.CreatedAt.UTC()
+		if trialEnds != nil {
+			t.TrialEndsAt = trialEnds.UTC()
+		}
+		return t, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("tenants.tenants: перечень организаций: %w", err)
+	}
+	return out, nil
+}
+
+// likeEscaper экранирует символы шаблона LIKE (экранирующий символ по
+// умолчанию — обратная косая черта).
+var likeEscaper = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 
 // TenantIDs — relations.Tenants: все организации, после after по
 // возрастанию, не больше limit. Под ролью alveola_tenant_scanner (И-6):

@@ -467,12 +467,21 @@ func checkTenantScanner(t *testing.T, e *env) {
 		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 		require.NoError(t, err)
 		assert.Subset(t, ids, []uuid.UUID{e.tenants.A.ID, e.tenants.B.ID}, "организации обеих сторон видны роли перебора")
+		// Перечень организаций консоли поддержки (ListTenants, R1.4.1):
+		// название и дата создания — метаданные FR-32.
+		var names []string
+		rows, err = tx.Query(ctx, `SELECT name FROM tenants.tenants WHERE tenant_id = ANY ($1) ORDER BY created_at`,
+			[]uuid.UUID{e.tenants.A.ID, e.tenants.B.ID})
+		require.NoError(t, err)
+		names, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		assert.Len(t, names, 2, "название организации — метаданные перечня консоли")
 		return nil
 	}))
 
 	for _, stmt := range []string{
-		`SELECT name FROM tenants.tenants`,
 		`SELECT custom_limit_override FROM tenants.tenants`,
+		`SELECT deletion_scheduled_at FROM tenants.tenants`,
 		`SELECT * FROM tenants.tenants`,
 		`UPDATE tenants.tenants SET status = 'PENDING_PAYMENT'`,
 		`INSERT INTO tenants.tenants (tenant_id, name, plan, status) VALUES (gen_random_uuid(), 'x', 'BASIC', 'ACTIVE')`,
@@ -494,7 +503,7 @@ func checkTenantScanner(t *testing.T, e *env) {
 	require.NoError(t, err)
 	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"tenant_id", "status", "plan", "trial_ends_at"}, columns,
+	assert.ElementsMatch(t, []string{"tenant_id", "status", "plan", "trial_ends_at", "name", "created_at"}, columns,
 		"И-6: колоночные права роли перебора")
 
 	var cmd string

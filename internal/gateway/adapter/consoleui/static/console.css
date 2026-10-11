@@ -1,0 +1,30 @@
+/* Консоль поддержки Alveola (R1.4): минимальное оформление без
+   сторонних библиотек — страница служебная и живёт на отдельном слушателе. */
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1d2733;
+  background: #f5f7fa;
+}
+body { margin: 0; }
+header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1.5rem;
+  background: #7a1f1f;
+  color: #fff;
+}
+header h1 { font-size: 1.1rem; margin: 0; flex: 1; }
+main, #login, #error, nav { padding: 0 1.5rem; }
+nav { margin-top: 1rem; display: flex; gap: 0.5rem; }
+nav button[aria-pressed="true"] { font-weight: 600; border-bottom: 2px solid #7a1f1f; }
+#error { color: #9b1c1c; background: #fdecec; padding: 0.75rem 1.5rem; margin: 1rem 0 0; }
+form { display: flex; flex-wrap: wrap; gap: 1rem; align-items: end; margin: 1rem 0; }
+label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.9rem; }
+table { border-collapse: collapse; width: 100%; background: #fff; font-size: 0.9rem; }
+th, td { border-bottom: 1px solid #dde3ea; padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+td.id { font-family: ui-monospace, monospace; font-size: 0.8rem; }
+button { cursor: pointer; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; background: #fff; padding: 1rem; }
+dt { color: #5b6876; }
+.warning { background: #fff7e0; border-left: 4px solid #d29b00; padding: 0.5rem 1rem; }

@@ -1048,6 +1048,63 @@ func (_c *Tenant_ListSites_Call) RunAndReturn(run func(context.Context, port.Lis
 	return _c
 }
 
+// ListTenants provides a mock function with given fields: ctx, req
+func (_m *Tenant) ListTenants(ctx context.Context, req port.ListTenantsRequest) (port.ListTenantsResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListTenants")
+	}
+
+	var r0 port.ListTenantsResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListTenantsRequest) (port.ListTenantsResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListTenantsRequest) port.ListTenantsResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ListTenantsResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ListTenantsRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Tenant_ListTenants_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListTenants'
+type Tenant_ListTenants_Call struct {
+	*mock.Call
+}
+
+// ListTenants is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ListTenantsRequest
+func (_e *Tenant_Expecter) ListTenants(ctx interface{}, req interface{}) *Tenant_ListTenants_Call {
+	return &Tenant_ListTenants_Call{Call: _e.mock.On("ListTenants", ctx, req)}
+}
+
+func (_c *Tenant_ListTenants_Call) Run(run func(ctx context.Context, req port.ListTenantsRequest)) *Tenant_ListTenants_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ListTenantsRequest))
+	})
+	return _c
+}
+
+func (_c *Tenant_ListTenants_Call) Return(_a0 port.ListTenantsResponse, _a1 error) *Tenant_ListTenants_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Tenant_ListTenants_Call) RunAndReturn(run func(context.Context, port.ListTenantsRequest) (port.ListTenantsResponse, error)) *Tenant_ListTenants_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RemoveMember provides a mock function with given fields: ctx, req
 func (_m *Tenant) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
 	ret := _m.Called(ctx, req)
