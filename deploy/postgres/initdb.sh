@@ -1,0 +1,14 @@
+#!/bin/sh
+# Первичная инициализация PostgreSQL в локальном окружении dev.
+#
+# Образ postgres выполняет файлы из /docker-entrypoint-initdb.d один раз —
+# при пустом каталоге данных. bootstrap.sql смонтирован вне этого
+# каталога: иначе образ выполнил бы его сам, без переменных psql, и
+# инициализация упала бы на :'owner_password'.
+set -eu
+
+psql -v ON_ERROR_STOP=1 \
+    --username "$POSTGRES_USER" --dbname postgres \
+    -v owner_password="$ALVEOLA_OWNER_PASSWORD" \
+    -v app_password="$ALVEOLA_APP_PASSWORD" \
+    -f /alveola/bootstrap.sql

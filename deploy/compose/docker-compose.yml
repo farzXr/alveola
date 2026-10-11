@@ -1,0 +1,141 @@
+# Локальное окружение dev (10-test-strategy.md, раздел 3;
+# 11-cicd-and-environments.md, раздел 4): по одному экземпляру каждой
+# зависимости, без кластеризации, данные синтетические и эфемерные.
+#
+# Образы и порты — 00-conventions.md, разделы 3.3 и 3.4. Порты
+# опубликованы только на 127.0.0.1: окружение не должно быть доступно
+# из локальной сети, а пароли в нём учебные. Порт на хосте можно
+# переопределить переменной DEV_*_PORT, если он занят другим процессом;
+# порт внутри контейнера не меняется.
+#
+# Запуск: make up (ждёт, пока все сервисы станут healthy), остановка с
+# удалением данных: make down. Значения переменных — в .env (шаблон —
+# .env.example); у каждой есть значение по умолчанию, поэтому
+# docker compose up работает и без .env.
+
+name: alveola
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DEV_PG_SUPERUSER_PASSWORD:-postgres}
+      POSTGRES_DB: postgres
+      # Пароли пользователей входа для deploy/postgres/initdb.sh.
+      ALVEOLA_OWNER_PASSWORD: ${DEV_PG_OWNER_PASSWORD:-alveola_owner}
+      ALVEOLA_APP_PASSWORD: ${DEV_PG_APP_PASSWORD:-alveola}
+    ports:
+      - "127.0.0.1:${DEV_PG_PORT:-5432}:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ../postgres/bootstrap.sql:/alveola/bootstrap.sql:ro
+      - ../postgres/initdb.sh:/docker-entrypoint-initdb.d/10-alveola.sh:ro
+    healthcheck:
+      # Готовность — когда приложение может войти в свою базу, а не когда
+      # сервер принимает соединения: до конца initdb.sh базы alveola нет.
+      test: ["CMD-SHELL", "pg_isready -U postgres -d alveola && psql -U postgres -d alveola -tAc 'SELECT 1' >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.3
+    environment:
+      CLICKHOUSE_DB: alveola
+      CLICKHOUSE_USER: ${DEV_CH_USER:-alveola}
+      CLICKHOUSE_PASSWORD: ${DEV_CH_PASSWORD:-alveola}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    ports:
+      - "127.0.0.1:${DEV_CH_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${DEV_CH_NATIVE_PORT:-9000}:9000"
+    ulimits:
+      # Рекомендация образа: при малом пределе открытых файлов сервер
+      # предупреждает при старте и может отказать под нагрузкой.
+      nofile:
+        soft: 262144
+        hard: 262144
+    volumes:
+      - ch-data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping | grep -q Ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  redis:
+    image: redis:8-alpine
+    ports:
+      - "127.0.0.1:${DEV_REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  emqx:
+    # Версия закреплена: 5.8.x — последняя ветка с кластеризацией под
+    # Apache 2.0 (решение ОВ-8, 01-decisions.md). Конфигурация брокера —
+    # deploy/emqx/, задача R0.3.3.
+    image: emqx/emqx:5.8.6
+    environment:
+      EMQX_NODE__NAME: emqx@127.0.0.1
+      EMQX_DASHBOARD__DEFAULT_USERNAME: admin
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${DEV_EMQX_DASHBOARD_PASSWORD:-alveola-dev}
+    ports:
+      - "127.0.0.1:${DEV_MQTT_PORT:-1883}:1883"
+      - "127.0.0.1:${DEV_MQTT_TLS_PORT:-8883}:8883"
+      - "127.0.0.1:${DEV_EMQX_DASHBOARD_PORT:-18083}:18083"
+    healthcheck:
+      test: ["CMD", "/opt/emqx/bin/emqx", "ctl", "status"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 15s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3
+    # Режим разработки: HTTP, встроенная база, без кэша тем. Импорт
+    # областей из deploy/keycloak/*.json — R0.4.1; пока каталог пуст.
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${DEV_KC_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${DEV_KC_ADMIN_PASSWORD:-admin}
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "127.0.0.1:${DEV_KC_PORT:-8180}:8080"
+    volumes:
+      - ../keycloak:/opt/keycloak/data/import:ro
+    healthcheck:
+      # В образе нет curl и wget; запрос к /health/ready на служебном
+      # порту 9000 выполняется средствами bash (/dev/tcp).
+      test:
+        - CMD-SHELL
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/9000 &&
+          printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+          grep -q '"status": "UP"' <&3
+      interval: 5s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  mailpit:
+    # SMTP-заглушка: письма не уходят наружу и видны в веб-интерфейсе
+    # http://localhost:8025. Только dev и тесты (00-conventions.md,
+    # раздел 3.3).
+    image: axllent/mailpit:latest
+    ports:
+      - "127.0.0.1:${DEV_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${DEV_MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pg-data:
+  ch-data:

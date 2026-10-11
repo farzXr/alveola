@@ -1,0 +1,60 @@
+-- Пользователи входа и база данных Alveola (00-conventions.md, раздел 10.1).
+--
+-- Выполняется суперпользователем через psql — в dev из
+-- deploy/postgres/initdb.sh при первом старте контейнера, в тестах из
+-- internal/platform/testkit, в кластере задачей Helm (R0.3.9):
+--
+--   psql -v ON_ERROR_STOP=1 -v owner_password=... -v app_password=... \
+--        -d postgres -f bootstrap.sql
+--
+-- Здесь только пользователи входа и база. Групповые роли (alveola_app,
+-- служебные роли реестра tenant-isolation.md, раздел 5) создаются
+-- миграциями (R0.2.4): их состав меняется вместе со схемой и обязан
+-- проверяться тем же набором изоляционных тестов.
+--
+-- Скрипт идемпотентен: повторный запуск приводит атрибуты и пароли к
+-- указанным и не падает на существующих объектах. Переменные psql
+-- (:'owner_password') внутри DO-блока не подставляются, поэтому условное
+-- создание выражено через SELECT ... \gexec.
+
+\set ON_ERROR_STOP on
+
+-- alveola_owner — владелец базы и схем, от его имени выполняются
+-- миграции. CREATEROLE нужен миграции R0.2.4: она создаёт групповые
+-- роли и выдаёт их пользователю alveola. В PostgreSQL 16+ этот атрибут
+-- позволяет управлять только ролями, созданными самим владельцем
+-- (он получает на них ADMIN OPTION), и не даёт прав суперпользователя.
+SELECT 'CREATE ROLE alveola_owner'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_owner')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_owner WITH LOGIN NOSUPERUSER NOCREATEDB CREATEROLE '
+    'NOREPLICATION NOBYPASSRLS INHERIT PASSWORD %L',
+    :'owner_password')
+\gexec
+
+-- alveola — процесс приложения. Никаких атрибутов сверх LOGIN: права на
+-- таблицы он получает только через членство в alveola_app, а служебные
+-- роли — без наследования (GRANT ... WITH INHERIT FALSE, SET TRUE),
+-- что выдаст миграция. NOBYPASSRLS указан явно: ни одна роль не обходит
+-- защиту на уровне строк (tenant-isolation.md, раздел 3).
+SELECT 'CREATE ROLE alveola'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS INHERIT PASSWORD %L',
+    :'app_password')
+\gexec
+
+-- Одна база на все контексты, схема на контекст (06-data-contracts.md,
+-- раздел 4.2). CREATE DATABASE нельзя выполнить внутри транзакции и
+-- через DO, поэтому тоже \gexec.
+SELECT 'CREATE DATABASE alveola OWNER alveola_owner ENCODING ''UTF8'' TEMPLATE template0'
+WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'alveola')
+\gexec
+
+-- Подключаться к базе могут только её владелец и приложение. По
+-- умолчанию CONNECT выдан PUBLIC, то есть любой роли кластера.
+REVOKE ALL ON DATABASE alveola FROM PUBLIC;
+GRANT CONNECT, TEMPORARY ON DATABASE alveola TO alveola;

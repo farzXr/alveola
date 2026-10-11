@@ -31,6 +31,11 @@ CONTRACTS_DIR := docs/phases/phase-b-requirements-and-contracts
 OPENAPI_SPEC  := $(CONTRACTS_DIR)/api/alveola-api.yaml
 PROTO_DIR     := $(CONTRACTS_DIR)/proto
 
+# Локальное окружение. Переменные берутся из .env, если он есть; иначе
+# действуют значения по умолчанию из docker-compose.yml.
+COMPOSE_FILE_PATH := deploy/compose/docker-compose.yml
+COMPOSE := docker compose -f $(COMPOSE_FILE_PATH) $(if $(wildcard .env),--env-file .env,)
+
 .PHONY: help
 help: ## Показать список целей
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -42,6 +47,18 @@ bin: ## Собрать исполняемый файл bin/alveola (статич
 .PHONY: vet
 vet: ## go vet по всему модулю
 	$(GO) vet ./...
+
+.PHONY: up
+up: ## Поднять локальное окружение и дождаться готовности всех сервисов
+	$(COMPOSE) up -d --wait --wait-timeout 300
+
+.PHONY: down
+down: ## Остановить локальное окружение и удалить его данные
+	$(COMPOSE) down --volumes --remove-orphans
+
+.PHONY: ps
+ps: ## Состояние сервисов локального окружения
+	$(COMPOSE) ps
 
 .PHONY: gen
 gen: gen-api gen-proto ## Вся кодогенерация (повторный запуск не даёт диффа)

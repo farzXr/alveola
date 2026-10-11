@@ -120,6 +120,22 @@ SRS, шесть требований, обязательных на релизе
 истории, и две истории с приоритетом ниже приоритета покрываемого
 требования.
 
+## Разработка
+
+Код размещается в корне репозитория рядом с `docs/`; соглашения
+реализации и задачи с инструкциями — в
+[`implementation/`](docs/phases/phase-f-project-management/implementation/README.md).
+Все команды — цели `Makefile` (`make help` выводит перечень).
+
+```sh
+cp .env.example .env   # переменные локального окружения
+make up                # PostgreSQL, ClickHouse, Redis, EMQX, Keycloak, Mailpit
+make down              # остановить и удалить данные
+```
+
+Состав локального окружения, адреса и учётные данные —
+[`deploy/compose/README.md`](deploy/compose/README.md).
+
 ## Условные обозначения в документах
 
 - **BR-n** — бизнес-требование (`02-brd.md`);
