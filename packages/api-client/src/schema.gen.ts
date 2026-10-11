@@ -1844,8 +1844,11 @@ export interface components {
             maskedAddress: string;
             /** @enum {string} */
             status: "queued" | "sent" | "delivered" | "failed" | "suppressed";
-            /** @enum {string|null} */
-            suppressionReason?: "dndWindow" | "channelNotVerified" | "channelRevoked" | "planDoesNotIncludeChannel" | "quotaExceeded" | null;
+            /**
+             * @description alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602).
+             * @enum {string|null}
+             */
+            suppressionReason?: "dndWindow" | "channelNotVerified" | "channelRevoked" | "planDoesNotIncludeChannel" | "quotaExceeded" | "alertAcknowledged" | "alertResolved" | null;
             failureReason?: string | null;
             attempt: number;
             /** Format: date-time */

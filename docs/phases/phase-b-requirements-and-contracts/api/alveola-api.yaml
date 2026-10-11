@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.13"
+  version: "1.3.14"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -3971,7 +3971,11 @@ components:
         status: { type: string, enum: [queued, sent, delivered, failed, suppressed] }
         suppressionReason:
           type: [string, 'null']
-          enum: [dndWindow, channelNotVerified, channelRevoked, planDoesNotIncludeChannel, quotaExceeded, null]
+          enum: [dndWindow, channelNotVerified, channelRevoked, planDoesNotIncludeChannel, quotaExceeded,
+                 alertAcknowledged, alertResolved, null]
+          description: >
+            alertAcknowledged и alertResolved — доставка отменена до
+            отправки: тревога подтверждена либо закрыта (FR-29, US-602).
         failureReason: { type: [string, 'null'] }
         attempt: { type: integer }
         sentAt: { type: [string, 'null'], format: date-time }
@@ -4399,3 +4403,11 @@ components:
 #       пути: неразбираемый идентификатор — 404, как несуществующий канал
 #       (FR-51), а не 400 (найдено Schemathesis: негативный проход считал
 #       запрос без Idempotency-Key допустимым по схеме, R0.8.1).
+#
+# v1.3.14 NotificationDelivery.suppressionReason: значения
+#       alertAcknowledged и alertResolved — незавершённая доставка
+#       подтверждённой или закрытой тревоги отменяется и остаётся в
+#       журнале записью suppressed с причиной (FR-29, US-602; 10d/01,
+#       lifecyclePolicy: «ACKNOWLEDGED → CancelPending»; 10d/12,
+#       suppressedRule). Прежний перечень не выражал отмену: запись
+#       оставалась бы queued навсегда либо выглядела отказом (R0.8.4).

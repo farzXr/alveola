@@ -51,7 +51,48 @@ type SuppressionReason string
 const (
 	SuppressedChannelNotVerified SuppressionReason = "CHANNEL_NOT_VERIFIED"
 	SuppressedChannelRevoked     SuppressionReason = "CHANNEL_REVOKED"
+	// SuppressedAlertAcknowledged, SuppressedAlertResolved — доставка
+	// отменена до отправки: тревога подтверждена либо закрыта (R0.8.4).
+	SuppressedAlertAcknowledged SuppressionReason = "ALERT_ACKNOWLEDGED"
+	SuppressedAlertResolved     SuppressionReason = "ALERT_RESOLVED"
 )
+
+// AlertState — состояние тревоги в событии alerts.events
+// (alveola.common.v1.AlertState без префикса): FIRING сообщает
+// AlertTriggered, остальные — AlertStateChanged.
+type AlertState string
+
+// Состояния тревоги.
+const (
+	AlertFiring       AlertState = "FIRING"
+	AlertAcknowledged AlertState = "ACKNOWLEDGED"
+	AlertResolved     AlertState = "RESOLVED"
+)
+
+// AlertStateRef — смена состояния тревоги (AlertStateChanged): чем
+// отменять незавершённые доставки (10d/01, lifecyclePolicy).
+type AlertStateRef struct {
+	AlertID  uuid.UUID
+	TenantID uuid.UUID
+	// Seq — номер события внутри тревоги (SeqGuard).
+	Seq   int64
+	State AlertState
+}
+
+// CancelReason — причина подавления доставок тревоги в состоянии s;
+// ok = false — состояние доставок не отменяет.
+func (s AlertState) CancelReason() (SuppressionReason, bool) {
+	switch s {
+	case AlertAcknowledged:
+		return SuppressedAlertAcknowledged, true
+	case AlertResolved:
+		return SuppressedAlertResolved, true
+	case AlertFiring:
+		return "", false
+	default:
+		return "", false
+	}
+}
 
 // Final сообщает, что по записи больше ничего не отправляется: повторная
 // доставка события второго письма не даёт.
@@ -115,6 +156,8 @@ type AlertRef struct {
 	TriggeredAt time.Time
 	// RepeatIndex — 0 — первичное оповещение, >0 — напоминание.
 	RepeatIndex int32
+	// Seq — номер события внутри тревоги (SeqGuard, R0.8.4).
+	Seq int64
 }
 
 // Key — ключ идемпотентности доставки.

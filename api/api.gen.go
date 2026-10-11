@@ -821,6 +821,8 @@ func (e NotificationDeliveryStatus) Valid() bool {
 
 // Defines values for NotificationDeliverySuppressionReason.
 const (
+	NotificationDeliverySuppressionReasonAlertAcknowledged         NotificationDeliverySuppressionReason = "alertAcknowledged"
+	NotificationDeliverySuppressionReasonAlertResolved             NotificationDeliverySuppressionReason = "alertResolved"
 	NotificationDeliverySuppressionReasonChannelNotVerified        NotificationDeliverySuppressionReason = "channelNotVerified"
 	NotificationDeliverySuppressionReasonChannelRevoked            NotificationDeliverySuppressionReason = "channelRevoked"
 	NotificationDeliverySuppressionReasonDndWindow                 NotificationDeliverySuppressionReason = "dndWindow"
@@ -832,6 +834,10 @@ const (
 // Valid indicates whether the value is a known member of the NotificationDeliverySuppressionReason enum.
 func (e NotificationDeliverySuppressionReason) Valid() bool {
 	switch e {
+	case NotificationDeliverySuppressionReasonAlertAcknowledged:
+		return true
+	case NotificationDeliverySuppressionReasonAlertResolved:
+		return true
 	case NotificationDeliverySuppressionReasonChannelNotVerified:
 		return true
 	case NotificationDeliverySuppressionReasonChannelRevoked:
@@ -2645,8 +2651,10 @@ type NotificationDelivery struct {
 	SentAt        *time.Time `json:"sentAt,omitempty"`
 
 	// SiteId Площадка тревоги — снимок; нужна для фильтрации журнала по площадке
-	SiteId            *openapi_types.UUID                    `json:"siteId,omitempty"`
-	Status            NotificationDeliveryStatus             `json:"status"`
+	SiteId *openapi_types.UUID        `json:"siteId,omitempty"`
+	Status NotificationDeliveryStatus `json:"status"`
+
+	// SuppressionReason alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602).
 	SuppressionReason *NotificationDeliverySuppressionReason `json:"suppressionReason,omitempty"`
 	UserId            openapi_types.UUID                     `json:"userId"`
 }
@@ -2657,7 +2665,7 @@ type NotificationDeliveryChannel string
 // NotificationDeliveryStatus defines model for NotificationDelivery.Status.
 type NotificationDeliveryStatus string
 
-// NotificationDeliverySuppressionReason defines model for NotificationDelivery.SuppressionReason.
+// NotificationDeliverySuppressionReason alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602).
 type NotificationDeliverySuppressionReason string
 
 // NotificationLog defines model for NotificationLog.

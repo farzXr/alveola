@@ -169,6 +169,13 @@ func TestServe_US602_AcknowledgeAlert(t *testing.T) {
 			WHERE d.consumer = 'notification.alerts' AND d.status = 'PROCESSED'
 			  AND o.event_type = 'alveola.alert.v1.AlertStateChanged' AND o.relation_key = $1`, alertID).Scan(&n) == nil && n == 1
 	}, 20*time.Second, 200*time.Millisecond, "AlertStateChanged доставлен потребителю Notifications")
+	// Notifications запомнил подтверждение (SeqGuard, R0.8.4): переигранное
+	// «сработала» с меньшим номером оповещения не даст.
+	var progress string
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT p.state || ':' || (p.last_seq = a.seq)::text FROM notifications.alert_progress p
+		JOIN rules.alerts a ON a.alert_id = p.alert_id WHERE p.alert_id = $1`, alertID).Scan(&progress))
+	assert.Equal(t, "ACKNOWLEDGED:true", progress, "последний обработанный номер — номер события подтверждения")
 
 	status, _, body = apiCall(t, http.MethodPost, ack, token, "", "")
 	require.Equal(t, http.StatusOK, status, "повторное подтверждение: %s", body)

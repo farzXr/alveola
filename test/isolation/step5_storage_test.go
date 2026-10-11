@@ -55,12 +55,12 @@ func TestStep5_TenantSeesNoForeignRows(t *testing.T) {
 			require.NoError(t, tx.QueryRow(t.Context(),
 				`SELECT count(*) FROM testkit.tenant_probe`).Scan(&own))
 			assert.Equal(t, tenant.own, own, "%s не видит собственных строк", tenant.name)
-			// Ресурсы организации из фикстуры (R0.3.1–R0.8.1) видны своей
+			// Ресурсы организации из фикстуры (R0.3.1–R0.8.4) видны своей
 			// организации: проверка чужих строк выше не вырождена в пустые
 			// таблицы.
 			for _, table := range []string{"tenants.tenants", "devices.devices", "rules.rules", "rules.alerts", "rules.rule_eval_state",
 				"notifications.notification_deliveries", "tenants.users", "profiles.profiles", "tenants.invitations",
-				"platform.tenant_keys", "notifications.contact_channels"} {
+				"platform.tenant_keys", "notifications.contact_channels", "notifications.alert_progress"} {
 				var n int
 				require.NoError(t, tx.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n))
 				assert.Equal(t, 1, n, "%s: своя строка %s", tenant.name, table)

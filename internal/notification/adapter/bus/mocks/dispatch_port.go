@@ -22,6 +22,53 @@ func (_m *DispatchPort) EXPECT() *DispatchPort_Expecter {
 	return &DispatchPort_Expecter{mock: &_m.Mock}
 }
 
+// CancelPending provides a mock function with given fields: ctx, ref
+func (_m *DispatchPort) CancelPending(ctx context.Context, ref domain.AlertStateRef) error {
+	ret := _m.Called(ctx, ref)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CancelPending")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, domain.AlertStateRef) error); ok {
+		r0 = rf(ctx, ref)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
+// DispatchPort_CancelPending_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CancelPending'
+type DispatchPort_CancelPending_Call struct {
+	*mock.Call
+}
+
+// CancelPending is a helper method to define mock.On call
+//   - ctx context.Context
+//   - ref domain.AlertStateRef
+func (_e *DispatchPort_Expecter) CancelPending(ctx interface{}, ref interface{}) *DispatchPort_CancelPending_Call {
+	return &DispatchPort_CancelPending_Call{Call: _e.mock.On("CancelPending", ctx, ref)}
+}
+
+func (_c *DispatchPort_CancelPending_Call) Run(run func(ctx context.Context, ref domain.AlertStateRef)) *DispatchPort_CancelPending_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(domain.AlertStateRef))
+	})
+	return _c
+}
+
+func (_c *DispatchPort_CancelPending_Call) Return(_a0 error) *DispatchPort_CancelPending_Call {
+	_c.Call.Return(_a0)
+	return _c
+}
+
+func (_c *DispatchPort_CancelPending_Call) RunAndReturn(run func(context.Context, domain.AlertStateRef) error) *DispatchPort_CancelPending_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // DispatchAlert provides a mock function with given fields: ctx, a
 func (_m *DispatchPort) DispatchAlert(ctx context.Context, a domain.AlertRef) error {
 	ret := _m.Called(ctx, a)

@@ -218,6 +218,10 @@ const (
 	// Получатель вне области действия: устройство на недоступной ему
 	// площадке (FR-58).
 	SuppressionReason_SUPPRESSION_REASON_OUT_OF_SCOPE SuppressionReason = 6
+	// Доставка отменена до отправки: тревога подтверждена (FR-29) либо
+	// закрыта — оповещать о ней больше незачем (R0.8.4).
+	SuppressionReason_SUPPRESSION_REASON_ALERT_ACKNOWLEDGED SuppressionReason = 7
+	SuppressionReason_SUPPRESSION_REASON_ALERT_RESOLVED     SuppressionReason = 8
 )
 
 // Enum value maps for SuppressionReason.
@@ -230,6 +234,8 @@ var (
 		4: "SUPPRESSION_REASON_PLAN_DOES_NOT_INCLUDE_CHANNEL",
 		5: "SUPPRESSION_REASON_QUOTA_EXCEEDED",
 		6: "SUPPRESSION_REASON_OUT_OF_SCOPE",
+		7: "SUPPRESSION_REASON_ALERT_ACKNOWLEDGED",
+		8: "SUPPRESSION_REASON_ALERT_RESOLVED",
 	}
 	SuppressionReason_value = map[string]int32{
 		"SUPPRESSION_REASON_UNSPECIFIED":                   0,
@@ -239,6 +245,8 @@ var (
 		"SUPPRESSION_REASON_PLAN_DOES_NOT_INCLUDE_CHANNEL": 4,
 		"SUPPRESSION_REASON_QUOTA_EXCEEDED":                5,
 		"SUPPRESSION_REASON_OUT_OF_SCOPE":                  6,
+		"SUPPRESSION_REASON_ALERT_ACKNOWLEDGED":            7,
+		"SUPPRESSION_REASON_ALERT_RESOLVED":                8,
 	}
 )
 
@@ -2461,7 +2469,7 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\x1fVERIFICATION_STATUS_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bVERIFICATION_STATUS_PENDING\x10\x01\x12 \n" +
 	"\x1cVERIFICATION_STATUS_VERIFIED\x10\x02\x12\x1f\n" +
-	"\x1bVERIFICATION_STATUS_REVOKED\x10\x03*\xb1\x02\n" +
+	"\x1bVERIFICATION_STATUS_REVOKED\x10\x03*\x83\x03\n" +
 	"\x11SuppressionReason\x12\"\n" +
 	"\x1eSUPPRESSION_REASON_UNSPECIFIED\x10\x00\x12!\n" +
 	"\x1dSUPPRESSION_REASON_DND_WINDOW\x10\x01\x12+\n" +
@@ -2469,7 +2477,9 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\"SUPPRESSION_REASON_CHANNEL_REVOKED\x10\x03\x124\n" +
 	"0SUPPRESSION_REASON_PLAN_DOES_NOT_INCLUDE_CHANNEL\x10\x04\x12%\n" +
 	"!SUPPRESSION_REASON_QUOTA_EXCEEDED\x10\x05\x12#\n" +
-	"\x1fSUPPRESSION_REASON_OUT_OF_SCOPE\x10\x06*\xcb\x02\n" +
+	"\x1fSUPPRESSION_REASON_OUT_OF_SCOPE\x10\x06\x12)\n" +
+	"%SUPPRESSION_REASON_ALERT_ACKNOWLEDGED\x10\a\x12%\n" +
+	"!SUPPRESSION_REASON_ALERT_RESOLVED\x10\b*\xcb\x02\n" +
 	"\x0eSystemTemplate\x12\x1f\n" +
 	"\x1bSYSTEM_TEMPLATE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aSYSTEM_TEMPLATE_INVITATION\x10\x01\x12\"\n" +

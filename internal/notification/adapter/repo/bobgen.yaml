@@ -26,6 +26,11 @@ aliases:
     up_plural: NotificationDeliveries
     down_singular: notificationDelivery
     down_plural: notificationDeliveries
+  notifications.alert_progress:
+    up_singular: AlertProgress
+    up_plural: AlertProgresses
+    down_singular: alertProgress
+    down_plural: alertProgresses
   notifications.contact_channels:
     up_singular: ContactChannel
     up_plural: ContactChannels

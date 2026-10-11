@@ -75,16 +75,47 @@ func TestConsumer_DispatchesTriggered(t *testing.T) {
 	require.NoError(t, c.HandleAlertEvent(t.Context(), e))
 }
 
-// Другой вариант тела того же топика (смена состояния — R0.8.4) не
+// Неизвестный вариант тела того же топика (более новая схема) не
 // обрабатывается и не считается ошибкой: тело даже не разбирается.
 func TestConsumer_SkipsOtherVariants(t *testing.T) {
 	t.Parallel()
 	dispatch := mocks.NewDispatchPort(t)
 	err := bus.New(dispatch).HandleAlertEvent(t.Context(), msgbus.Event{
-		Topic: monitoringport.TopicAlertEvents, Type: "alveola.alert.v1.AlertStateChanged",
+		Topic: monitoringport.TopicAlertEvents, Type: "alveola.alert.v1.AlertEscalated",
 		TenantID: uuid.New(), Payload: json.RawMessage(`не JSON`),
 	})
 	require.NoError(t, err)
+}
+
+// US-602 (Notifications): смена состояния тревоги — отмена незавершённых
+// доставок с номером события (SeqGuard) и новым состоянием; номер
+// срабатывания — в AlertRef.
+func TestConsumer_StateChangedCancelsPending(t *testing.T) {
+	t.Parallel()
+	tenant, alert, user := uuid.New(), uuid.New(), uuid.New()
+	payload, err := json.Marshal(monitoringport.AlertStateChangedEvent{AlertID: alert, TenantID: tenant, Seq: 9,
+		OccurredAt: msgbus.At(time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)),
+		Payload:    monitoringport.AlertStateChanged{State: "ACKNOWLEDGED", ActorType: "USER", ActorID: &user}})
+	require.NoError(t, err)
+	dispatch := mocks.NewDispatchPort(t)
+	dispatch.EXPECT().CancelPending(mock.Anything, domain.AlertStateRef{AlertID: alert, TenantID: tenant, Seq: 9,
+		State: domain.AlertAcknowledged}).Return(nil).Once()
+	require.NoError(t, bus.New(dispatch).HandleAlertEvent(t.Context(), msgbus.Event{
+		Topic: monitoringport.TopicAlertEvents, Type: monitoringport.EventTypeAlertStateChanged,
+		TenantID: tenant, Key: alert.String(), Payload: payload,
+	}))
+
+	v, e := triggered(t, tenant)
+	dispatch.EXPECT().DispatchAlert(mock.Anything, mock.Anything).RunAndReturn(func(_ context.Context, a domain.AlertRef) error {
+		assert.Equal(t, v.Seq, a.Seq, "номер события — для SeqGuard")
+		return nil
+	}).Once()
+	require.NoError(t, bus.New(dispatch).HandleAlertEvent(t.Context(), e))
+
+	bad := msgbus.Event{Topic: monitoringport.TopicAlertEvents, Type: monitoringport.EventTypeAlertStateChanged,
+		TenantID: uuid.New(), Payload: payload}
+	assert.Equal(t, msgbus.Classification{Class: msgbus.FailureSchemaInvalid, Defect: true},
+		msgbus.Classify(bus.New(dispatch).HandleAlertEvent(t.Context(), bad)), "организация тела ≠ заголовка — дефект")
 }
 
 // Испорченное событие — дефект (в очередь неразобранных), а не повтор.

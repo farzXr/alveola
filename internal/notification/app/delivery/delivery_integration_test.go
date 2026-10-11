@@ -38,8 +38,9 @@ func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 // queue — очередь теста: запоминает поставленные задания (их выполняет
 // тест вызовом Deliver, без river).
 type queue struct {
-	mu   sync.Mutex
-	args []delivery.Args
+	mu        sync.Mutex
+	args      []delivery.Args
+	cancelled []string
 }
 
 func (q *queue) Enqueue(_ context.Context, _ pgx.Tx, args jobs.JobArgs, _ *jobs.InsertOpts) error {
@@ -51,6 +52,13 @@ func (q *queue) Enqueue(_ context.Context, _ pgx.Tx, args jobs.JobArgs, _ *jobs.
 	}
 	q.args = append(q.args, a)
 	return nil
+}
+
+func (q *queue) CancelByArg(_ context.Context, _ pgx.Tx, kind, key, value string) (int, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.cancelled = append(q.cancelled, kind+":"+key+"="+value)
+	return 1, nil
 }
 
 // mailbox — канал EMAIL теста: адреса, на которые ушли письма.
@@ -152,8 +160,8 @@ func (e *env) rows(t *testing.T, alertID uuid.UUID) map[uuid.UUID]row {
 // (приглашённый и исключённый — нет); у каждого — канал EMAIL по адресу
 // учётной записи, запись журнала с адресатом, каналом и маской, задание
 // в очереди; письмо уходит на расшифрованный адрес канала. Повтор события
-// второго задания не даёт; участник, принявший приглашение между
-// повторами, получает своё оповещение.
+// второго задания не даёт (SeqGuard); участник, принявший приглашение,
+// получает следующее напоминание.
 func TestDispatch_RecipientsAreActiveMembers(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -187,10 +195,73 @@ func TestDispatch_RecipientsAreActiveMembers(t *testing.T) {
 	e.members[2].Status = tenantport.MemberStatusActive // приглашение принято
 	e.mu.Unlock()
 	require.NoError(t, e.svc.DispatchAlert(t.Context(), a))
-	got = e.rows(t, a.AlertID)
-	require.Len(t, got, 3)
-	assert.Equal(t, "QUEUED", got[invited].status, "новый участник получает своё оповещение")
-	assert.Len(t, e.q.args, 3)
+	assert.Len(t, e.q.args, 2, "повтор того же события (seq не новее) отброшен")
+	reminder := a
+	reminder.RepeatIndex, reminder.Seq = 1, a.Seq+1
+	require.NoError(t, e.svc.DispatchAlert(t.Context(), reminder))
+	assert.Len(t, e.q.args, 5, "напоминание — трём участникам")
+	assert.Contains(t, e.rowsOf(t, reminder), invited, "новый участник получает напоминание")
+}
+
+// rowsOf — адресаты записей журнала по ключу тревоги a (с номером повтора).
+func (e *env) rowsOf(t *testing.T, a domain.AlertRef) []uuid.UUID {
+	t.Helper()
+	var out []uuid.UUID
+	require.NoError(t, e.pool.InTenantTx(t.Context(), e.tenant, func(tx pgx.Tx) error {
+		rs, err := tx.Query(t.Context(), `SELECT user_id FROM notifications.notification_deliveries
+			WHERE alert_id = $1 AND repeat_index = $2`, a.AlertID, a.RepeatIndex)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rs, pgx.RowTo[uuid.UUID])
+		return err
+	}))
+	return out
+}
+
+// SeqGuard и отмена (R0.8.4; 10d/01): подтверждение (seq 3) отменяет
+// незавершённые доставки тревоги — записи QUEUED становятся SUPPRESSED с
+// причиной ALERT_ACKNOWLEDGED, задания доставки отменяются; «сработала»,
+// переигранная после подтверждения (seq 2), оповещения не даёт;
+// устаревшая смена состояния (seq 1) ничего не меняет.
+func TestCancelPending_SeqGuard(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	user := e.member("ops@example.test", tenantport.MemberStatusActive)
+	a := e.alert()
+	a.Seq = 2
+	require.NoError(t, e.svc.DispatchAlert(t.Context(), a))
+	require.NoError(t, e.svc.CancelPending(t.Context(), domain.AlertStateRef{AlertID: a.AlertID, TenantID: e.tenant,
+		Seq: 3, State: domain.AlertAcknowledged}))
+	assert.Equal(t, row{user, "o***@example.test", "SUPPRESSED", "ALERT_ACKNOWLEDGED", true}, e.rows(t, a.AlertID)[user])
+	assert.Equal(t, []string{"notification_delivery:alert_id=" + a.AlertID.String()}, e.q.cancelled)
+
+	replay := a
+	replay.RepeatIndex = 1 // другой ключ идемпотентности — защищает только номер события
+	require.NoError(t, e.svc.DispatchAlert(t.Context(), replay))
+	assert.Len(t, e.q.args, 1, "переигранное «сработала» после подтверждения отброшено")
+
+	require.NoError(t, e.svc.CancelPending(t.Context(), domain.AlertStateRef{AlertID: a.AlertID, TenantID: e.tenant,
+		Seq: 1, State: domain.AlertResolved}))
+	assert.Len(t, e.q.cancelled, 1, "устаревшая смена состояния ничего не отменяет")
+	var seq int64
+	var state string
+	require.NoError(t, e.pool.InTenantTx(t.Context(), e.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT last_seq, state FROM notifications.alert_progress WHERE alert_id = $1`,
+			a.AlertID).Scan(&seq, &state)
+	}))
+	assert.Equal(t, int64(3), seq)
+	assert.Equal(t, "ACKNOWLEDGED", state)
+
+	// Закрытие отправленного: записи SENT не трогаются.
+	b := e.alert()
+	b.Seq = 1
+	require.NoError(t, e.svc.DispatchAlert(t.Context(), b))
+	_, err := e.svc.Deliver(t.Context(), e.q.args[len(e.q.args)-1], 1, 4)
+	require.NoError(t, err)
+	require.NoError(t, e.svc.CancelPending(t.Context(), domain.AlertStateRef{AlertID: b.AlertID, TenantID: e.tenant,
+		Seq: 2, State: domain.AlertResolved}))
+	assert.Equal(t, "SENT", e.rows(t, b.AlertID)[user].status)
 }
 
 // 10d/13: доставка — только на подтверждённый канал. Канал отозван между

@@ -363,6 +363,10 @@ enum SuppressionReason {
   // Получатель вне области действия: устройство на недоступной ему
   // площадке (FR-58).
   SUPPRESSION_REASON_OUT_OF_SCOPE = 6;
+  // Доставка отменена до отправки: тревога подтверждена (FR-29) либо
+  // закрыта — оповещать о ней больше незачем (R0.8.4).
+  SUPPRESSION_REASON_ALERT_ACKNOWLEDGED = 7;
+  SUPPRESSION_REASON_ALERT_RESOLVED = 8;
 }
 
 enum SystemTemplate {

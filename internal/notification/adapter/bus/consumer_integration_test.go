@@ -162,8 +162,10 @@ func TestConsumer_AlertTriggeredToMailpit(t *testing.T) {
 
 	// Повторная доставка той же тревоги: второго письма нет.
 	publish(e)
-	// Напоминание — второе письмо (FR-29: ключ — пара, а не alert_id).
+	// Напоминание — второе письмо (FR-29: ключ — пара, а не alert_id);
+	// номер события у него больше (SeqGuard, R0.8.4).
 	v.Payload.RepeatIndex = 1
+	v.Seq++
 	_, reminder := triggered(t, tenant)
 	reminder.Payload = mustJSON(t, v)
 	reminder.Key = v.AlertID.String()

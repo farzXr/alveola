@@ -285,7 +285,7 @@ func TestQueue_DispatchIdempotent(t *testing.T) {
 	require.NoError(t, e.svc.DispatchAlert(t.Context(), a))
 	require.NoError(t, e.svc.DispatchAlert(t.Context(), a))
 	reminder := a
-	reminder.RepeatIndex = 1
+	reminder.RepeatIndex, reminder.Seq = 1, a.Seq+1
 	require.NoError(t, e.svc.DispatchAlert(t.Context(), reminder))
 	e.run()
 	require.Eventually(t, func() bool { return len(e.send.order()) == 2 }, 10*time.Second, 20*time.Millisecond)
@@ -297,4 +297,46 @@ func TestQueue_DispatchIdempotent(t *testing.T) {
 			a.AlertID.String()).Scan(&jobsCount)
 	}))
 	assert.Equal(t, 2, jobsCount, "задание на первичное оповещение и на напоминание")
+}
+
+// US-602 (Notifications), FR-29: тревога подтверждена, пока её
+// оповещение ждёт повтора после отказа релея, — задание доставки
+// отменено (river: cancelled), запись журнала SUPPRESSED с причиной
+// ALERT_ACKNOWLEDGED; писем по подтверждённой тревоге больше нет.
+func TestQueue_AcknowledgeCancelsPendingDelivery(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 0)
+	a := e.alert(domain.SeverityWarning)
+	a.Seq = 1
+	e.send.fail[a.AlertID] = failure{times: 100}
+	require.NoError(t, e.svc.DispatchAlert(t.Context(), a))
+	e.run()
+	require.Eventually(t, func() bool { return e.send.attempts(a.AlertID) >= 1 }, 10*time.Second, 10*time.Millisecond,
+		"первая попытка отказала, задание ждёт повтора")
+
+	require.NoError(t, e.svc.CancelPending(t.Context(), domain.AlertStateRef{AlertID: a.AlertID, TenantID: e.tenant,
+		Seq: 2, State: domain.AlertAcknowledged}))
+	jobState := func() string {
+		var state string
+		require.NoError(t, e.pool.InTenantTx(t.Context(), e.tenant, func(tx pgx.Tx) error {
+			return tx.QueryRow(t.Context(), `SELECT state::text FROM notifications.river_job WHERE args ->> 'alert_id' = $1`,
+				a.AlertID.String()).Scan(&state)
+		}))
+		return state
+	}
+	// Ожидающее задание отменено сразу; выполнявшееся в момент отмены
+	// завершается, не затерев отмену и не повторяясь.
+	require.Eventually(t, func() bool { s := jobState(); return s == "cancelled" || s == "completed" },
+		5*time.Second, 20*time.Millisecond)
+	var reason string
+	require.NoError(t, e.pool.InTenantTx(t.Context(), e.tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(t.Context(), `SELECT suppression_reason FROM notifications.notification_deliveries
+			WHERE alert_id = $1`, a.AlertID).Scan(&reason)
+	}))
+	assert.Equal(t, "SUPPRESSED", e.row(t, a.AlertID).status)
+	assert.Equal(t, "ALERT_ACKNOWLEDGED", reason)
+	attempts := e.send.attempts(a.AlertID)
+	time.Sleep(500 * time.Millisecond)
+	assert.Equal(t, attempts, e.send.attempts(a.AlertID), "после подтверждения попыток нет")
+	assert.Empty(t, e.send.order())
 }

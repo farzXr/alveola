@@ -18,11 +18,12 @@ import (
 // AlertsConsumer — имя потребителя alerts.events в шине.
 const AlertsConsumer = "notification.alerts"
 
-// DispatchPort — доставка оповещения по тревоге (10d/01, DispatchPort).
-// Отмена незавершённых доставок (CancelPending) — с событием смены
-// состояния тревоги (R0.8.4).
+// DispatchPort — доставка оповещения по тревоге (10d/01, DispatchPort):
+// постановка по срабатыванию и напоминанию, отмена незавершённых
+// доставок по смене состояния (R0.8.4).
 type DispatchPort interface {
 	DispatchAlert(ctx context.Context, a domain.AlertRef) error
+	CancelPending(ctx context.Context, ref domain.AlertStateRef) error
 }
 
 // Consumer — подписчик alerts.events.
@@ -51,31 +52,55 @@ var (
 
 // HandleAlertEvent обрабатывает событие alerts.events. Вариант тела
 // определяется заголовком event_type без разбора тела (10d/01,
-// EventConsumer). Объём R0.3.6 — срабатывание и напоминание
-// (AlertTriggered); вариант смены состояния (отмена незавершённых
-// доставок по подтверждению, уведомление о возврате в норму) — R0.8.4,
-// а событие неизвестного варианта от более новой схемы пропускается.
+// EventConsumer):
 //
-// Проверка порядкового номера (SeqGuard 10d/01) нужна событию смены
-// состояния: переигранное «сработала» после «подтверждена» дало бы
-// оповещение по подтверждённой тревоге. Для одного AlertTriggered её
-// заменяет идемпотентность по (alert_id, repeat_index); проверку вводит
-// R0.8.4 вместе с обработкой смены состояния.
+//   - AlertTriggered — срабатывание или напоминание: постановка
+//     доставок (DispatchAlert);
+//   - AlertStateChanged — подтверждение или закрытие: отмена
+//     незавершённых доставок (CancelPending, R0.8.4). Уведомление о
+//     возврате в норму по RESOLVED (10d/01, lifecyclePolicy) не
+//     отправляется: шаблона для него нет в контракте (TemplateKind 10d/08)
+//     — передано в R0.10.6;
+//   - неизвестный вариант от более новой схемы — пропускается.
+//
+// Порядок событий одной тревоги охраняет SeqGuard в транзакции эффекта:
+// событие с seq не больше обработанного отбрасывается (06, раздел 3.5).
 func (c *Consumer) HandleAlertEvent(ctx context.Context, e msgbus.Event) error {
-	if e.Type != monitoringport.EventTypeAlertTriggered {
+	switch e.Type {
+	case monitoringport.EventTypeAlertTriggered:
+		v, err := msgbus.Decode[monitoringport.AlertTriggeredEvent](e)
+		if err != nil {
+			return err
+		}
+		if err := check(e, v.TenantID, v.AlertID); err != nil {
+			return err
+		}
+		return c.dispatch.DispatchAlert(ctx, AlertRef(v))
+	case monitoringport.EventTypeAlertStateChanged:
+		v, err := msgbus.Decode[monitoringport.AlertStateChangedEvent](e)
+		if err != nil {
+			return err
+		}
+		if err := check(e, v.TenantID, v.AlertID); err != nil {
+			return err
+		}
+		return c.dispatch.CancelPending(ctx, domain.AlertStateRef{AlertID: v.AlertID, TenantID: v.TenantID, Seq: v.Seq,
+			State: domain.AlertState(v.Payload.State)})
+	default:
 		return nil
 	}
-	v, err := msgbus.Decode[monitoringport.AlertTriggeredEvent](e)
-	if err != nil {
-		return err
-	}
-	if v.TenantID != e.TenantID {
+}
+
+// check — дефекты, при которых событие нельзя обработать в контексте
+// какой-либо организации.
+func check(e msgbus.Event, tenantID, alertID uuid.UUID) error {
+	if tenantID != e.TenantID {
 		return msgbus.Defect(msgbus.FailureSchemaInvalid, errTenantMismatch)
 	}
-	if v.AlertID == uuid.Nil {
+	if alertID == uuid.Nil {
 		return msgbus.Defect(msgbus.FailureSchemaInvalid, errNoAlertID)
 	}
-	return c.dispatch.DispatchAlert(ctx, AlertRef(v))
+	return nil
 }
 
 // AlertRef — тревога из тела события.
@@ -89,6 +114,7 @@ func AlertRef(v monitoringport.AlertTriggeredEvent) domain.AlertRef {
 		Severity:    domain.Severity(p.Severity),
 		TriggeredAt: v.OccurredAt.Time,
 		RepeatIndex: p.RepeatIndex,
+		Seq:         v.Seq,
 	}
 	if p.SiteID != nil {
 		a.SiteID = *p.SiteID

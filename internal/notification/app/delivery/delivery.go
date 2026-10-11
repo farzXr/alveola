@@ -57,6 +57,16 @@ type Deliveries interface {
 	// Record сохраняет запись: вставка новой либо обновление по
 	// delivery_id.
 	Record(ctx context.Context, tx pgx.Tx, d domain.Delivery) error
+	// AcceptSeq — SeqGuard (10d/01): true — событие тревоги с номером seq
+	// новее обработанных и записано последним вместе с состоянием state;
+	// false — повтор или переигранное старое (R0.8.4).
+	AcceptSeq(ctx context.Context, tx pgx.Tx, alertID uuid.UUID, seq int64, state domain.AlertState) (bool, error)
+	// Lock — запись по delivery_id под блокировкой строки (R0.8.4);
+	// domain.ErrDeliveryNotFound.
+	Lock(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Delivery, error)
+	// SuppressQueued переводит неотправленные записи тревоги в SUPPRESSED
+	// с причиной и возвращает их число (R0.8.4).
+	SuppressQueued(ctx context.Context, tx pgx.Tx, alertID uuid.UUID, reason domain.SuppressionReason) (int, error)
 }
 
 // Task — задание отправки одного оповещения одному адресату.
@@ -193,9 +203,12 @@ func RetryDelay(attempt int, ladder []time.Duration, r float64) time.Duration {
 	return step + time.Duration(float64(step)*0.2*r)
 }
 
-// Queue — постановка задания в транзакции (*jobs.Client).
+// Queue — постановка и отмена заданий в транзакции (*jobs.Client).
 type Queue interface {
 	Enqueue(ctx context.Context, tx pgx.Tx, args jobs.JobArgs, opts *jobs.InsertOpts) error
+	// CancelByArg отменяет ещё не начатые задания типа kind с аргументом
+	// key = value (R0.8.4: задания доставки подтверждённой тревоги).
+	CancelByArg(ctx context.Context, tx pgx.Tx, kind, key, value string) (int, error)
 }
 
 // Recipients — отбор адресатов тревоги (*recipients.Selector; 10d/02).
@@ -256,7 +269,15 @@ func (s *Service) DispatchAlert(ctx context.Context, a domain.AlertRef) error {
 		return nil
 	}
 	opts := Placement(a.Severity)
+	stale := false
 	err = s.d.Pool.InTenantTx(ctx, a.TenantID, func(tx pgx.Tx) error {
+		// SeqGuard (R0.8.4): «сработала», переигранная после
+		// «подтверждена», оповещения не даёт.
+		accepted, err := s.d.Deliveries.AcceptSeq(ctx, tx, a.AlertID, a.Seq, domain.AlertFiring)
+		if err != nil || !accepted {
+			stale = !accepted
+			return err
+		}
 		existing, err := s.d.Deliveries.ForDispatch(ctx, tx, a.Key())
 		if err != nil {
 			return err
@@ -287,6 +308,48 @@ func (s *Service) DispatchAlert(ctx context.Context, a domain.AlertRef) error {
 	})
 	if err != nil {
 		return fmt.Errorf("notification: постановка доставки: %w", err)
+	}
+	if stale {
+		s.d.Logger.InfoContext(ctx, "событие тревоги отброшено: номер не новее обработанного",
+			"alert_id", a.AlertID, "seq", a.Seq, "repeat_index", a.RepeatIndex)
+	}
+	return nil
+}
+
+// CancelPending отменяет незавершённые доставки тревоги, подтверждённой
+// или закрытой (10d/01, lifecyclePolicy: «ACKNOWLEDGED → CancelPending»,
+// «RESOLVED → CancelPending»; FR-29, US-602). В одной транзакции:
+// SeqGuard (устаревшее событие ничего не меняет), записи QUEUED тревоги —
+// SUPPRESSED с причиной ALERT_ACKNOWLEDGED или ALERT_RESOLVED, ещё не
+// начатые задания доставки — отменены (river). Выполняемая в этот момент
+// попытка не прерывается: письмо, уже переданное релею, отозвать нельзя,
+// и запись честно станет SENT.
+//
+// Напоминания отменяет не Notifications: их планирует и отменяет в
+// транзакции подтверждения Monitoring & Rules (решение Р-3, R0.7.5);
+// здесь — только доставки, уже стоящие в очереди.
+func (s *Service) CancelPending(ctx context.Context, ref domain.AlertStateRef) error {
+	reason, cancels := ref.State.CancelReason()
+	var suppressed, cancelled int
+	accepted := false
+	err := s.d.Pool.InTenantTx(ctx, ref.TenantID, func(tx pgx.Tx) error {
+		var err error
+		accepted, err = s.d.Deliveries.AcceptSeq(ctx, tx, ref.AlertID, ref.Seq, ref.State)
+		if err != nil || !accepted || !cancels {
+			return err
+		}
+		if suppressed, err = s.d.Deliveries.SuppressQueued(ctx, tx, ref.AlertID, reason); err != nil {
+			return err
+		}
+		cancelled, err = s.d.Queue.CancelByArg(ctx, tx, Kind, "alert_id", ref.AlertID.String())
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("notification: отмена доставок тревоги: %w", err)
+	}
+	if accepted && cancels {
+		s.d.Logger.InfoContext(ctx, "незавершённые доставки тревоги отменены", "alert_id", ref.AlertID,
+			"state", string(ref.State), "deliveries", suppressed, "jobs", cancelled)
 	}
 	return nil
 }
@@ -386,10 +449,26 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 		}
 		d.AttemptFailed(reason, permanent || last)
 	}
+	cancelled := false
 	if err := s.d.Pool.InTenantTx(ctx, args.TenantID, func(tx pgx.Tx) error {
+		// Доставку отменили, пока шла попытка (тревога подтверждена,
+		// R0.8.4): неудавшаяся попытка отмену не затирает и не повторяется;
+		// принятое релеем сообщение отмечается SENT — так и было.
+		cur, err := s.d.Deliveries.Lock(ctx, tx, d.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Status == domain.StatusSuppressed && d.Status != domain.StatusSent {
+			cancelled = true
+			return nil
+		}
 		return s.d.Deliveries.Record(ctx, tx, d)
 	}); err != nil {
 		return Result{}, errors.Join(sendErr, fmt.Errorf("notification: отметка доставки: %w", err))
+	}
+	if cancelled {
+		s.d.Logger.InfoContext(ctx, "доставка отменена во время попытки", "alert_id", alert.AlertID, "delivery_id", d.ID)
+		return Result{}, nil
 	}
 
 	attrs := []any{"alert_id", alert.AlertID, "delivery_id", d.ID, "repeat_index", alert.RepeatIndex,

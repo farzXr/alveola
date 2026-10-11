@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/stephenafamo/bob/dialect/psql/sm"
 
 	"alveola/internal/notification/adapter/repo/models"
 	"alveola/internal/notification/app/delivery"
@@ -93,6 +94,56 @@ func (Deliveries) Record(ctx context.Context, tx pgx.Tx, d domain.Delivery) erro
 func (Deliveries) Get(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Delivery, error) {
 	r, err := models.NotificationDeliveries.Query(
 		models.SelectWhere.NotificationDeliveries.DeliveryID.EQ(id),
+	).One(ctx, pg.Bob(tx))
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Delivery{}, domain.ErrDeliveryNotFound
+	}
+	if err != nil {
+		return domain.Delivery{}, fmt.Errorf("notifications.notification_deliveries: чтение: %w", err)
+	}
+	return fromModel(r), nil
+}
+
+// AcceptSeq — SeqGuard (10d/01): событие тревоги alertID с номером seq
+// принимается, если номер больше последнего обработанного, и тогда
+// становится последним вместе с состоянием state. Событие с номером не
+// больше записанного — повтор или переигранное старое: false. Проверка и
+// запись — одним оператором, под блокировкой строки тревоги: два
+// одновременных события одной тревоги упорядочены.
+func (Deliveries) AcceptSeq(ctx context.Context, tx pgx.Tx, alertID uuid.UUID, seq int64, state domain.AlertState) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO notifications.alert_progress (alert_id, tenant_id, last_seq, state)
+		VALUES ($1, `+tenantFromContext+`, $2, $3)
+		ON CONFLICT (alert_id) DO UPDATE SET last_seq = EXCLUDED.last_seq, state = EXCLUDED.state, updated_at = now()
+		WHERE alert_progress.last_seq < EXCLUDED.last_seq`, alertID, seq, string(state))
+	if err != nil {
+		return false, fmt.Errorf("notifications.alert_progress: запись: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// SuppressQueued переводит ещё не отправленные записи тревоги alertID
+// (QUEUED, любого номера повтора) в SUPPRESSED с причиной reason и
+// возвращает их число. Отправленные и окончательные не трогаются.
+func (Deliveries) SuppressQueued(ctx context.Context, tx pgx.Tx, alertID uuid.UUID, reason domain.SuppressionReason) (int, error) {
+	tag, err := tx.Exec(ctx, `
+		UPDATE notifications.notification_deliveries
+		SET status = 'SUPPRESSED', suppression_reason = $2, failure_reason = NULL
+		WHERE alert_id = $1 AND status = 'QUEUED'`, alertID, string(reason))
+	if err != nil {
+		return 0, fmt.Errorf("notifications.notification_deliveries: подавление: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// Lock — запись журнала delivery_id под блокировкой строки до конца
+// транзакции: отметка результата попытки и отмена доставок тревоги
+// (SuppressQueued) выполняются по очереди. Нет такой —
+// domain.ErrDeliveryNotFound.
+func (Deliveries) Lock(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Delivery, error) {
+	r, err := models.NotificationDeliveries.Query(
+		models.SelectWhere.NotificationDeliveries.DeliveryID.EQ(id),
+		sm.ForUpdate(),
 	).One(ctx, pg.Bob(tx))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Delivery{}, domain.ErrDeliveryNotFound

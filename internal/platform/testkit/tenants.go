@@ -43,7 +43,8 @@ type Tenant struct {
 	RuleIDs  []uuid.UUID
 	AlertIDs []uuid.UUID
 	// DeliveryIDs — запись журнала доставки оповещения о тревоге в
-	// notifications.notification_deliveries (R0.3.6).
+	// notifications.notification_deliveries (R0.3.6); у тревоги есть и
+	// строка notifications.alert_progress (R0.8.4).
 	DeliveryIDs []uuid.UUID
 	// UserIDs — участники организации в tenants.users (владелец, R0.4.3);
 	// у каждого — профиль profiles.profiles с тем же идентификатором.
@@ -77,7 +78,8 @@ type Tenants struct {
 // notifications.notification_deliveries (R0.3.6), владелец tenants.users
 // с профилем profiles.profiles (R0.4.3), действующее приглашение
 // tenants.invitations (R0.4.7), ключ организации platform.tenant_keys и
-// контактный канал владельца notifications.contact_channels (R0.8.1), строки
+// контактный канал владельца notifications.contact_channels (R0.8.1),
+// номер события тревоги notifications.alert_progress (R0.8.4), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -187,6 +189,13 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.DeliveryIDs = append(tenant.DeliveryIDs, deliveryID)
+	// Номер последнего обработанного события тревоги у Notifications
+	// (SeqGuard, R0.8.4).
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO notifications.alert_progress (alert_id, tenant_id, last_seq, state)
+		VALUES ($1, $2, 1, 'FIRING')`, alertID, tenant.ID); err != nil {
+		return err
+	}
 
 	// Владелец организации и его профиль (R0.4.3) — те же значения, что
 	// дают регистрация организации и первый вход владельца.
