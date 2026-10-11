@@ -129,6 +129,24 @@ func (p *Pool) InSystemTenantTx(ctx context.Context, role SystemRole, tenantID u
 	})
 }
 
+// LeaveSystemRole возвращает транзакцию InSystemTx или InSystemTenantTx
+// к пользователю приложения до её конца (SET LOCAL ROLE NONE): служебная
+// часть единицы работы выполнена, дальше действуют права и политики
+// рабочей роли — для InSystemTenantTx с контекстом её организации.
+//
+// Нужен там, где служебная операция и запись события в исходящую таблицу
+// модуля обязаны быть одной транзакцией (transactional-outbox.puml), а
+// прав на исходящую таблицу у служебной роли нет и быть не должно
+// (tenant-isolation.md, раздел 5, правило 2): привязка устройства (И-1) и
+// отвязка (И-2) пишут событие тем же путём, что InTenantTx, — под
+// политикой tenant_isolation с WITH CHECK по контексту (R0.5.2).
+func LeaveSystemRole(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SET LOCAL ROLE NONE"); err != nil {
+		return fmt.Errorf("pg: возврат к рабочей роли: %w", err)
+	}
+	return nil
+}
+
 // InPlatformTx выполняет fn в транзакции рабочей роли БЕЗ контекста
 // организации и без служебной роли — для служебных таблиц платформы, в
 // которых нет tenant_id и данных организации: журнал доставок шины

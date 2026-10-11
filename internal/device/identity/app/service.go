@@ -2,24 +2,47 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"alveola/internal/device/identity/app/validate"
+	"alveola/internal/device/identity/domain"
 	"alveola/internal/device/identity/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/authz"
 	"alveola/internal/platform/pg"
 )
 
 // Repository — хранилище устройств (реализация —
 // internal/device/identity/adapter/repo.DeviceRepo): разрешение
-// устройства и подсчёт привязанных.
+// устройства, подсчёт привязанных, карточка и перечень.
 type Repository interface {
 	validate.Repository
 	// CountBound — привязанные устройства организации контекста.
 	CountBound(ctx context.Context, tx pgx.Tx) (int, error)
+	// Get — устройство организации контекста; domain.ErrDeviceNotFound,
+	// если его нет.
+	Get(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Device, error)
+	// List — устройства организации контекста по фильтру.
+	List(ctx context.Context, tx pgx.Tx, f ListFilter) ([]domain.Device, error)
+}
+
+// ListFilter — страница перечня устройств: идентификаторы больше After,
+// не больше Limit, фильтр площадок (port.SiteFilter).
+type ListFilter struct {
+	After             uuid.UUID
+	Limit             int
+	SiteIDs           []uuid.UUID
+	IncludeUnassigned bool
+}
+
+// Binder — привязка по коду (internal/device/identity/app/binding.Manager).
+type Binder interface {
+	Bind(ctx context.Context, req port.BindDeviceRequest) (domain.Device, error)
 }
 
 // Service реализует входящий порт port.DeviceRegistry внутри процесса
@@ -30,11 +53,14 @@ type Service struct {
 	validate *validate.Service
 	pool     *pg.Pool
 	repo     Repository
+	binder   Binder
 }
 
-// New собирает сервис модуля.
-func New(pool *pg.Pool, repo Repository) *Service {
-	return &Service{validate: validate.New(pool, repo), pool: pool, repo: repo}
+// New собирает сервис модуля. binder — привязка по коду; nil — привязка
+// не собрана (служебные подкоманды, которым она не нужна: BindDevice
+// отвечает Internal).
+func New(pool *pg.Pool, repo Repository, binder Binder) *Service {
+	return &Service{validate: validate.New(pool, repo), pool: pool, repo: repo, binder: binder}
 }
 
 // ResolveDevice — port.DeviceRegistry.
@@ -48,9 +74,7 @@ func (s *Service) ResolveDevice(ctx context.Context, req port.ResolveDeviceReque
 // ноль, а не чужое число.
 func (s *Service) CountDevices(ctx context.Context, req port.CountDevicesRequest) (port.CountDevicesResponse, error) {
 	if req.TenantID == uuid.Nil {
-		return port.CountDevicesResponse{}, apperr.InvalidInput(apperr.Violation{
-			Pointer: "/tenant_id", Detail: "идентификатор организации не задан", Code: "required",
-		})
+		return port.CountDevicesResponse{}, errNoTenant
 	}
 	var n int
 	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
@@ -61,6 +85,161 @@ func (s *Service) CountDevices(ctx context.Context, req port.CountDevicesRequest
 		return port.CountDevicesResponse{}, fmt.Errorf("device: число устройств: %w", err)
 	}
 	return port.CountDevicesResponse{BoundCount: int32(min(n, 1<<31-1))}, nil // #nosec G115 -- ограничено сверху
+}
+
+var errNoTenant = apperr.InvalidInput(apperr.Violation{
+	Pointer: "/tenant_id", Detail: "идентификатор организации не задан", Code: "required",
+})
+
+var errNoBinder = errors.New("device: привязка по коду не собрана в этом процессе")
+
+// BindDevice — port.DeviceRegistry (FR-14, FR-15; R0.5.2).
+func (s *Service) BindDevice(ctx context.Context, req port.BindDeviceRequest) (port.BindDeviceResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.BindDeviceResponse{}, errNoTenant
+	}
+	if s.binder == nil {
+		return port.BindDeviceResponse{}, errNoBinder
+	}
+	d, err := s.binder.Bind(ctx, req)
+	if err != nil {
+		return port.BindDeviceResponse{}, err
+	}
+	return port.BindDeviceResponse{Device: deviceInfo(d)}, nil
+}
+
+// GetDevice — port.DeviceRegistry (R0.5.2): карточка в транзакции с
+// контекстом организации; чужое и несуществующее — apperr.NotFound.
+func (s *Service) GetDevice(ctx context.Context, req port.GetDeviceRequest) (port.GetDeviceResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.GetDeviceResponse{}, errNoTenant
+	}
+	var d domain.Device
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
+		d, err = s.repo.Get(ctx, tx, req.DeviceID)
+		return err
+	})
+	if errors.Is(err, domain.ErrDeviceNotFound) {
+		return port.GetDeviceResponse{}, apperr.Wrap(apperr.NotFound, err)
+	}
+	if err != nil {
+		return port.GetDeviceResponse{}, fmt.Errorf("device: карточка устройства: %w", err)
+	}
+	return port.GetDeviceResponse{Device: deviceInfo(d)}, nil
+}
+
+// Пределы страницы (alveola.common.v1.PageRequest).
+const (
+	defaultPageLimit = 50
+	maxPageLimit     = 200
+)
+
+// ListDevices — port.DeviceRegistry (R0.5.2). Курсор — непрозрачная
+// строка из NextCursor предыдущей страницы (base64url идентификатора
+// UUIDv7 последнего устройства); нераспознанный курсор — пустая
+// последняя страница, а не ошибка: клиенту курсор непрозрачен.
+func (s *Service) ListDevices(ctx context.Context, req port.ListDevicesRequest) (port.ListDevicesResponse, error) {
+	if req.TenantID == uuid.Nil {
+		return port.ListDevicesResponse{}, errNoTenant
+	}
+	after, ok := decodeCursor(req.Page.Cursor)
+	if !ok {
+		return port.ListDevicesResponse{Devices: []port.Device{}}, nil
+	}
+	limit := int(req.Page.Limit)
+	if limit <= 0 {
+		limit = defaultPageLimit
+	}
+	limit = min(limit, maxPageLimit)
+	var list []domain.Device
+	err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {
+		// На одну строку больше страницы: так известно, есть ли следующая.
+		list, err = s.repo.List(ctx, tx, ListFilter{
+			After: after, Limit: limit + 1,
+			SiteIDs: req.SiteFilter.SiteIDs, IncludeUnassigned: req.SiteFilter.IncludeUnassigned,
+		})
+		return err
+	})
+	if err != nil {
+		return port.ListDevicesResponse{}, fmt.Errorf("device: перечень устройств: %w", err)
+	}
+	out := port.ListDevicesResponse{Devices: make([]port.Device, 0, min(len(list), limit))}
+	for i, d := range list {
+		if i == limit {
+			out.Page.NextCursor = encodeCursor(list[i-1].ID)
+			break
+		}
+		out.Devices = append(out.Devices, deviceInfo(d))
+	}
+	return out, nil
+}
+
+func encodeCursor(id uuid.UUID) string { return base64.RawURLEncoding.EncodeToString(id[:]) }
+
+func decodeCursor(c string) (uuid.UUID, bool) {
+	if c == "" {
+		return uuid.Nil, true
+	}
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil || len(b) != len(uuid.UUID{}) {
+		return uuid.Nil, false
+	}
+	return uuid.UUID(b), true
+}
+
+// deviceInfo — устройство в типах порта.
+func deviceInfo(d domain.Device) port.Device {
+	return port.Device{
+		DeviceID:                      d.ID,
+		TenantID:                      d.TenantID,
+		SerialNumber:                  d.Serial,
+		Room:                          d.Room,
+		Status:                        d.Status,
+		SiteID:                        d.SiteID,
+		BindingGeneration:             d.BindingGeneration,
+		RequestedTelemetryIntervalSec: d.RequestedTelemetryIntervalSec,
+		ReportedTelemetryIntervalSec:  d.ReportedTelemetryIntervalSec,
+		ProvisionedAt:                 d.ProvisionedAt,
+		BoundAt:                       d.BoundAt,
+		UnboundAt:                     d.UnboundAt,
+	}
+}
+
+// Locator — принадлежность устройств организации для решений о доступе
+// (authz.ResourceLocator; platform/authz, R0.2.12): устройство и его
+// площадка — по строке devices.devices под общей политикой организации
+// субъекта. Чужое и несуществующее — found = false (FR-51).
+func (s *Service) Locator() authz.ResourceLocator { return locator{s} }
+
+type locator struct{ s *Service }
+
+func (l locator) Locate(ctx context.Context, tenantID uuid.UUID, r authz.Resource) (authz.Placement, bool, error) {
+	id, ok := deviceOf(r)
+	if !ok || tenantID == uuid.Nil {
+		return authz.Placement{}, false, nil
+	}
+	var d domain.Device
+	err := l.s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) (err error) {
+		d, err = l.s.repo.Get(ctx, tx, id)
+		return err
+	})
+	if errors.Is(err, domain.ErrDeviceNotFound) {
+		return authz.Placement{}, false, nil
+	}
+	if err != nil {
+		return authz.Placement{}, false, err
+	}
+	return authz.Placement{SiteID: d.SiteID}, true, nil
+}
+
+// deviceOf — идентификатор устройства ресурса; ресурс другого типа и
+// неразбираемый идентификатор — устройства нет (FR-51).
+func deviceOf(r authz.Resource) (uuid.UUID, bool) {
+	if r.Type != authz.ResourceDevice {
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(r.ID)
+	return id, err == nil
 }
 
 // Проверка на этапе компиляции.

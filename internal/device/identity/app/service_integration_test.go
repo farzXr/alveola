@@ -5,6 +5,7 @@ package app_test
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"alveola/internal/device/identity/adapter/repo"
 	"alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/batch"
+	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/registry"
 	"alveola/internal/device/identity/app/tenantstatus"
 	"alveola/internal/device/identity/domain"
@@ -46,6 +48,31 @@ type env struct {
 	// mac, batch — имитовставка кодов привязки и загрузка партии (R0.5.1).
 	mac   *crypto.MAC
 	batch *batch.Service
+	// clock — часы модуля; waits — ожидания нижней границы отказа
+	// привязки (R0.5.2): записываются, а не выполняются.
+	clock *clock.Fake
+	waits *waitLog
+	// statuses — статус организации в моке порта tenant (по умолчанию —
+	// пробный период).
+	statuses *sync.Map
+}
+
+// waitLog — ожидания, которые привязка выполнила бы при отказе.
+type waitLog struct {
+	mu sync.Mutex
+	d  []time.Duration
+}
+
+func (w *waitLog) wait(_ context.Context, d time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.d = append(w.d, d)
+}
+
+func (w *waitLog) all() []time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]time.Duration(nil), w.d...)
 }
 
 // newEnv — база с фикстурой двух организаций; модуль tenant заменён
@@ -64,10 +91,15 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
 
 	tenantPort := tenantmocks.NewTenant(t)
+	statuses := &sync.Map{}
 	tenantPort.EXPECT().GetTenant(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error) {
+			status := tenantport.StatusTrial
+			if v, ok := statuses.Load(req.TenantID); ok {
+				status = v.(tenantport.Status) //nolint:errcheck // в карту кладёт только тест
+			}
 			return tenantport.GetTenantResponse{Tenant: tenantport.TenantInfo{
-				TenantID: req.TenantID, Status: tenantport.StatusTrial,
+				TenantID: req.TenantID, Status: status,
 			}}, nil
 		}).Maybe()
 	tenantPort.EXPECT().GetPlanLimits(mock.Anything, mock.Anything).
@@ -79,13 +111,18 @@ func newEnv(t *testing.T) *env {
 	r := repo.NewDeviceRepo()
 	mac, err := crypto.NewMAC([]byte("test-hmac-key-0123456789abcdef-32"))
 	require.NoError(t, err)
+	waits := &waitLog{}
+	binder := binding.New(pool, r, tenantPort, events, mac, clk, binding.WithFailureFloor(binding.FailureFloor, waits.wait))
 	return &env{
 		db: db, tenants: tenants, pool: pool, admin: admin,
 		registry: registry.New(pool, r, tenantPort, events, clk),
-		devices:  app.New(pool, r),
+		devices:  app.New(pool, r, binder),
 		status:   tenantstatus.New(pool, r),
 		mac:      mac,
 		batch:    batch.New(pool, r, mac, clk),
+		clock:    clk,
+		waits:    waits,
+		statuses: statuses,
 	}
 }
 

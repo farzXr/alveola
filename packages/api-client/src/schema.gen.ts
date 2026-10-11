@@ -2927,7 +2927,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Превышен лимит устройств по тарифу */
+            /** @description Организация не принимает новые устройства: адрес владельца не подтверждён либо пробный период истёк и подписка не оплачена (причина — в detail); либо тот же Idempotency-Key с другим запросом или повтор, пока первая попытка выполняется. Исчерпанный лимит устройств тарифа — не конфликт, а 429 quota-exceeded с полем quota (FR-15, FR-11a). */
             409: {
                 headers: {
                     [name: string]: unknown;

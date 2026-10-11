@@ -102,8 +102,14 @@ type Device struct {
 	BindingGeneration int64
 	// RetentionDays — срок хранения показаний по тарифу (Р-7).
 	RetentionDays int32
-	ProvisionedAt time.Time
-	BoundAt       time.Time
+	// ReportedTelemetryIntervalSec — интервал, подтверждённый устройством
+	// (FR-19); 0 — не подтверждён.
+	ReportedTelemetryIntervalSec int32
+	ProvisionedAt                time.Time
+	// BoundAt — последняя привязка, UnboundAt — последняя отвязка; нулевое
+	// — не было.
+	BoundAt   time.Time
+	UnboundAt time.Time
 }
 
 // NewBoundDevice — устройство, сразу привязанное к организации tenantID:

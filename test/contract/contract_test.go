@@ -38,6 +38,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
+	deviceport "alveola/internal/device/identity/port"
+	devicemocks "alveola/internal/device/identity/port/mocks"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/adapter/idem"
@@ -74,7 +76,7 @@ import (
 var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin", "logout", "createOrganization",
 	"requestPasswordReset", "createInvitation", "listInvitations", "revokeInvitation", "acceptInvitation",
 	"listMembers", "updateMemberRole", "removeMember", "getSubscription", "changePlan", "createSubscription",
-	"cancelSubscription", "resumeSubscription", "getUsage"}
+	"cancelSubscription", "resumeSubscription", "getUsage", "bindDevice", "listDevices", "getDevice"}
 
 // SchemathesisImage — версия закреплена: новая версия Schemathesis
 // добавляет проверки, и красный шаг 4 должен означать изменение кода, а
@@ -220,6 +222,34 @@ func TestSchemathesis(t *testing.T) {
 	// Пользователь токена — владелец организации теста.
 	roles := authzmocks.NewRoleSource(t)
 	roles.EXPECT().Roles(mock.Anything, mock.Anything, mock.Anything).Return(authz.Roles{Org: authz.OrgOwner}, nil).Maybe()
+	// Устройства (R0.5.2): привязка возвращает привязанное устройство с
+	// серийным номером запроса, карточка — устройство организации теста с
+	// идентификатором пути (любое устройство принадлежит ей), перечень —
+	// одна страница.
+	devices := devicemocks.NewDeviceRegistry(t)
+	devices.EXPECT().BindDevice(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.BindDeviceRequest) (deviceport.BindDeviceResponse, error) {
+			return deviceport.BindDeviceResponse{Device: deviceport.Device{
+				DeviceID: uuid.New(), TenantID: req.TenantID, SerialNumber: req.SerialNumber, Room: req.Room,
+				Status: deviceport.DeviceStatusBound, BindingGeneration: 1, RequestedTelemetryIntervalSec: 30,
+				BoundAt: time.Now().UTC().Truncate(time.Second),
+			}}, nil
+		}).Maybe()
+	devices.EXPECT().GetDevice(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req deviceport.GetDeviceRequest) (deviceport.GetDeviceResponse, error) {
+			return deviceport.GetDeviceResponse{Device: deviceport.Device{
+				DeviceID: req.DeviceID, TenantID: req.TenantID, SerialNumber: "ALV-0001", SiteID: site,
+				Status: deviceport.DeviceStatusBound, BindingGeneration: 2, RequestedTelemetryIntervalSec: 30,
+				ReportedTelemetryIntervalSec: 30, BoundAt: time.Now().UTC().Truncate(time.Second),
+			}}, nil
+		}).Maybe()
+	devices.EXPECT().ListDevices(mock.Anything, mock.Anything).Return(deviceport.ListDevicesResponse{
+		Devices: []deviceport.Device{{DeviceID: uuid.New(), TenantID: tenant, SerialNumber: "ALV-0002", Room: "Класс 101",
+			Status: deviceport.DeviceStatusBound, BindingGeneration: 1, RequestedTelemetryIntervalSec: 30}},
+		Page: deviceport.PageResponse{NextCursor: "next"},
+	}, nil).Maybe()
+	located := authzmocks.NewResourceLocator(t)
+	located.EXPECT().Locate(mock.Anything, mock.Anything, mock.Anything).Return(authz.Placement{SiteID: site}, true, nil).Maybe()
 
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -255,7 +285,7 @@ func TestSchemathesis(t *testing.T) {
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
-		Telemetry: agg, Tenants: tenants, Authz: authz.NewEmbedded(roles, authz.Locators{}),
+		Telemetry: agg, Tenants: tenants, Devices: devices, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located}),
 		Sessions: sessions, Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),

@@ -2,6 +2,7 @@ package port
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,10 +14,24 @@ import (
 // реализует internal/device/identity/app.Service внутри процесса, на R2 —
 // gRPC-клиент того же сервиса.
 //
-// Объявлены только реализованные методы. BindDevice, UnbindDevice,
-// GetDevice и прочие добавляются задачами, которые их реализуют
-// (R0.5.2, R0.5.4, R0.6.7, R1).
+// Объявлены только реализованные методы. UnbindDevice, закрепление за
+// площадкой и прочие добавляются задачами, которые их реализуют (R0.5.4,
+// R1).
 type DeviceRegistry interface {
+	// BindDevice привязывает непривязанное устройство к организации по
+	// серийному номеру и коду привязки с корпуса (FR-14; R0.5.2). Предел
+	// устройств тарифа проверяется здесь, в транзакции привязки (FR-15):
+	// исчерпан — apperr.QuotaExceeded с пределом (apperr.QuotaOf). Нет
+	// устройства, оно уже привязано или код неверен — ОДНА ошибка
+	// apperr.NotFound (FR-51), с одинаковым временем ответа. Организация,
+	// не принимающая устройств, — apperr.Conflict с пояснением.
+	BindDevice(ctx context.Context, req BindDeviceRequest) (BindDeviceResponse, error)
+	// GetDevice — карточка устройства организации; чужое и несуществующее
+	// — apperr.NotFound (FR-51).
+	GetDevice(ctx context.Context, req GetDeviceRequest) (GetDeviceResponse, error)
+	// ListDevices — устройства организации постранично в порядке
+	// идентификаторов.
+	ListDevices(ctx context.Context, req ListDevicesRequest) (ListDevicesResponse, error)
 	// ResolveDevice разрешает устройство в организацию — на каждое
 	// сообщение телеметрии при промахе кэша (06-data-contracts.md,
 	// раздел 2.2). Вызывается БЕЗ контекста организации: её здесь как раз
@@ -86,4 +101,106 @@ type CountDevicesRequest struct {
 type CountDevicesResponse struct {
 	// BoundCount — устройства в состоянии BOUND.
 	BoundCount int32
+}
+
+// DeviceStatus — состояние устройства; значения —
+// alveola.deviceidentity.v1.DeviceStatus без префикса.
+type DeviceStatus = domain.Status
+
+// Состояния устройства.
+const (
+	DeviceStatusProvisioned = domain.StatusProvisioned
+	DeviceStatusBound       = domain.StatusBound
+	DeviceStatusUnbound     = domain.StatusUnbound
+	DeviceStatusBlocked     = domain.StatusBlocked
+)
+
+// Device — сообщение alveola.deviceidentity.v1.Device. Нулевые значения
+// времени — «не было», uuid.Nil — «нет». Версии прошивки (поле
+// firmware_version) в реестре нет: её сообщает устройство признаком
+// живости, и поле добавит задача, которая начнёт её хранить.
+type Device struct {
+	DeviceID uuid.UUID
+	// TenantID — организация; uuid.Nil — не привязано.
+	TenantID     uuid.UUID
+	SerialNumber string
+	Room         string
+	Status       DeviceStatus
+	// SiteID — площадка; uuid.Nil — нераспределено (FR-54).
+	SiteID                        uuid.UUID
+	BindingGeneration             int64
+	RequestedTelemetryIntervalSec int32
+	// ReportedTelemetryIntervalSec — подтверждённый устройством интервал;
+	// 0 — не подтверждён.
+	ReportedTelemetryIntervalSec int32
+	ProvisionedAt                time.Time
+	BoundAt                      time.Time
+	UnboundAt                    time.Time
+}
+
+// BindDeviceRequest — alveola.deviceidentity.v1.BindDeviceRequest. Поля
+// requested_by и idempotency_key добавит задача, которая начнёт их
+// обрабатывать (ограничение попыток R0.5.3; идемпотентность изменяющих
+// операций обеспечивает Gateway, R0.4.3).
+type BindDeviceRequest struct {
+	TenantID     uuid.UUID
+	SerialNumber string
+	// ClaimCode — код с корпуса в том виде, как его ввёл человек: регистр,
+	// дефис и пробелы не важны.
+	ClaimCode string
+	Room      string
+	// SiteID — площадка для закрепления сразу при привязке; uuid.Nil — не
+	// задана. Площадок до R1.3.5 нет: заданная — 422.
+	SiteID uuid.UUID
+}
+
+// BindDeviceResponse — alveola.deviceidentity.v1.BindDeviceResponse.
+type BindDeviceResponse struct {
+	Device Device
+}
+
+// GetDeviceRequest — alveola.deviceidentity.v1.GetDeviceRequest.
+type GetDeviceRequest struct {
+	DeviceID uuid.UUID
+	TenantID uuid.UUID
+}
+
+// GetDeviceResponse — alveola.deviceidentity.v1.GetDeviceResponse.
+type GetDeviceResponse struct {
+	Device Device
+}
+
+// SiteFilter — alveola.common.v1.SiteFilter: пустой перечень площадок —
+// все устройства в области действия; иначе — устройства этих площадок
+// и, если IncludeUnassigned, нераспределённые.
+type SiteFilter struct {
+	SiteIDs           []uuid.UUID
+	IncludeUnassigned bool
+}
+
+// PageRequest — alveola.common.v1.PageRequest: Limit 0 — по умолчанию
+// 50, не больше 200.
+type PageRequest struct {
+	Cursor string
+	Limit  int32
+}
+
+// PageResponse — alveola.common.v1.PageResponse: пустой NextCursor —
+// страница последняя.
+type PageResponse struct {
+	NextCursor string
+}
+
+// ListDevicesRequest — alveola.deviceidentity.v1.ListDevicesRequest. Поля
+// statuses и search добавит задача, которая начнёт их обрабатывать.
+type ListDevicesRequest struct {
+	TenantID   uuid.UUID
+	SiteFilter SiteFilter
+	Page       PageRequest
+}
+
+// ListDevicesResponse — alveola.deviceidentity.v1.ListDevicesResponse.
+type ListDevicesResponse struct {
+	Devices []Device
+	Page    PageResponse
 }

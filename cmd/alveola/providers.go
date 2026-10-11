@@ -13,6 +13,7 @@ import (
 	devicebus "alveola/internal/device/identity/adapter/bus"
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
+	"alveola/internal/device/identity/app/binding"
 	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
@@ -168,8 +169,10 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 // регистрации организации (tenant.member.changed) и запросы писем
 // приглашения (notifications.requested, R0.4.7) передаёт она. Токены
 // приглашений запечатываются ключом платформы. Занятое устройствами для
-// отчёта об использовании (R0.4.12) — у Device Identity через её порт.
-func newTenantModule(pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, devices deviceport.DeviceRegistry, clk clock.Clock,
+// отчёта об использовании (R0.4.12) — у Device Identity через её порт
+// (экземпляр без привязки по коду: привязка сама зависит от модуля tenant,
+// newDeviceBinding).
+func newTenantModule(pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, devices *deviceapp.Service, clk clock.Clock,
 	logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
@@ -209,10 +212,10 @@ func newTenants(svc *tenantapp.Service) tenantport.Tenant { return svc }
 
 // newAuthorizer — решения о доступе (platform/authz): на R0 — библиотека
 // в процессе, роли — из tenants.users (13a-technology-stack.md, раздел
-// 13; R0.4.3). Источники принадлежности устройств и площадок подключат
-// задачи, где появятся проверки по ним (R0.5.x, R1.3).
-func newAuthorizer(svc *tenantapp.Service) authz.Authorizer {
-	return authz.NewEmbedded(svc.RoleSource(), authz.Locators{})
+// 13; R0.4.3), принадлежность устройств — из devices.devices (R0.5.2).
+// Источник площадок подключит задача, где появятся площадки (R1.3).
+func newAuthorizer(svc *tenantapp.Service, devices *deviceapp.Service) authz.Authorizer {
+	return authz.NewEmbedded(svc.RoleSource(), authz.Locators{Device: devices.Locator()})
 }
 
 // newKeycloakAdmin — административный API управляемой области (R0.4.3):
@@ -308,12 +311,13 @@ func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) 
 // Redis (R0.4.3); восстановление доступа — без аутентификации (R0.4.5).
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
-	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation) (PublicServer, error) {
+	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
+	devices deviceport.DeviceRegistry) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
-		Telemetry: telemetry, Tenants: tenants, Authz: authorizer, Sessions: sessions, Confirmer: binder,
+		Telemetry: telemetry, Tenants: tenants, Devices: devices, Authz: authorizer, Sessions: sessions, Confirmer: binder,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw).Public() {
@@ -375,15 +379,43 @@ func newClickHouse(ctx context.Context, cfg config.Config) (driver.Conn, func(),
 	return ch.New(ctx, cfg.CH)
 }
 
-// newDeviceRegistry — порт модуля device/identity (R0.3.2) для конвейера
-// приёма. Здесь же регистрируется публикатор исходящей таблицы
-// devices.outbox: события привязки, записанные служебной подкомандой
-// alveola device register, передаёт подписчикам шина этого процесса.
-func newDeviceRegistry(pool *pg.Pool, bus *inproc.Bus) (deviceport.DeviceRegistry, error) {
+// newDeviceRegistry — модуль device/identity (R0.3.2) без привязки по
+// коду: разрешение устройства для конвейера приёма, число устройств для
+// отчёта об использовании модуля tenant (R0.4.12), принадлежность
+// устройств для решений о доступе (R0.5.2). Здесь же регистрируется
+// публикатор исходящей таблицы devices.outbox: события привязки — и
+// записанные служебной подкомандой alveola device register — передаёт
+// подписчикам шина этого процесса.
+func newDeviceRegistry(pool *pg.Pool, bus *inproc.Bus) (*deviceapp.Service, error) {
 	if _, err := bus.Publisher(devicesOutbox); err != nil {
 		return nil, err
 	}
-	return deviceapp.New(pool, devicerepo.NewDeviceRepo()), nil
+	return deviceapp.New(pool, devicerepo.NewDeviceRepo(), nil), nil
+}
+
+// newDeviceBinding — привязка устройства по коду (R0.5.2): статус
+// организации и предел устройств — из порта модуля tenant, событие BOUND
+// — в devices.outbox, коды — имитовставкой с ключом crypto.hmac_key
+// (обязателен процессу serve). Отдельно от newDeviceRegistry: модуль
+// tenant сам зависит от реестра устройств (отчёт об использовании), и
+// один провайдер замкнул бы граф Wire в цикл.
+func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, tenants tenantport.Tenant,
+	clk clock.Clock) (*binding.Manager, error) {
+	mac, err := crypto.MACFromConfig(cfg.Crypto)
+	if err != nil {
+		return nil, err
+	}
+	events, err := bus.Publisher(devicesOutbox)
+	if err != nil {
+		return nil, err
+	}
+	return binding.New(pool, devicerepo.NewDeviceRepo(), tenants, events, mac, clk), nil
+}
+
+// newDevices — порт модуля device/identity для Gateway (R0.5.2):
+// привязка по коду, карточка и перечень устройств.
+func newDevices(pool *pg.Pool, b *binding.Manager) deviceport.DeviceRegistry {
+	return deviceapp.New(pool, devicerepo.NewDeviceRepo(), b)
 }
 
 // ingestionOutbox — исходящая таблица конвейера приёма
@@ -395,7 +427,7 @@ const ingestionOutbox = outbox.Table("ingestion")
 // публикация telemetry.validated через ingestion.outbox. Приёмник
 // ClickHouse подписывается на telemetry.validated отдельным потребителем.
 func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driver.Conn,
-	devices deviceport.DeviceRegistry, dlq *msgbus.FailedMessages, clk clock.Clock, tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
+	devices *deviceapp.Service, dlq *msgbus.FailedMessages, clk clock.Clock, tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
 	if err := bus.Subscribe(chsink.New(chConn).Subscription()); err != nil {
 		return nil, err
 	}

@@ -1,0 +1,284 @@
+// Package binding — привязка устройства к организации по серийному
+// номеру и коду привязки (C4 L4 10f/08-binding-manager.puml, Binding
+// Manager; 10f/06-claim-code-verifier.puml; FR-14, FR-15; US-302).
+//
+// Порядок привязки (10f/08, bindFlow) — одна транзакция под ролью
+// alveola_binder с контекстом организации (И-1, tenant-isolation.md):
+//
+//  1. консультативная блокировка предела устройств организации;
+//  2. непривязанное устройство по серийному номеру и имитовставка его
+//     кода — строки блокируются до конца транзакции;
+//  3. сверка имитовставки введённого кода за постоянное время; любой
+//     отказ — одна ошибка ErrClaimRejected;
+//  4. предел устройств тарифа (FR-15);
+//  5. организация, копия её статуса, срок хранения по тарифу, номер
+//     привязки + 1; код погашается (одноразовость, FR-14b);
+//  6. роль возвращается к рабочей (pg.LeaveSystemRole), и событие
+//     device.binding.changed (BOUND) записывается в devices.outbox общей
+//     политикой — в той же транзакции.
+package binding
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"alveola/internal/device/identity/app/devicequota"
+	"alveola/internal/device/identity/domain"
+	"alveola/internal/device/identity/port"
+	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/pg"
+	tenantport "alveola/internal/tenant/port"
+)
+
+// FailureFloor — нижняя граница длительности отказа привязки. Работа
+// всех отказов одинакова (один запрос по уникальному индексу и одна
+// имитовставка), а граница поглощает остаточную разницу — например,
+// чтение строки найденного устройства против пустой выборки — и шум
+// планировщика: время ответа не отличает неверный код от несуществующего
+// устройства (US-302; C4 L4 10a/13-error-mapper.puml, TimingEqualizer).
+// Значение — верхняя оценка неуспешной попытки под нагрузкой (запрос
+// PostgreSQL с блокировкой строки, обращение к Redis с R0.5.3); заодно
+// оно замедляет перебор.
+const FailureFloor = 250 * time.Millisecond
+
+// MAC — имитовставка кода привязки (platform/crypto.MAC).
+type MAC interface {
+	Sum(msg []byte) []byte
+	// Equal сравнивает за время, не зависящее от содержимого.
+	Equal(a, b []byte) bool
+}
+
+// Repository — устройства и коды привязки (исходящий порт; реализация —
+// internal/device/identity/adapter/repo.DeviceRepo). Методы до Get
+// выполняются под ролью alveola_binder, Get — под рабочей.
+type Repository interface {
+	// FindClaim — непривязанное устройство с серийным номером serial и
+	// имитовставка его кода; строки блокируются до конца транзакции. Нет
+	// такого устройства (не существует, привязано, заблокировано) —
+	// domain.ErrDeviceNotFound.
+	FindClaim(ctx context.Context, tx pgx.Tx, serial string) (domain.Claim, error)
+	// CountBound — привязанные устройства организации контекста.
+	CountBound(ctx context.Context, tx pgx.Tx) (int, error)
+	// Bind записывает привязку и возвращает новый номер привязки.
+	Bind(ctx context.Context, tx pgx.Tx, b domain.Binding) (int64, error)
+	// ConsumeClaim гасит код привязки устройства и сбрасывает счётчик
+	// неуспешных попыток.
+	ConsumeClaim(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) error
+	// Get — устройство организации контекста; domain.ErrDeviceNotFound,
+	// если его нет.
+	Get(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Device, error)
+}
+
+// Manager — привязка устройств.
+type Manager struct {
+	pool    *pg.Pool
+	repo    Repository
+	tenants tenantport.Tenant
+	events  msgbus.Publisher
+	mac     MAC
+	clock   clock.Clock
+	floor   time.Duration
+	wait    func(ctx context.Context, d time.Duration)
+}
+
+// Option — необязательный параметр Manager.
+type Option func(*Manager)
+
+// WithFailureFloor задаёт нижнюю границу длительности отказа и функцию
+// ожидания (тесты подставляют свою, чтобы не ждать и проверить, что
+// ожидание было).
+func WithFailureFloor(floor time.Duration, wait func(ctx context.Context, d time.Duration)) Option {
+	return func(m *Manager) { m.floor, m.wait = floor, wait }
+}
+
+// New собирает привязку. tenants — порт модуля tenant: статус
+// организации и пределы её тарифа; events — публикатор исходящей таблицы
+// devices.outbox; mac — имитовставка с ключом crypto.hmac_key.
+func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, mac MAC, clk clock.Clock,
+	opts ...Option) *Manager {
+	m := &Manager{pool: pool, repo: repo, tenants: tenants, events: events, mac: mac, clock: clk,
+		floor: FailureFloor, wait: sleep}
+	for _, o := range opts {
+		o(m)
+	}
+	return m
+}
+
+// sleep ждёт d или отмены ctx.
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}
+
+// dummyMAC — имитовставка, с которой сверяется код, когда устройства нет
+// или его код погашен: сравнение выполняется всегда, и путь «устройства
+// нет» не короче пути «код неверен».
+var dummyMAC = make([]byte, 32)
+
+// Bind привязывает устройство (port.DeviceRegistry.BindDevice).
+func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.Device, error) {
+	start := m.clock.Now()
+	serial := strings.TrimSpace(req.SerialNumber)
+	if serial == "" {
+		return domain.Device{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/serialNumber", Detail: "серийный номер обязателен", Code: "required",
+		})
+	}
+	code, err := domain.ParseClaimCode(req.ClaimCode)
+	if err != nil {
+		// Формат кода публичен (10 символов base32): отказ по формату не
+		// говорит ничего об устройстве и попыткой подбора не считается.
+		return domain.Device{}, &apperr.Error{Kind: apperr.Invalid, Err: err, Violations: []apperr.Violation{{
+			Pointer: "/claimCode", Detail: "код привязки — 10 символов с корпуса устройства", Code: "invalid-format",
+		}}}
+	}
+	room, err := domain.NormalizeRoom(req.Room)
+	if err != nil {
+		return domain.Device{}, &apperr.Error{Kind: apperr.Invalid, Err: err, Violations: []apperr.Violation{{
+			Pointer: "/room", Detail: "подпись помещения — до 100 символов", Code: "too-long",
+		}}}
+	}
+	if req.SiteID != uuid.Nil {
+		// Площадок до R1.3.5 нет: любая указанная площадка — несуществующая.
+		return domain.Device{}, &apperr.Error{Kind: apperr.Invalid, Err: errNoSites, Violations: []apperr.Violation{{
+			Pointer: "/siteId", Detail: "площадка не найдена", Code: "not-found",
+		}}}
+	}
+	tenant, err := m.tenants.GetTenant(ctx, tenantport.GetTenantRequest{TenantID: req.TenantID})
+	if err != nil {
+		return domain.Device{}, err
+	}
+	status := domain.TenantStatus(tenant.Tenant.Status)
+	if !status.AcceptsDevices() {
+		return domain.Device{}, apperr.Explained(apperr.Conflict, domain.ErrTenantNotOperational, refusal(status))
+	}
+	limits, err := m.tenants.GetPlanLimits(ctx, tenantport.GetPlanLimitsRequest{TenantID: req.TenantID})
+	if err != nil {
+		return domain.Device{}, err
+	}
+
+	var d domain.Device
+	// И-1 tenant-isolation.md: привязка непривязанного устройства к
+	// организации контекста — под общей политикой строка не видна.
+	err = m.pool.InSystemTenantTx(ctx, pg.RoleBinder, req.TenantID, func(tx pgx.Tx) error {
+		claim, err := m.verify(ctx, tx, serial, code)
+		if err != nil {
+			return err
+		}
+		if err := devicequota.Check(ctx, tx, m.repo, req.TenantID, limits.DeviceLimit); err != nil {
+			return err
+		}
+		b, err := domain.NewBinding(claim.DeviceID, req.TenantID, status, limits.HistoryRetentionDays, room, m.clock.Now())
+		if err != nil {
+			return err
+		}
+		generation, err := m.repo.Bind(ctx, tx, b)
+		if err != nil {
+			return err
+		}
+		if err := m.repo.ConsumeClaim(ctx, tx, b.DeviceID); err != nil {
+			return err
+		}
+		// Служебная часть выполнена: событие и чтение карточки — общей
+		// политикой рабочей роли с контекстом организации.
+		if err := pg.LeaveSystemRole(ctx, tx); err != nil {
+			return err
+		}
+		if d, err = m.repo.Get(ctx, tx, b.DeviceID); err != nil {
+			return err
+		}
+		return publish(ctx, tx, m.events, port.DeviceBindingChanged{
+			DeviceID:          b.DeviceID,
+			ChangeKind:        port.BindingBound,
+			CurrentTenantID:   &b.TenantID,
+			BindingGeneration: generation,
+			ChangedAt:         msgbus.At(b.BoundAt),
+		}, b.TenantID, b.BoundAt)
+	})
+	switch {
+	case errors.Is(err, domain.ErrClaimRejected):
+		m.equalize(ctx, start)
+		return domain.Device{}, apperr.Wrap(apperr.NotFound, err)
+	case apperr.Is(err, apperr.QuotaExceeded):
+		return domain.Device{}, err
+	case errors.Is(err, domain.ErrTenantNotOperational):
+		return domain.Device{}, apperr.Explained(apperr.Conflict, err, refusal(status))
+	case err != nil:
+		return domain.Device{}, fmt.Errorf("device: привязка устройства: %w", err)
+	}
+	return d, nil
+}
+
+var errNoSites = errors.New("device: площадок до R1.3.5 нет")
+
+// verify находит непривязанное устройство по серийному номеру и сверяет
+// имитовставку кода. Любая причина отказа — domain.ErrClaimRejected, а
+// работа одинакова: имитовставка вычисляется и сравнивается всегда.
+func (m *Manager) verify(ctx context.Context, tx pgx.Tx, serial string, code domain.ClaimCode) (domain.Claim, error) {
+	claim, err := m.repo.FindClaim(ctx, tx, serial)
+	found := err == nil
+	if err != nil && !errors.Is(err, domain.ErrDeviceNotFound) {
+		return domain.Claim{}, err
+	}
+	stored := claim.CodeMAC
+	if stored == nil {
+		stored = dummyMAC
+	}
+	match := m.mac.Equal(m.mac.Sum(domain.ClaimMessage(claim.DeviceID, code)), stored)
+	if !found || claim.CodeMAC == nil || !match {
+		return domain.Claim{}, domain.ErrClaimRejected
+	}
+	return claim, nil
+}
+
+// equalize добивает длительность отказа до нижней границы.
+func (m *Manager) equalize(ctx context.Context, start time.Time) {
+	if rest := m.floor - m.clock.Now().Sub(start); rest > 0 {
+		m.wait(ctx, rest)
+	}
+}
+
+// refusal — пояснение отказа организации, не принимающей устройств
+// (apperr.Explained): что сделать, чтобы привязка стала возможной.
+func refusal(s domain.TenantStatus) string {
+	if s == "PENDING_VERIFICATION" {
+		return "Подтвердите адрес электронной почты владельца организации: до подтверждения устройства не привязываются."
+	}
+	if s == domain.TenantStatusPendingPayment {
+		return "Пробный период завершён: новые устройства привязываются после оплаты подписки."
+	}
+	return "Обслуживание организации приостановлено: новые устройства не привязываются."
+}
+
+// publish записывает событие смены привязки в исходящую таблицу в
+// транзакции tx: ключ партиционирования — device_id (06-data-contracts.md,
+// раздел 3: порядок смен привязки одного устройства сохраняется и при
+// переходе между организациями).
+func publish(ctx context.Context, tx pgx.Tx, events msgbus.Publisher, ev port.DeviceBindingChanged,
+	tenantID uuid.UUID, at time.Time) error {
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("device: тело события: %w", err)
+	}
+	return events.Publish(ctx, tx, msgbus.Event{
+		Topic:      port.TopicDeviceBindingChanged,
+		Type:       port.EventTypeDeviceBindingChanged,
+		TenantID:   tenantID,
+		Key:        ev.DeviceID.String(),
+		Payload:    payload,
+		OccurredAt: at,
+	})
+}

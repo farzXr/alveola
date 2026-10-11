@@ -104,7 +104,7 @@ func newDeviceCLI(pool *pg.Pool, cfg config.Config, clk clock.Clock) (deviceCLI,
 	repo := devicerepo.NewDeviceRepo()
 	cli := deviceCLI{
 		registry: registry.New(pool, repo, tenants, events, clk),
-		devices:  deviceapp.New(pool, repo),
+		devices:  deviceapp.New(pool, repo, nil),
 	}
 	if cfg.Crypto.HMACKey.Reveal() != "" {
 		mac, err := crypto.MACFromConfig(cfg.Crypto)

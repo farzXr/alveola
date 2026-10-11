@@ -568,11 +568,12 @@ func checkInvitationReader(t *testing.T, e *env) {
 	assert.Equal(t, "r", cmd, "И-5: политика роли приёма — только чтение")
 }
 
-// checkBinder — И-1 (R0.5.1): роль привязки заносит устройство партии
-// только непривязанным (tenant_id IS NULL, PROVISIONED) и только четыре
-// колонки — организацию, помещение, статус организации ей не задать; код
-// привязки — вставка без чтения. Всё прочее (чтение устройств, изменение,
-// удаление, чтение кодов) отклоняется.
+// checkBinder — И-1 (R0.5.1, R0.5.2; TC-FR14-03): роль привязки видит
+// только непривязанные устройства и устройства организации контекста — и
+// только колонки поиска, подсчёта и привязки; присваивает непривязанному
+// устройству только организацию контекста (WITH CHECK); заносит
+// устройство партии только непривязанным; коды привязки читает и гасит.
+// Всё прочее отклоняется.
 func checkBinder(t *testing.T, e *env) {
 	t.Helper()
 	ctx := t.Context()
@@ -591,13 +592,73 @@ func checkBinder(t *testing.T, e *env) {
 		return err
 	}))
 
+	visible := func(tenant uuid.UUID) map[uuid.UUID]bool {
+		out := map[uuid.UUID]bool{}
+		run := func(tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT device_id FROM devices.devices`)
+			if err != nil {
+				return err
+			}
+			ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+			for _, id := range ids {
+				out[id] = true
+			}
+			return err
+		}
+		if tenant == uuid.Nil {
+			// И-1 tenant-isolation.md: выборка без контекста организации.
+			require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleBinder, run))
+		} else {
+			// И-1 tenant-isolation.md: выборка с контекстом организации.
+			require.NoError(t, e.pool.InSystemTenantTx(ctx, pg.RoleBinder, tenant, run))
+		}
+		return out
+	}
+	// TC-FR14-03: под alveola_binder видны непривязанные строки (и
+	// строки организации контекста — по ним считается предел устройств),
+	// но не устройства чужой организации.
+	withA := visible(e.tenants.A.ID)
+	assert.True(t, withA[unbound], "TC-FR14-03: непривязанное устройство видно роли привязки")
+	assert.True(t, withA[e.tenants.A.DeviceIDs[0]], "устройство организации контекста видно")
+	assert.False(t, withA[e.tenants.B.DeviceIDs[0]], "TC-FR14-03: роль привязки видит устройство чужой организации")
+	withoutContext := visible(uuid.Nil)
+	assert.True(t, withoutContext[unbound])
+	assert.False(t, withoutContext[e.tenants.A.DeviceIDs[0]], "TC-FR14-03: без контекста видны только непривязанные")
+	assert.False(t, withoutContext[e.tenants.B.DeviceIDs[0]], "TC-FR14-03: без контекста видны только непривязанные")
+
+	bind := func(to uuid.UUID, device uuid.UUID) (int64, error) {
+		var n int64
+		// И-1 tenant-isolation.md: привязка непривязанного устройства.
+		err := e.pool.InSystemTenantTx(ctx, pg.RoleBinder, e.tenants.A.ID, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, `
+				UPDATE devices.devices SET tenant_id = $1, status = 'BOUND', tenant_status = 'TRIAL',
+				       retention_days = 14, bound_at = now(), binding_generation = binding_generation + 1
+				WHERE device_id = $2`, to, device)
+			n = tag.RowsAffected()
+			return err
+		})
+		return n, err
+	}
+	_, err := bind(e.tenants.B.ID, unbound)
+	assert.Equal(t, "42501", pgCode(err), "TC-FR14-03: присвоение организации, отличной от контекста, отвергается")
+	n, err := bind(e.tenants.A.ID, e.tenants.B.DeviceIDs[0])
+	require.NoError(t, err)
+	assert.Zero(t, n, "привязанное к другой организации устройство не изменяется")
+	n, err = bind(e.tenants.A.ID, unbound)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n, "непривязанное устройство привязывается к организации контекста")
+
 	for _, stmt := range []string{
 		`INSERT INTO devices.devices (device_id, serial_number, status, tenant_id) VALUES (gen_random_uuid(), 'binder-x1', 'BOUND', gen_random_uuid())`,
 		`INSERT INTO devices.devices (device_id, serial_number, status) VALUES (gen_random_uuid(), 'binder-x2', 'BOUND')`,
 		`INSERT INTO devices.devices (device_id, serial_number, status, room) VALUES (gen_random_uuid(), 'binder-x3', 'PROVISIONED', 'x')`,
+		`SELECT room FROM devices.devices`,
+		`SELECT site_id FROM devices.devices`,
+		`SELECT * FROM devices.devices`,
 		`UPDATE devices.devices SET serial_number = 'x'`,
+		`UPDATE devices.devices SET site_id = gen_random_uuid()`,
 		`DELETE FROM devices.devices`,
-		`SELECT claim_code_hmac FROM devices.device_claims`,
+		`UPDATE devices.device_claims SET device_id = gen_random_uuid()`,
 		`DELETE FROM devices.device_claims`,
 		`SELECT count(*) FROM devices.outbox`,
 	} {
@@ -609,13 +670,30 @@ func checkBinder(t *testing.T, e *env) {
 		assert.Equal(t, "42501", pgCode(err), "И-1: роли привязки доступно: %s", stmt)
 	}
 
-	rows, err := e.admin.Query(ctx, `
-		SELECT column_name FROM information_schema.column_privileges
-		WHERE grantee = 'alveola_binder' AND table_schema = 'devices' AND table_name = 'devices'
-		  AND privilege_type = 'INSERT'`)
-	require.NoError(t, err)
-	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"device_id", "serial_number", "status", "provisioned_at"}, columns,
-		"И-1: колонки, которые роль привязки задаёт устройству партии")
+	// Код привязки: сверка и погашение.
+	// И-1 tenant-isolation.md: чтение и погашение кода привязки.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleBinder, func(tx pgx.Tx) error {
+		var hmac []byte
+		if err := tx.QueryRow(ctx, `SELECT claim_code_hmac FROM devices.device_claims WHERE device_id = $1`, unbound).Scan(&hmac); err != nil {
+			return err
+		}
+		assert.Len(t, hmac, 32)
+		_, err := tx.Exec(ctx, `UPDATE devices.device_claims SET claim_code_hmac = NULL, failed_attempts = 0 WHERE device_id = $1`, unbound)
+		return err
+	}))
+
+	for priv, want := range map[string][]string{
+		"INSERT": {"device_id", "serial_number", "status", "provisioned_at"},
+		"SELECT": {"device_id", "tenant_id", "serial_number", "status", "binding_generation"},
+		"UPDATE": {"tenant_id", "status", "tenant_status", "retention_days", "room", "bound_at", "binding_generation"},
+	} {
+		rows, err := e.admin.Query(ctx, `
+			SELECT column_name FROM information_schema.column_privileges
+			WHERE grantee = 'alveola_binder' AND table_schema = 'devices' AND table_name = 'devices'
+			  AND privilege_type = $1`, priv)
+		require.NoError(t, err)
+		columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		assert.ElementsMatch(t, want, columns, "И-1: колоночные права роли привязки, %s", priv)
+	}
 }

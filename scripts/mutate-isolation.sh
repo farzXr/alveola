@@ -25,9 +25,11 @@
 #   invitation-reader-predicate — четвёртая мутация tenant-isolation.md
 #             для строки И-5 (R0.4.7): предикат политики роли
 #             alveola_invitation_reader расширен до USING (true) → шаг 9
-#             (TC-FR7-02) находит просроченное приглашение по токену.
-# Та же мутация для остальных ограниченных предикатом строк (И-1 — R0.5.2,
-# И-8) появляется вместе с их политиками и набором R0.10.1.
+#             (TC-FR7-02) находит просроченное приглашение по токену;
+#   binder-predicate — та же мутация для строки И-1 (R0.5.2): предикат
+#             политики чтения роли alveola_binder расширен до USING (true)
+#             → шаг 9 (TC-FR14-03) видит устройство чужой организации.
+# Та же мутация для строки И-8 появляется вместе с её политикой (R0.5.5).
 #
 # Использование: scripts/mutate-isolation.sh (make mutate-isolation).
 # Нужен Docker.
@@ -70,6 +72,7 @@ MUTATIONS=(
     "nullif|s/NULLIF\(current_setting\('app\.tenant_id', true\), ''\)/current_setting('app.tenant_id', true)/g; print|TestStep8_PoolDoesNotLeakTenantContext|SQLSTATE 22P02"
     "validator-columns|s/GRANT SELECT \(device_id, tenant_id, site_id, status, binding_generation, tenant_status, retention_days\)/GRANT SELECT/; print|TestStep9_ServiceAccessRegistry|И-4: роли разрешения доступно"
     "invitation-reader-predicate|s/USING \(expires_at > now\(\) AND status = 'PENDING'\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR7-02"
+    "binder-predicate|s/USING \(tenant_id IS NULL OR tenant_id = NULLIF\(current_setting\('app\.tenant_id', true\), ''\)::uuid\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR14-03"
 )
 
 survived=0

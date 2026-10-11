@@ -22,6 +22,63 @@ func (_m *DeviceRegistry) EXPECT() *DeviceRegistry_Expecter {
 	return &DeviceRegistry_Expecter{mock: &_m.Mock}
 }
 
+// BindDevice provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) BindDevice(ctx context.Context, req port.BindDeviceRequest) (port.BindDeviceResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for BindDevice")
+	}
+
+	var r0 port.BindDeviceResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.BindDeviceRequest) (port.BindDeviceResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.BindDeviceRequest) port.BindDeviceResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.BindDeviceResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.BindDeviceRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_BindDevice_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'BindDevice'
+type DeviceRegistry_BindDevice_Call struct {
+	*mock.Call
+}
+
+// BindDevice is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.BindDeviceRequest
+func (_e *DeviceRegistry_Expecter) BindDevice(ctx interface{}, req interface{}) *DeviceRegistry_BindDevice_Call {
+	return &DeviceRegistry_BindDevice_Call{Call: _e.mock.On("BindDevice", ctx, req)}
+}
+
+func (_c *DeviceRegistry_BindDevice_Call) Run(run func(ctx context.Context, req port.BindDeviceRequest)) *DeviceRegistry_BindDevice_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.BindDeviceRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_BindDevice_Call) Return(_a0 port.BindDeviceResponse, _a1 error) *DeviceRegistry_BindDevice_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_BindDevice_Call) RunAndReturn(run func(context.Context, port.BindDeviceRequest) (port.BindDeviceResponse, error)) *DeviceRegistry_BindDevice_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // CountDevices provides a mock function with given fields: ctx, req
 func (_m *DeviceRegistry) CountDevices(ctx context.Context, req port.CountDevicesRequest) (port.CountDevicesResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -75,6 +132,120 @@ func (_c *DeviceRegistry_CountDevices_Call) Return(_a0 port.CountDevicesResponse
 }
 
 func (_c *DeviceRegistry_CountDevices_Call) RunAndReturn(run func(context.Context, port.CountDevicesRequest) (port.CountDevicesResponse, error)) *DeviceRegistry_CountDevices_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// GetDevice provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) GetDevice(ctx context.Context, req port.GetDeviceRequest) (port.GetDeviceResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetDevice")
+	}
+
+	var r0 port.GetDeviceResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetDeviceRequest) (port.GetDeviceResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetDeviceRequest) port.GetDeviceResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetDeviceResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetDeviceRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_GetDevice_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetDevice'
+type DeviceRegistry_GetDevice_Call struct {
+	*mock.Call
+}
+
+// GetDevice is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetDeviceRequest
+func (_e *DeviceRegistry_Expecter) GetDevice(ctx interface{}, req interface{}) *DeviceRegistry_GetDevice_Call {
+	return &DeviceRegistry_GetDevice_Call{Call: _e.mock.On("GetDevice", ctx, req)}
+}
+
+func (_c *DeviceRegistry_GetDevice_Call) Run(run func(ctx context.Context, req port.GetDeviceRequest)) *DeviceRegistry_GetDevice_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetDeviceRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_GetDevice_Call) Return(_a0 port.GetDeviceResponse, _a1 error) *DeviceRegistry_GetDevice_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_GetDevice_Call) RunAndReturn(run func(context.Context, port.GetDeviceRequest) (port.GetDeviceResponse, error)) *DeviceRegistry_GetDevice_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// ListDevices provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) ListDevices(ctx context.Context, req port.ListDevicesRequest) (port.ListDevicesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ListDevices")
+	}
+
+	var r0 port.ListDevicesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListDevicesRequest) (port.ListDevicesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ListDevicesRequest) port.ListDevicesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ListDevicesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ListDevicesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_ListDevices_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ListDevices'
+type DeviceRegistry_ListDevices_Call struct {
+	*mock.Call
+}
+
+// ListDevices is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ListDevicesRequest
+func (_e *DeviceRegistry_Expecter) ListDevices(ctx interface{}, req interface{}) *DeviceRegistry_ListDevices_Call {
+	return &DeviceRegistry_ListDevices_Call{Call: _e.mock.On("ListDevices", ctx, req)}
+}
+
+func (_c *DeviceRegistry_ListDevices_Call) Run(run func(ctx context.Context, req port.ListDevicesRequest)) *DeviceRegistry_ListDevices_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ListDevicesRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_ListDevices_Call) Return(_a0 port.ListDevicesResponse, _a1 error) *DeviceRegistry_ListDevices_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_ListDevices_Call) RunAndReturn(run func(context.Context, port.ListDevicesRequest) (port.ListDevicesResponse, error)) *DeviceRegistry_ListDevices_Call {
 	_c.Call.Return(run)
 	return _c
 }

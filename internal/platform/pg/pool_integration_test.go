@@ -309,6 +309,48 @@ func TestInSystemTenantTx_BinderAssignsOnlyContextTenant(t *testing.T) {
 	}))
 }
 
+// LeaveSystemRole (R0.5.2): после служебной части транзакция продолжается
+// от пользователя приложения с тем же контекстом организации — видны
+// только её строки, и запись чужой организации отвергается политикой, как
+// в InTenantTx. Служебная роль на соединении не остаётся.
+func TestLeaveSystemRole(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, 1)
+	insertProbe(t, f.pool, f.a, "a")
+	insertProbe(t, f.pool, f.b, "b")
+
+	// И-1 tenant-isolation.md: служебная часть, затем возврат к рабочей роли.
+	require.NoError(t, f.pool.InSystemTenantTx(t.Context(), RoleBinder, f.a, func(tx pgx.Tx) error {
+		var user string
+		require.NoError(t, tx.QueryRow(t.Context(), `SELECT current_user`).Scan(&user))
+		assert.Equal(t, "alveola_binder", user)
+
+		require.NoError(t, LeaveSystemRole(t.Context(), tx))
+		require.NoError(t, tx.QueryRow(t.Context(), `SELECT current_user`).Scan(&user))
+		assert.Equal(t, "alveola", user)
+		got, err := tenantsVisible(t.Context(), tx)
+		require.NoError(t, err)
+		assert.Equal(t, []uuid.UUID{f.a}, got, "общая политика с контекстом A")
+		_, err = tx.Exec(t.Context(), `INSERT INTO testkit.tenant_probe (probe_id, tenant_id, payload) VALUES ($1, $2, 'x')`,
+			uuid.New(), f.a)
+		return err
+	}))
+	err := f.pool.InSystemTenantTx(t.Context(), RoleBinder, f.a, func(tx pgx.Tx) error {
+		require.NoError(t, LeaveSystemRole(t.Context(), tx))
+		_, err := tx.Exec(t.Context(), `INSERT INTO testkit.tenant_probe (probe_id, tenant_id, payload) VALUES ($1, $2, 'x')`,
+			uuid.New(), f.b)
+		return err
+	})
+	assert.Equal(t, "42501", pgCode(err), "запись чужой организации отвергается WITH CHECK")
+
+	require.NoError(t, f.pool.InPlatformTx(t.Context(), func(tx pgx.Tx) error {
+		var user string
+		require.NoError(t, tx.QueryRow(t.Context(), `SELECT current_user`).Scan(&user))
+		assert.Equal(t, "alveola", user, "следующая транзакция соединения — от alveola")
+		return nil
+	}))
+}
+
 func TestInSystemTx_UnknownRole(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, 1)

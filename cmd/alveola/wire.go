@@ -49,6 +49,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newSessions,
 		newGatewayMembers,
 		newBinder,
+		newDeviceBinding,
+		newDevices,
 		newTelemetryAggregation,
 		newPublicServer,
 		newSupportServer,

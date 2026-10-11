@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"alveola/api"
+	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
@@ -24,6 +25,7 @@ type Server struct {
 	Unimplemented
 	telemetry aggregationport.TelemetryAggregation
 	tenants   tenantport.Tenant
+	devices   deviceport.DeviceRegistry
 	authz     authz.Authorizer
 	sessions  *session.Manager
 	confirmer Confirmer
@@ -41,6 +43,8 @@ type Confirmer interface {
 type Deps struct {
 	Telemetry aggregationport.TelemetryAggregation
 	Tenants   tenantport.Tenant
+	// Devices — реестр устройств: привязка и карточки (R0.5.2).
+	Devices deviceport.DeviceRegistry
 	// Authz — решения о доступе (platform/authz): право операции из
 	// x-required-permission контракта проверяется на каждый запрос.
 	Authz authz.Authorizer
@@ -51,5 +55,6 @@ type Deps struct {
 
 // NewServer собирает обработчики над портами модулей.
 func NewServer(d Deps) *Server {
-	return &Server{telemetry: d.Telemetry, tenants: d.Tenants, authz: d.Authz, sessions: d.Sessions, confirmer: d.Confirmer}
+	return &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, authz: d.Authz, sessions: d.Sessions,
+		confirmer: d.Confirmer}
 }

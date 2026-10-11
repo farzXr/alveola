@@ -125,3 +125,21 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 [[operations]]
 include-operation-id = "getUsage"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+# Устройства (R0.5.2): bindDevice, listDevices, getDevice — организация из
+# токена теста; порт реестра устройств — мок (привязка — успех, карточка —
+# устройство с идентификатором пути, перечень — одна страница). Отказы
+# привязки (404 неотличимый, 429 quota-exceeded) и чужое устройство
+# проверяют модульные тесты Gateway и интеграционный тест US-302
+# (cmd/alveola). deviceId — строка схемы: всё, что не UUID, — 404.
+[[operations]]
+include-operation-id = "bindDevice"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "listDevices"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "getDevice"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	devicemocks "alveola/internal/device/identity/port/mocks"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/app/tenantctx"
@@ -35,6 +36,10 @@ type env struct {
 	port    *mocks.TelemetryAggregation
 	tenants *tenantmocks.Tenant
 	roles   *authzmocks.RoleSource
+	// devices, located — порт реестра устройств и источник
+	// принадлежности устройств решений о доступе (R0.5.2).
+	devices *devicemocks.DeviceRegistry
+	located *authzmocks.ResourceLocator
 }
 
 // newEnv — маршруты Gateway на собственном mux с настоящей проверкой
@@ -64,17 +69,20 @@ func newEnv(t *testing.T) *env {
 			}}, nil
 		}).Maybe()
 	roles := authzmocks.NewRoleSource(t)
+	devices := devicemocks.NewDeviceRegistry(t)
+	located := authzmocks.NewResourceLocator(t)
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
-		Telemetry: agg, Tenants: tenants, Authz: authz.NewEmbedded(roles, authz.Locators{}), Confirmer: binder,
+		Telemetry: agg, Tenants: tenants, Devices: devices,
+		Authz: authz.NewEmbedded(roles, authz.Locators{Device: located}), Confirmer: binder,
 	}), pw, logger, httpin.Options{
 		Auth:   authn.Middleware(a, pw, authn.RealmClient),
 		Tenant: binder.Middleware(pw),
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, idp: idp, port: agg, tenants: tenants, roles: roles}
+	return &env{srv: srv, idp: idp, port: agg, tenants: tenants, roles: roles, devices: devices, located: located}
 }
 
 // owner — пользователь — владелец любой организации.
