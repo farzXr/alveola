@@ -20,6 +20,7 @@ import (
 	otelprom "go.opentelemetry.io/otel/exporters/prometheus"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 
+	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/monitoring/adapter/bus"
 	"alveola/internal/monitoring/adapter/repo"
 	"alveola/internal/monitoring/app/alerts"
@@ -49,6 +50,8 @@ type env struct {
 	pool    *pg.Pool
 	admin   *pgx.Conn
 	in      msgbus.Publisher
+	// svc — жизненный цикл тревог модуля (подтверждение — R0.7.7).
+	svc     *alerts.Service
 	mu      sync.Mutex
 	alerted []msgbus.Event
 }
@@ -80,8 +83,8 @@ func newEnv(t *testing.T) *env {
 	events, err := b.Publisher(outbox.Table("rules"))
 	require.NoError(t, err)
 	r := repo.New()
-	consumers, err := bus.New(alerts.New(alerts.Deps{Pool: pool, Rules: r, States: r, Alerts: r, Events: events, Clock: clk}), clk,
-		sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)))
+	e.svc = alerts.New(alerts.Deps{Pool: pool, Rules: r, States: r, Alerts: r, Events: events, Clock: clk})
+	consumers, err := bus.New(e.svc, clk, sdkmetric.NewMeterProvider(sdkmetric.WithReader(exp)))
 	require.NoError(t, err)
 	for _, s := range consumers.Subscriptions() {
 		require.NoError(t, b.Subscribe(s))
@@ -582,4 +585,105 @@ func TestMonitoring_TC_FR22b_01_BetweenThresholdAndHysteresisKeepsAcknowledged(t
 		return e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'RESOLVED'
 			AND resolution = 'RECOVERY_CONFIRMED' AND acknowledged_at IS NOT NULL`) == 1
 	}, 10*time.Second, 100*time.Millisecond, "ACKNOWLEDGED → RESOLVED, подтверждение сохранено")
+}
+
+// status публикует смену состояния связи устройства (device.status.changed),
+// как Device Runtime (R0.5.5).
+func (e *env) status(t *testing.T, tenant, device uuid.UUID, st runtimeport.ConnectivityState, reason runtimeport.StatusReason) {
+	t.Helper()
+	now := time.Now()
+	e.publish(t, tenant, runtimeport.TopicDeviceStatusChanged, runtimeport.EventTypeDeviceStatusChanged,
+		msgbus.PartitionKey(tenant, device), runtimeport.DeviceStatusChanged{
+			TenantID: tenant, DeviceID: device, Status: st, Reason: reason,
+			LastSeenAt: msgbus.At(now.Add(-85 * time.Second)), ChangedAt: msgbus.At(now),
+		})
+}
+
+// waitStatuses ждёт, пока потребитель monitoring.statuses обработает n
+// событий.
+func (e *env) waitStatuses(t *testing.T, n int) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var done int
+		require.NoError(t, e.admin.QueryRow(t.Context(), `
+			SELECT count(*) FROM platform.bus_deliveries
+			WHERE consumer = 'monitoring.statuses' AND status = 'PROCESSED'`).Scan(&done))
+		return done >= n
+	}, 20*time.Second, 100*time.Millisecond)
+}
+
+// US-505: «Given устройство не присылает признак живости дольше порога
+// ожидания, When обход индекса присутствия фиксирует истечение порога,
+// Then создана тревога с собственным alert_id, которую можно
+// подтвердить». По событию OFFLINE / HEARTBEAT_TIMEOUT — тревога
+// DEVICE_OFFLINE без правила, метрики и значения, с ключом подавления с
+// пустым сегментом правила и событием AlertTriggered; повтор события
+// второй тревоги не даёт (засев индекса присутствия повторяет события);
+// тревога подтверждается; RECONNECT закрывает её (DEVICE_ONLINE), повтор
+// RECONNECT ничего не меняет; новая потеря связи — новая тревога.
+func TestMonitoring_US505_OfflineAlertLifecycle(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device := uuid.New(), uuid.New()
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonHeartbeatTimeout)
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonHeartbeatTimeout)
+	e.waitStatuses(t, 2)
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts`), "повтор события — одна тревога")
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertTriggered)) == 1 },
+		10*time.Second, 100*time.Millisecond)
+	ev, err := msgbus.Decode[port.AlertTriggeredEvent](e.eventsOf(port.EventTypeAlertTriggered)[0])
+	require.NoError(t, err)
+	assert.Equal(t, port.AlertKindDeviceOffline, ev.Payload.Kind)
+	assert.Nil(t, ev.Payload.RuleID, "у тревоги о потере связи нет правила")
+	assert.Nil(t, ev.Payload.Metric)
+	assert.Nil(t, ev.Payload.Value)
+	assert.Equal(t, tenant.String()+":"+device.String()+"::DEVICE_OFFLINE", ev.Payload.DedupKey)
+	assert.Equal(t, byte(7), byte(ev.AlertID.Version()), "собственный alert_id, присвоенный M&R")
+
+	acked, err := e.svc.AcknowledgeAlert(t.Context(), port.AcknowledgeAlertRequest{AlertID: ev.AlertID, TenantID: tenant,
+		AcknowledgedByUserID: uuid.New()})
+	require.NoError(t, err, "тревогу о потере связи можно подтвердить")
+	assert.Equal(t, port.AlertStateAcknowledged, acked.Alert.State)
+
+	e.status(t, tenant, device, runtimeport.StateOnline, runtimeport.ReasonReconnect)
+	e.status(t, tenant, device, runtimeport.StateOnline, runtimeport.ReasonReconnect)
+	e.waitStatuses(t, 4)
+	assert.Equal(t, 1, e.count(t, tenant, `
+		SELECT count(*) FROM rules.alerts WHERE state = 'RESOLVED' AND resolution = 'DEVICE_ONLINE'`))
+	require.Eventually(t, func() bool { return len(e.eventsOf(port.EventTypeAlertStateChanged)) == 2 },
+		10*time.Second, 100*time.Millisecond, "подтверждение и закрытие — два события; повтор RECONNECT — без события")
+
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonHeartbeatTimeout)
+	e.waitStatuses(t, 5)
+	assert.Equal(t, 2, e.count(t, tenant, `SELECT count(*) FROM rules.alerts`), "новая потеря связи — новая тревога")
+}
+
+// Отвязка устройства (OFFLINE / DEVICE_UNBOUND, 06, раздел 3.4) закрывает
+// ВСЕ открытые тревоги устройства — о потере связи и по правилам — с
+// основанием DEVICE_UNBOUND и сбрасывает состояние оценки его правил;
+// тревоги другого устройства не трогаются. Событие с неизвестной
+// причиной не создаёт и не закрывает.
+func TestMonitoring_DeviceUnboundClosesAllDeviceAlerts(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, device, other := uuid.New(), uuid.New(), uuid.New()
+	e.rule(t, tenant, device)
+	e.rule(t, tenant, other)
+	e.reading(t, tenant, device, 1200, false)
+	e.reading(t, tenant, other, 1200, false)
+	e.waitReadings(t, 2)
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonHeartbeatTimeout)
+	e.status(t, tenant, device, runtimeport.StateUnknown, runtimeport.ReasonUnknown)
+	e.waitStatuses(t, 2)
+	require.Equal(t, 3, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE state = 'FIRING'`))
+
+	e.status(t, tenant, device, runtimeport.StateOffline, runtimeport.ReasonDeviceUnbound)
+	e.waitStatuses(t, 3)
+	assert.Equal(t, 2, e.count(t, tenant, `
+		SELECT count(*) FROM rules.alerts WHERE device_id = $1 AND state = 'RESOLVED' AND resolution = 'DEVICE_UNBOUND'`,
+		device), "тревога по правилу и о потере связи")
+	assert.Equal(t, 1, e.count(t, tenant, `SELECT count(*) FROM rules.alerts WHERE device_id = $1 AND state = 'FIRING'`,
+		other), "другое устройство")
+	assert.Zero(t, e.count(t, tenant, `SELECT count(*) FROM rules.rule_eval_state WHERE device_id = $1`, device),
+		"состояние оценки сброшено")
 }

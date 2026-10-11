@@ -182,3 +182,47 @@ func TestServe_US602_AcknowledgeAlert(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, ms, missing)
 	assert.Equal(t, problemBody(t, missing), problemBody(t, foreign))
 }
+
+// R0.7.7 сквозь процесс serve: отвязка устройства через клиентский API
+// (R0.5.4) — Device Runtime публикует device.status.changed (OFFLINE,
+// DEVICE_UNBOUND), и Monitoring & Rules закрывает открытую тревогу
+// устройства по правилу основанием DEVICE_UNBOUND — тревога не остаётся
+// открытой навсегда и не напоминает об устройстве, которого в
+// организации больше нет. Задание напоминания отменено.
+func TestServe_DeviceUnbindClosesAlerts(t *testing.T) {
+	a, base := startApp(t)
+	require.NoError(t, run(context.Background(), []string{"migrate", "clickhouse", "up"}, io.Discard))
+	orgID, token := createOrgWithToken(t, a, base, uuid.New())
+	org := base + "/api/v1/organizations/" + orgID
+	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	deviceID, password := registerDevice(t, orgID, "R077-1")
+	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
+		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`, "")
+	require.Equal(t, http.StatusCreated, status, body)
+	publish := deviceClient(t, deviceID, password)
+	require.Equal(t, byte(0), publish(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
+
+	conn, err := pgx.Connect(t.Context(), a.db.AdminDSN)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, conn.Close(context.Background())) }()
+	var alertID string
+	require.Eventually(t, func() bool {
+		return conn.QueryRow(t.Context(), `SELECT alert_id::text FROM rules.alerts WHERE device_id = $1 AND state = 'FIRING'`,
+			deviceID).Scan(&alertID) == nil
+	}, 20*time.Second, 200*time.Millisecond, "тревога по правилу")
+
+	status, _, body = apiCall(t, http.MethodDelete, org+"/devices/"+deviceID, token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Eventually(t, func() bool {
+		var state, resolution string
+		return conn.QueryRow(t.Context(), `SELECT state, coalesce(resolution, '') FROM rules.alerts WHERE alert_id = $1`,
+			alertID).Scan(&state, &resolution) == nil && state == "RESOLVED" && resolution == "DEVICE_UNBOUND"
+	}, 20*time.Second, 200*time.Millisecond, "тревога отвязанного устройства закрыта")
+	var jobState string
+	require.NoError(t, conn.QueryRow(t.Context(), `
+		SELECT state::text FROM rules.river_job WHERE kind = 'monitoring_alert_repeat' AND args->>'alert_id' = $1`,
+		alertID).Scan(&jobState))
+	assert.Equal(t, "cancelled", jobState)
+}

@@ -50,3 +50,17 @@ func TestNewID(t *testing.T) {
 	assert.Equal(t, uuid.Version(7), a.Version())
 	assert.NotEqual(t, a, b)
 }
+
+// Тревога о потере связи — без правила, метрики, значения и порога, с
+// ключом подавления с пустым сегментом правила (одна открытая на
+// устройство).
+func TestNewOfflineAlert(t *testing.T) {
+	t.Parallel()
+	id, tenant, device, site := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	at := time.Date(2026, 10, 4, 12, 0, 0, 0, time.FixedZone("MSK", 3*3600))
+	assert.Equal(t, Alert{
+		ID: id, TenantID: tenant, DeviceID: device, SiteID: site, Kind: KindDeviceOffline, State: StateFiring,
+		DedupKey: tenant.String() + ":" + device.String() + "::DEVICE_OFFLINE", Severity: domain.SeverityWarning,
+		Seq: 5, TriggeredAt: at.UTC(),
+	}, NewOfflineAlert(id, tenant, device, site, 5, at))
+}

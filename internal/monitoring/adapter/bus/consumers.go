@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel/metric"
 
+	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/monitoring/app/alerts"
 	"alveola/internal/monitoring/domain"
 	"alveola/internal/platform/clock"
@@ -16,9 +18,14 @@ import (
 	ingestionport "alveola/internal/telemetry/ingestion/port"
 )
 
-// ReadingsConsumer — имя потребителя telemetry.validated в шине
-// (msgbus.Subscription.Consumer).
-const ReadingsConsumer = "monitoring.readings"
+// Имена потребителей в шине (msgbus.Subscription.Consumer).
+const (
+	// ReadingsConsumer — проверенные показания (telemetry.validated).
+	ReadingsConsumer = "monitoring.readings"
+	// StatusesConsumer — смена состояния связи (device.status.changed,
+	// R0.7.7).
+	StatusesConsumer = "monitoring.statuses"
+)
 
 // Consumers — подписки модуля.
 type Consumers struct {
@@ -63,6 +70,7 @@ func New(a *alerts.Service, clk clock.Clock, mp metric.MeterProvider) (*Consumer
 func (c *Consumers) Subscriptions() []msgbus.Subscription {
 	return []msgbus.Subscription{
 		{Topic: ingestionport.TopicTelemetryValidated, Consumer: ReadingsConsumer, Handler: c.HandleReading},
+		{Topic: runtimeport.TopicDeviceStatusChanged, Consumer: StatusesConsumer, Handler: c.HandleStatus},
 	}
 }
 
@@ -117,4 +125,46 @@ func (c *Consumers) HandleReading(ctx context.Context, e msgbus.Event) error {
 		}
 	}
 	return nil
+}
+
+// HandleStatus отрабатывает смену состояния связи устройства
+// (device.status.changed; C4 L4 10c/06-status-consumer.puml, reasonPolicy)
+// в объёме событий, которые Device Runtime публикует на R0 (R0.5.5):
+//
+//   - OFFLINE, HEARTBEAT_TIMEOUT — тревога о потере связи (FR-23, US-505);
+//   - ONLINE, RECONNECT — закрытие тревоги о потере связи (DEVICE_ONLINE);
+//   - OFFLINE, DEVICE_UNBOUND — закрытие всех открытых тревог устройства
+//     (DEVICE_UNBOUND) и сброс состояния оценки его правил;
+//   - прочее (UNKNOWN, неизвестная причина от более новой схемы) — не
+//     создаёт и не закрывает.
+//
+// CERTIFICATE_REVOKED и TENANT_SUSPENDED (06, раздел 3.4) Device Runtime
+// на R0 не публикует; их закрытие — с отзывом сертификатов (R1.6.2,
+// US-507, FR-22e). Повтор события идемпотентен: вторая тревога о потере
+// связи не создаётся (ключ подавления), закрывать уже закрытое нечего.
+func (c *Consumers) HandleStatus(ctx context.Context, e msgbus.Event) error {
+	v, err := msgbus.Decode[runtimeport.DeviceStatusChanged](e)
+	if err != nil {
+		return err
+	}
+	if v.TenantID != e.TenantID {
+		return msgbus.Defect(msgbus.FailureSchemaInvalid, errTenantMismatch)
+	}
+	switch {
+	case v.Status == runtimeport.StateOffline && v.Reason == runtimeport.ReasonHeartbeatTimeout:
+		site := uuid.Nil
+		if v.SiteID != nil {
+			site = *v.SiteID
+		}
+		at := v.ChangedAt.Time
+		if at.IsZero() {
+			at = c.clock.Now()
+		}
+		_, _, err = c.alerts.OnDeviceOffline(ctx, v.TenantID, v.DeviceID, site, at)
+	case v.Status == runtimeport.StateOnline && v.Reason == runtimeport.ReasonReconnect:
+		_, err = c.alerts.OnDeviceOnline(ctx, v.TenantID, v.DeviceID)
+	case v.Reason == runtimeport.ReasonDeviceUnbound:
+		_, err = c.alerts.OnDeviceUnbound(ctx, v.TenantID, v.DeviceID)
+	}
+	return err
 }

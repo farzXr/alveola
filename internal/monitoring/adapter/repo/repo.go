@@ -127,6 +127,15 @@ func (Repo) Reset(ctx context.Context, tx pgx.Tx, ruleID, deviceID uuid.UUID) er
 	return nil
 }
 
+// ResetDevice удаляет состояние оценки всех правил устройства
+// (alerts.StateStore): отвязанное устройство начинает с NORMAL.
+func (Repo) ResetDevice(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM rules.rule_eval_state WHERE device_id = $1`, deviceID); err != nil {
+		return fmt.Errorf("rules.rule_eval_state: сброс устройства: %w", err)
+	}
+	return nil
+}
+
 // NextSeq — следующий номер события тревоги (rules.alert_event_seq).
 func (Repo) NextSeq(ctx context.Context, tx pgx.Tx) (int64, error) {
 	var seq int64
@@ -263,6 +272,17 @@ func (Repo) RepeatInterval(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) (ti
 // (alerts.AlertRepository).
 func (Repo) LockOpenByRule(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) ([]domainalerts.Alert, error) {
 	return lockAlerts(ctx, tx, `rule_id = $1`, ruleID)
+}
+
+// LockOpenByDevice — открытые тревоги устройства видов kinds (пусто —
+// всех) с блокировкой строк (alerts.AlertRepository).
+func (Repo) LockOpenByDevice(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, kinds ...domainalerts.Kind) ([]domainalerts.Alert, error) {
+	names := make([]string, 0, len(kinds))
+	for _, k := range kinds {
+		names = append(names, string(k))
+	}
+	return lockAlerts(ctx, tx, `device_id = $1 AND (coalesce(cardinality($2::text[]), 0) = 0 OR kind = ANY($2))`,
+		deviceID, names)
 }
 
 // lockAlerts — открытые тревоги по условию where с блокировкой строк до

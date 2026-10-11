@@ -352,3 +352,27 @@ func TestRecovery_CancelsReminders(t *testing.T) {
 	require.Len(t, events, 1)
 	assert.Equal(t, "SYSTEM", events[0].Payload.ActorType)
 }
+
+// R0.7.7: тревога о потере связи напоминает с периодом по умолчанию
+// организации — 60 минут (правила, откуда брать период, у неё нет;
+// 10c/06, offlineRepeatRule); напоминание идёт и при замолчавшем
+// устройстве — по времени, а не по показаниям.
+func TestRepeat_OfflineAlertRemindsHourly(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	start := e.clock.Now()
+	a, created, err := e.svc.OnDeviceOffline(t.Context(), e.tenant, e.device, uuid.Nil, start)
+	require.NoError(t, err)
+	require.True(t, created)
+	assert.Equal(t, []job{{state: "scheduled", scheduled: start.Add(time.Hour), expected: 0, queue: jobs.QueueCritical}},
+		e.jobs(t, a.ID))
+	e.clock.Advance(time.Hour)
+	e.due(t, a.ID)
+	require.Eventually(t, func() bool {
+		idx, _ := e.triggered(t, a.ID)
+		return len(idx) == 2
+	}, 20*time.Second, 100*time.Millisecond)
+	js := e.jobs(t, a.ID)
+	require.Len(t, js, 2)
+	assert.Equal(t, start.Add(2*time.Hour), js[1].scheduled, "следующее — через час от напоминания")
+}

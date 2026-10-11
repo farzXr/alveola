@@ -10,8 +10,9 @@
 //
 // Объём: срабатывание с подавлением повтора (R0.3.5, R0.7.3), закрытие
 // тревог удалённого правила (R0.7.3), напоминания (R0.7.4),
-// подтверждение (R0.7.5), закрытие по подтверждённому возврату (R0.7.6).
-// Тревога о потере связи — R0.7.7.
+// подтверждение (R0.7.5), закрытие по подтверждённому возврату (R0.7.6),
+// тревога о потере связи и закрытие тревог по возврату в сеть и отвязке
+// устройства (R0.7.7).
 package alerts
 
 import (
@@ -63,6 +64,8 @@ type StateStore interface {
 	LoadBatch(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) (map[uuid.UUID]eval.State, error)
 	Save(ctx context.Context, tx pgx.Tx, ruleID, deviceID uuid.UUID, st eval.State, at time.Time) error
 	Reset(ctx context.Context, tx pgx.Tx, ruleID, deviceID uuid.UUID) error
+	// ResetDevice удаляет состояние оценки всех правил устройства.
+	ResetDevice(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID) error
 }
 
 // AlertRepository — тревоги (10c/12). Методы работают в транзакции
@@ -80,6 +83,9 @@ type AlertRepository interface {
 	// LockOpenByRule — открытые тревоги правила с блокировкой строк до
 	// конца транзакции.
 	LockOpenByRule(ctx context.Context, tx pgx.Tx, ruleID uuid.UUID) ([]domainalerts.Alert, error)
+	// LockOpenByDevice — открытые тревоги устройства видов kinds (пусто —
+	// всех видов) с блокировкой строк.
+	LockOpenByDevice(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, kinds ...domainalerts.Kind) ([]domainalerts.Alert, error)
 	// SaveLifecycle записывает состояние, подтверждение, закрытие, номер
 	// события и номер повтора тревоги.
 	SaveLifecycle(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) error
@@ -309,10 +315,14 @@ func (s *Service) Remind(ctx context.Context, tenantID, alertID uuid.UUID, expec
 	return nil
 }
 
-// repeatInterval — период следующего напоминания по тревоге a: текущий
-// период правила; правила нет — напоминаний больше нет (его открытые
-// тревоги закрывает удаление, R0.7.3).
+// repeatInterval — период следующего напоминания по тревоге a: у
+// тревоги о потере связи — умолчание организации (R0.7.7), у тревоги по
+// правилу — текущий период правила; правила нет — напоминаний больше нет
+// (его открытые тревоги закрывает удаление, R0.7.3).
 func (s *Service) repeatInterval(ctx context.Context, tx pgx.Tx, a domainalerts.Alert) (time.Duration, error) {
+	if a.Kind == domainalerts.KindDeviceOffline {
+		return domainalerts.OfflineRepeatInterval, nil
+	}
 	interval, ok, err := s.rules.RepeatInterval(ctx, tx, a.RuleID)
 	if err != nil || !ok {
 		return 0, err
@@ -346,6 +356,109 @@ func (s *Service) onRecoveryConfirmed(ctx context.Context, tx pgx.Tx, rule domai
 	}
 	_, err = s.changeState(ctx, tx, a, domainalerts.System)
 	return err
+}
+
+// OnDeviceOffline — устройство не прислало признак живости дольше порога
+// (device.status.changed: OFFLINE, HEARTBEAT_TIMEOUT; FR-23, US-505):
+// тревога о потере связи создаётся сразу, без выдержки, с собственным
+// alert_id, событием AlertTriggered и первым напоминанием через
+// OfflineRepeatInterval — в одной транзакции (10c/09, offlineFlow).
+// Открытая тревога о потере связи уже есть (повтор события, повторный
+// засев индекса присутствия) — новая не создаётся (решение Decide,
+// частичный индекс); возвращается false. at — момент обнаружения
+// (changed_at события).
+func (s *Service) OnDeviceOffline(ctx context.Context, tenantID, deviceID, siteID uuid.UUID, at time.Time) (domainalerts.Alert, bool, error) {
+	var (
+		created domainalerts.Alert
+		ok      bool
+	)
+	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		existing, err := s.alerts.FindOpenByDedupKey(ctx, tx,
+			domainalerts.DedupKey(tenantID, deviceID, uuid.Nil, domainalerts.KindDeviceOffline))
+		if err != nil {
+			return err
+		}
+		if domainalerts.Decide(existing) == domainalerts.ActionUpdateSilently {
+			return nil
+		}
+		seq, err := s.alerts.NextSeq(ctx, tx)
+		if err != nil {
+			return err
+		}
+		id, err := domainalerts.NewID()
+		if err != nil {
+			return fmt.Errorf("monitoring: идентификатор тревоги: %w", err)
+		}
+		a := domainalerts.NewOfflineAlert(id, tenantID, deviceID, siteID, seq, at)
+		inserted, err := s.alerts.InsertOpen(ctx, tx, a)
+		if err != nil || !inserted {
+			return err
+		}
+		if err := s.publishTriggered(ctx, tx, a); err != nil {
+			return err
+		}
+		if err := s.schedule(ctx, tx, a, domainalerts.OfflineRepeatInterval); err != nil {
+			return err
+		}
+		created, ok = a, true
+		return nil
+	})
+	if err != nil {
+		return domainalerts.Alert{}, false, fmt.Errorf("monitoring: тревога о потере связи: %w", err)
+	}
+	return created, ok, nil
+}
+
+// OnDeviceOnline — устройство вернулось в сеть (ONLINE, RECONNECT):
+// открытая тревога о потере связи закрывается основанием DEVICE_ONLINE
+// (10c/06, reasonPolicy). Тревоги по правилам не трогаются: их закрывает
+// возврат значения за гистерезис (R0.7.6). Возвращает число закрытых.
+func (s *Service) OnDeviceOnline(ctx context.Context, tenantID, deviceID uuid.UUID) (int, error) {
+	return s.closeDevice(ctx, tenantID, deviceID, domainalerts.ResolutionDeviceOnline, false, domainalerts.KindDeviceOffline)
+}
+
+// OnDeviceUnbound — устройство отвязано от организации (OFFLINE,
+// DEVICE_UNBOUND): все открытые тревоги устройства — и о потере связи, и
+// по правилам — закрываются основанием DEVICE_UNBOUND, состояние оценки
+// его правил сбрасывается (06-data-contracts.md, раздел 3.4: «активные
+// тревоги устройства закрываются… иначе они остались бы в состоянии
+// FIRING навсегда»; 10c/06, closeOnAdminActionRule). Возвращает число
+// закрытых.
+func (s *Service) OnDeviceUnbound(ctx context.Context, tenantID, deviceID uuid.UUID) (int, error) {
+	return s.closeDevice(ctx, tenantID, deviceID, domainalerts.ResolutionDeviceUnbound, true)
+}
+
+// closeDevice закрывает открытые тревоги устройства видов kinds (пусто —
+// всех) основанием r; resetStates — заодно сбросить состояние оценки
+// правил устройства.
+func (s *Service) closeDevice(ctx context.Context, tenantID, deviceID uuid.UUID, r domainalerts.Resolution,
+	resetStates bool, kinds ...domainalerts.Kind) (int, error) {
+	var closed int
+	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		closed = 0
+		open, err := s.alerts.LockOpenByDevice(ctx, tx, deviceID, kinds...)
+		if err != nil {
+			return err
+		}
+		now := s.clock.Now()
+		for _, a := range open {
+			if err := a.Resolve(r, now); err != nil {
+				return err
+			}
+			if _, err := s.changeState(ctx, tx, a, domainalerts.System); err != nil {
+				return err
+			}
+			closed++
+		}
+		if resetStates {
+			return s.states.ResetDevice(ctx, tx, deviceID)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, fmt.Errorf("monitoring: закрытие тревог устройства: %w", err)
+	}
+	return closed, nil
 }
 
 // CloseRuleAlerts закрывает открытые тревоги удалённого правила ruleID
