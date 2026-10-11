@@ -286,6 +286,10 @@ secrets: ## Шаг 2: gitleaks по всей истории изменений
 test: ## Шаг 3: модульные тесты с детектором состязаний
 	$(GO) test -race ./...
 
+.PHONY: firmware-test
+firmware-test: ## Хостовый тест логики прошивки тестового устройства (alveola_core, системный cc)
+	$(MAKE) -C firmware/alveola-device/components/alveola_core/test
+
 # --- Шаг 11. Integration ----------------------------------------------
 
 .PHONY: test-integration

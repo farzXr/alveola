@@ -31,3 +31,13 @@ node_modules/
 .turbo/
 /apps/web/dist/
 *.tsbuildinfo
+
+# Прошивка тестового устройства (R0.3.10): каталоги сборки ESP-IDF и
+# хостового теста, конфигурация с паролем Wi-Fi и токеном устройства
+# (idf.py menuconfig пишет их в sdkconfig — в репозиторий только
+# sdkconfig.defaults), загруженные компоненты.
+firmware/**/build/
+firmware/**/sdkconfig
+firmware/**/sdkconfig.old
+firmware/**/managed_components/
+firmware/**/dependencies.lock

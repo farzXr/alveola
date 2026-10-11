@@ -1,0 +1,54 @@
+menu "Alveola"
+
+    config ALVEOLA_WIFI_SSID
+        string "Wi-Fi: имя сети"
+        default ""
+
+    config ALVEOLA_WIFI_PASSWORD
+        string "Wi-Fi: пароль"
+        default ""
+
+    config ALVEOLA_MQTT_URI
+        string "Брокер: слушатель устройств"
+        default "mqtt://192.168.1.10:1883"
+        help
+            Слушатель устройств EMQX (deploy/emqx, порт 1883): в staging —
+            внешний адрес сервиса emqx-devices. На R0 — без TLS; с R1.1.4 —
+            mqtts:// на 8883 со взаимной аутентификацией.
+
+    config ALVEOLA_DEVICE_ID
+        string "Устройство: device_id"
+        default ""
+        help
+            Строка device_id из вывода alveola device token: идентификатор
+            клиента MQTT, имя пользователя и subject токена.
+
+    config ALVEOLA_DEVICE_TOKEN
+        string "Устройство: токен"
+        default ""
+        help
+            Строка password из вывода alveola device token (JWT HS256,
+            срок 90 суток). Хранится во флеше открытым текстом — только
+            для тестового контура R0; с R1.1.4 — сертификат с ключом в
+            периферии DS.
+
+    config ALVEOLA_TELEMETRY_INTERVAL_SEC
+        int "Интервал передачи показаний, с"
+        range 10 3600
+        default 30
+        help
+            FR-18: от 10 до 3600 с, по умолчанию 30.
+
+    config ALVEOLA_SNTP_SERVER
+        string "Сервер точного времени"
+        default "pool.ntp.org"
+
+    config ALVEOLA_I2C_SDA_GPIO
+        int "I2C: SDA"
+        default 8
+
+    config ALVEOLA_I2C_SCL_GPIO
+        int "I2C: SCL"
+        default 9
+
+endmenu

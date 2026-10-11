@@ -92,6 +92,11 @@ jobs:
           go-version-file: go.mod
       - name: go test -race
         run: make test
+      # Логика прошивки тестового устройства (R0.3.10): разбор ответа
+      # датчика и тела публикаций, эталон — тот же, что у теста
+      # симулятора. Сама прошивка собирается в ESP-IDF (поток П).
+      - name: Хостовый тест прошивки
+        run: make firmware-test
 
   contracts:
     name: 4. Contract tests

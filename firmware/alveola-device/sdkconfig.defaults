@@ -1,0 +1,15 @@
+# Значения по умолчанию конфигурации ESP-IDF (R0.3.10). Параметры сети,
+# брокера и устройства — меню «Alveola» (idf.py menuconfig, main/Kconfig.projbuild).
+CONFIG_IDF_TARGET="esp32s3"
+# MQTT 5 (решение ОВ-10): EMQX отвечает кодами причины, по которым видно
+# отказ ACL и ограничение частоты.
+CONFIG_MQTT_PROTOCOL_5=y
+# Флеш DevKitC-1 — не меньше 8 МБ (R0.0.6, входной контроль).
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+# Журнал — уровень INFO: показания и коды отказов видны в мониторе
+# (idf.py monitor), отладочный шум стека — нет.
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+# Одна прикладная партиция 1,5 МБ: образ с Wi-Fi, MQTT 5 и SNTP занимает
+# около 0,9 МБ, и в стандартной партиции 1 МБ свободно лишь 11 %. Две
+# партиции A/B для обновления по воздуху — R1.0.3 (решение ОВ-10).
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y

@@ -1,0 +1,124 @@
+package sim_test
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
+	"alveola/internal/telemetry/ingestion/app/pipeline"
+	"alveola/test/devicesim/sim"
+)
+
+// goldenDir — эталонные тела публикаций прошивки (alveola_core): их же
+// сравнивает с выводом C-кода host test прошивки.
+const goldenDir = "../../../firmware/alveola-device/components/alveola_core/test"
+
+func decode(t *testing.T, device uuid.UUID, body []byte) (r struct {
+	CO2, T, H float32
+	Measured  time.Time
+	Firmware  string
+	Buffered  bool
+}) {
+	t.Helper()
+	got, err := ingestionmqtt.Decoder{}.Decode(pipeline.RawMessage{
+		Key: []byte(device.String()), Value: body, ReceivedAt: time.Now(),
+	})
+	require.NoError(t, err, string(body))
+	r.CO2, r.T, r.H = got.CO2PPM, got.TemperatureC, got.HumidityPct
+	r.Measured, r.Firmware, r.Buffered = got.MeasuredAt, got.FirmwareVersion, got.Buffered
+	return r
+}
+
+// Тело показания симулятора разбирает декодер конвейера приёма (R0.3.4):
+// формат симулятора и сервера — один.
+func TestTelemetry_DecodedByIngestion(t *testing.T) {
+	t.Parallel()
+	device := uuid.New()
+	at := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
+	body, err := json.Marshal(sim.NewGenerator(sim.ScenarioExceed, 1).Next(at, "devicesim-0.1.0"))
+	require.NoError(t, err)
+	r := decode(t, device, body)
+	assert.InDelta(t, 1400, r.CO2, 50)
+	assert.Equal(t, at, r.Measured.UTC())
+	assert.Equal(t, "devicesim-0.1.0", r.Firmware)
+	assert.False(t, r.Buffered)
+}
+
+// Эталонное тело прошивки (golden_telemetry.json) разбирается декодером
+// конвейера приёма с ожидаемыми значениями; эталон признака живости —
+// корректный JSON с полями DeviceHeartbeat.avsc.
+func TestFirmwareGolden_DecodedByIngestion(t *testing.T) {
+	t.Parallel()
+	body, err := os.ReadFile(filepath.Join(goldenDir, "golden_telemetry.json"))
+	require.NoError(t, err)
+	r := decode(t, uuid.New(), []byte(strings.TrimSpace(string(body))))
+	assert.InDelta(t, 1250.0, r.CO2, 0.01)
+	assert.InDelta(t, 23.4, r.T, 0.01)
+	assert.InDelta(t, 41.7, r.H, 0.01)
+	assert.Equal(t, time.UnixMilli(1790845200000).UTC(), r.Measured.UTC())
+	assert.Equal(t, "0.1.0", r.Firmware)
+
+	hbBody, err := os.ReadFile(filepath.Join(goldenDir, "golden_heartbeat.json"))
+	require.NoError(t, err)
+	var hb map[string]any
+	require.NoError(t, json.Unmarshal(hbBody, &hb))
+	assert.InDelta(t, 1790845200000, hb["sent_at"], 0)
+	assert.Equal(t, "0.1.0", hb["firmware_version"])
+	assert.InDelta(t, 3600, hb["uptime_sec"], 0)
+	assert.InDelta(t, -61, hb["rssi_dbm"], 0)
+	assert.NotContains(t, hb, "device_id", "device_id проставляет платформа")
+}
+
+// Значения сценариев — в своих диапазонах, ряд воспроизводим по зерну.
+func TestGenerator(t *testing.T) {
+	t.Parallel()
+	at := time.Now()
+	normal, exceed := sim.NewGenerator(sim.ScenarioNormal, 7), sim.NewGenerator(sim.ScenarioExceed, 7)
+	for range 200 {
+		n, e := normal.Next(at, ""), exceed.Next(at, "")
+		assert.InDelta(t, 600, n.CO2PPM, 50)
+		assert.Less(t, n.CO2PPM, 1000.0, "норма ниже порога правила")
+		assert.InDelta(t, 1400, e.CO2PPM, 50)
+		assert.Greater(t, e.CO2PPM, 1000.0, "превышение выше порога правила")
+		assert.InDelta(t, 22, n.TemperatureC, 0.5)
+		assert.InDelta(t, 45, n.HumidityPct, 3)
+	}
+	a, b := sim.NewGenerator(sim.ScenarioNormal, 42), sim.NewGenerator(sim.ScenarioNormal, 42)
+	assert.Equal(t, a.Next(at, "x"), b.Next(at, "x"))
+}
+
+func TestParseTokenOutput(t *testing.T) {
+	t.Parallel()
+	out := `device_id: 01a10167-d884-79c9-9040-94e8d36b1c93
+client_id: 01a10167-d884-79c9-9040-94e8d36b1c93
+username: 01a10167-d884-79c9-9040-94e8d36b1c93
+password: test-token
+expires_at: 2027-01-01T10:55:45Z
+`
+	c, err := sim.ParseTokenOutput(strings.NewReader(out))
+	require.NoError(t, err)
+	assert.Equal(t, uuid.MustParse("01a10167-d884-79c9-9040-94e8d36b1c93"), c.DeviceID)
+	assert.Equal(t, "test-token", c.Token)
+
+	_, err = sim.ParseTokenOutput(strings.NewReader("device_id: не-uuid\npassword: x\n"))
+	require.Error(t, err)
+	_, err = sim.ParseTokenOutput(strings.NewReader("tenant_id: x\n"))
+	require.Error(t, err)
+}
+
+func TestParseScenario(t *testing.T) {
+	t.Parallel()
+	s, err := sim.ParseScenario("exceed")
+	require.NoError(t, err)
+	assert.Equal(t, sim.ScenarioExceed, s)
+	_, err = sim.ParseScenario("storm")
+	require.Error(t, err)
+}
