@@ -82,9 +82,63 @@ type Config struct {
 	// Seed — зерно генератора значений; 0 — из идентификатора устройства
 	// (воспроизводимый ряд для одного устройства).
 	Seed uint64
+	// BufferSize — показаний в буфере при потере связи (FR-18b, R1.2.4);
+	// 0 — DefaultBufferSize, как у прошивки.
+	BufferSize int
+	// DrainInterval — период досылки показаний из буфера после
+	// восстановления связи; 0 — DefaultDrainInterval.
+	DrainInterval time.Duration
 	// Logger — журнал; nil — slog.Default().
 	Logger *slog.Logger
 }
+
+// DefaultBufferSize — ёмкость буфера показаний: 2 ч при 30 с (FR-18b),
+// как ALVEOLA_BUFFER_CAPACITY прошивки.
+const DefaultBufferSize = 240
+
+// DefaultDrainInterval — досылка буфера: одно показание раз в 1,5 с — ниже
+// предела частоты слушателя устройств (1 сообщение в секунду) вместе с
+// признаком живости и текущими показаниями, как у прошивки.
+const DefaultDrainInterval = 1500 * time.Millisecond
+
+// Buffer — кольцо показаний при потере связи (как alveola_buffer_t
+// прошивки): при переполнении вытесняется самое старое.
+type Buffer struct {
+	items   []Telemetry
+	size    int
+	Dropped int
+}
+
+// NewBuffer — буфер на size показаний.
+func NewBuffer(size int) *Buffer { return &Buffer{size: size} }
+
+// Push добавляет показание с отметкой «из буфера».
+func (b *Buffer) Push(t Telemetry) {
+	t.Buffered = true
+	if len(b.items) == b.size {
+		b.items = b.items[1:]
+		b.Dropped++
+	}
+	b.items = append(b.items, t)
+}
+
+// Peek — самое старое показание; false — буфер пуст.
+func (b *Buffer) Peek() (Telemetry, bool) {
+	if len(b.items) == 0 {
+		return Telemetry{}, false
+	}
+	return b.items[0], true
+}
+
+// Pop извлекает самое старое показание (после подтверждения брокером).
+func (b *Buffer) Pop() {
+	if len(b.items) > 0 {
+		b.items = b.items[1:]
+	}
+}
+
+// Len — показаний в буфере.
+func (b *Buffer) Len() int { return len(b.items) }
 
 // Telemetry — тело публикации в devices/{device_id}/telemetry: формат,
 // который разбирает конвейер приёма (R0.3.4), тот же, что у прошивки
@@ -159,6 +213,11 @@ type Stats struct {
 	Commands int
 	// Interval — интервал показаний на момент остановки (меняет команда).
 	Interval time.Duration
+	// Buffered — показания, досланные из буфера после потери связи
+	// (R1.2.4); Pending — оставшиеся в буфере; Dropped — вытесненные.
+	Buffered int
+	Pending  int
+	Dropped  int
 }
 
 // Command — тело команды devices/{device_id}/commands (06-data-contracts.md,
@@ -203,8 +262,8 @@ func ApplyCommand(c Command, now time.Time) (CommandAck, time.Duration) {
 // отмены ctx или до публикации Count показаний. Публикация — QoS 1:
 // отказ брокера (код причины PUBACK ≥ 0x80 — например, чужой топик) —
 // ошибка ErrRejected. Потеря связи — повторное подключение autopaho;
-// сообщения, пришедшиеся на перерыв, пропускаются (буфер устройства — R1)
-// и в Stats не учитываются.
+// показания, пришедшиеся на перерыв, копятся в буфере и досылаются с
+// отметкой «из буфера» (FR-18b, R1.2.4), признаки живости пропускаются.
 func Run(ctx context.Context, cfg Config) (Stats, error) {
 	cfg = withDefaults(cfg)
 	if cfg.DeviceID == uuid.Nil || cfg.TLS == nil || len(cfg.TLS.Certificates) == 0 {
@@ -282,10 +341,18 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 	gen := NewGenerator(cfg.Scenario, cfg.Seed)
 	start := time.Now()
 	stats := Stats{Interval: cfg.Interval}
+	buffer := NewBuffer(cfg.BufferSize)
+	// finish — итог с состоянием буфера на момент остановки.
+	finish := func() Stats {
+		stats.Pending, stats.Dropped = buffer.Len(), buffer.Dropped
+		return stats
+	}
 	telemetry := time.NewTicker(cfg.Interval)
 	defer telemetry.Stop()
 	heartbeat := time.NewTicker(cfg.HeartbeatInterval)
 	defer heartbeat.Stop()
+	drain := time.NewTicker(cfg.DrainInterval)
+	defer drain.Stop()
 
 	publish := func(topic string, body any) error {
 		payload, err := json.Marshal(body)
@@ -311,7 +378,13 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 	sendTelemetry := func() error {
 		t := gen.Next(time.Now(), cfg.FirmwareVersion)
 		if err := publish("devices/"+id+"/telemetry", t); err != nil {
-			return ignoreSkipped(err)
+			if errors.Is(err, errSkipped) {
+				// Нет связи — в буфер (FR-18b): показание дойдёт с
+				// отметкой «из буфера» и временем измерения.
+				buffer.Push(t)
+				return nil
+			}
+			return err
 		}
 		stats.Telemetry++
 		log.Info("показание опубликовано", "co2_ppm", t.CO2PPM, "temperature_c", t.TemperatureC,
@@ -331,22 +404,40 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 	// Первые сообщения — сразу: устройство после включения не ждёт
 	// полного интервала.
 	if err := sendHeartbeat(); err != nil {
-		return stats, err
+		return finish(), err
 	}
 	if err := sendTelemetry(); err != nil {
-		return stats, err
+		return finish(), err
 	}
 	for cfg.Count == 0 || stats.Telemetry < cfg.Count {
 		select {
 		case <-ctx.Done():
-			return stats, nil
+			return finish(), nil
 		case <-telemetry.C:
 			if err := sendTelemetry(); err != nil {
-				return stats, err
+				return finish(), err
 			}
 		case <-heartbeat.C:
 			if err := sendHeartbeat(); err != nil {
-				return stats, err
+				return finish(), err
+			}
+		case <-drain.C:
+			// Досылка — самое старое показание; извлекается только после
+			// подтверждения брокером (publish ждёт PUBACK).
+			t, ok := buffer.Peek()
+			if !ok {
+				continue
+			}
+			if err := publish("devices/"+id+"/telemetry", t); err != nil {
+				if err := ignoreSkipped(err); err != nil {
+					return finish(), err
+				}
+				continue
+			}
+			buffer.Pop()
+			stats.Buffered++
+			if buffer.Len() == 0 {
+				log.Info("буфер показаний дослан", "buffered", stats.Buffered, "dropped", buffer.Dropped)
 			}
 		case c := <-commands:
 			ack, interval := ApplyCommand(c, time.Now())
@@ -358,7 +449,7 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 				// Нет связи — подтверждение не ушло; платформа повторит
 				// команду при возврате на связь (она идемпотентна).
 				if err := ignoreSkipped(err); err != nil {
-					return stats, err
+					return finish(), err
 				}
 				continue
 			}
@@ -366,7 +457,7 @@ func Run(ctx context.Context, cfg Config) (Stats, error) {
 			log.Info("команда исполнена", "command_id", c.CommandID, "status", ack.Status, "interval", stats.Interval)
 		}
 	}
-	return stats, nil
+	return finish(), nil
 }
 
 // ErrRejected — брокер отверг публикацию (код причины PUBACK ≥ 0x80:
@@ -393,6 +484,12 @@ func withDefaults(cfg Config) Config {
 	}
 	if cfg.Scenario == "" {
 		cfg.Scenario = ScenarioNormal
+	}
+	if cfg.BufferSize <= 0 {
+		cfg.BufferSize = DefaultBufferSize
+	}
+	if cfg.DrainInterval <= 0 {
+		cfg.DrainInterval = DefaultDrainInterval
 	}
 	if cfg.FirmwareVersion == "" {
 		cfg.FirmwareVersion = "devicesim-0.1.0"

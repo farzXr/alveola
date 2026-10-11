@@ -136,3 +136,32 @@ func TestApplyCommand(t *testing.T) {
 		assert.Zero(t, interval)
 	}
 }
+
+// Буфер показаний (FR-18b): час без связи при 30 с — 120 показаний в
+// порядке измерения с отметкой «из буфера»; при переполнении вытесняются
+// самые старые.
+func TestBuffer(t *testing.T) {
+	t.Parallel()
+	b := sim.NewBuffer(sim.DefaultBufferSize)
+	assert.GreaterOrEqual(t, sim.DefaultBufferSize*30, 2*3600, "FR-18b: не меньше 2 ч при 30 с")
+	for i := range 120 {
+		b.Push(sim.Telemetry{MeasuredAt: int64(i)})
+	}
+	assert.Equal(t, 120, b.Len())
+	for i := range 120 {
+		tm, ok := b.Peek()
+		require.True(t, ok)
+		assert.Equal(t, int64(i), tm.MeasuredAt)
+		assert.True(t, tm.Buffered)
+		b.Pop()
+	}
+	_, ok := b.Peek()
+	assert.False(t, ok)
+	small := sim.NewBuffer(3)
+	for i := range 5 {
+		small.Push(sim.Telemetry{MeasuredAt: int64(i)})
+	}
+	tm, _ := small.Peek()
+	assert.Equal(t, int64(2), tm.MeasuredAt)
+	assert.Equal(t, 2, small.Dropped)
+}

@@ -270,6 +270,46 @@ const char *alveola_command_decide(const alveola_command_t *c, int64_t now_ms, i
  * FAILED с кодом. Возвращает длину либо -1, если буфер мал. */
 int alveola_command_ack_json(char *buf, size_t size, const char *command_id, const char *error, int interval_sec);
 
+/* ---- Буфер показаний при потере связи (R1.2.4, buffer.c) ----
+ *
+ * FR-18b: устройство сохраняет показания в собственной памяти при потере
+ * связи и передаёт их после восстановления с отметкой «из буфера» — не
+ * меньше 2 часов при интервале 30 с (US-404 — час, 120 показаний).
+ * Кольцо в ОЗУ: при переполнении вытесняется самое старое показание
+ * (свежие данные ценнее), счётчик вытесненных — для журнала. Буфер
+ * переживает обрыв связи, но не пропадание питания (раздел 4.6 R1.2.4).
+ */
+
+/* Ёмкость: 2 ч при 30 с (FR-18b). */
+#define ALVEOLA_BUFFER_CAPACITY 240
+
+typedef struct {
+    alveola_reading_t reading;
+    int64_t measured_at_ms; /* < 0 — часы не синхронизированы */
+} alveola_buffered_t;
+
+typedef struct {
+    alveola_buffered_t items[ALVEOLA_BUFFER_CAPACITY];
+    size_t head;  /* индекс самого старого */
+    size_t count;
+    uint32_t dropped; /* вытеснено при переполнении */
+} alveola_buffer_t;
+
+void alveola_buffer_init(alveola_buffer_t *b);
+
+/* Добавляет показание; при полном буфере вытесняет самое старое. */
+void alveola_buffer_push(alveola_buffer_t *b, const alveola_reading_t *r, int64_t measured_at_ms);
+
+/* Самое старое показание без извлечения; false — буфер пуст. Извлекается
+ * только после подтверждения брокером (alveola_buffer_pop): показание,
+ * публикация которого оборвалась, не теряется. */
+bool alveola_buffer_peek(const alveola_buffer_t *b, alveola_buffered_t *out);
+
+/* Извлекает самое старое показание. */
+void alveola_buffer_pop(alveola_buffer_t *b);
+
+size_t alveola_buffer_count(const alveola_buffer_t *b);
+
 #ifdef __cplusplus
 }
 #endif

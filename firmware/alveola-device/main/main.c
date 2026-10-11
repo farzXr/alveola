@@ -16,7 +16,8 @@
  * Доверие к точке входа и брокеру — корень серверов, встроенный в образ
  * (main/certs/server-root.crt). Обновление по воздуху — main/ota.c
  * (R1.2.2): проверка на сервере OTA, A/B, самопроверка после подключения
- * к брокеру. Буфер показаний при потере связи — R1.2.4.
+ * к брокеру. При потере связи показания копятся в буфере (240 — 2 ч при
+ * 30 с) и досылаются с отметкой «из буфера» (FR-18b, R1.2.4).
  */
 #include <inttypes.h>
 #include <stdio.h>
@@ -54,6 +55,21 @@ static const char *TAG = "alveola";
 
 #define WIFI_CONNECTED_BIT BIT0
 #define MQTT_CONNECTED_BIT BIT1
+/* Брокер подтвердил публикацию показания из буфера (R1.2.4). */
+#define BUFFER_ACK_BIT BIT2
+
+/* Буфер показаний при потере связи (FR-18b, R1.2.4): только задача
+ * показаний; msg_id ожидающей подтверждения публикации из буфера — для
+ * обработчика события. */
+static alveola_buffer_t s_buffer;
+static volatile int s_buffer_msg_id = -1;
+
+/* Досылка буфера: одно показание раз в 1,5 с — вместе с признаком живости
+ * и текущими показаниями меньше 1 сообщения в секунду, предела частоты
+ * слушателя устройств (deploy/emqx/emqx.conf, messages_rate). 240
+ * показаний досылаются за 6 минут. */
+#define BUFFER_DRAIN_PERIOD_US 1500000
+#define BUFFER_ACK_TIMEOUT_MS 10000
 
 static EventGroupHandle_t state;
 static esp_mqtt_client_handle_t mqtt;
@@ -227,6 +243,9 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         break;
     case MQTT_EVENT_PUBLISHED:
         ESP_LOGD(TAG, "MQTT: брокер подтвердил msg_id=%d", ev->msg_id);
+        if (ev->msg_id == s_buffer_msg_id) {
+            xEventGroupSetBits(state, BUFFER_ACK_BIT);
+        }
         /* Первая подтверждённая публикация после загрузки нового образа —
          * самопроверка пройдена: mTLS к брокеру, сертификат принят, hook
          * разрешает публикации (R1.0.3, раздел 4.6.1). */
@@ -371,7 +390,8 @@ static void cert_task(void *arg)
 }
 
 /* publish — QoS 1: брокер подтверждает приём (PUBACK). Без связи
- * показание не ставится в очередь клиента: буфер — R1. */
+ * сообщение не ставится в очередь клиента: показания при потере связи
+ * копит буфер задачи показаний (R1.2.4), признак живости не копится. */
 static void publish(const char *topic, const char *body, int len)
 {
     xSemaphoreTake(mqtt_lock, portMAX_DELAY);
@@ -383,38 +403,91 @@ static void publish(const char *topic, const char *body, int len)
     xSemaphoreGive(mqtt_lock);
 }
 
+/* drain_one досылает самое старое показание буфера с отметкой «из
+ * буфера» и извлекает его, только когда брокер подтвердил публикацию
+ * (PUBACK): обрыв посреди досылки показание не теряет — оно уйдёт снова
+ * (повтор безвреден: показание с тем же measured_at, R1.2.4). */
+static void drain_one(void)
+{
+    alveola_buffered_t item;
+    if (!alveola_buffer_peek(&s_buffer, &item)) {
+        return;
+    }
+    char body[192];
+    int n = alveola_telemetry_json(body, sizeof body, &item.reading, item.measured_at_ms, ota_running_version(), true);
+    if (n <= 0) {
+        alveola_buffer_pop(&s_buffer);
+        return;
+    }
+    xEventGroupClearBits(state, BUFFER_ACK_BIT);
+    xSemaphoreTake(mqtt_lock, portMAX_DELAY);
+    int id = -1;
+    if (mqtt != NULL && (xEventGroupGetBits(state) & MQTT_CONNECTED_BIT) != 0) {
+        id = esp_mqtt_client_publish(mqtt, topic_telemetry, body, n, 1, 0);
+        s_buffer_msg_id = id;
+    }
+    xSemaphoreGive(mqtt_lock);
+    if (id < 0) {
+        return;
+    }
+    EventBits_t bits = xEventGroupWaitBits(state, BUFFER_ACK_BIT, pdTRUE, pdTRUE, pdMS_TO_TICKS(BUFFER_ACK_TIMEOUT_MS));
+    s_buffer_msg_id = -1;
+    if ((bits & BUFFER_ACK_BIT) != 0) {
+        alveola_buffer_pop(&s_buffer);
+        if (alveola_buffer_count(&s_buffer) == 0) {
+            ESP_LOGI(TAG, "буфер показаний дослан полностью");
+        }
+    }
+}
+
 static void telemetry_task(void *arg)
 {
     alveola_reading_t last = {0};
     bool have = false;
-    int64_t last_send_us = 0;
+    int64_t last_send_us = 0, last_read_us = 0, last_drain_us = 0;
     bool sent = false;
+    alveola_buffer_init(&s_buffer);
     for (;;) {
-        alveola_reading_t r;
-        esp_err_t err = scd41_read(&r);
-        if (err == ESP_OK) {
-            last = r;
-            have = true;
-        } else if (err != ESP_ERR_NOT_FINISHED) {
-            ESP_LOGW(TAG, "SCD41: %s", esp_err_to_name(err));
-        }
-        /* Отправляется последнее измерение: датчик меряет раз в 5 с,
-         * интервал передачи — от 10 с (FR-18). */
         int64_t now_us = esp_timer_get_time();
-        /* Интервал читается на каждом шаге: команда смены интервала
-         * действует со следующей передачи, без перезапуска задачи. */
+        /* Датчик меряет раз в 5 с. */
+        if (last_read_us == 0 || now_us - last_read_us >= 5000000) {
+            last_read_us = now_us;
+            alveola_reading_t r;
+            esp_err_t err = scd41_read(&r);
+            if (err == ESP_OK) {
+                last = r;
+                have = true;
+            } else if (err != ESP_ERR_NOT_FINISHED) {
+                ESP_LOGW(TAG, "SCD41: %s", esp_err_to_name(err));
+            }
+        }
+        bool online = (xEventGroupGetBits(state) & MQTT_CONNECTED_BIT) != 0;
+        /* Отправляется последнее измерение; интервал читается на каждом
+         * шаге: команда смены интервала действует со следующей передачи. */
         const int64_t interval_us = (int64_t)s_interval_sec * 1000000;
         if (have && (!sent || now_us - last_send_us >= interval_us)) {
-            char body[192];
-            int n = alveola_telemetry_json(body, sizeof body, &last, now_ms(), ota_running_version(), false);
-            if (n > 0) {
-                publish(topic_telemetry, body, n);
-                ESP_LOGI(TAG, "показание: %s", body);
+            if (online) {
+                char body[192];
+                int n = alveola_telemetry_json(body, sizeof body, &last, now_ms(), ota_running_version(), false);
+                if (n > 0) {
+                    publish(topic_telemetry, body, n);
+                    ESP_LOGI(TAG, "показание: %s", body);
+                }
+            } else {
+                /* Нет связи — в буфер (FR-18b): показание дойдёт с
+                 * отметкой «из буфера» и временем измерения. */
+                alveola_buffer_push(&s_buffer, &last, now_ms());
+                ESP_LOGW(TAG, "нет связи: показание в буфере (%u, вытеснено %" PRIu32 ")",
+                         (unsigned)alveola_buffer_count(&s_buffer), s_buffer.dropped);
             }
             last_send_us = now_us;
             sent = true;
         }
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        if (online && alveola_buffer_count(&s_buffer) > 0 && now_us - last_drain_us >= BUFFER_DRAIN_PERIOD_US) {
+            last_drain_us = now_us;
+            drain_one();
+        }
+        vTaskDelay(pdMS_TO_TICKS(500));
     }
 }
 

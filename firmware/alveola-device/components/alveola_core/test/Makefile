@@ -10,8 +10,8 @@ BUILD   := build
 test: $(BUILD)/host_test
 	$(BUILD)/host_test
 
-SRCS    := $(SRC_DIR)/alveola_core.c $(SRC_DIR)/enroll.c $(SRC_DIR)/ota.c $(SRC_DIR)/command.c
-TESTS   := host_test.c enroll_test.c ota_test.c command_test.c
+SRCS    := $(SRC_DIR)/alveola_core.c $(SRC_DIR)/enroll.c $(SRC_DIR)/ota.c $(SRC_DIR)/command.c $(SRC_DIR)/buffer.c
+TESTS   := host_test.c enroll_test.c ota_test.c command_test.c buffer_test.c
 GOLDEN  := $(wildcard golden_*.json)
 
 $(BUILD)/host_test: $(TESTS) $(SRCS) $(SRC_DIR)/include/alveola_core.h $(GOLDEN)
