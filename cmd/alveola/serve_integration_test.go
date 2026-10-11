@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"alveola/internal/platform/authz"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/crypto/pgkeys"
@@ -272,7 +273,10 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	contacts, err := newContactChannels(cfg, pool, keys, rdb, newRateLimiter(rdb, newClock()), newTenants(tenants), webPush,
 		newClock())
 	require.NoError(t, err)
-	_, err = newNotifications(pool, bus, notificationJobs, email, webPush, contacts, newTenants(tenants), newClock(), tel)
+	// Отбор адресатов по области действия (R1.3.9) — встроенная
+	// реализация порта авторизации.
+	az := authz.NewEmbedded(tenants.RoleSource(), authz.Locators{Site: tenants.SiteLocator()})
+	_, err = newNotifications(pool, bus, notificationJobs, email, webPush, contacts, newTenants(tenants), az, newClock(), tel)
 	require.NoError(t, err)
 	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
 	require.NoError(t, err)

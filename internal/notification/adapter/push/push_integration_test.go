@@ -99,7 +99,7 @@ func TestWebPush_US903_SubscribeVerifyDeliver(t *testing.T) {
 	members := tenantmocks.NewTenant(t)
 	members.EXPECT().ListMembers(mock.Anything, mock.Anything).Return(tenantport.ListMembersResponse{
 		Members: []tenantport.MembershipInfo{{TenantID: tenant, UserID: user, Email: "ops@example.test",
-			Status: tenantport.MemberStatusActive}}}, nil).Maybe()
+			Role: tenantport.RoleViewer, Status: tenantport.MemberStatusActive}}}, nil).Maybe()
 	clk := clock.System{}
 	ch := channels.New(channels.Deps{Pool: pool, Repo: repo.NewChannels(), Keys: keys, MAC: mac,
 		Codes: cache.NewCodes(rdb), Attempts: ratelimit.New(rdb, clk), Members: members, Clock: clk,
@@ -147,7 +147,7 @@ func TestWebPush_US903_SubscribeVerifyDeliver(t *testing.T) {
 
 	q := &queue{}
 	deliveries := delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: q,
-		Recipients: recipients.New(members, ch), Addresses: ch,
+		Recipients: selector(t, members, ch), Addresses: ch,
 		Senders: map[domain.Channel]delivery.Sender{domain.ChannelEmail: mailbox{}, domain.ChannelPush: wp},
 		Clock:   clk, Logger: slog.New(slog.DiscardHandler)})
 	alert := domain.AlertRef{AlertID: uuid.New(), TenantID: tenant, DeviceID: uuid.New(), Seq: 1,
@@ -190,4 +190,14 @@ func TestWebPush_US903_SubscribeVerifyDeliver(t *testing.T) {
 	third.AlertID = uuid.New()
 	require.NoError(t, deliveries.DispatchAlert(ctx, third))
 	assert.Len(t, q.args, 1, "дальше — только почта")
+}
+
+// selector — отбор адресатов над участниками members: тревоги теста без
+// площадки, и адресаты — участники с ролью уровня организации (R1.3.9);
+// обратный запрос движка отбору не нужен.
+func selector(t *testing.T, members recipients.Members, ch recipients.Channels) *recipients.Selector {
+	t.Helper()
+	sel, err := recipients.New(recipients.Deps{Members: members, Channels: ch, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, err)
+	return sel
 }

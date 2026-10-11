@@ -347,6 +347,39 @@ func (c *Client) LookupEntity(ctx context.Context, entityType, permission string
 	}
 }
 
+// LookupSubject — идентификаторы субъектов типа subjectType с правом
+// permission на сущность entity (обратный запрос Permify
+// /permissions/lookup-subject; R1.3.9): отбор получателей оповещения
+// одним вызовом. Страницы перебираются до конца.
+func (c *Client) LookupSubject(ctx context.Context, entity Entity, permission, subjectType string) ([]string, error) {
+	var (
+		ids   []string
+		token string
+	)
+	for {
+		var out struct {
+			SubjectIDs      []string `json:"subject_ids"`
+			ContinuousToken string   `json:"continuous_token"`
+		}
+		err := c.post(ctx, c.path("/permissions/lookup-subject"), map[string]any{
+			"metadata":          map[string]any{"snap_token": "", "schema_version": "", "depth": checkDepth},
+			"entity":            entity,
+			"permission":        permission,
+			"subject_reference": map[string]any{"type": subjectType, "relation": ""},
+			"page_size":         pageSize,
+			"continuous_token":  token,
+		}, &out)
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, out.SubjectIDs...)
+		if out.ContinuousToken == "" || len(out.SubjectIDs) == 0 {
+			return ids, nil
+		}
+		token = out.ContinuousToken
+	}
+}
+
 // path — путь операции арендатора клиента.
 func (c *Client) path(op string) string {
 	return "/v1/tenants/" + url.PathEscape(c.tenant) + op

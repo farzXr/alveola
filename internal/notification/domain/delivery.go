@@ -46,11 +46,16 @@ type SuppressionReason string
 
 // Причины подавления, которые выставляет доставка R0.8.3: канал записи к
 // моменту отправки не подтверждён либо отозван (10d/13: «Доставка идёт
-// ТОЛЬКО на Verified»). Остальные (окно «Не беспокоить», тариф, квота,
-// область действия) — задачи, которые их вводят.
+// ТОЛЬКО на Verified»); с R1.3.9 — получатель вне области действия.
+// Остальные (окно «Не беспокоить», тариф, квота) — задачи, которые их
+// вводят.
 const (
 	SuppressedChannelNotVerified SuppressionReason = "CHANNEL_NOT_VERIFIED"
 	SuppressedChannelRevoked     SuppressionReason = "CHANNEL_REVOKED"
+	// SuppressedOutOfScope — к моменту отправки получатель потерял доступ
+	// к устройству тревоги (роль на площадке отозвана, устройство
+	// перенесено; FR-58, R1.3.9).
+	SuppressedOutOfScope SuppressionReason = "OUT_OF_SCOPE"
 	// SuppressedAlertAcknowledged, SuppressedAlertResolved — доставка
 	// отменена до отправки: тревога подтверждена либо закрыта (R0.8.4).
 	SuppressedAlertAcknowledged SuppressionReason = "ALERT_ACKNOWLEDGED"

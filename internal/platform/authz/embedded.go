@@ -57,6 +57,17 @@ type RoleSource interface {
 	Roles(ctx context.Context, tenantID, userID uuid.UUID) (Roles, error)
 }
 
+// RoleLister — роли всех активных участников организации (R1.3.9):
+// источник обратного запроса Subjects встроенной реализации. Реализует
+// тот же источник ролей (модуль tenant); без него Subjects недоступен.
+type RoleLister interface {
+	MemberRoles(ctx context.Context, tenantID uuid.UUID) (map[uuid.UUID]Roles, error)
+}
+
+// ErrNoRoleLister — источник ролей не перечисляет участников: дефект
+// сборки приложения.
+var ErrNoRoleLister = errors.New("authz: источник ролей не перечисляет участников организации")
+
 // Placement — где находится ресурс внутри организации: площадка
 // устройства (uuid.Nil — нераспределённое устройство, FR-54) либо сама
 // площадка.
@@ -225,6 +236,68 @@ func (e *Embedded) AccessibleSites(ctx context.Context, s Subject, p Permission)
 	return SiteScope{SiteIDs: ids}, nil
 }
 
+// Subjects — authz.SubjectLookup: участники организации tenantID, у
+// которых право p на ресурс r вычисляется по той же схеме, что Check
+// (FR-56: объединение роли организации и роли площадки ресурса).
+// Нераспределённое устройство — только роли организации (FR-10a).
+// Порядок — по идентификатору.
+func (e *Embedded) Subjects(ctx context.Context, tenantID uuid.UUID, p Permission, r Resource) ([]uuid.UUID, error) {
+	lister, ok := e.roles.(RoleLister)
+	if !ok {
+		return nil, ErrNoRoleLister
+	}
+	if tenantID == uuid.Nil {
+		return nil, nil
+	}
+	s := Subject{TenantID: tenantID, UserID: uuid.Nil}
+	var grants func(Roles) bool
+	switch r.Type {
+	case ResourceOrganization:
+		if r.ID != tenantID.String() {
+			return nil, nil
+		}
+		grants = func(roles Roles) bool { return orgGrants(roles.Org, p) }
+	case ResourceSite, ResourceDevice:
+		base := p
+		if r.Type == ResourceDevice {
+			b, ok := devicePermissions[p]
+			if !ok {
+				return nil, nil
+			}
+			base = b
+		}
+		if _, ok := sitePermissions[base]; !ok {
+			return nil, nil
+		}
+		l := e.locators.Site
+		if r.Type == ResourceDevice {
+			l = e.locators.Device
+		}
+		place, found, err := e.locate(ctx, l, s, r)
+		if err != nil || !found {
+			return nil, err
+		}
+		grants = func(roles Roles) bool {
+			viaSite := place.SiteID != uuid.Nil && siteGrants(roles.Sites[place.SiteID], base)
+			return viaSite || orgGrants(roles.Org, base)
+		}
+	default:
+		return nil, nil
+	}
+	all, err := lister.MemberRoles(ctx, tenantID)
+	if err != nil {
+		return nil, apperr.Wrap(apperr.Unavailable, fmt.Errorf("authz: перечень ролей участников: %w", err))
+	}
+	var out []uuid.UUID
+	for user, roles := range all {
+		if grants(roles) {
+			out = append(out, user)
+		}
+	}
+	slices.SortFunc(out, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
+	return out, nil
+}
+
 func (r Roles) any() bool { return r.Org != "" || len(r.Sites) > 0 }
 
 func (e *Embedded) rolesOf(ctx context.Context, s Subject) (Roles, error) {
@@ -247,4 +320,7 @@ func (e *Embedded) locate(ctx context.Context, l ResourceLocator, s Subject, r R
 }
 
 // Проверка на этапе компиляции.
-var _ Authorizer = (*Embedded)(nil)
+var (
+	_ Authorizer    = (*Embedded)(nil)
+	_ SubjectLookup = (*Embedded)(nil)
+)

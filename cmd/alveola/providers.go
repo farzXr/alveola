@@ -327,6 +327,10 @@ func newAuthorizer(cfg config.Config, svc *tenantapp.Service, devices *deviceapp
 	return scope.NewCached(engine, cache, tel.Logger, tel.MeterProvider)
 }
 
+// errNoSubjectLookup — реализация порта авторизации без обратного запроса:
+// отбор получателей по области действия невозможен (дефект сборки).
+var errNoSubjectLookup = errors.New("authz: реализация порта не поддерживает обратный запрос субъектов")
+
 // newDecisionCache — кэш положительных решений о доступе в Redis
 // приложения (10a/07, R1.3.3): общий для реплик, сбрасывается подписками
 // Gateway на смену ролей и привязок.
@@ -853,16 +857,28 @@ func newNotificationJobs(pool *pg.Pool, logger *slog.Logger) (*NotificationJobs,
 // записи журнала доставки и заданию очереди notifications на каждый канал
 // в одной транзакции; исполнитель задания расшифровывает адрес канала и
 // отправляет письмо. Подписка и исполнитель регистрируются до запуска
-// шины и очереди.
+// шины и очереди. Адресаты — в пределах области действия (R1.3.9):
+// обратный запрос и проверка перед отправкой — тот же порт авторизации,
+// что у Gateway (встроенная реализация либо Permify под кэшем; кэш
+// обратный запрос не кэширует).
 func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sender *notificationemail.Adapter,
-	wp *notificationpush.WebPush, ch *notificationchannels.Manager, tenants tenantport.Tenant, clk clock.Clock,
-	tel *otel.Telemetry) (*notificationbus.Consumer, error) {
+	wp *notificationpush.WebPush, ch *notificationchannels.Manager, tenants tenantport.Tenant, az authz.Authorizer,
+	clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
 	senders := map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender}
 	if wp != nil {
 		senders[notificationdomain.ChannelPush] = wp // R0.8.6: подтверждённые push-подписки
 	}
+	lookup, ok := az.(authz.SubjectLookup)
+	if !ok {
+		return nil, errNoSubjectLookup
+	}
+	selector, err := notificationrecipients.New(notificationrecipients.Deps{Members: tenants, Channels: ch, Scope: lookup,
+		MeterProvider: tel.MeterProvider, Logger: tel.Logger})
+	if err != nil {
+		return nil, err
+	}
 	svc := notificationdelivery.New(notificationdelivery.Deps{Pool: pool, Deliveries: notificationrepo.New(),
-		Queue: q.Client, Recipients: notificationrecipients.New(tenants, ch), Addresses: ch, Senders: senders,
+		Queue: q.Client, Recipients: selector, Addresses: ch, Senders: senders, Access: az,
 		Clock: clk, Logger: tel.Logger})
 	if err := notificationjobs.Register(q.Client, svc, notificationjobs.Options{Clock: clk, Meter: tel.MeterProvider}); err != nil {
 		return nil, err

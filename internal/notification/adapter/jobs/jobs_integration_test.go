@@ -125,10 +125,10 @@ func newEnv(t *testing.T, delay time.Duration) *env {
 		func(_ context.Context, req tenantport.ListMembersRequest) (tenantport.ListMembersResponse, error) {
 			return tenantport.ListMembersResponse{Members: []tenantport.MembershipInfo{{TenantID: req.TenantID,
 				UserID: uuid.NewSHA1(req.TenantID, []byte("ops")), Email: "ops@example.test",
-				Status: tenantport.MemberStatusActive}}}, nil
+				Role: tenantport.RoleViewer, Status: tenantport.MemberStatusActive}}}, nil
 		}).Maybe()
 	svc := delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: q,
-		Recipients: recipients.New(members, ch), Addresses: ch,
+		Recipients: selector(t, members, ch), Addresses: ch,
 		Senders: map[domain.Channel]delivery.Sender{domain.ChannelEmail: send},
 		Clock:   clk, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, notificationjobs.Register(q, svc, notificationjobs.Options{
@@ -339,4 +339,14 @@ func TestQueue_AcknowledgeCancelsPendingDelivery(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	assert.Equal(t, attempts, e.send.attempts(a.AlertID), "после подтверждения попыток нет")
 	assert.Empty(t, e.send.order())
+}
+
+// selector — отбор адресатов над участниками members: тревоги теста без
+// площадки, и адресаты — участники с ролью уровня организации (R1.3.9);
+// обратный запрос движка отбору не нужен.
+func selector(t *testing.T, members recipients.Members, ch recipients.Channels) *recipients.Selector {
+	t.Helper()
+	sel, err := recipients.New(recipients.Deps{Members: members, Channels: ch, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, err)
+	return sel
 }

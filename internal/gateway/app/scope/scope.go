@@ -16,6 +16,7 @@ package scope
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/google/uuid"
@@ -111,9 +112,26 @@ func (c *Cached) AccessibleSites(ctx context.Context, s authz.Subject, p authz.P
 	return c.inner.AccessibleSites(ctx, s, p)
 }
 
+// errNoLookup — реализация под кэшем не перечисляет субъектов.
+var errNoLookup = errors.New("scope: движок под кэшем не поддерживает обратный запрос")
+
+// Subjects — authz.SubjectLookup без кэша (R1.3.9): перечень получателей
+// оповещения не кэшируется по той же причине, что AccessibleSites, —
+// устаревший перечень расширил бы круг адресатов.
+func (c *Cached) Subjects(ctx context.Context, tenantID uuid.UUID, p authz.Permission, r authz.Resource) ([]uuid.UUID, error) {
+	l, ok := c.inner.(authz.SubjectLookup)
+	if !ok {
+		return nil, errNoLookup
+	}
+	return l.Subjects(ctx, tenantID, p, r)
+}
+
 func (c *Cached) count(ctx context.Context, result string) {
 	c.lookups.Add(ctx, 1, metric.WithAttributes(attribute.String("result", result)))
 }
 
 // Проверка на этапе компиляции.
-var _ authz.Authorizer = (*Cached)(nil)
+var (
+	_ authz.Authorizer    = (*Cached)(nil)
+	_ authz.SubjectLookup = (*Cached)(nil)
+)

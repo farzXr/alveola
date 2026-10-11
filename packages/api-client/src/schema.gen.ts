@@ -1976,10 +1976,10 @@ export interface components {
             /** @enum {string} */
             status: "queued" | "sent" | "delivered" | "failed" | "suppressed";
             /**
-             * @description alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602).
+             * @description alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602). outOfScope — к моменту отправки получатель потерял доступ к устройству тревоги (роль на площадке отозвана, устройство перенесено; FR-58). Получателю вне области действия при отборе записи не создаётся вовсе (US-605).
              * @enum {string|null}
              */
-            suppressionReason?: "dndWindow" | "channelNotVerified" | "channelRevoked" | "planDoesNotIncludeChannel" | "quotaExceeded" | "alertAcknowledged" | "alertResolved" | null;
+            suppressionReason?: "dndWindow" | "channelNotVerified" | "channelRevoked" | "planDoesNotIncludeChannel" | "quotaExceeded" | "outOfScope" | "alertAcknowledged" | "alertResolved" | null;
             failureReason?: string | null;
             attempt: number;
             /** Format: date-time */

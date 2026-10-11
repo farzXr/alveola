@@ -35,6 +35,9 @@ export const SUPPRESSION_REASONS: Record<SuppressionReason, string> = {
   channelRevoked: 'канал отозван',
   planDoesNotIncludeChannel: 'канал не входит в тариф',
   quotaExceeded: 'исчерпан предел сообщений тарифа',
+  // Получатель потерял доступ к устройству тревоги до отправки (FR-58,
+  // контракт 1.3.26).
+  outOfScope: 'получатель вне области действия',
   alertAcknowledged: 'тревога подтверждена до отправки',
   alertResolved: 'тревога закрыта до отправки',
 };

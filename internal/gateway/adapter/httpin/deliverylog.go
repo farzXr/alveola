@@ -105,6 +105,7 @@ var suppressionReason = map[notificationport.SuppressionReason]api.NotificationD
 	"CHANNEL_REVOKED":               api.NotificationDeliverySuppressionReasonChannelRevoked,
 	"PLAN_DOES_NOT_INCLUDE_CHANNEL": api.NotificationDeliverySuppressionReasonPlanDoesNotIncludeChannel,
 	"QUOTA_EXCEEDED":                api.NotificationDeliverySuppressionReasonQuotaExceeded,
+	"OUT_OF_SCOPE":                  api.NotificationDeliverySuppressionReasonOutOfScope,
 	"ALERT_ACKNOWLEDGED":            api.NotificationDeliverySuppressionReasonAlertAcknowledged,
 	"ALERT_RESOLVED":                api.NotificationDeliverySuppressionReasonAlertResolved,
 }

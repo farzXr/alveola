@@ -900,6 +900,7 @@ const (
 	NotificationDeliverySuppressionReasonChannelRevoked            NotificationDeliverySuppressionReason = "channelRevoked"
 	NotificationDeliverySuppressionReasonDndWindow                 NotificationDeliverySuppressionReason = "dndWindow"
 	NotificationDeliverySuppressionReasonLessThannil               NotificationDeliverySuppressionReason = "<nil>"
+	NotificationDeliverySuppressionReasonOutOfScope                NotificationDeliverySuppressionReason = "outOfScope"
 	NotificationDeliverySuppressionReasonPlanDoesNotIncludeChannel NotificationDeliverySuppressionReason = "planDoesNotIncludeChannel"
 	NotificationDeliverySuppressionReasonQuotaExceeded             NotificationDeliverySuppressionReason = "quotaExceeded"
 )
@@ -918,6 +919,8 @@ func (e NotificationDeliverySuppressionReason) Valid() bool {
 	case NotificationDeliverySuppressionReasonDndWindow:
 		return true
 	case NotificationDeliverySuppressionReasonLessThannil:
+		return true
+	case NotificationDeliverySuppressionReasonOutOfScope:
 		return true
 	case NotificationDeliverySuppressionReasonPlanDoesNotIncludeChannel:
 		return true
@@ -2767,7 +2770,7 @@ type NotificationDelivery struct {
 	SiteId *openapi_types.UUID        `json:"siteId,omitempty"`
 	Status NotificationDeliveryStatus `json:"status"`
 
-	// SuppressionReason alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602).
+	// SuppressionReason alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602). outOfScope — к моменту отправки получатель потерял доступ к устройству тревоги (роль на площадке отозвана, устройство перенесено; FR-58). Получателю вне области действия при отборе записи не создаётся вовсе (US-605).
 	SuppressionReason *NotificationDeliverySuppressionReason `json:"suppressionReason,omitempty"`
 
 	// UserId Адресат — пользователь платформы. null — адресат задан адресом и пользователем ещё не является: приглашённый (письмо-приглашение, FR-7); у записей до R0.8.3 — адрес из конфигурации скелета.
@@ -2780,7 +2783,7 @@ type NotificationDeliveryChannel string
 // NotificationDeliveryStatus defines model for NotificationDelivery.Status.
 type NotificationDeliveryStatus string
 
-// NotificationDeliverySuppressionReason alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602).
+// NotificationDeliverySuppressionReason alertAcknowledged и alertResolved — доставка отменена до отправки: тревога подтверждена либо закрыта (FR-29, US-602). outOfScope — к моменту отправки получатель потерял доступ к устройству тревоги (роль на площадке отозвана, устройство перенесено; FR-58). Получателю вне области действия при отборе записи не создаётся вовсе (US-605).
 type NotificationDeliverySuppressionReason string
 
 // NotificationLog defines model for NotificationLog.

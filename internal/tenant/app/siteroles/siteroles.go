@@ -51,6 +51,8 @@ type Repository interface {
 	BySite(ctx context.Context, tx pgx.Tx, siteID uuid.UUID, after Cursor, limit int32) ([]domain.SiteRoleGrant, error)
 	DeleteForUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) ([]domain.SiteRoleGrant, error)
 	DeleteForSite(ctx context.Context, tx pgx.Tx, siteID uuid.UUID) ([]domain.SiteRoleGrant, error)
+	// All — роли активных участников организации контекста.
+	All(ctx context.Context, tx pgx.Tx) ([]domain.SiteRoleGrant, error)
 }
 
 // Members — участник организации контекста (MemberRepo.Get).
@@ -266,6 +268,13 @@ func (s *Service) ListSiteRoles(ctx context.Context, req port.ListSiteRolesReque
 // область действия для отображения: members.Service).
 func (s *Service) ForUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) ([]domain.SiteRoleGrant, error) {
 	return s.repo.ForUser(ctx, tx, userID)
+}
+
+// All — роли на площадках всех активных участников организации
+// контекста в транзакции tx вызывающего (перечень ролей для обратного
+// запроса встроенной реализации порта авторизации, R1.3.9).
+func (s *Service) All(ctx context.Context, tx pgx.Tx) ([]domain.SiteRoleGrant, error) {
+	return s.repo.All(ctx, tx)
 }
 
 // RemoveUser — все роли исключаемого участника m (10e/08, removeFlow,

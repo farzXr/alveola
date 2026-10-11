@@ -93,6 +93,17 @@ type Authorizer interface {
 	AccessibleSites(ctx context.Context, s Subject, p Permission) (SiteScope, error)
 }
 
+// SubjectLookup — обратный запрос: пользователи организации tenantID с
+// правом p на ресурс r (10d/02-recipient-selector.puml,
+// Authorizer.LookupSubjects; R1.3.9). Отбор получателей оповещения —
+// один вызов на тревогу независимо от числа участников, а не Check на
+// каждого. Отдельный порт, а не метод Authorizer: перечислять субъектов
+// нужно только отбору получателей, и кэш решений Gateway его не касается.
+// Отказ источника — apperr.Unavailable.
+type SubjectLookup interface {
+	Subjects(ctx context.Context, tenantID uuid.UUID, p Permission, r Resource) ([]uuid.UUID, error)
+}
+
 // Ошибки Require. Тексты — для журнала; тело ответа формирует
 // ProblemWriter Gateway по виду ошибки, и detail для NotFound не содержит
 // идентификатора ресурса (00-conventions.md, раздел 8).

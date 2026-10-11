@@ -41,14 +41,25 @@ func TestServe_US601_AlertEmailToMembers(t *testing.T) {
 	publish := deviceClient(t, deviceID)
 	require.Equal(t, byte(0), publish(`{"co2_ppm":1500,"temperature_c":22,"humidity_pct":45}`))
 
+	// Ждётся именно письмо о тревоге: у дежурного в ящике уже лежит
+	// письмо-приглашение, и ожидание «первого письма» возвращалось раньше,
+	// чем приходило письмо о тревоге (R1.3.9: отбор адресатов стал
+	// длиннее, и гонка проявилась).
 	for _, user := range []uuid.UUID{owner, operator} {
-		msgs := a.mail.WaitFor(t, user.String()+"@example.test", 1, 30*time.Second)
 		var alert []string
-		for _, m := range msgs {
-			if m.Subject == "[Alveola] Критическая тревога: CO₂ 1500 ppm — порог 1000 ppm" {
-				alert = append(alert, m.ID)
+		require.Eventually(t, func() bool {
+			msgs, err := a.mail.Search(t.Context(), "to:"+user.String()+"@example.test")
+			if err != nil {
+				return false
 			}
-		}
+			alert = alert[:0]
+			for _, m := range msgs {
+				if m.Subject == "[Alveola] Критическая тревога: CO₂ 1500 ppm — порог 1000 ppm" {
+					alert = append(alert, m.ID)
+				}
+			}
+			return len(alert) > 0
+		}, 30*time.Second, 200*time.Millisecond, "письмо о тревоге участнику %s", user)
 		assert.Len(t, alert, 1, "письмо о тревоге участнику %s", user)
 	}
 

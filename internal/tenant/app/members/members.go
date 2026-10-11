@@ -46,6 +46,9 @@ type Repository interface {
 	// LockOwners блокирует строки действующих владельцев до конца
 	// транзакции и возвращает их идентификаторы.
 	LockOwners(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
+	// ActiveRoles — роли уровня организации активных участников (без
+	// участников без роли организации).
+	ActiveRoles(ctx context.Context, tx pgx.Tx) (map[uuid.UUID]domain.OrgRole, error)
 }
 
 // TenantReader — организация контекста транзакции (название в письме
@@ -137,6 +140,7 @@ type Relations interface {
 type SiteRoles interface {
 	ForUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) ([]domain.SiteRoleGrant, error)
 	RemoveUser(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.UUID) error
+	All(ctx context.Context, tx pgx.Tx) ([]domain.SiteRoleGrant, error)
 }
 
 // Deps — зависимости сервиса.
@@ -209,6 +213,46 @@ func (s *Service) Roles(ctx context.Context, tenantID, userID uuid.UUID) (authz.
 		for _, g := range grants {
 			out.Sites[g.SiteID] = authz.SiteRole(g.Role)
 		}
+	}
+	return out, nil
+}
+
+// Проверка на этапе компиляции: перечень ролей участников для обратного
+// запроса встроенной реализации (R1.3.9).
+var _ authz.RoleLister = (*Service)(nil)
+
+// MemberRoles — authz.RoleLister: роли всех активных участников
+// организации tenantID — роль организации и роли на площадках — одной
+// транзакцией (один снимок). Участник без ролей в перечень не входит.
+func (s *Service) MemberRoles(ctx context.Context, tenantID uuid.UUID) (map[uuid.UUID]authz.Roles, error) {
+	out := map[uuid.UUID]authz.Roles{}
+	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		orgRoles, err := s.repo.ActiveRoles(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for user, role := range orgRoles {
+			out[user] = authz.Roles{Org: authz.OrgRole(role)}
+		}
+		if s.siteRoles == nil {
+			return nil
+		}
+		grants, err := s.siteRoles.All(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, g := range grants {
+			r := out[g.UserID]
+			if r.Sites == nil {
+				r.Sites = map[uuid.UUID]authz.SiteRole{}
+			}
+			r.Sites[g.SiteID] = authz.SiteRole(g.Role)
+			out[g.UserID] = r
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("tenant: роли участников: %w", err)
 	}
 	return out, nil
 }

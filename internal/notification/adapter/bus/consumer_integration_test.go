@@ -87,10 +87,10 @@ func TestConsumer_AlertTriggeredToMailpit(t *testing.T) {
 	members.EXPECT().ListMembers(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req tenantport.ListMembersRequest) (tenantport.ListMembersResponse, error) {
 			return tenantport.ListMembersResponse{Members: []tenantport.MembershipInfo{{TenantID: req.TenantID,
-				UserID: member, Email: recipient, Status: tenantport.MemberStatusActive}}}, nil
+				UserID: member, Email: recipient, Role: tenantport.RoleViewer, Status: tenantport.MemberStatusActive}}}, nil
 		}).Maybe()
 	svc := delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: q,
-		Recipients: recipients.New(members, ch), Addresses: ch,
+		Recipients: selector(t, members, ch), Addresses: ch,
 		Senders: map[domain.Channel]delivery.Sender{domain.ChannelEmail: email.New(relay, tmpl,
 			email.Config{From: "noreply@alveola.local", BaseURL: "http://localhost:8000"})},
 		Clock: clk, Logger: slog.New(slog.DiscardHandler)})
@@ -189,4 +189,14 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	require.NoError(t, err)
 	return b
+}
+
+// selector — отбор адресатов над участниками members: тревоги теста без
+// площадки, и адресаты — участники с ролью уровня организации (R1.3.9);
+// обратный запрос движка отбору не нужен.
+func selector(t *testing.T, members recipients.Members, ch recipients.Channels) *recipients.Selector {
+	t.Helper()
+	sel, err := recipients.New(recipients.Deps{Members: members, Channels: ch, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, err)
+	return sel
 }

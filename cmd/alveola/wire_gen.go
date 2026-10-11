@@ -157,7 +157,16 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, webPush, manager, tenant, clock, telemetry)
+	redisCache := newDecisionCache(universalClient)
+	authorizer, err := newAuthorizer(cfg, service2, service, redisCache, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, webPush, manager, tenant, authorizer, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -215,7 +224,6 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	redisCache := newDecisionCache(universalClient)
 	members2, err := newGatewayMembers(sessionManager, redisCache, bus, logger)
 	if err != nil {
 		cleanup4()
@@ -294,14 +302,6 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	problemWriter := newProblemWriter(logger)
 	binder := newBinder(tenant, clock, logger)
-	authorizer, err := newAuthorizer(cfg, service2, service, redisCache, telemetry)
-	if err != nil {
-		cleanup4()
-		cleanup3()
-		cleanup2()
-		cleanup()
-		return nil, nil, err
-	}
 	portDeviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
 	notifications := newNotificationPort(pool, manager)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, portDeviceRuntime, monitoringRules, notifications)

@@ -106,7 +106,7 @@ func newEnv(t *testing.T) *env {
 			return tenantport.ListMembersResponse{Members: append([]tenantport.MembershipInfo(nil), e.members...)}, nil
 		}).Maybe()
 	e.svc = delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: e.q,
-		Recipients: recipients.New(members, e.ch), Addresses: e.ch,
+		Recipients: selector(t, members, e.ch), Addresses: e.ch,
 		Senders: map[domain.Channel]delivery.Sender{domain.ChannelEmail: e.mail}, Clock: clk,
 		Logger: slog.New(slog.DiscardHandler)})
 	return e
@@ -295,4 +295,14 @@ func TestDispatch_NoRecipients(t *testing.T) {
 	require.NoError(t, e.svc.DispatchAlert(t.Context(), a))
 	assert.Empty(t, e.rows(t, a.AlertID))
 	assert.Empty(t, e.q.args)
+}
+
+// selector — отбор адресатов над участниками members: тревоги теста без
+// площадки, и адресаты — участники с ролью уровня организации (R1.3.9);
+// обратный запрос движка отбору не нужен.
+func selector(t *testing.T, members recipients.Members, ch recipients.Channels) *recipients.Selector {
+	t.Helper()
+	sel, err := recipients.New(recipients.Deps{Members: members, Channels: ch, Logger: slog.New(slog.DiscardHandler)})
+	require.NoError(t, err)
+	return sel
 }

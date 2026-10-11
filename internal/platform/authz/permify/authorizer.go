@@ -126,6 +126,37 @@ func (a *Authorizer) AccessibleSites(ctx context.Context, s authz.Subject, p aut
 	return authz.SiteScope{SiteIDs: sites}, nil
 }
 
+// Subjects — authz.SubjectLookup (R1.3.9; 10d/02): пользователи с правом
+// p на ресурс r одним обратным запросом движка. Право, не объявленное у
+// типа сущности, и чужая организация — пусто без обращения к движку;
+// отказ движка — apperr.Unavailable (отбор получателей переходит к
+// деградации, риск R-7). Организация субъектов — свойство отношений:
+// пользователь другой организации отношения к ресурсу не имеет.
+func (a *Authorizer) Subjects(ctx context.Context, tenantID uuid.UUID, p authz.Permission, r authz.Resource) ([]uuid.UUID, error) {
+	if tenantID == uuid.Nil || r.ID == "" || !HasPermission(string(r.Type), string(p)) {
+		return nil, nil
+	}
+	if r.Type == authz.ResourceOrganization && r.ID != tenantID.String() {
+		return nil, nil
+	}
+	start := time.Now()
+	raw, err := a.client.LookupSubject(ctx, Entity{Type: string(r.Type), ID: r.ID}, string(p), TypeUser)
+	a.record(ctx, "lookup_subjects", start, len(raw) > 0, err)
+	if err != nil {
+		return nil, unavailable(err)
+	}
+	out := make([]uuid.UUID, 0, len(raw))
+	for _, s := range raw {
+		id, err := uuid.Parse(s)
+		if err != nil {
+			continue // субъект, которого не порождал ни один модуль, — не получатель
+		}
+		out = append(out, id)
+	}
+	slices.SortFunc(out, func(a, b uuid.UUID) int { return slices.Compare(a[:], b[:]) })
+	return out, nil
+}
+
 // sitePermission — право площадки, к которому приводится право
 // устройства (authorization-model.md, раздел 1: device.manage =
 // site.administer, device.acknowledge = site.operate).
@@ -162,4 +193,7 @@ func (a *Authorizer) record(ctx context.Context, op string, start time.Time, all
 }
 
 // Проверка на этапе компиляции.
-var _ authz.Authorizer = (*Authorizer)(nil)
+var (
+	_ authz.Authorizer    = (*Authorizer)(nil)
+	_ authz.SubjectLookup = (*Authorizer)(nil)
+)

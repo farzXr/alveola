@@ -39,6 +39,7 @@ import (
 
 	"alveola/internal/notification/app/recipients"
 	"alveola/internal/notification/domain"
+	"alveola/internal/platform/authz"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/pg"
@@ -233,6 +234,12 @@ type Addresses interface {
 	RevokeGone(ctx context.Context, tenantID, channelID uuid.UUID) error
 }
 
+// Access — доступ получателя к устройству тревоги в момент отправки
+// (authz.Authorizer.Check; R1.3.9).
+type Access interface {
+	Check(ctx context.Context, s authz.Subject, p authz.Permission, r authz.Resource) (bool, error)
+}
+
 // Deps — зависимости Service.
 type Deps struct {
 	Pool       *pg.Pool
@@ -243,8 +250,11 @@ type Deps struct {
 	// Senders — адаптеры каналов (10d/07: «один интерфейс на email, SMS и
 	// push»): EMAIL — email-адаптер; push — R0.8.6.
 	Senders map[domain.Channel]Sender
-	Clock   clock.Clock
-	Logger  *slog.Logger
+	// Access — проверка области действия получателя перед отправкой
+	// (FR-58, R1.3.9); nil — без проверки.
+	Access Access
+	Clock  clock.Clock
+	Logger *slog.Logger
 }
 
 // Service — доставка оповещений о тревогах.
@@ -439,6 +449,12 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 		d.Suppress(domain.SuppressedChannelRevoked)
 	case c.Status != domain.StatusVerified:
 		d.Suppress(domain.SuppressedChannelNotVerified)
+	case !s.inScope(ctx, args.TenantID, d.UserID, alert):
+		// Получатель потерял доступ к устройству тревоги между отбором и
+		// отправкой (роль на площадке отозвана, устройство перенесено):
+		// сообщение не отправляется, причина — в журнале (сверка
+		// R0.10.6, G7-14).
+		d.Suppress(domain.SuppressedOutOfScope)
 	default:
 		sender, ok := s.d.Senders[c.Channel]
 		if !ok {
@@ -506,6 +522,25 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 	default:
 		return Result{}, fmt.Errorf("notification: отправка оповещения: %w", sendErr)
 	}
+}
+
+// inScope — получатель userID по-прежнему видит устройство тревоги a
+// (device.view; FR-58). Отказ движка — да: получатель был в области
+// действия при отборе (или отобран деградацией R-7), и отказ
+// инфраструктуры не должен лишать его оповещения; ошибка — в журнал.
+// Записи без пользователя и сервис без проверки — да.
+func (s *Service) inScope(ctx context.Context, tenantID, userID uuid.UUID, a domain.AlertRef) bool {
+	if s.d.Access == nil || userID == uuid.Nil {
+		return true
+	}
+	ok, err := s.d.Access.Check(ctx, authz.Subject{TenantID: tenantID, UserID: userID}, authz.PermView,
+		authz.Device(a.DeviceID))
+	if err != nil {
+		s.d.Logger.WarnContext(ctx, "область действия получателя не проверена: оповещение отправляется",
+			"alert_id", a.AlertID, "error", err)
+		return true
+	}
+	return ok
 }
 
 // address — канал записи d и его адрес. Записи без канала (скелет до
