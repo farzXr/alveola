@@ -1355,6 +1355,20 @@ export interface components {
             /** @description Идентификатор трассировки для обращения в поддержку */
             traceId?: string;
         };
+        /** @description Ответ 429. Для type quota-exceeded поле quota называет исчерпанный предел тарифа и его значение (FR-11a; US-214: «с указанием исчерпанного предела и его значения»): клиент показывает его, не разбирая текст detail. Для rate-limited поля quota нет. */
+        QuotaProblem: components["schemas"]["Problem"] & {
+            quota?: {
+                /**
+                 * @description Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения.
+                 * @enum {string}
+                 */
+                resource: "devices" | "users" | "sites";
+                /** @description Занято сейчас */
+                current: number;
+                /** @description Предел тарифа с учётом индивидуального расширения (FR-45) */
+                limit: number;
+            };
+        };
         ValidationProblem: components["schemas"]["Problem"] & {
             errors: {
                 /**
@@ -2017,7 +2031,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description Превышен лимит частоты. Лимит применяется по организации (значение из тарифа), а для анонимных путей — по адресу и подсети обратившегося. */
+        /** @description Превышен лимит частоты (type rate-limited) либо исчерпан лимит тарифа (type quota-exceeded, FR-11a). Лимит частоты применяется по организации (значение из тарифа), а для анонимных путей — по адресу и подсети обратившегося; заголовки Retry-After и X-RateLimit-* — у него. Исчерпанный предел тарифа называет поле quota тела. */
         TooManyRequests: {
             headers: {
                 "Retry-After": components["headers"]["RetryAfter"];
@@ -2027,7 +2041,7 @@ export interface components {
                 [name: string]: unknown;
             };
             content: {
-                "application/problem+json": components["schemas"]["Problem"];
+                "application/problem+json": components["schemas"]["QuotaProblem"];
             };
         };
         /** @description Запрос синтаксически некорректен: неразбираемое тело, неверный тип значения, отсутствующий обязательный параметр запроса. Нарушение смысловых ограничений даёт 422. */

@@ -85,8 +85,11 @@ var errNoSealer = errors.New("tenant: ключ запечатывания ток
 //     владелец (domain.CanGrant);
 //  2. адрес не принадлежит участнику; просроченные приглашения на него
 //     переводятся в EXPIRED, действующее — отказ (409);
-//  3. приглашение сохраняется с хешем токена;
-//  4. в исходящую таблицу — запрос письма-приглашения службе доставки
+//  3. предел пользователей тарифа (FR-11a, US-214; R0.4.11): участники и
+//     действующие приглашения занимают места; мест нет — 429
+//     quota-exceeded с пределом и его значением, а не 409;
+//  4. приглашение сохраняется с хешем токена;
+//  5. в исходящую таблицу — запрос письма-приглашения службе доставки
 //     (notifications.requested, шаблон INVITATION) с токеном,
 //     запечатанным ключом платформы.
 //
@@ -139,6 +142,9 @@ func (s *Service) InviteUser(ctx context.Context, req port.InviteUserRequest) (p
 			return domain.ErrAlreadyMember
 		}
 		if err := s.invitations.ExpireStale(ctx, tx, inv.Email, now); err != nil {
+			return err
+		}
+		if _, err := s.quota.CheckUser(ctx, tx); err != nil {
 			return err
 		}
 		if err := s.invitations.Insert(ctx, tx, inv); err != nil {
@@ -195,7 +201,10 @@ const minTokenLength = 32
 //  2. в транзакции с контекстом этой организации приглашение
 //     блокируется и перепроверяется (не истекло, не принято); адрес
 //     учётной записи обязан совпадать с адресом приглашения;
-//  3. пользователь становится активным участником с ролью приглашения,
+//  3. предел пользователей тарифа (R0.4.11): место приглашения учтено
+//     при приглашении, но предел мог уменьшиться — участников не больше
+//     предела, иначе 429 quota-exceeded;
+//  4. пользователь становится активным участником с ролью приглашения,
 //     приглашение — принятым, в исходящую таблицу — tenant.member.changed
 //     (ADDED): по нему Identity & Access привязывает учётную запись к
 //     организации (атрибут tenant_id, R0.4.3).
@@ -234,6 +243,9 @@ func (s *Service) AcceptInvitation(ctx context.Context, req port.AcceptInvitatio
 		}
 		if !inv.Acceptable(now) || inv.Email != email {
 			return domain.ErrInvitationNotFound
+		}
+		if _, err := s.quota.CheckUserAccept(ctx, tx); err != nil {
+			return err
 		}
 		m = domain.NewInvitedMember(inv, userID, req.DisplayName, now)
 		if err := s.repo.Insert(ctx, tx, m); err != nil {

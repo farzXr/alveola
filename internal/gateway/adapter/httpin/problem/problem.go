@@ -38,6 +38,16 @@ type Problem struct {
 	// TraceID связывает обращение пользователя с трассой и журналом.
 	TraceID string       `json:"traceId,omitempty"`
 	Errors  []FieldError `json:"errors,omitempty"`
+	// Quota — исчерпанный предел тарифа (схема QuotaProblem): только у
+	// quota-exceeded (FR-11a, R0.4.11).
+	Quota *Quota `json:"quota,omitempty"`
+}
+
+// Quota — поле quota схемы QuotaProblem: ресурс, занятое и предел.
+type Quota struct {
+	Resource string `json:"resource"`
+	Current  int32  `json:"current"`
+	Limit    int32  `json:"limit"`
 }
 
 // FieldError — элемент errors схемы ValidationProblem.
@@ -112,6 +122,9 @@ func (m *Mapper) Build(r *http.Request, err error) Problem {
 	}
 	if sc := trace.SpanContextFromContext(r.Context()); sc.IsValid() {
 		p.TraceID = sc.TraceID().String()
+	}
+	if q, ok := apperr.QuotaOf(err); ok && kind == apperr.QuotaExceeded {
+		p.Quota = &Quota{Resource: q.Resource, Current: q.Current, Limit: q.Limit}
 	}
 	for _, v := range apperr.ViolationsOf(err) {
 		p.Errors = append(p.Errors, FieldError{Pointer: v.Pointer, Detail: v.Detail, Code: v.Code})

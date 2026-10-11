@@ -1,8 +1,8 @@
 // Package members — участники организации и их роли (C4 L4
 // 10e/08-membership-manager.puml): источник ролей движка авторизации
 // (authz.RoleSource) и область действия для отображения
-// (GetEffectiveScope, R0.4.3), приглашения (invitations.go, R0.4.7),
-// перечень, смена роли и исключение участника с защитой последнего
+// (GetEffectiveScope, R0.4.3), приглашения с пределом пользователей
+// тарифа (invitations.go, R0.4.7, R0.4.11), перечень, смена роли и исключение участника с защитой последнего
 // владельца (manage.go, R0.4.8–R0.4.9).
 package members
 
@@ -53,6 +53,18 @@ type TenantReader interface {
 	Current(ctx context.Context, tx pgx.Tx) (domain.Tenant, error)
 }
 
+// UserQuota — предел пользователей тарифа (quota.Service, R0.4.11):
+// проверка в транзакции, где пользователь добавляется, под блокировкой
+// предела организации. Отказ — apperr.QuotaExceeded.
+type UserQuota interface {
+	// CheckUser — место для нового приглашения: занятое — участники и
+	// действующие приглашения.
+	CheckUser(ctx context.Context, tx pgx.Tx) (domain.Usage, error)
+	// CheckUserAccept — место для принимающего приглашение: занятое —
+	// участники.
+	CheckUserAccept(ctx context.Context, tx pgx.Tx) (domain.Usage, error)
+}
+
 // Sealer — запечатывание секрета ключом платформы (*crypto.Cipher):
 // токен приглашения уходит в событие службы доставки запечатанным.
 type Sealer interface {
@@ -67,6 +79,8 @@ type Deps struct {
 	Tenants     TenantReader
 	// Events — публикатор исходящей таблицы tenants.outbox.
 	Events msgbus.Publisher
+	// Quota — предел пользователей тарифа (R0.4.11).
+	Quota UserQuota
 	// Sealer — nil: приглашения недоступны (служебные подкоманды
 	// процесса без ключа платформы).
 	Sealer Sealer
@@ -82,6 +96,7 @@ type Service struct {
 	invitations Invitations
 	tenants     TenantReader
 	events      msgbus.Publisher
+	quota       UserQuota
 	sealer      Sealer
 	clock       clock.Clock
 	random      io.Reader
@@ -91,7 +106,7 @@ type Service struct {
 func New(d Deps) *Service {
 	return &Service{
 		pool: d.Pool, repo: d.Members, invitations: d.Invitations, tenants: d.Tenants,
-		events: d.Events, sealer: d.Sealer, clock: d.Clock, random: d.Random,
+		events: d.Events, quota: d.Quota, sealer: d.Sealer, clock: d.Clock, random: d.Random,
 	}
 }
 

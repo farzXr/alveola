@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 )
 
@@ -96,4 +97,20 @@ func TestExplained(t *testing.T) {
 	assert.ErrorIs(t, err, cause)
 	assert.Empty(t, DetailOf(Wrap(Conflict, cause)))
 	assert.NoError(t, Explained(Conflict, nil, "x"))
+}
+
+// OverQuota — QuotaExceeded с пределом и пояснением; у прочих ошибок
+// предела нет.
+func TestOverQuota(t *testing.T) {
+	t.Parallel()
+	err := fmt.Errorf("обёртка: %w", OverQuota(Quota{Resource: "users", Current: 5, Limit: 5}, nil, "предел 5"))
+	assert.Equal(t, QuotaExceeded, KindOf(err))
+	q, ok := QuotaOf(err)
+	require.True(t, ok)
+	assert.Equal(t, Quota{Resource: "users", Current: 5, Limit: 5}, q)
+	assert.Equal(t, "предел 5", DetailOf(err))
+	_, ok = QuotaOf(Wrap(QuotaExceeded, errors.New("x")))
+	assert.False(t, ok)
+	_, ok = QuotaOf(errors.New("x"))
+	assert.False(t, ok)
 }

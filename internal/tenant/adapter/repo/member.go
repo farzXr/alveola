@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,7 @@ import (
 	"alveola/internal/tenant/adapter/repo/dberrors"
 	"alveola/internal/tenant/adapter/repo/models"
 	"alveola/internal/tenant/app/members"
+	"alveola/internal/tenant/app/quota"
 	"alveola/internal/tenant/app/tenants"
 	"alveola/internal/tenant/domain"
 )
@@ -28,6 +30,7 @@ type MemberRepo struct{}
 var (
 	_ tenants.MemberWriter = MemberRepo{}
 	_ members.Repository   = MemberRepo{}
+	_ quota.Counter        = MemberRepo{}
 )
 
 // NewMemberRepo возвращает репозиторий.
@@ -173,4 +176,20 @@ func (MemberRepo) LockOwners(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error
 		return nil, fmt.Errorf("tenants.users: блокировка владельцев: %w", err)
 	}
 	return ids, nil
+}
+
+// CountUsers — занятые места пользователей организации контекста
+// (предел пользователей тарифа, FR-11a; R0.4.11): активные участники и
+// действующие приглашения, не истёкшие к now. Просроченное приглашение в
+// состоянии PENDING (его ещё не перевели в EXPIRED) места не занимает.
+// Оба подсчёта — одним запросом, в одном снимке.
+func (MemberRepo) CountUsers(ctx context.Context, tx pgx.Tx, now time.Time) (members, pending int, err error) {
+	err = tx.QueryRow(ctx, `
+		SELECT (SELECT count(*) FROM tenants.users WHERE status = 'ACTIVE'),
+		       (SELECT count(*) FROM tenants.invitations WHERE status = 'PENDING' AND expires_at > $1)`,
+		now.UTC()).Scan(&members, &pending)
+	if err != nil {
+		return 0, 0, fmt.Errorf("tenants.users: подсчёт мест: %w", err)
+	}
+	return members, pending, nil
 }

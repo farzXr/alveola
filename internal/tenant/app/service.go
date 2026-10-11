@@ -32,6 +32,7 @@ type Repository interface {
 type MemberRepository interface {
 	tenants.MemberWriter
 	members.Repository
+	quota.Counter
 }
 
 // Deps — зависимости модуля: хранилища, тарифная таблица, публикатор
@@ -71,12 +72,13 @@ type Service struct {
 
 // New собирает сервис модуля.
 func New(d Deps) *Service {
+	q := quota.New(d.Pool, d.Tenants, d.Members, d.Plans, d.Clock)
 	return &Service{
 		tenants: tenants.New(d.Pool, d.Tenants, d.Members, d.Events, d.Clock),
-		quota:   quota.New(d.Pool, d.Tenants, d.Plans, d.Clock),
+		quota:   q,
 		members: members.New(members.Deps{
 			Pool: d.Pool, Members: d.Members, Invitations: d.Invitations, Tenants: d.Tenants,
-			Events: d.Events, Sealer: d.Sealer, Clock: d.Clock, Random: d.Random,
+			Events: d.Events, Quota: q, Sealer: d.Sealer, Clock: d.Clock, Random: d.Random,
 		}),
 		trial:   trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
 		billing: billing.New(d.Pool, d.Tenants),

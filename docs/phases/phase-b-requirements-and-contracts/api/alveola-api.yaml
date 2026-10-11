@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.5"
+  version: "1.3.6"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -2808,9 +2808,11 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
     TooManyRequests:
       description: >
-        Превышен лимит частоты. Лимит применяется по организации (значение
-        из тарифа), а для анонимных путей — по адресу и подсети
-        обратившегося.
+        Превышен лимит частоты (type rate-limited) либо исчерпан лимит
+        тарифа (type quota-exceeded, FR-11a). Лимит частоты применяется по
+        организации (значение из тарифа), а для анонимных путей — по адресу
+        и подсети обратившегося; заголовки Retry-After и X-RateLimit-* —
+        у него. Исчерпанный предел тарифа называет поле quota тела.
       headers:
         Retry-After: { $ref: '#/components/headers/RetryAfter' }
         X-RateLimit-Limit: { $ref: '#/components/headers/RateLimitLimit' }
@@ -2818,7 +2820,7 @@ components:
         X-RateLimit-Reset: { $ref: '#/components/headers/RateLimitReset' }
       content:
         application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+          schema: { $ref: '#/components/schemas/QuotaProblem' }
     BadRequest:
       description: >
         Запрос синтаксически некорректен: неразбираемое тело, неверный тип
@@ -3163,6 +3165,32 @@ components:
         traceId:
           type: string
           description: Идентификатор трассировки для обращения в поддержку
+
+    QuotaProblem:
+      description: >
+        Ответ 429. Для type quota-exceeded поле quota называет исчерпанный
+        предел тарифа и его значение (FR-11a; US-214: «с указанием
+        исчерпанного предела и его значения»): клиент показывает его, не
+        разбирая текст detail. Для rate-limited поля quota нет.
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          properties:
+            quota:
+              type: object
+              required: [resource, current, limit]
+              properties:
+                resource:
+                  type: string
+                  enum: [devices, users, sites]
+                  description: >
+                    Ресурс с исчерпанным пределом. users — участники и
+                    действующие приглашения: приглашение занимает место до
+                    принятия, отзыва или истечения.
+                current: { type: integer, description: Занято сейчас }
+                limit:
+                  type: integer
+                  description: Предел тарифа с учётом индивидуального расширения (FR-45)
 
     ValidationProblem:
       allOf:
@@ -4189,3 +4217,9 @@ components:
 #       Idempotency-Key с другим запросом либо повтор, пока первая попытка
 #       выполняется (05-api-contracts-overview.md, раздел 2.5), как у
 #       revokeInvitation в v1.3.4 (найдено Schemathesis, R0.4.10).
+#
+# v1.3.6 Схема QuotaProblem — тело ответа TooManyRequests: Problem с полем
+#       quota (ресурс, занято, предел) для type quota-exceeded. FR-11a и
+#       US-214 требуют отказа «с указанием исчерпанного предела и его
+#       значения», а каталог Problem запрещает клиенту разбирать detail
+#       (R0.4.11).

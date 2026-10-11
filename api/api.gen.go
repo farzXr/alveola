@@ -963,6 +963,90 @@ func (e ProblemType) Valid() bool {
 	}
 }
 
+// Defines values for QuotaProblemQuotaResource.
+const (
+	QuotaProblemQuotaResourceDevices QuotaProblemQuotaResource = "devices"
+	QuotaProblemQuotaResourceSites   QuotaProblemQuotaResource = "sites"
+	QuotaProblemQuotaResourceUsers   QuotaProblemQuotaResource = "users"
+)
+
+// Valid indicates whether the value is a known member of the QuotaProblemQuotaResource enum.
+func (e QuotaProblemQuotaResource) Valid() bool {
+	switch e {
+	case QuotaProblemQuotaResourceDevices:
+		return true
+	case QuotaProblemQuotaResourceSites:
+		return true
+	case QuotaProblemQuotaResourceUsers:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for QuotaProblemType.
+const (
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable       QuotaProblemType = "https://api.alveola.ru/problems/authz-unavailable"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsbadRequest             QuotaProblemType = "https://api.alveola.ru/problems/bad-request"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsclaimLocked            QuotaProblemType = "https://api.alveola.ru/problems/claim-locked"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsconflict               QuotaProblemType = "https://api.alveola.ru/problems/conflict"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsdowngradeBlocked       QuotaProblemType = "https://api.alveola.ru/problems/downgrade-blocked"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsforbidden              QuotaProblemType = "https://api.alveola.ru/problems/forbidden"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsinternal               QuotaProblemType = "https://api.alveola.ru/problems/internal"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsnotFound               QuotaProblemType = "https://api.alveola.ru/problems/not-found"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable QuotaProblemType = "https://api.alveola.ru/problems/plan-feature-unavailable"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed     QuotaProblemType = "https://api.alveola.ru/problems/precondition-failed"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded          QuotaProblemType = "https://api.alveola.ru/problems/quota-exceeded"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsrateLimited            QuotaProblemType = "https://api.alveola.ru/problems/rate-limited"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemssiteNotEmpty           QuotaProblemType = "https://api.alveola.ru/problems/site-not-empty"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemstenantBlocked          QuotaProblemType = "https://api.alveola.ru/problems/tenant-blocked"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemstenantSuspended        QuotaProblemType = "https://api.alveola.ru/problems/tenant-suspended"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsunauthorized           QuotaProblemType = "https://api.alveola.ru/problems/unauthorized"
+	QuotaProblemTypeHttpsapiAlveolaRuproblemsvalidationFailed       QuotaProblemType = "https://api.alveola.ru/problems/validation-failed"
+)
+
+// Valid indicates whether the value is a known member of the QuotaProblemType enum.
+func (e QuotaProblemType) Valid() bool {
+	switch e {
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsauthzUnavailable:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsbadRequest:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsclaimLocked:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsconflict:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsdowngradeBlocked:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsforbidden:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsinternal:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsnotFound:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsplanFeatureUnavailable:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemspreconditionFailed:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsquotaExceeded:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsrateLimited:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemssiteNotEmpty:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemstenantBlocked:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemstenantSuspended:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsunauthorized:
+		return true
+	case QuotaProblemTypeHttpsapiAlveolaRuproblemsvalidationFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RawPointAqiDominantMetric.
 const (
 	RawPointAqiDominantMetricCo2Ppm       RawPointAqiDominantMetric = "co2Ppm"
@@ -2541,6 +2625,35 @@ type Problem struct {
 // ProblemType defines model for Problem.Type.
 type ProblemType string
 
+// QuotaProblem Ответ 429. Для type quota-exceeded поле quota называет исчерпанный предел тарифа и его значение (FR-11a; US-214: «с указанием исчерпанного предела и его значения»): клиент показывает его, не разбирая текст detail. Для rate-limited поля quota нет.
+type QuotaProblem struct {
+	// Detail Пояснение для человека. Для ответа 404 текст одинаков во всех неразличимых случаях (FR-51).
+	Detail   *string `json:"detail,omitempty"`
+	Instance *string `json:"instance,omitempty"`
+	Quota    *struct {
+		// Current Занято сейчас
+		Current int `json:"current"`
+
+		// Limit Предел тарифа с учётом индивидуального расширения (FR-45)
+		Limit int `json:"limit"`
+
+		// Resource Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения.
+		Resource QuotaProblemQuotaResource `json:"resource"`
+	} `json:"quota,omitempty"`
+	Status int    `json:"status"`
+	Title  string `json:"title"`
+
+	// TraceId Идентификатор трассировки для обращения в поддержку
+	TraceId *string          `json:"traceId,omitempty"`
+	Type    QuotaProblemType `json:"type"`
+}
+
+// QuotaProblemQuotaResource Ресурс с исчерпанным пределом. users — участники и действующие приглашения: приглашение занимает место до принятия, отзыва или истечения.
+type QuotaProblemQuotaResource string
+
+// QuotaProblemType defines model for QuotaProblem.Type.
+type QuotaProblemType string
+
 // RawPoint defines model for RawPoint.
 type RawPoint struct {
 	Aqi               int                        `json:"aqi"`
@@ -2993,8 +3106,8 @@ type PreconditionRequired = Problem
 // ServiceUnavailable Формат ошибки по RFC 9457 (ранее RFC 7807). Каталог значений type является частью контракта: клиент различает случаи по type, а не разбором текста detail.
 type ServiceUnavailable = Problem
 
-// TooManyRequests Формат ошибки по RFC 9457 (ранее RFC 7807). Каталог значений type является частью контракта: клиент различает случаи по type, а не разбором текста detail.
-type TooManyRequests = Problem
+// TooManyRequests Ответ 429. Для type quota-exceeded поле quota называет исчерпанный предел тарифа и его значение (FR-11a; US-214: «с указанием исчерпанного предела и его значения»): клиент показывает его, не разбирая текст detail. Для rate-limited поля quota нет.
+type TooManyRequests = QuotaProblem
 
 // Unauthorized Формат ошибки по RFC 9457 (ранее RFC 7807). Каталог значений type является частью контракта: клиент различает случаи по type, а не разбором текста detail.
 type Unauthorized = Problem
@@ -8984,7 +9097,7 @@ type TooManyRequestsResponseHeaders struct {
 	XRateLimitReset     *int
 }
 type TooManyRequestsApplicationProblemPlusJSONResponse struct {
-	Body Problem
+	Body QuotaProblem
 
 	Headers TooManyRequestsResponseHeaders
 }

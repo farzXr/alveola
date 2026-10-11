@@ -183,6 +183,7 @@ func TestListMembers_Pages(t *testing.T) {
 	ctx := t.Context()
 	owner := uuid.New()
 	tn := register(t, e, owner)
+	setUserLimit(t, e, tn.TenantID, 10, 30*24*time.Hour) // мест больше, чем у пробного тарифа (R0.4.11)
 	ids := []uuid.UUID{owner}
 	for _, email := range []string{"a@example.test", "b@example.test", "c@example.test"} {
 		e.clock.Advance(time.Minute)

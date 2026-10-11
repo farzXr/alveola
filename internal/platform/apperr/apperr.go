@@ -122,6 +122,21 @@ type Error struct {
 	// (00-conventions.md, раздел 8). Персональных данных и
 	// идентификаторов в нём нет.
 	Detail string
+	// Quota — исчерпанный предел тарифа; только для QuotaExceeded
+	// (FR-11a: отказ «с указанием текущего и предельного значения»,
+	// R0.4.11). Gateway выводит его в поле quota ответа 429.
+	Quota *Quota
+}
+
+// Quota — исчерпанный предел тарифа: ресурс, занятое и предел. Ресурс —
+// значение перечня контракта (devices, users, sites): механизм общий для
+// всех пределов тарифа.
+type Quota struct {
+	Resource string
+	// Current — занято сейчас; Limit — действующий предел (тариф с учётом
+	// индивидуального расширения).
+	Current int32
+	Limit   int32
 }
 
 func (e *Error) Error() string {
@@ -171,6 +186,25 @@ func DetailOf(err error) string {
 		return e.Detail
 	}
 	return ""
+}
+
+// OverQuota — ошибка вида QuotaExceeded: исчерпан предел q, причина err
+// (для журнала), пояснение для клиента detail.
+func OverQuota(q Quota, err error, detail string) error {
+	if err == nil {
+		err = errors.New("исчерпан предел тарифа")
+	}
+	return &Error{Kind: QuotaExceeded, Err: err, Detail: detail, Quota: &q}
+}
+
+// QuotaOf возвращает исчерпанный предел из ближайшего *Error; false — его
+// нет.
+func QuotaOf(err error) (Quota, bool) {
+	var e *Error
+	if errors.As(err, &e) && e.Quota != nil {
+		return *e.Quota, true
+	}
+	return Quota{}, false
 }
 
 // KindOf возвращает вид ошибки: ближайший *Error в цепочке. Ошибка без

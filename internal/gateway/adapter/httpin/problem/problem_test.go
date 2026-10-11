@@ -70,6 +70,24 @@ func TestMapper_ExplainedDetail(t *testing.T) {
 	assert.Equal(t, plain, nf, "пояснение у NotFound не показывается")
 }
 
+// Исчерпанный предел тарифа (R0.4.11): 429 quota-exceeded с полем quota
+// и пояснением — какой предел исчерпан и его значение (FR-11a).
+func TestMapper_QuotaExceeded(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	rec, p := write(t, m, newRequest(t), apperr.OverQuota(apperr.Quota{Resource: "users", Current: 3, Limit: 3},
+		errors.New("x"), "Достигнут предел пользователей: 3 из 3."))
+	assert.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.Equal(t, TypeBase+"quota-exceeded", p.Type)
+	assert.Equal(t, "Достигнут предел пользователей: 3 из 3.", p.Detail)
+	assert.Equal(t, &Quota{Resource: "users", Current: 3, Limit: 3}, p.Quota)
+	var raw map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+	assert.JSONEq(t, `{"resource":"users","current":3,"limit":3}`, string(raw["quota"]))
+	_, plain := write(t, m, newRequest(t), apperr.Wrap(apperr.RateLimited, errors.New("x")))
+	assert.Nil(t, plain.Quota, "у прочих 429 поля quota нет")
+}
+
 // Текст внутренней ошибки остаётся в журнале и не уходит клиенту;
 // ошибка без вида — 500.
 func TestMapper_InternalIsLoggedNotExposed(t *testing.T) {

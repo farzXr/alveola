@@ -194,6 +194,7 @@ func TestInviteUser_Rules(t *testing.T) {
 	ctx := t.Context()
 	owner := uuid.New()
 	tn := register(t, e, owner)
+	setUserLimit(t, e, tn.TenantID, 10, 30*24*time.Hour) // мест больше, чем у пробного тарифа (R0.4.11)
 
 	first, _ := invite(t, e, tn.TenantID, owner, "dup@example.test", "")
 	assert.Equal(t, port.RoleViewer, first.Role, "роль по умолчанию — Viewer")
@@ -258,6 +259,7 @@ func TestListInvitations_Pages(t *testing.T) {
 	e := newEnv(t)
 	owner := uuid.New()
 	tn := register(t, e, owner)
+	setUserLimit(t, e, tn.TenantID, 10, 30*24*time.Hour) // мест больше, чем у пробного тарифа (R0.4.11)
 	var ids []uuid.UUID
 	for _, email := range []string{"1@example.test", "2@example.test", "3@example.test"} {
 		inv, _ := invite(t, e, tn.TenantID, owner, email, "")
