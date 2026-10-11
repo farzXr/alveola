@@ -1,0 +1,72 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+
+	"golang.org/x/sync/errgroup"
+
+	"alveola/internal/platform/httpx"
+)
+
+// PublicServer — слушатель клиентского API и BFF (http.addr).
+type PublicServer struct{ *httpx.Server }
+
+// SupportServer — слушатель консоли поддержки (http.support_addr).
+type SupportServer struct{ *httpx.Server }
+
+// OpsServer — служебный слушатель: зонды и метрики (http.ops_addr).
+type OpsServer struct{ *httpx.Server }
+
+// App — собранное приложение. Поля заполняет Wire (wire.Struct): у
+// каждого слушателя свой тип, потому что Wire различает зависимости по
+// типу, а три *httpx.Server для него неразличимы.
+type App struct {
+	Logger  *slog.Logger
+	Health  *httpx.Health
+	Public  PublicServer
+	Support SupportServer
+	Ops     OpsServer
+}
+
+// Run выполняет компоненты приложения до отмены ctx или до отказа
+// любого из них (тогда останавливаются и остальные — errgroup).
+//
+// Порядок остановки:
+//  1. снимается готовность (/readyz → 503), чтобы балансировщик
+//     перестал направлять новые запросы;
+//  2. клиентский слушатель и слушатель поддержки перестают принимать
+//     соединения и дожидаются запросов в полёте;
+//  3. служебный слушатель останавливается последним: пока идут запросы,
+//     метрики и зонды должны оставаться доступными.
+func (a *App) Run(ctx context.Context) error {
+	g, gctx := errgroup.WithContext(ctx)
+
+	// Служебный слушатель живёт дольше gctx: его останавливает stopOps
+	// после остановки остальных слушателей. Если откажет он сам, gctx
+	// отменится, и остальные слушатели остановятся тоже.
+	opsCtx, stopOps := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopOps()
+	g.Go(func() error { return a.Ops.Serve(opsCtx) })
+
+	g.Go(func() error {
+		<-gctx.Done()
+		a.Health.SetShuttingDown()
+		return nil
+	})
+
+	business, bctx := errgroup.WithContext(gctx)
+	business.Go(func() error { return a.Public.Serve(bctx) })
+	business.Go(func() error { return a.Support.Serve(bctx) })
+	g.Go(func() error {
+		err := business.Wait()
+		stopOps()
+		return err
+	})
+
+	err := g.Wait()
+	if err == nil {
+		a.Logger.InfoContext(ctx, "приложение остановлено")
+	}
+	return err
+}

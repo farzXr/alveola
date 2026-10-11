@@ -117,6 +117,13 @@ bin: ## Собрать исполняемый файл bin/alveola (статич
 vet: ## go vet по всему модулю
 	$(GO) vet ./...
 
+.PHONY: run
+run: ## Запустить alveola serve с переменными из .env (Ctrl+C — корректная остановка)
+	@# set -a экспортирует все переменные .env, в том числе ALVEOLA_*,
+	@# которые читает приложение (00-conventions.md, раздел 5).
+	set -a; if [ -f .env ]; then . ./.env; fi; set +a; \
+		$(GO) run -ldflags '-X main.version=$(VERSION)' ./cmd/alveola serve
+
 .PHONY: up
 up: ## Поднять локальное окружение и дождаться готовности всех сервисов
 	$(COMPOSE) up -d --wait --wait-timeout 300
@@ -132,7 +139,7 @@ ps: ## Состояние сервисов локального окружени
 # --- Кодогенерация -----------------------------------------------------
 
 .PHONY: gen
-gen: gen-api gen-proto ## Вся кодогенерация (повторный запуск не даёт диффа)
+gen: gen-api gen-proto gen-wire ## Вся кодогенерация (повторный запуск не даёт диффа)
 
 .PHONY: gen-api
 gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen)
@@ -143,12 +150,20 @@ gen-proto: ## Go-код gRPC из .proto → gen/ (buf, protoc-gen-go, protoc-ge
 	rm -rf gen
 	cd $(PROTO_DIR) && $(GO) tool buf generate
 
+.PHONY: gen-wire
+gen-wire: ## Граф зависимостей Wire → cmd/alveola/wire_gen.go
+	$(GO) tool wire gen ./cmd/alveola
+
+# Каталоги и файлы, которые порождает make gen; gen-check сверяет их с
+# индексом git.
+GENERATED := api gen cmd/alveola/wire_gen.go
+
 .PHONY: gen-check
 gen-check: gen ## Сгенерированный код совпадает с контрактом (нет диффа после make gen)
 	@# Сравнение с индексом git, а не с последним коммитом: локально
 	@# достаточно добавить результат генерации (git add), в CI индекс
 	@# совпадает с коммитом. Новые файлы ловит ls-files --others.
-	@changes="$$(git diff --name-only -- api gen; git ls-files --others --exclude-standard -- api gen)"; \
+	@changes="$$(git diff --name-only -- $(GENERATED); git ls-files --others --exclude-standard -- $(GENERATED))"; \
 	if [ -n "$$changes" ]; then \
 		echo "сгенерированный код расходится с контрактом; выполните make gen и закоммитьте:"; \
 		echo "$$changes"; \

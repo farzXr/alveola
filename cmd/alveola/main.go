@@ -2,14 +2,26 @@
 // все модули домена работают в одном процессе (go-module-structure.md,
 // раздел 1).
 //
-// Сейчас это заготовка: она только сообщает версию сборки. Разделение
-// main/run, загрузка конфигурации, Wire-инжектор и корректная остановка
-// по SIGTERM появляются в задаче R0.2.3.
+// Подкоманды:
+//
+//	alveola [serve]   запустить слушатели HTTP (по умолчанию)
+//	alveola version   напечатать версию сборки
+//
+// main отделён от run, чтобы os.Exit не выполнялся в области видимости
+// отложенных вызовов: os.Exit их не запускает, и cleanup Wire-инжектора
+// (сброс буферов трассировки, закрытие пулов) не сработал бы
+// (go-module-structure.md, раздел 4).
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
 )
 
 // version подставляется при сборке: -ldflags "-X main.version=<версия>"
@@ -18,7 +30,33 @@ import (
 var version = "dev"
 
 func main() {
-	if _, err := fmt.Fprintf(os.Stdout, "alveola %s\n", version); err != nil {
-		os.Exit(1)
+	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
+		slog.Error("остановка с ошибкой", "err", err)
+		os.Exit(1) // здесь все defer из run уже отработали
+	}
+}
+
+// run разбирает подкоманду и выполняет её до завершения или до SIGINT/
+// SIGTERM. Сигнал отменяет ctx; подкоманда обязана корректно завершить
+// начатую работу и вернуть nil.
+func run(ctx context.Context, args []string, stdout io.Writer) error {
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	cmd := "serve"
+	if len(args) > 0 {
+		cmd, args = args[0], args[1:]
+	}
+	switch cmd {
+	case "serve":
+		if len(args) > 0 {
+			return fmt.Errorf("serve: лишние аргументы %q", args)
+		}
+		return serve(ctx)
+	case "version":
+		_, err := fmt.Fprintf(stdout, "alveola %s\n", version)
+		return err
+	default:
+		return fmt.Errorf("неизвестная подкоманда %q; доступны: serve, version", cmd)
 	}
 }

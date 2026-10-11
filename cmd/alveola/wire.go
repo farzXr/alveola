@@ -1,0 +1,32 @@
+//go:build wireinject
+
+package main
+
+import (
+	"context"
+
+	"github.com/google/wire"
+
+	"alveola/internal/platform/config"
+	"alveola/internal/platform/httpx"
+)
+
+// InitializeApp собирает приложение. Файл участвует только в генерации
+// (тег wireinject); в сборке — порождённый wire_gen.go. Перепорождение:
+// make gen-wire.
+//
+// Задачи, добавляющие компоненты (пул PostgreSQL, модули домена),
+// дописывают провайдеры в wire.Build и поля в App.
+func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error) {
+	wire.Build(
+		newTelemetry,
+		newLogger,
+		newProblemWriter,
+		httpx.NewHealth,
+		newPublicServer,
+		newSupportServer,
+		newOpsServer,
+		wire.Struct(new(App), "*"),
+	)
+	return nil, nil, nil // тело заменяется генератором
+}

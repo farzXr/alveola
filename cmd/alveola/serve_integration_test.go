@@ -1,0 +1,244 @@
+//go:build integration
+
+package main
+
+import (
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"os/signal"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"alveola/internal/platform/config"
+	"alveola/internal/platform/httpx"
+	"alveola/internal/platform/otel"
+)
+
+// freeAddr возвращает свободный адрес на 127.0.0.1. Порт освобождается
+// до запуска приложения; окно, в которое его может занять другой
+// процесс, на практике пренебрежимо мало.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	return addr
+}
+
+type addrs struct{ public, support, ops string }
+
+// setEnv задаёт конфигурацию приложения переменными окружения — так же,
+// как в кластере. Тесты этого файла поэтому не параллельны.
+func setEnv(t *testing.T) addrs {
+	t.Helper()
+	a := addrs{public: freeAddr(t), support: freeAddr(t), ops: freeAddr(t)}
+	t.Setenv("ALVEOLA_HTTP__ADDR", a.public)
+	t.Setenv("ALVEOLA_HTTP__SUPPORT_ADDR", a.support)
+	t.Setenv("ALVEOLA_HTTP__OPS_ADDR", a.ops)
+	t.Setenv("ALVEOLA_HTTP__SHUTDOWN_TIMEOUT", "10s")
+	t.Setenv("ALVEOLA_LOG__LEVEL", "warn")
+	return a
+}
+
+func get(ctx context.Context, url string) (int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, http.NoBody)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close() //nolint:errcheck // тест
+	_, err = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode, err
+}
+
+// startRun запускает run в горутине и ждёт готовности по /readyz.
+func startRun(t *testing.T, a addrs) <-chan error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- run(context.Background(), []string{"serve"}, io.Discard) }()
+	require.Eventually(t, func() bool {
+		code, err := get(t.Context(), "http://"+a.ops+"/readyz")
+		return err == nil && code == http.StatusOK
+	}, 10*time.Second, 50*time.Millisecond, "приложение не стало готовым")
+	return done
+}
+
+// Результат задачи R0.2.3: по SIGTERM запрос в полёте завершается
+// полностью, готовность снимается до остановки, новые соединения не
+// принимаются, Run возвращает nil.
+//
+// Приложение собирается из тех же провайдеров, что в InitializeApp, но
+// с дополнительным медленным маршрутом на клиентском слушателе:
+// обработчиков с долгой работой в приложении пока нет. Сигнал
+// обрабатывается так же, как в run, — signal.NotifyContext.
+func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
+	a := setEnv(t)
+	cfg, err := config.Load()
+	require.NoError(t, err)
+	tel, cleanup, err := otel.New(t.Context(), cfg, otel.WithLogOutput(io.Discard))
+	require.NoError(t, err)
+	defer cleanup()
+	pw := newProblemWriter(tel.Logger)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/slow", func(w http.ResponseWriter, r *http.Request) {
+		close(entered)
+		<-release
+		if r.Context().Err() != nil {
+			http.Error(w, "контекст запроса отменён", http.StatusInternalServerError)
+			return
+		}
+		_, _ = io.WriteString(w, "готово") //nolint:errcheck // тестовый обработчик
+	})
+	public, err := apiStack(mux, cfg, tel, pw)
+	require.NoError(t, err)
+	support, err := newSupportServer(cfg, tel, pw)
+	require.NoError(t, err)
+	health := httpx.NewHealth()
+	app := &App{
+		Logger:  tel.Logger,
+		Health:  health,
+		Public:  PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
+		Support: support,
+		Ops:     newOpsServer(cfg, tel, health, pw),
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- app.Run(ctx) }()
+	require.Eventually(t, func() bool {
+		code, err := get(t.Context(), "http://"+a.ops+"/readyz")
+		return err == nil && code == http.StatusOK
+	}, 10*time.Second, 50*time.Millisecond, "приложение не стало готовым")
+
+	type result struct {
+		status int
+		body   string
+		err    error
+	}
+	got := make(chan result, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+a.public+"/api/v1/slow", http.NoBody)
+		if err != nil {
+			got <- result{err: err}
+			return
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			got <- result{err: err}
+			return
+		}
+		defer resp.Body.Close() //nolint:errcheck // тест
+		b, err := io.ReadAll(resp.Body)
+		got <- result{status: resp.StatusCode, body: string(b), err: err}
+	}()
+	<-entered
+
+	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
+
+	// Готовность снимается первой, служебный слушатель ещё отвечает.
+	require.Eventually(t, func() bool {
+		code, err := get(t.Context(), "http://"+a.ops+"/readyz")
+		return err == nil && code == http.StatusServiceUnavailable
+	}, 5*time.Second, 20*time.Millisecond, "готовность не снята")
+
+	// Новые соединения клиентский слушатель уже не принимает.
+	var d net.Dialer
+	require.Eventually(t, func() bool {
+		c, err := d.DialContext(t.Context(), "tcp", a.public)
+		if err != nil {
+			return true
+		}
+		_ = c.Close() //nolint:errcheck // тест
+		return false
+	}, 5*time.Second, 20*time.Millisecond, "клиентский слушатель принимает соединения после SIGTERM")
+
+	select {
+	case err := <-done:
+		t.Fatalf("приложение остановилось, не дождавшись запроса в полёте: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(release)
+	r := <-got
+	require.NoError(t, r.err, "запрос в полёте не потерян")
+	assert.Equal(t, http.StatusOK, r.status)
+	assert.Equal(t, "готово", r.body)
+
+	select {
+	case err := <-done:
+		require.NoError(t, err, "корректная остановка — без ошибки")
+	case <-time.After(10 * time.Second):
+		t.Fatal("приложение не остановилось")
+	}
+	_, err = get(t.Context(), "http://"+a.ops+"/healthz")
+	assert.Error(t, err, "служебный слушатель остановлен последним")
+}
+
+// Полная сборка (config.Load → InitializeApp → App.Run) по SIGTERM
+// останавливается без ошибки: run возвращает nil, процесс выходит с
+// кодом 0.
+func TestRun_SIGTERMStopsCleanly(t *testing.T) {
+	a := setEnv(t)
+	done := startRun(t, a)
+
+	code, err := get(t.Context(), "http://"+a.public+"/api/v1/organizations")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, code, "маршрутов ещё нет")
+
+	require.NoError(t, syscall.Kill(syscall.Getpid(), syscall.SIGTERM))
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(15 * time.Second):
+		t.Fatal("run не завершился по SIGTERM")
+	}
+}
+
+// Отказ одного слушателя останавливает остальные, и run возвращает
+// ошибку (код выхода 1), а не продолжает работу без консоли поддержки.
+func TestRun_ListenerFailureStopsAll(t *testing.T) {
+	a := setEnv(t)
+	busy, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer busy.Close() //nolint:errcheck // тест
+	t.Setenv("ALVEOLA_HTTP__SUPPORT_ADDR", busy.Addr().String())
+
+	done := make(chan error, 1)
+	go func() { done <- run(context.Background(), nil, io.Discard) }()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "слушатель support")
+	case <-time.After(15 * time.Second):
+		t.Fatal("run не завершился при отказе слушателя")
+	}
+	_, err = get(t.Context(), "http://"+a.ops+"/healthz")
+	assert.Error(t, err, "служебный слушатель тоже остановлен")
+}
+
+// Невалидная конфигурация — отказ старта до открытия слушателей.
+func TestRun_InvalidConfigFailsFast(t *testing.T) {
+	a := setEnv(t)
+	t.Setenv("ALVEOLA_APP__ENV", "qa")
+
+	err := run(context.Background(), nil, io.Discard)
+	require.ErrorIs(t, err, config.ErrInvalid)
+	assert.True(t, strings.Contains(err.Error(), "app.env"))
+	_, err = get(t.Context(), "http://"+a.ops+"/healthz")
+	assert.Error(t, err, "слушатели не открывались")
+}

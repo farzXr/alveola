@@ -1,0 +1,126 @@
+// Package problem — единственное место, где ошибка становится ответом
+// HTTP формата RFC 9457 (00-conventions.md, раздел 8; C4 L4
+// 10a/13-error-mapper.puml). Реализует httpx.ProblemWriter.
+//
+// Значения type — из закрытого каталога схемы Problem в alveola-api.yaml;
+// новое значение — изменение контракта, а не этого файла.
+//
+// Задача R0.2.3 вводит отображение вида ошибки (platform/apperr) в тело.
+// Выравнивание времени ответа 404 (TimingEqualizer), заголовки
+// Retry-After и WWW-Authenticate и классификация ошибок портов
+// добавляются вместе с первыми эндпоинтами Gateway.
+package problem
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+
+	"go.opentelemetry.io/otel/trace"
+
+	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/httpx"
+)
+
+// TypeBase — префикс значений type каталога Problem.
+const TypeBase = "https://api.alveola.ru/problems/"
+
+// ContentType — тип тела ответа об ошибке (RFC 9457).
+const ContentType = "application/problem+json"
+
+// Problem — тело ответа об ошибке (схемы Problem и ValidationProblem).
+type Problem struct {
+	Type     string `json:"type"`
+	Title    string `json:"title"`
+	Status   int    `json:"status"`
+	Detail   string `json:"detail,omitempty"`
+	Instance string `json:"instance,omitempty"`
+	// TraceID связывает обращение пользователя с трассой и журналом.
+	TraceID string       `json:"traceId,omitempty"`
+	Errors  []FieldError `json:"errors,omitempty"`
+}
+
+// FieldError — элемент errors схемы ValidationProblem.
+type FieldError struct {
+	Pointer string `json:"pointer"`
+	Detail  string `json:"detail"`
+	Code    string `json:"code,omitempty"`
+}
+
+// template — неизменяемая часть ответа для вида ошибки.
+type template struct {
+	slug   string
+	title  string
+	detail string
+}
+
+// templates — отображение вида в тело. Код ответа берётся из
+// apperr.Kind.HTTPStatus: таблица кодов одна, в platform/apperr.
+//
+// Detail для NotFound одинаков для несуществующего и чужого ресурса и
+// не содержит идентификатора (FR-51, tenant-isolation.md, раздел 6).
+// Unavailable отображается в authz-unavailable: в каталоге контракта это
+// единственный тип для 503.
+var templates = map[apperr.Kind]template{
+	apperr.NotFound:        {"not-found", "Ресурс не найден", "Ресурс не найден или недоступен."},
+	apperr.Invalid:         {"validation-failed", "Ошибка валидации", "Запрос содержит недопустимые значения."},
+	apperr.Conflict:        {"conflict", "Конфликт состояния", "Операция нарушает ограничение."},
+	apperr.Forbidden:       {"forbidden", "Доступ запрещён", "Операция не разрешена."},
+	apperr.Unauthenticated: {"unauthorized", "Требуется вход", "Сессия отсутствует или истекла."},
+	apperr.StepUpRequired:  {"unauthorized", "Требуется подтверждение", "Нужно подтвердить вход вторым фактором."},
+	apperr.QuotaExceeded:   {"quota-exceeded", "Исчерпан лимит тарифа", "Лимит тарифа исчерпан."},
+	apperr.RateLimited:     {"rate-limited", "Слишком много запросов", "Повторите запрос позже."},
+	apperr.Unavailable:     {"authz-unavailable", "Сервис временно недоступен", "Повторите запрос позже."},
+	apperr.Internal:        {"internal", "Внутренняя ошибка", "Произошла внутренняя ошибка."},
+}
+
+// Mapper формирует ответ об ошибке.
+type Mapper struct {
+	logger *slog.Logger
+}
+
+// New возвращает Mapper. Ошибки вида Internal и Unavailable пишутся в
+// журнал: в тело ответа их текст не попадает.
+func New(logger *slog.Logger) *Mapper {
+	return &Mapper{logger: logger}
+}
+
+var _ httpx.ProblemWriter = (*Mapper)(nil)
+
+// Build возвращает тело ответа для ошибки err в контексте запроса r.
+func (m *Mapper) Build(r *http.Request, err error) Problem {
+	kind := apperr.KindOf(err)
+	tpl, ok := templates[kind]
+	if !ok {
+		kind, tpl = apperr.Internal, templates[apperr.Internal]
+	}
+	p := Problem{
+		Type:   TypeBase + tpl.slug,
+		Title:  tpl.title,
+		Status: kind.HTTPStatus(),
+		Detail: tpl.detail,
+	}
+	if sc := trace.SpanContextFromContext(r.Context()); sc.IsValid() {
+		p.TraceID = sc.TraceID().String()
+	}
+	for _, v := range apperr.ViolationsOf(err) {
+		p.Errors = append(p.Errors, FieldError{Pointer: v.Pointer, Detail: v.Detail, Code: v.Code})
+	}
+	return p
+}
+
+// Write пишет ответ об ошибке err.
+func (m *Mapper) Write(w http.ResponseWriter, r *http.Request, err error) {
+	p := m.Build(r, err)
+	if p.Status >= http.StatusInternalServerError {
+		m.logger.ErrorContext(r.Context(), "ошибка обработки запроса",
+			"kind", apperr.KindOf(err).String(), "err", err)
+	}
+	w.Header().Set("Content-Type", ContentType)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(p.Status)
+	if err := json.NewEncoder(w).Encode(p); err != nil {
+		// Заголовки отправлены: клиент закрыл соединение, сообщать некому.
+		return
+	}
+}

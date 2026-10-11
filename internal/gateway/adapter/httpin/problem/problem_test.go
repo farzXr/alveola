@@ -1,0 +1,93 @@
+package problem
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+
+	"alveola/internal/platform/apperr"
+)
+
+func write(t *testing.T, m *Mapper, r *http.Request, err error) (*httptest.ResponseRecorder, Problem) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	m.Write(rec, r, err)
+	var p Problem
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+	return rec, p
+}
+
+func newRequest(t *testing.T) *http.Request {
+	t.Helper()
+	return httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/devices/1", http.NoBody)
+}
+
+// Каждый вид даёт тип из каталога контракта и код из apperr.
+func TestMapper_EveryKind(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	for kind := apperr.Internal; kind <= apperr.Unavailable; kind++ {
+		rec, p := write(t, m, newRequest(t), apperr.New(kind, "x"))
+		assert.Equal(t, kind.HTTPStatus(), rec.Code, kind.String())
+		assert.Equal(t, kind.HTTPStatus(), p.Status, kind.String())
+		assert.Equal(t, ContentType, rec.Header().Get("Content-Type"), kind.String())
+		assert.Contains(t, p.Type, TypeBase, kind.String())
+		assert.NotEmpty(t, p.Title, kind.String())
+	}
+}
+
+// Ответ 404 одинаков для любой причины и не раскрывает ни идентификатор,
+// ни текст доменной ошибки (FR-51).
+func TestMapper_NotFoundIsIndistinguishable(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	_, missing := write(t, m, newRequest(t), apperr.Wrap(apperr.NotFound, errors.New("устройство 42 не существует")))
+	_, foreign := write(t, m, newRequest(t), apperr.Wrap(apperr.NotFound, errors.New("устройство 42 принадлежит tenant-B")))
+	assert.Equal(t, missing, foreign)
+	assert.Equal(t, TypeBase+"not-found", missing.Type)
+	assert.NotContains(t, missing.Detail, "42")
+}
+
+// Текст внутренней ошибки остаётся в журнале и не уходит клиенту;
+// ошибка без вида — 500.
+func TestMapper_InternalIsLoggedNotExposed(t *testing.T) {
+	t.Parallel()
+	var logBuf bytes.Buffer
+	m := New(slog.New(slog.NewJSONHandler(&logBuf, nil)))
+	rec, p := write(t, m, newRequest(t), fmt.Errorf("pgx: password authentication failed for user alveola"))
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Equal(t, TypeBase+"internal", p.Type)
+	assert.NotContains(t, rec.Body.String(), "password")
+	assert.Contains(t, logBuf.String(), "password authentication failed")
+}
+
+func TestMapper_ValidationErrors(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	_, p := write(t, m, newRequest(t), apperr.InvalidInput(apperr.Violation{
+		Pointer: "/value", Detail: "вне диапазона", Code: "out-of-range",
+	}))
+	assert.Equal(t, http.StatusUnprocessableEntity, p.Status)
+	assert.Equal(t, []FieldError{{Pointer: "/value", Detail: "вне диапазона", Code: "out-of-range"}}, p.Errors)
+}
+
+func TestMapper_TraceID(t *testing.T) {
+	t.Parallel()
+	m := New(slog.New(slog.DiscardHandler))
+	tp := sdktrace.NewTracerProvider()
+	t.Cleanup(func() { assert.NoError(t, tp.Shutdown(t.Context())) })
+	ctx, span := tp.Tracer("test").Start(t.Context(), "op")
+	defer span.End()
+
+	_, p := write(t, m, newRequest(t).WithContext(ctx), apperr.New(apperr.NotFound, "x"))
+	assert.Equal(t, span.SpanContext().TraceID().String(), p.TraceID)
+}
