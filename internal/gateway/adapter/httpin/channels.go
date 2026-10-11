@@ -7,21 +7,22 @@ import (
 	"alveola/api"
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/apperr"
-	"alveola/internal/platform/authz"
 )
 
-// Контактные каналы (FR-28a; US-611). Право всех четырёх операций —
-// x-required-permission self: свои каналы настраивает любой участник
-// организации (SA/10-role-policy.md: у Наблюдателя — «настройка своих
-// каналов связи»). Участие проверяется правом organization.view, «свои»
-// — пользователем токена в запросе к модулю: канал другого пользователя
-// той же организации неотличим от несуществующего (404).
+// Контактные каналы (FR-28a; US-611). Право всех четырёх операций и
+// параметров push — x-required-permission self: свои каналы настраивает
+// любой участник организации (SA/10-role-policy.md: «настройка своих
+// каналов связи» — «своё» у всех ролей), в том числе с ролями только на
+// площадках. Участие проверяет member — роль организации или хотя бы
+// одной площадки (R1.3.8), «свои» — пользователь токена в запросе к
+// модулю: канал другого пользователя той же организации неотличим от
+// несуществующего (404).
 
 // ListContactChannels — GET /organizations/{orgId}/notifications/channels:
 // действующие каналы пользователя — адрес учётной записи и добавленные
 // им самим, адреса по маске.
 func (s *Server) ListContactChannels(ctx context.Context, req api.ListContactChannelsRequestObject) (api.ListContactChannelsResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, err := s.member(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +50,7 @@ func (s *Server) ListContactChannels(ctx context.Context, req api.ListContactCha
 // Провайдер push обязателен при channel = push и запрещён иначе (FR-27a).
 // Канал без подключённого провайдера — 422 с пояснением.
 func (s *Server) CreateContactChannel(ctx context.Context, req api.CreateContactChannelRequestObject) (api.CreateContactChannelResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, err := s.member(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +90,7 @@ func (s *Server) CreateContactChannel(ctx context.Context, req api.CreateContact
 // подтвердить канал кодом из сообщения (FR-28a). Неверный или
 // просроченный код — 422; попытки исчерпаны — 429 с Retry-After.
 func (s *Server) VerifyContactChannel(ctx context.Context, req api.VerifyContactChannelRequestObject) (api.VerifyContactChannelResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, err := s.member(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +114,7 @@ func (s *Server) VerifyContactChannel(ctx context.Context, req api.VerifyContact
 // удалить (отозвать) свой канал. Адрес учётной записи — 409:
 // гарантированный канал оповещений (решение Р-6, BR-12).
 func (s *Server) RemoveContactChannel(ctx context.Context, req api.RemoveContactChannelRequestObject) (api.RemoveContactChannelResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, err := s.member(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -132,10 +133,12 @@ func (s *Server) RemoveContactChannel(ctx context.Context, req api.RemoveContact
 // GetPushConfig — GET /organizations/{orgId}/notifications/push-config:
 // публичный ключ VAPID для подписки браузера и предупреждение о
 // трансграничной передаче с версией (US-903, NFR-COMPL-3;
-// x-required-permission organization.view). Ключа нет — webPush null:
-// канал push на сервере выключен, клиент кнопку подписки не показывает.
+// x-required-permission self: параметры нужны для подписки любому
+// участнику, в том числе с ролями только на площадках, R1.3.8). Ключа
+// нет — webPush null: канал push на сервере выключен, клиент кнопку
+// подписки не показывает.
 func (s *Server) GetPushConfig(ctx context.Context, _ api.GetPushConfigRequestObject) (api.GetPushConfigResponseObject, error) {
-	if _, err := s.authorize(ctx, authz.PermView); err != nil {
+	if _, err := s.member(ctx); err != nil {
 		return nil, err
 	}
 	var out api.PushConfig

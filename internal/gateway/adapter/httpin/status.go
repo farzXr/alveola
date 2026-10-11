@@ -40,9 +40,10 @@ const statusBatch = 1000
 // идентификатор не из организации в ответ не попадает, а не отвечается
 // «неизвестно» — ответ не говорит ничего об устройствах вне области
 // действия. Состояние — одним пакетным вызовом Device Runtime на тысячу
-// устройств (10h/09, batchRule).
+// устройств (10h/09, batchRule). Роли площадки — только устройства её
+// площадок, без нераспределённых (R1.3.8, FR-10a).
 func (s *Server) GetDevicesStatus(ctx context.Context, req api.GetDevicesStatusRequestObject) (api.GetDevicesStatusResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, sc, err := s.scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -54,8 +55,13 @@ func (s *Server) GetDevicesStatus(ctx context.Context, req api.GetDevicesStatusR
 		}
 	}
 	list := deviceport.ListDevicesRequest{TenantID: tc.TenantID, Page: deviceport.PageRequest{Limit: 200}}
+	var requested []uuid.UUID
 	if req.Params.SiteIds != nil {
-		list.SiteFilter.SiteIDs = *req.Params.SiteIds
+		requested = *req.Params.SiteIds
+	}
+	var ok bool
+	if list.SiteFilter.SiteIDs, list.SiteFilter.IncludeUnassigned, ok = siteFilter(sc, requested, false); !ok {
+		return api.GetDevicesStatus200JSONResponse(api.DeviceStatusList{Items: []api.DeviceStatus{}}), nil
 	}
 	var ids []uuid.UUID
 	for {

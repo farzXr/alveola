@@ -7,6 +7,7 @@ import (
 
 	"alveola/api"
 	deviceport "alveola/internal/device/identity/port"
+	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/gateway/app/tenantctx"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
@@ -56,10 +57,12 @@ func (s *Server) BindDevice(ctx context.Context, req api.BindDeviceRequestObject
 // ListDevices — GET /organizations/{orgId}/devices (x-required-permission
 // organization.view). Фильтр siteIds — устройства этих площадок и, при
 // includeUnassigned, нераспределённые; без siteIds — все устройства
-// организации (площадок до R1.3.5 нет, область действия любой роли
-// организации — вся организация).
+// области действия (R1.3.8, US-904): роли организации — вся организация,
+// роли площадки — её площадки без нераспределённых (FR-10a). Состояние
+// подключения (connectivity) — одним пакетным вызовом Device Runtime на
+// страницу (сверка R0.10.6, G4-17, G5-34).
 func (s *Server) ListDevices(ctx context.Context, req api.ListDevicesRequestObject) (api.ListDevicesResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, sc, err := s.scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -70,19 +73,31 @@ func (s *Server) ListDevices(ctx context.Context, req api.ListDevicesRequestObje
 	in := deviceport.ListDevicesRequest{
 		TenantID: tc.TenantID, Page: deviceport.PageRequest{Cursor: p.Cursor, Limit: p.Limit},
 	}
+	var requested []uuid.UUID
 	if req.Params.SiteIds != nil {
-		in.SiteFilter.SiteIDs = *req.Params.SiteIds
+		requested = *req.Params.SiteIds
 	}
-	if req.Params.IncludeUnassigned != nil {
-		in.SiteFilter.IncludeUnassigned = *req.Params.IncludeUnassigned
+	var ok bool
+	in.SiteFilter.SiteIDs, in.SiteFilter.IncludeUnassigned, ok = siteFilter(sc, requested,
+		req.Params.IncludeUnassigned != nil && *req.Params.IncludeUnassigned)
+	if !ok {
+		return api.ListDevices200JSONResponse{Body: api.DeviceList{Items: []api.Device{}}}, nil
 	}
 	resp, err := s.devices.ListDevices(ctx, in)
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]uuid.UUID, 0, len(resp.Devices))
+	for _, d := range resp.Devices {
+		ids = append(ids, d.DeviceID)
+	}
+	conn, err := s.connectivity(ctx, tc.TenantID, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := api.DeviceList{Items: make([]api.Device, 0, len(resp.Devices)), NextCursor: nextCursor(resp.Page.NextCursor)}
 	for _, d := range resp.Devices {
-		out.Items = append(out.Items, device(d))
+		out.Items = append(out.Items, withConnectivity(device(d), conn))
 	}
 	return api.ListDevices200JSONResponse{Body: out}, nil
 }
@@ -100,7 +115,41 @@ func (s *Server) GetDevice(ctx context.Context, req api.GetDeviceRequestObject) 
 	if err != nil {
 		return nil, err
 	}
-	return api.GetDevice200JSONResponse(device(resp.Device)), nil
+	conn, err := s.connectivity(ctx, tc.TenantID, []uuid.UUID{id})
+	if err != nil {
+		return nil, err
+	}
+	return api.GetDevice200JSONResponse(withConnectivity(device(resp.Device), conn)), nil
+}
+
+// connectivity — состояние подключения устройств ids одним пакетным
+// вызовом Device Runtime (страница перечня — не больше 200 устройств,
+// statusBatch — 1000; 10h/09, batchRule).
+func (s *Server) connectivity(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]runtimeport.DeviceConnectivity, error) {
+	out := make(map[uuid.UUID]runtimeport.DeviceConnectivity, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	resp, err := s.runtime.BatchGetDeviceStatus(ctx, runtimeport.BatchGetDeviceStatusRequest{TenantID: tenantID, DeviceIDs: ids})
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range resp.Items {
+		out[c.DeviceID] = c
+	}
+	return out, nil
+}
+
+// withConnectivity — устройство с состоянием подключения; о котором
+// Device Runtime ничего не вернул — unknown.
+func withConnectivity(d api.Device, conn map[uuid.UUID]runtimeport.DeviceConnectivity) api.Device {
+	c, ok := conn[d.DeviceId]
+	if !ok {
+		c = runtimeport.DeviceConnectivity{DeviceID: d.DeviceId, State: runtimeport.StateUnknown}
+	}
+	status := deviceStatusOf(c)
+	d.Connectivity = &status
+	return d
 }
 
 // UnbindDevice — DELETE /organizations/{orgId}/devices/{deviceId}:

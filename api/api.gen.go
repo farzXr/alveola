@@ -2408,7 +2408,7 @@ type Device struct {
 	BindingGeneration int64      `json:"bindingGeneration"`
 	BoundAt           *time.Time `json:"boundAt,omitempty"`
 
-	// Connectivity Текущее состояние подключения. Включается в карточку и в список, чтобы дашборд не выполнял отдельный запрос на каждое устройство. На R0 сервер поле не заполняет: состояние всех устройств организации отдаёт один запрос getDevicesStatus, и клиент объединяет его со списком.
+	// Connectivity Текущее состояние подключения. Включается в карточку и в список, чтобы дашборд не выполнял отдельный запрос на каждое устройство: сервер заполняет его в getDevice и listDevices одним пакетным запросом состояния на страницу (с R1.3.8; на R0 не заполнялось).
 	Connectivity    *DeviceStatus      `json:"connectivity,omitempty"`
 	DeviceId        openapi_types.UUID `json:"deviceId"`
 	FirmwareVersion *string            `json:"firmwareVersion,omitempty"`

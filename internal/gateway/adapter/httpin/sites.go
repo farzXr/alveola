@@ -17,17 +17,15 @@ import (
 // ListSites — GET /organizations/{orgId}/sites (FR-53; x-required-permission
 // organization.view). Область действия — authz.AccessibleSites: роль
 // уровня организации видит все площадки, роль площадки — только свои
-// (FR-10a; роли на площадках — R1.3.6). Перечень — по имени.
+// (FR-10a) — и перечень ей доступен, хотя права organization.view у неё
+// нет (R1.3.8: прежде проверка права на организацию отвечала ей 404).
+// Перечень — по имени.
 func (s *Server) ListSites(ctx context.Context, req api.ListSitesRequestObject) (api.ListSitesResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, scope, err := s.scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
 	p, err := page(req.Params.Cursor, req.Params.Limit)
-	if err != nil {
-		return nil, err
-	}
-	scope, err := s.authz.AccessibleSites(ctx, authz.Subject{TenantID: tc.TenantID, UserID: tc.UserID}, authz.PermView)
 	if err != nil {
 		return nil, err
 	}

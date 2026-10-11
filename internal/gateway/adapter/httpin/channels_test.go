@@ -192,3 +192,66 @@ func TestPushConfigAndConsent(t *testing.T) {
 	assert.Contains(t, string(body), `"consentVersion":"`+notificationport.CrossBorderNoticeVersion+`"`)
 	assert.Contains(t, string(body), `"consentAt":"2026-10-04T09:00:00Z"`)
 }
+
+// FR-28a, SA/10-role-policy.md (Gateway, R1.3.8): свои каналы и
+// параметры push — право self: участник с ролью только на площадке (без
+// роли организации) перечисляет, добавляет, подтверждает и удаляет свои
+// каналы и получает параметры push-подписки. Модулю передаётся
+// пользователь токена — канал другого пользователя модуль не находит, и
+// ответ — 404. Участник без ролей вовсе — 404 до модуля, как у перечней
+// организации.
+func TestContactChannels_SiteRoleOnly(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	tenant, user, noRoles := uuid.New(), uuid.New(), uuid.New()
+	own, foreign := uuid.New(), uuid.New()
+	e.roles.EXPECT().Roles(mock.Anything, tenant, user).
+		Return(authz.Roles{Sites: map[uuid.UUID]authz.SiteRole{uuid.New(): authz.SiteViewer}}, nil).Maybe()
+	e.roles.EXPECT().Roles(mock.Anything, tenant, noRoles).Return(authz.Roles{}, nil).Maybe()
+	e.notifications.EXPECT().ListContactChannels(mock.Anything, notificationport.ListContactChannelsRequest{
+		TenantID: tenant, UserID: user}).Return(notificationport.ListContactChannelsResponse{}, nil).Once()
+	e.notifications.EXPECT().AddContactChannel(mock.Anything, notificationport.AddContactChannelRequest{
+		TenantID: tenant, UserID: user, Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush,
+		Address: "{}", ConsentVersion: notificationport.CrossBorderNoticeVersion,
+	}).Return(notificationport.AddContactChannelResponse{Channel: notificationport.ContactChannel{ChannelID: own,
+		Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush, MaskedAddress: "m",
+		VerificationStatus: notificationport.VerificationPending}}, nil).Once()
+	e.notifications.EXPECT().VerifyContactChannel(mock.Anything, notificationport.VerifyContactChannelRequest{
+		ChannelID: own, TenantID: tenant, UserID: user, VerificationCode: "123456",
+	}).Return(notificationport.VerifyContactChannelResponse{Channel: notificationport.ContactChannel{ChannelID: own,
+		Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush, MaskedAddress: "m",
+		VerificationStatus: notificationport.VerificationVerified}}, nil).Once()
+	e.notifications.EXPECT().RemoveContactChannel(mock.Anything, notificationport.RemoveContactChannelRequest{
+		ChannelID: own, TenantID: tenant, UserID: user}).Return(notificationport.RemoveContactChannelResponse{Removed: true}, nil).Once()
+	e.notifications.EXPECT().RemoveContactChannel(mock.Anything, notificationport.RemoveContactChannelRequest{
+		ChannelID: foreign, TenantID: tenant, UserID: user}).Return(notificationport.RemoveContactChannelResponse{},
+		apperr.Wrap(apperr.NotFound, errors.New("канал другого пользователя"))).Once()
+	token := e.idp.Token(t, user, tenant)
+	org := "/api/v1/organizations/" + tenant.String() + "/notifications"
+
+	status, _, body := e.get(t, org+"/channels", token)
+	require.Equal(t, http.StatusOK, status, "перечень своих каналов роли площадки: %s", body)
+	status, _, body = e.get(t, org+"/push-config", token)
+	require.Equal(t, http.StatusOK, status, "параметры push роли площадки: %s", body)
+	status, _, body = e.do(t, http.MethodPost, org+"/channels", token,
+		`{"channel":"push","pushProvider":"webpush","address":"{}","consentVersion":"`+notificationport.CrossBorderNoticeVersion+`"}`)
+	require.Equal(t, http.StatusCreated, status, "подписка на push роли площадки: %s", body)
+	status, _, body = e.do(t, http.MethodPost, org+"/channels/"+own.String()+"/verify", token, `{"code":"123456"}`)
+	require.Equal(t, http.StatusOK, status, body)
+	status, _, body = e.do(t, http.MethodDelete, org+"/channels/"+own.String(), token, "")
+	require.Equal(t, http.StatusNoContent, status, body)
+	status, _, body = e.do(t, http.MethodDelete, org+"/channels/"+foreign.String(), token, "")
+	require.Equal(t, http.StatusNotFound, status, "канал другого пользователя — 404: %s", body)
+
+	stranger := e.idp.Token(t, noRoles, tenant)
+	for _, r := range []struct{ method, path, body string }{
+		{http.MethodGet, "/channels", ""},
+		{http.MethodGet, "/push-config", ""},
+		{http.MethodPost, "/channels", `{"channel":"push","pushProvider":"webpush","address":"{}"}`},
+		{http.MethodPost, "/channels/" + own.String() + "/verify", `{"code":"123456"}`},
+		{http.MethodDelete, "/channels/" + own.String(), ""},
+	} {
+		status, _, body := e.do(t, r.method, org+r.path, stranger, r.body)
+		require.Equal(t, http.StatusNotFound, status, "%s %s без ролей: %s", r.method, r.path, body)
+	}
+}

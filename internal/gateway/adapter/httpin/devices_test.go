@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	deviceport "alveola/internal/device/identity/port"
+	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
 )
@@ -117,11 +118,16 @@ func TestGetDevice_ForeignIsNotFound(t *testing.T) {
 	e.devices.EXPECT().GetDevice(mock.Anything, deviceport.GetDeviceRequest{DeviceID: own, TenantID: tenant}).
 		Return(deviceport.GetDeviceResponse{Device: deviceport.Device{DeviceID: own, TenantID: tenant, SerialNumber: "ALV-1",
 			Status: deviceport.DeviceStatusBound, BindingGeneration: 2, RequestedTelemetryIntervalSec: 30}}, nil).Once()
+	// Состояние подключения карточки (R1.3.8, G4-17).
+	e.runtime.EXPECT().BatchGetDeviceStatus(mock.Anything, runtimeport.BatchGetDeviceStatusRequest{TenantID: tenant,
+		DeviceIDs: []uuid.UUID{own}}).Return(runtimeport.BatchGetDeviceStatusResponse{Items: []runtimeport.DeviceConnectivity{
+		{DeviceID: own, TenantID: tenant, State: runtimeport.StateOnline}}}, nil).Once()
 
 	token := e.idp.Token(t, user, tenant)
 	status, _, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/devices/"+own.String(), token)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), `"bindingGeneration":2`)
+	assert.Contains(t, string(body), `"connectivity":{"deviceId":"`+own.String()+`","status":"online"}`)
 
 	f, _, fbody := e.get(t, "/api/v1/organizations/"+tenant.String()+"/devices/"+foreign.String(), token)
 	g, _, gbody := e.get(t, "/api/v1/organizations/"+tenant.String()+"/devices/not-a-uuid", token)
@@ -131,7 +137,9 @@ func TestGetDevice_ForeignIsNotFound(t *testing.T) {
 }
 
 // Перечень: страница и фильтр площадок передаются порту, курсор
-// следующей страницы — в nextCursor; limit вне 1…200 — 400.
+// следующей страницы — в nextCursor; limit вне 1…200 — 400. Состояние
+// подключения — одним пакетным вызовом на страницу (R1.3.8): устройство,
+// о котором Device Runtime не сообщил, — unknown.
 func TestListDevices_Page(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -145,12 +153,15 @@ func TestListDevices_Page(t *testing.T) {
 			Status: deviceport.DeviceStatusBound, BindingGeneration: 1, RequestedTelemetryIntervalSec: 30}},
 		Page: deviceport.PageResponse{NextCursor: "c2"},
 	}, nil).Once()
+	e.runtime.EXPECT().BatchGetDeviceStatus(mock.Anything, runtimeport.BatchGetDeviceStatusRequest{TenantID: tenant,
+		DeviceIDs: []uuid.UUID{id}}).Return(runtimeport.BatchGetDeviceStatusResponse{}, nil).Once()
 	token := e.idp.Token(t, user, tenant)
 	status, _, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/devices?cursor=c1&limit=10&includeUnassigned=true&siteIds="+
 		site.String(), token)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.JSONEq(t, `{"items":[{"deviceId":"`+id.String()+`","serialNumber":"ALV-2","siteId":"`+site.String()+`",
-		"status":"bound","requestedTelemetryIntervalSec":30,"bindingGeneration":1}],"nextCursor":"c2"}`, string(body))
+		"status":"bound","requestedTelemetryIntervalSec":30,"bindingGeneration":1,
+		"connectivity":{"deviceId":"`+id.String()+`","status":"unknown"}}],"nextCursor":"c2"}`, string(body))
 
 	status, _, _ = e.get(t, "/api/v1/organizations/"+tenant.String()+"/devices?limit=500", token)
 	assert.Equal(t, http.StatusBadRequest, status)

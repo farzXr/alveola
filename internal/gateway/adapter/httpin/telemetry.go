@@ -7,7 +7,6 @@ import (
 
 	"alveola/api"
 	runtimeport "alveola/internal/device/runtime/port"
-	"alveola/internal/platform/authz"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
 )
 
@@ -25,14 +24,13 @@ import (
 // сведений»).
 //
 // Фильтр площадок (siteIds, includeUnassigned) передаётся порту как
-// SiteFilter и применяется реестром устройств. Площадок до R1.3 нет:
-// все устройства нераспределены, поэтому непустой siteIds без
-// includeUnassigned=true даёт пустой перечень, а с ним — все устройства.
-// Ограничение includeUnassigned ролью уровня организации (FR-10a)
-// появится с ролями площадок (R1.3); до них все роли — уровня
-// организации.
+// SiteFilter и применяется реестром устройств — в пределах области
+// действия (R1.3.8, US-904): роли площадки — её площадки, без
+// нераспределённых и с includeUnassigned=true (FR-10a); deviceIds чужой
+// площадки в ответ не попадают — перечень устройств строится из реестра
+// по этому отбору.
 func (s *Server) GetLatestReadings(ctx context.Context, req api.GetLatestReadingsRequestObject) (api.GetLatestReadingsResponseObject, error) {
-	tc, err := s.authorize(ctx, authz.PermView)
+	tc, sc, err := s.scoped(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -40,11 +38,15 @@ func (s *Server) GetLatestReadings(ctx context.Context, req api.GetLatestReading
 	if req.Params.DeviceIds != nil {
 		in.DeviceIDs = *req.Params.DeviceIds
 	}
+	var requested []uuid.UUID
 	if req.Params.SiteIds != nil {
-		in.SiteFilter.SiteIDs = *req.Params.SiteIds
+		requested = *req.Params.SiteIds
 	}
-	if req.Params.IncludeUnassigned != nil {
-		in.SiteFilter.IncludeUnassigned = *req.Params.IncludeUnassigned
+	var ok bool
+	in.SiteFilter.SiteIDs, in.SiteFilter.IncludeUnassigned, ok = siteFilter(sc, requested,
+		req.Params.IncludeUnassigned != nil && *req.Params.IncludeUnassigned)
+	if !ok {
+		return api.GetLatestReadings200JSONResponse(api.LatestReadingList{Items: []api.LatestReading{}}), nil
 	}
 	resp, err := s.telemetry.GetLatestReadings(ctx, in)
 	if err != nil {

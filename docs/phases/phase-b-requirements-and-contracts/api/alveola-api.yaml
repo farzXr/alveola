@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.24"
+  version: "1.3.25"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -682,6 +682,12 @@ paths:
       x-required-permission: organization.view
       tags: [devices]
       summary: Список устройств организации
+      description: >
+        Носителю роли уровня площадки — только устройства его площадок;
+        нераспределённые устройства ему не возвращаются и с
+        includeUnassigned=true, а отбор чужой площадки даёт пустой
+        перечень (FR-10a, US-904). Область действия разрешается на
+        стороне платформы, как у listSites.
       parameters:
         - $ref: '#/components/parameters/OrgId'
         - $ref: '#/components/parameters/Cursor'
@@ -1645,7 +1651,7 @@ paths:
   /organizations/{orgId}/notifications/push-config:
     get:
       operationId: getPushConfig
-      x-required-permission: organization.view
+      x-required-permission: self
       tags: [notifications]
       summary: Параметры подписки на push и предупреждение о трансграничной передаче (US-903)
       description: >
@@ -1655,6 +1661,8 @@ paths:
         показывает его до подписки, а версию принятого текста передаёт
         при добавлении канала (createContactChannel, consentVersion;
         NFR-COMPL-3). webPush = null — канал push на сервере выключен.
+        Как и операции своих каналов, доступна любому участнику
+        организации — с ролью организации или хотя бы одной площадки.
       parameters:
         - $ref: '#/components/parameters/OrgId'
       responses:
@@ -3849,9 +3857,9 @@ components:
           description: >
             Текущее состояние подключения. Включается в карточку и в
             список, чтобы дашборд не выполнял отдельный запрос на
-            каждое устройство. На R0 сервер поле не заполняет:
-            состояние всех устройств организации отдаёт один запрос
-            getDevicesStatus, и клиент объединяет его со списком.
+            каждое устройство: сервер заполняет его в getDevice и
+            listDevices одним пакетным запросом состояния на страницу
+            (с R1.3.8; на R0 не заполнялось).
         requestedTelemetryIntervalSec:
           type: integer
           minimum: 10
@@ -4931,3 +4939,11 @@ components:
 #       (listSiteRoles объявлял cursor и limit, но следующей страницы
 #       ответ не возвращал); описания listSiteRoles и grantSiteRole
 #       дополнены (замена роли, 404 без участника или площадки).
+#
+# v1.3.25 Дашборд в пределах области действия (R1.3.8), 2026-10-05:
+#       Device.connectivity заполняется в getDevice и listDevices (записи
+#       сверки G4-17, G5-34); описание listDevices — сужение по области
+#       действия роли площадки (FR-10a). getPushConfig — право self вместо
+#       organization.view: свои каналы и подписку на push настраивает
+#       любой участник, в том числе с ролями только на площадках
+#       (SA/10-role-policy.md, «своё» у всех ролей). Схемы не изменены.
