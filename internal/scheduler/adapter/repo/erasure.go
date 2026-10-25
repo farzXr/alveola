@@ -15,7 +15,8 @@ import (
 
 // OutboxEraser — последний перед ключами шаг саги удаления (R1.5.3):
 // опубликованные записи исходящих таблиц организации и её неразобранные
-// сообщения platform.failed_messages, под ролью alveola_data_eraser
+// сообщения platform.failed_messages, а также журнал действий
+// организации audit.activity_log (R2.7.1), под ролью alveola_data_eraser
 // (строка И-13 реестра служебных доступов) с контекстом организации.
 // Неопубликованные доменные события шаг не удаляет и считает: событие
 // отвязки устройства обязано дойти до отзыва сертификата, и пока очередь
@@ -59,6 +60,17 @@ func (e *OutboxEraser) PurgeTenant(ctx context.Context, tenantID uuid.UUID) (del
 		tag, err := tx.Exec(ctx, `DELETE FROM platform.failed_messages WHERE tenant_id = $1`, tenantID)
 		if err != nil {
 			return fmt.Errorf("platform.failed_messages: удаление сообщений организации: %w", err)
+		}
+		deleted += tag.RowsAffected()
+		// Журнал действий организации (R2.7.1) — данные организации, а не
+		// журнал операторов: удаляется вместе с ними (06-data-contracts.md,
+		// раздел 4.2). Здесь, а не отдельным шагом: шаг повторяется, пока
+		// в исходящих таблицах есть неопубликованные события, а среди них
+		// бывают и события журнала. Запись, доставленную потребителю после
+		// шага, журнал отбрасывает сам (организация ожидает удаления).
+		tag, err = tx.Exec(ctx, `DELETE FROM audit.activity_log WHERE tenant_id = $1`, tenantID)
+		if err != nil {
+			return fmt.Errorf("audit.activity_log: удаление журнала организации: %w", err)
 		}
 		deleted += tag.RowsAffected()
 		return nil

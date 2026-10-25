@@ -1152,8 +1152,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Журнал действий в организации (FR-55a)
-         * @description Действия участников организации и автоматики: выдача и отзыв ролей, изменение правил, привязка устройств, подтверждение тревог. Административные действия сотрудников платформы в этот журнал не входят — они в отдельном журнале, недоступном клиенту.
+         * Журнал действий в организации (FR-35a)
+         * @description Действия участников организации и автоматики: приглашение и исключение участников, выдача и отзыв ролей (в организации и на площадках), изменение правил, привязка, отвязка и перенос устройств, отзыв сертификата устройства, подтверждение и закрытие тревог, заявки на выгрузку и удаление данных. Административные действия сотрудников платформы в этот журнал не входят — они в отдельном журнале, недоступном клиенту (US-705). Записи — новые первыми; хранятся по сроку истории тарифа организации. Доступно владельцу организации на тарифах Pro и Enterprise; на других тарифах — 403 plan-feature-unavailable (журнал при этом ведётся и входит в выгрузку данных организации). Участник, исключённый из организации, остаётся субъектом своих записей: actorId сохраняется, actorDisplayName — null.
          */
         get: operations["listActivityLog"];
         put?: never;
@@ -1446,19 +1446,29 @@ export interface components {
              * @enum {string}
              */
             actorType: "user" | "system";
+            /** @description user — идентификатор пользователя; system — имя процесса автоматики (например, monitoring). */
             actorId?: string | null;
+            /** @description Имя участника-субъекта; null — автоматика либо участник исключён из организации (его имя затёрто). */
             actorDisplayName?: string | null;
-            /** @example site_role.granted */
-            action: string;
-            /** @enum {string} */
-            targetType: "site" | "device" | "rule" | "alert" | "member" | "subscription" | "channel";
+            action: components["schemas"]["ActivityAction"];
+            /**
+             * @description invitation — приглашение (до его принятия пользователя ещё нет), data_request — заявка на выгрузку или удаление данных.
+             * @enum {string}
+             */
+            targetType: "site" | "device" | "rule" | "alert" | "member" | "invitation" | "data_request" | "subscription" | "channel";
             targetId?: string | null;
             /** Format: uuid */
             siteId?: string | null;
+            /** @description Код основания из закрытого перечня источника, например причина отзыва сертификата устройства (COMPROMISED). */
             reasonCode?: string | null;
             /** Format: date-time */
             occurredAt: string;
         };
+        /**
+         * @description Вид действия: alveola.admin.v1.ActivityAction без префикса, в нижнем регистре, объект и событие через точку (SITE_ROLE_GRANTED — site_role.granted). plan.changed, data_deletion.requested и retention.cleanup зарезервированы: смены тарифа без биллинга нет (R3); заявка организации на удаление данных той же операцией переводит её в ожидание удаления, и журнал организации стирается вместе с её данными (след заявки — сама заявка); очистка по сроку хранения записей о себе не оставляет.
+         * @enum {string}
+         */
+        ActivityAction: "role.granted" | "role.revoked" | "site_role.granted" | "site_role.revoked" | "member.invited" | "member.removed" | "device.bound" | "device.unbound" | "device_site.changed" | "rule.created" | "rule.updated" | "rule.deleted" | "alert.acknowledged" | "alert.resolved" | "plan.changed" | "data_export.requested" | "data_deletion.requested" | "retention.cleanup" | "device_certificate.revoked";
         ActivityLogPage: {
             items: components["schemas"]["ActivityLogEntry"][];
             nextCursor?: string | null;
@@ -5383,8 +5393,10 @@ export interface operations {
     listActivityLog: {
         parameters: {
             query?: {
+                /** @description Только действия этого пользователя. */
                 actorUserId?: string;
-                action?: string;
+                /** @description Только действия этого вида. */
+                action?: components["schemas"]["ActivityAction"];
                 from?: string;
                 to?: string;
                 cursor?: components["parameters"]["Cursor"];

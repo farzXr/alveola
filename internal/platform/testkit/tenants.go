@@ -72,6 +72,9 @@ type Tenant struct {
 	// DataRequestIDs — исполненная заявка владельца на выгрузку данных в
 	// tenants.data_requests (R1.5.2).
 	DataRequestIDs []uuid.UUID
+	// ActivityIDs — действующая запись журнала действий организации
+	// audit.activity_log о заявке на выгрузку (R2.7.1).
+	ActivityIDs []uuid.UUID
 }
 
 // Tenants — фикстура двух организаций.
@@ -87,7 +90,8 @@ type Tenants struct {
 // notifications.notification_deliveries (R0.3.6), владелец tenants.users
 // с профилем profiles.profiles (R0.4.3), действующее приглашение
 // tenants.invitations (R0.4.7), площадка tenants.sites (R1.3.5), заявка на
-// выгрузку tenants.data_requests (R1.5.2), ключ организации platform.tenant_keys и
+// выгрузку tenants.data_requests (R1.5.2) и запись о ней в журнале действий
+// организации audit.activity_log (R2.7.1), ключ организации platform.tenant_keys и
 // контактный канал владельца notifications.contact_channels (R0.8.1) и
 // его предпочтения оповещений notifications.notification_preferences
 // (R1.6.4), настройки федерации profiles.sso_configs (R1.8.3), номер события тревоги notifications.alert_progress (R0.8.4), строки
@@ -300,6 +304,20 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.DataRequestIDs = append(tenant.DataRequestIDs, requestID)
+
+	// Запись журнала действий организации о той же заявке (R2.7.1):
+	// действующая — срок хранения не истёк. Пишет её потребитель модуля
+	// admin рабочей ролью в контексте организации, как здесь.
+	activityID := uuid.New()
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO audit.activity_log (activity_id, tenant_id, actor_type, actor_id, action, target_type, target_id,
+		                                occurred_at, expires_at, recorded_at)
+		VALUES ($1, $2, 'USER', $3, 'DATA_EXPORT_REQUESTED', 'data_request', $4, now() - interval '8 days',
+		        now() + interval '22 days', now() - interval '8 days')`,
+		activityID, tenant.ID, ownerID.String(), requestID.String()); err != nil {
+		return err
+	}
+	tenant.ActivityIDs = append(tenant.ActivityIDs, activityID)
 
 	// Действующее приглашение от владельца (R0.4.7) — те же значения, что
 	// даёт InviteUser: хеш токена SHA-256 в шестнадцатеричной записи, срок

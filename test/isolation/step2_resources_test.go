@@ -160,9 +160,10 @@ func foreignMarkers(s *stack) []string {
 }
 
 // Шаг 2 для перечней и сводок: перечни устройств, правил, тревог,
-// участников, приглашений, каналов, журнал доставки, текущие показания,
-// состояние связи, отчёт об использовании и подписка организации A
-// содержат её ресурсы и не содержат ни одного значения tenant-B. Отбор
+// участников, приглашений, каналов, журнал доставки, журнал действий
+// организации, текущие показания, состояние связи, отчёт об использовании
+// и подписка организации A содержат её ресурсы и не содержат ни одного
+// значения tenant-B. Отбор
 // текущих показаний и состояния связи по идентификатору устройства
 // tenant-B отвечает так же, как отбор по несуществующему устройству.
 func TestStep2_ListsContainNoForeignResources(t *testing.T) {
@@ -171,6 +172,11 @@ func TestStep2_ListsContainNoForeignResources(t *testing.T) {
 	s.reading(t, s.tenants.A.ID, s.tenants.A.DeviceIDs[0], time.Now().Add(-time.Minute), 900)
 	s.reading(t, s.tenants.B.ID, s.tenants.B.DeviceIDs[0], time.Now().Add(-time.Minute), 900)
 	a := s.tenants.A
+	// Журнал действий организации — на тарифах Pro и Enterprise (R2.7.1):
+	// организация A переходит на Pro до первого запроса (состояние
+	// организации Gateway кэширует).
+	_, err := s.admin.Exec(t.Context(), `UPDATE tenants.tenants SET plan = 'PRO', status = 'ACTIVE' WHERE tenant_id = $1`, a.ID)
+	require.NoError(t, err)
 
 	for _, l := range []struct{ path, own string }{
 		{"/devices", a.DeviceIDs[0].String()},
@@ -184,6 +190,7 @@ func TestStep2_ListsContainNoForeignResources(t *testing.T) {
 		{"/devices/status", a.DeviceIDs[0].String()},
 		{"/subscription", a.ID.String()},
 		{"/usage", `"deviceCount":1`},
+		{"/audit-log", a.ActivityIDs[0].String()},
 	} {
 		status, body := s.call(t, http.MethodGet, s.orgA()+l.path, "")
 		require.Equal(t, http.StatusOK, status, "%s: %s", l.path, body)

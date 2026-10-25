@@ -63,7 +63,7 @@ func (s *Server) CreateRule(ctx context.Context, req api.CreateRuleRequestObject
 	}
 	in := monitoringport.CreateRuleRequest{
 		TenantID: tc.TenantID, Scope: monitoringport.RuleScopeDevice, DeviceID: body.DeviceId,
-		Value: body.Value, HysteresisValue: body.HysteresisValue,
+		Value: body.Value, HysteresisValue: body.HysteresisValue, CreatedByUserID: tc.UserID,
 	}
 	var vs []apperr.Violation
 	if in.Metric, err = enumOf(ruleMetric, string(body.Metric), "/metric"); err != nil {
@@ -194,6 +194,7 @@ func (s *Server) UpdateRule(ctx context.Context, req api.UpdateRuleRequestObject
 	}
 	resp, err := s.rules.UpdateRule(ctx, monitoringport.UpdateRuleRequest{
 		RuleID: rule.RuleID, TenantID: tc.TenantID, Rule: src, UpdateMask: mask, IfMatch: req.Params.IfMatch,
+		ChangedByUserID: tc.UserID,
 	})
 	if err != nil {
 		return nil, err
@@ -213,7 +214,8 @@ func (s *Server) DeleteRule(ctx context.Context, req api.DeleteRuleRequestObject
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.rules.DeleteRule(ctx, monitoringport.DeleteRuleRequest{RuleID: rule.RuleID, TenantID: tc.TenantID}); err != nil {
+	if _, err := s.rules.DeleteRule(ctx, monitoringport.DeleteRuleRequest{RuleID: rule.RuleID, TenantID: tc.TenantID,
+		DeletedByUserID: tc.UserID}); err != nil {
 		return nil, err
 	}
 	return api.DeleteRule204Response{}, nil

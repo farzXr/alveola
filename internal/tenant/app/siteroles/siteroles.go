@@ -30,6 +30,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	adminport "alveola/internal/admin/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
 	"alveola/internal/platform/clock"
@@ -151,7 +152,12 @@ func (s *Service) GrantSiteRole(ctx context.Context, req port.GrantSiteRoleReque
 			return err
 		}
 		// Замена роли младшей — отзыв прав (R1.3.11).
-		return s.changed(ctx, tx, member, req.Role.Rank() < previous.Rank(), now)
+		if err := s.changed(ctx, tx, member, req.Role.Rank() < previous.Rank(), now); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1).
+		return adminport.PublishActivity(ctx, tx, s.events, adminport.UserActivity(req.TenantID, req.GrantedByUserID,
+			adminport.ActivitySiteRoleGranted, adminport.TargetMember, req.UserID.String(), req.SiteID, now))
 	})
 	if err != nil {
 		return port.GrantSiteRoleResponse{}, roleError(err, "выдача роли на площадке")
@@ -178,7 +184,12 @@ func (s *Service) RevokeSiteRole(ctx context.Context, req port.RevokeSiteRoleReq
 		if err != nil {
 			return err
 		}
-		return s.changed(ctx, tx, member, true, now)
+		if err := s.changed(ctx, tx, member, true, now); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1).
+		return adminport.PublishActivity(ctx, tx, s.events, adminport.UserActivity(req.TenantID, req.RevokedByUserID,
+			adminport.ActivitySiteRoleRevoked, adminport.TargetMember, req.UserID.String(), req.SiteID, now))
 	})
 	if err != nil {
 		return port.RevokeSiteRoleResponse{}, roleError(err, "отзыв роли на площадке")

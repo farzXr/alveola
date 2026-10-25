@@ -29,16 +29,15 @@ func SubjectArchiveKey(tenantID, userID, requestID uuid.UUID) string {
 
 // WriteSubject пишет архив выгрузки данных субъекта userID организации
 // tenantID (FR-48a, R1.5.5): участие в организации (адрес, имя, роль,
-// состояние), роли на площадках, контактные каналы и журнал доставки
-// оповещений, адресованных ему, — то, что платформа хранит о нём как о
+// состояние), роли на площадках, контактные каналы, журнал доставки
+// оповещений, адресованных ему, и его действия в журнале действий
+// организации (R2.7.1) — то, что платформа хранит о нём как о
 // пользователе. Данные организации (устройства, правила, показания)
 // субъекту не принадлежат и в архив не входят: их выгружает организация
 // (FR-46).
 func (e *Exporter) WriteSubject(ctx context.Context, w io.Writer, tenantID, userID, requestID uuid.UUID, now time.Time) (Manifest, error) {
 	m := Manifest{Format: SubjectExportFormat, RequestID: requestID, TenantID: tenantID, GeneratedAt: now.UTC(),
 		Omitted: []Omission{
-			{What: "журнал действий", Reason: "журнал действий в организации (ACTIVITY_LOG, FR-35a) ведётся с релиза R2 " +
-				"(R2.7.1); до него действий пользователя не записывается"},
 			{What: "полные адреса каналов, кроме адреса учётной записи", Reason: "порт Notifications отдаёт адреса " +
 				"каналов только по маске (10d); адрес учётной записи — полностью в membership.json"},
 		}}
@@ -105,6 +104,18 @@ func (e *Exporter) WriteSubject(ctx context.Context, w io.Writer, tenantID, user
 	mine := filter(deliveries, func(v notificationport.NotificationDelivery) bool { return v.UserID == userID })
 	if err := e.json(zw, &m, "notification_log.json", "оповещения, доставленные пользователю (адреса — по маске)",
 		len(mine), mine); err != nil {
+		return m, err
+	}
+
+	// Действия пользователя в журнале организации (R2.7.1): записи, где он
+	// субъект. Записи, где он объект действия (выдача ему роли), — данные
+	// организации о составе участников, они в membership.json.
+	activity, err := e.activity(ctx, tenantID, userID)
+	if err != nil {
+		return m, fmt.Errorf("выгрузка субъекта: журнал действий: %w", err)
+	}
+	if err := e.json(zw, &m, "activity_log.json", "действия пользователя в журнале действий организации",
+		len(activity), activity); err != nil {
 		return m, err
 	}
 

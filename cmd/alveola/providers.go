@@ -13,8 +13,10 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"alveola/internal/admin/adapter/alertmanager"
+	adminbus "alveola/internal/admin/adapter/bus"
 	adminrepo "alveola/internal/admin/adapter/repo"
 	adminapp "alveola/internal/admin/app"
+	adminactivity "alveola/internal/admin/app/activity"
 	adminhealth "alveola/internal/admin/app/health"
 	adminport "alveola/internal/admin/port"
 	devicebus "alveola/internal/device/identity/adapter/bus"
@@ -514,6 +516,30 @@ func newAdmin(pool *pg.Pool, keys *crypto.TenantKeys, tenants tenantport.Tenant,
 		Keys: keys, Tenants: tenants, Clock: clk, Logger: tel.Logger}), nil
 }
 
+// newActivityLog — журнал действий внутри организации (модуль admin,
+// R2.7.1): записи — по событию activity.recorded модулей-источников, срок
+// хранения — по тарифу организации (пересчёт — по tenant.status.changed).
+func newActivityLog(pool *pg.Pool, tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) *adminactivity.Service {
+	return adminactivity.New(adminrepo.NewActivity(pool), tenants, clk, logger)
+}
+
+// newActivityLogPort — входящий порт журнала действий организации для
+// Gateway и выгрузки данных.
+func newActivityLogPort(s *adminactivity.Service) adminport.ActivityLog { return s }
+
+// newAdminActivity — подписки модуля admin на activity.recorded (запись в
+// журнал организации) и tenant.status.changed (срок хранения по тарифу).
+// Подписки регистрируются до запуска шины.
+func newAdminActivity(s *adminactivity.Service, bus *inproc.Bus) (*adminbus.Activity, error) {
+	c := adminbus.NewActivity(s, s)
+	for _, sub := range c.Subscriptions() {
+		if err := bus.Subscribe(sub); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
 // newPlatformHealth — сводка состояния платформы (модуль admin, R1.7.2):
 // инциденты и окна обслуживания в схеме audit, ссылка на дашборд —
 // status.dashboard_url.
@@ -539,12 +565,14 @@ func newBinder(tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) 
 // путей и дорогих операций на счётчиках Redis приложения; ratelimit.enabled
 // = false его выключает. Отзыв сертификатов устройств организацией
 // (R1.6.2) — через порт модуля выпуска; без точки входа устройств — 503.
+// Журнал действий организации (R2.7.1) — через порт модуля admin.
 func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter, a *authn.Authenticator,
 	sessions *session.Manager, tenants tenantport.Tenant, binder *tenantctx.Binder, authorizer authz.Authorizer,
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
 	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
-	links httpin.ExportLinks, prov Provisioning, health adminport.PlatformHealth) (PublicServer, error) {
+	links httpin.ExportLinks, prov Provisioning, health adminport.PlatformHealth,
+	activity adminport.ActivityLog) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
@@ -552,6 +580,7 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
 		Provisioning: prov.Port, Notifications: notifications, WebPushPublicKey: cfg.WebPush.VAPIDPublicKey,
 		Authz: authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links, Identity: identity,
+		Activity: activity,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {

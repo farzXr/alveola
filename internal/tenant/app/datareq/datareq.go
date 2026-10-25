@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	adminport "alveola/internal/admin/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
@@ -333,6 +334,20 @@ func (s *Service) request(ctx context.Context, tenantID uuid.UUID, kind domain.D
 		}
 		if err := publishCreated(ctx, tx, s.events, r); err != nil {
 			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1): заявка
+		// организации на выгрузку. Заявка субъекта о своих данных
+		// (FR-48a) — его личное дело, а не действие в организации: в
+		// журнал не пишется. Заявка организации на удаление тоже не
+		// пишется: той же транзакцией организация переходит в
+		// PENDING_DELETION, журнал такой организации записей не принимает
+		// и стирается сагой удаления; след заявки — tenants.data_requests,
+		// которая сохраняется.
+		if subject == uuid.Nil && kind == domain.DataRequestExport {
+			if err := adminport.PublishActivity(ctx, tx, s.events, adminport.UserActivity(tenantID, by,
+				adminport.ActivityDataExportRequested, adminport.TargetDataRequest, r.ID.String(), uuid.Nil, now)); err != nil {
+				return err
+			}
 		}
 		out, created = r, true
 		return nil

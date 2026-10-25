@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	adminport "alveola/internal/admin/port"
+	adminmocks "alveola/internal/admin/port/mocks"
 	notificationport "alveola/internal/notification/port"
 	notificationmocks "alveola/internal/notification/port/mocks"
 	"alveola/internal/scheduler/app/datareq"
@@ -20,7 +22,8 @@ import (
 )
 
 // FR-48a (R1.5.5): архив субъекта — только его записи: участие, роли на
-// площадках, каналы, доставленные ему оповещения; другие участники и
+// площадках, каналы, доставленные ему оповещения, его действия в журнале
+// действий организации (R2.7.1 — отбор по субъекту); другие участники и
 // оповещения других адресатов в архив не попадают; оглавление называет
 // отсутствующее. Ключ архива — внутри префикса организации.
 func TestWriteSubject_OnlySubjectRecords(t *testing.T) {
@@ -40,8 +43,14 @@ func TestWriteSubject_OnlySubjectRecords(t *testing.T) {
 	notifications.EXPECT().GetNotificationLog(mock.Anything, mock.Anything).Return(notificationport.GetNotificationLogResponse{
 		Deliveries: []notificationport.NotificationDelivery{{UserID: user}, {UserID: other}, {}}}, nil).Once()
 
+	activity := adminmocks.NewActivityLog(t)
+	activity.EXPECT().QueryActivityLog(mock.Anything, adminport.QueryActivityLogRequest{TenantID: tenant, ActorUserID: user,
+		Page: adminport.PageRequest{Limit: 200}}).Return(adminport.QueryActivityLogResponse{Entries: []adminport.ActivityLogEntry{
+		{ID: uuid.New(), TenantID: tenant, ActorType: adminport.ActivityActorUser, ActorID: user.String(),
+			Action: adminport.ActivityRuleCreated, TargetType: adminport.TargetRule, TargetID: uuid.NewString(), OccurredAt: t0}}}, nil).Once()
+
 	var buf bytes.Buffer
-	m, err := datareq.NewExporter(datareq.Sources{Tenants: tenants, Notifications: notifications}).
+	m, err := datareq.NewExporter(datareq.Sources{Tenants: tenants, Notifications: notifications, Activity: activity}).
 		WriteSubject(t.Context(), &buf, tenant, user, request, t0)
 	require.NoError(t, err)
 	assert.Equal(t, datareq.SubjectExportFormat, m.Format)
@@ -50,8 +59,8 @@ func TestWriteSubject_OnlySubjectRecords(t *testing.T) {
 		records[f.Name] = f.Records
 	}
 	assert.Equal(t, map[string]int64{"membership.json": 1, "site_roles.json": 1, "contact_channels.json": 1,
-		"notification_log.json": 1}, records)
-	assert.Len(t, m.Omitted, 2)
+		"notification_log.json": 1, "activity_log.json": 1}, records)
+	assert.Len(t, m.Omitted, 1)
 
 	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
 	require.NoError(t, err)

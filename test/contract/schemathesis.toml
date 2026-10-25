@@ -404,6 +404,27 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 include-operation-id = "removeContactChannel"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# Журнал действий организации (R2.7.1): listActivityLog — организация из
+# токена теста на тарифе Pro, владелец; порт — мок (действие участника на
+# площадке и действие автоматики, курсор следующей страницы). Неизвестный
+# вид действия — 400. Тариф Basic (403 plan-feature-unavailable), отказ
+# не-владельцу и записи чужой организации проверяют модульный тест
+# Gateway, интеграционные тесты и набор изоляции.
+#
+# «Неверные данные отвергаются» (negative_data_rejection) выключена по той
+# же причине, что у supportListAuditLog: проход coverage подставляет
+# неизвестный параметр запроса (x-schemathesis-unknown-property), а
+# Gateway, как у всех операций, неизвестные параметры запроса игнорирует —
+# контракт их не запрещает. Неверные значения объявленных параметров
+# отвергаются 400: вид действия вне перечня — TestListActivityLog_Refusals,
+# неразбираемый курсор — TestQueryActivityLog_Refusals модуля admin, limit
+# вне 1–200 — общий разбор страницы Gateway (page); код и схема ответа
+# негативного прохода проверяются как обычно.
+[[operations]]
+include-operation-id = "listActivityLog"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.negative_data_rejection.enabled = false
+
 # Журнал доставки (R0.8.5): listNotificationDeliveries — организация из
 # токена теста; порт — мок (отправленное, подавленное с причиной и
 # приглашение с userId null). Фильтры, страницы и записи чужой организации

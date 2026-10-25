@@ -24,6 +24,7 @@ import (
 
 	adminrepo "alveola/internal/admin/adapter/repo"
 	adminapp "alveola/internal/admin/app"
+	adminactivity "alveola/internal/admin/app/activity"
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/binding"
@@ -214,11 +215,16 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		Events: publisher("runtime"), Marks: runtimecache.NewCommandMarks(rdb), Locator: store, Devices: devices, Clock: clk,
 		Logger: logger}))
 
+	// Журнал действий организации (R2.7.1) — настоящий модуль admin над
+	// audit.activity_log.
+	activity := adminactivity.New(adminrepo.NewActivity(e.pool), tenants, clk, logger)
+
 	binder := tenantctx.NewBinder(tenants, clk, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime,
 		Monitoring: monitoring, Notifications: notifications, Authz: decider, Confirmer: binder,
+		Activity: activity,
 	}), pw, logger, httpin.Options{Auth: authn.Middleware(a, pw, authn.RealmClient), Tenant: binder.Middleware(pw)})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

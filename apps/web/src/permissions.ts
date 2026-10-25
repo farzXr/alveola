@@ -72,7 +72,12 @@ export type Action =
    * getSsoConfig, updateSsoConfig — organization.manage_billing: федерацию
    * корпоративного провайдера настраивает только владелец (SA/10, R1.8.3).
    */
-  | 'configureSso';
+  | 'configureSso'
+  /**
+   * listActivityLog — organization.manage_billing: журнал действий в
+   * организации видит только владелец (SA/10, US-705; R2.7.1).
+   */
+  | 'viewActivityLog';
 
 // organization: permission X = перечень ролей организации. device.manage
 // и site.administer у ролей организации — organization.administer,
@@ -93,6 +98,8 @@ const ORG_ALLOWED: Record<Action, readonly OrgRole[]> = {
   viewSubscription: ['owner'],
   // Настройка федерации — только владелец (SA/10-role-policy.md; R1.8.3).
   configureSso: ['owner'],
+  // Журнал действий в организации — только владелец (SA/10; R2.7.1).
+  viewActivityLog: ['owner'],
 };
 
 // site: permission X = роли площадки OR organization.X; device:

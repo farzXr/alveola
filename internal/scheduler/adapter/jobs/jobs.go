@@ -35,6 +35,9 @@ const (
 	JobDataExport = "data-export"
 	// JobDataDeletion — исполнение заявки на удаление (R1.5.3).
 	JobDataDeletion = "data-deletion"
+	// JobActivityRetention — очистка журнала действий организаций по
+	// сроку хранения (R2.7.1).
+	JobActivityRetention = "activity-retention"
 )
 
 // Расписания заявок (10k/03): подхват — каждые 15 минут, проверка сроков —
@@ -57,6 +60,11 @@ const ExportTimeout = time.Hour
 // получает запись на каждое показание, и за неделю между запусками в ней
 // копились бы миллионы строк сверх срока хранения.
 var OutboxCleanupSchedule = domain.Daily{Hour: 5, Minute: 0}
+
+// ActivityRetentionSchedule — каждый день в 05:30 по Москве, в том же
+// окне обслуживания после очистки outbox: срок хранения журнала — сутки
+// (срок истории тарифа), точнее суток удалять незачем.
+var ActivityRetentionSchedule = domain.Daily{Hour: 5, Minute: 30}
 
 // OutboxCleanupArgs — задание очистки опубликованных записей outbox.
 type OutboxCleanupArgs struct{}
@@ -161,6 +169,12 @@ type DeadlineCheckArgs struct{}
 // Kind — тип задания river.
 func (DeadlineCheckArgs) Kind() string { return "scheduler.deadline_check" }
 
+// ActivityRetentionArgs — очистка журнала действий организаций.
+type ActivityRetentionArgs struct{}
+
+// Kind — тип задания river.
+func (ActivityRetentionArgs) Kind() string { return "scheduler.activity_retention" }
+
 // ExportExpiryArgs — истечение архивов выгрузки.
 type ExportExpiryArgs struct{}
 
@@ -195,7 +209,9 @@ type Deps struct {
 	Deadlines *datareq.Monitor
 	// Deletions — сага удаления данных организации (R1.5.3).
 	Deletions *datareq.Deleter
-	Logger    *slog.Logger
+	// Activity — очистка журнала действий организаций (R2.7.1).
+	Activity *cleanup.Activity
+	Logger   *slog.Logger
 }
 
 // Definitions — перечень периодических заданий модуля (10k/03).
@@ -209,6 +225,8 @@ func Definitions() *schedule.Registry {
 		Args: func() jobs.JobArgs { return DeadlineCheckArgs{} }})
 	r.Register(schedule.Definition{Name: JobExportExpiry, Schedule: ExportExpirySchedule,
 		Args: func() jobs.JobArgs { return ExportExpiryArgs{} }})
+	r.Register(schedule.Definition{Name: JobActivityRetention, Schedule: ActivityRetentionSchedule,
+		Args: func() jobs.JobArgs { return ActivityRetentionArgs{} }})
 	return r
 }
 
@@ -237,6 +255,16 @@ func Register(c *jobs.Client, defs *schedule.Registry, d Deps) error {
 	}
 	if err := jobs.Register(c, &periodicWorker[ExportExpiryArgs]{guard: d.Guard, name: JobExportExpiry,
 		run: func(ctx context.Context, f lease.Fence) (domain.Stats, error) { return d.Requests.Expire(ctx, f) }}); err != nil {
+		return err
+	}
+	if err := jobs.Register(c, &periodicWorker[ActivityRetentionArgs]{guard: d.Guard, name: JobActivityRetention,
+		run: func(ctx context.Context, _ lease.Fence) (domain.Stats, error) {
+			stats, err := d.Activity.Run(ctx)
+			if err == nil && stats.Items > 0 {
+				d.Logger.InfoContext(ctx, "записи журнала действий организаций с истёкшим сроком удалены", "count", stats.Items)
+			}
+			return stats, err
+		}}); err != nil {
 		return err
 	}
 	return defs.Install(c)

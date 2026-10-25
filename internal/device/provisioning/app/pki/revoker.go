@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	adminport "alveola/internal/admin/port"
 	"alveola/internal/device/provisioning/domain"
 	"alveola/internal/device/provisioning/port"
 	"alveola/internal/platform/clock"
@@ -240,8 +241,8 @@ func (r *Revoker) Revoke(ctx context.Context, in RevokeInput) (RevokeResult, err
 	return res, nil
 }
 
-// publishRevoked записывает device.certificate.revoked в devices.outbox
-// транзакции tx.
+// publishRevoked записывает device.certificate.revoked и запись журнала
+// действий организации (activity.recorded) в devices.outbox транзакции tx.
 func (r *Revoker) publishRevoked(ctx context.Context, tx pgx.Tx, in RevokeInput, serials []string, at time.Time) error {
 	ev := port.DeviceCertificateRevoked{
 		DeviceID: in.DeviceID, TenantID: in.TenantID, Reason: string(in.Reason), RevokedSerials: serials,
@@ -255,10 +256,19 @@ func (r *Revoker) publishRevoked(ctx context.Context, tx pgx.Tx, in RevokeInput,
 	if err != nil {
 		return fmt.Errorf("pki: тело события отзыва: %w", err)
 	}
-	return r.events.Publish(ctx, tx, msgbus.Event{
+	if err := r.events.Publish(ctx, tx, msgbus.Event{
 		Topic: port.TopicDeviceCertificateRevoked, Type: port.EventTypeDeviceCertificateRevoked,
 		TenantID: in.TenantID, Key: msgbus.PartitionKey(in.TenantID, in.DeviceID), Payload: payload, OccurredAt: at,
-	})
+	}); err != nil {
+		return err
+	}
+	// Журнал действий организации (FR-35a, R2.7.1): код основания —
+	// причина отзыва. Площадки в записи нет: реестр сертификатов площадку
+	// устройства не хранит.
+	a := adminport.UserActivity(in.TenantID, in.RequestedBy, adminport.ActivityDeviceCertificateRevoked,
+		adminport.TargetDevice, in.DeviceID.String(), uuid.Nil, at)
+	a.ReasonCode = string(in.Reason)
+	return adminport.PublishActivity(ctx, tx, r.events, a)
 }
 
 // revokeInCA вносит сертификаты в список отзыва центра. Отказ центра (уже

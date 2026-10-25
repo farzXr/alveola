@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	adminport "alveola/internal/admin/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/tenant/domain"
 	"alveola/internal/tenant/port"
@@ -123,7 +124,17 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 		if err := s.repo.UpdateRole(ctx, tx, target.UserID, target.Role); err != nil {
 			return err
 		}
-		return s.memberChanged(ctx, tx, target, port.MemberRoleChanged, &previous, now)
+		if err := s.memberChanged(ctx, tx, target, port.MemberRoleChanged, &previous, now); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1): назначение роли —
+		// выдача, снятие роли уровня организации — отзыв.
+		action := adminport.ActivityRoleGranted
+		if target.Role == "" {
+			action = adminport.ActivityRoleRevoked
+		}
+		return adminport.PublishActivity(ctx, tx, s.events, adminport.UserActivity(req.TenantID, req.ChangedByUserID,
+			action, adminport.TargetMember, target.UserID.String(), uuid.Nil, now))
 	})
 	if err != nil {
 		return port.AssignRoleResponse{}, manageError(err, "смена роли")
@@ -146,7 +157,8 @@ func (s *Service) AssignRole(ctx context.Context, req port.AssignRoleRequest) (p
 // авторизации удаляются записью RELATION в той же транзакции (шаг 5
 // removeFlow, R1.3.2); роли на площадках (шаг 4) — строками и
 // отношениями по ключу каждой роли (R1.3.6); запись журнала аудита —
-// R1.4.2.
+// R1.4.2; запись журнала действий организации — событием activity.recorded
+// в той же транзакции (R2.7.1).
 func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest) (port.RemoveMemberResponse, error) {
 	if req.TenantID == uuid.Nil || req.RemovedByUserID == uuid.Nil {
 		return port.RemoveMemberResponse{}, apperr.InvalidInput(apperr.Violation{
@@ -186,7 +198,12 @@ func (s *Service) RemoveMember(ctx context.Context, req port.RemoveMemberRequest
 		}
 		role := target.Role
 		target.Remove()
-		return s.memberChanged(ctx, tx, target, port.MemberRemoved, &role, now)
+		if err := s.memberChanged(ctx, tx, target, port.MemberRemoved, &role, now); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1).
+		return adminport.PublishActivity(ctx, tx, s.events, adminport.UserActivity(req.TenantID, req.RemovedByUserID,
+			adminport.ActivityMemberRemoved, adminport.TargetMember, target.UserID.String(), uuid.Nil, now))
 	})
 	if err != nil {
 		return port.RemoveMemberResponse{}, manageError(err, "исключение участника")
@@ -225,7 +242,14 @@ func (s *Service) LeaveTx(ctx context.Context, tx pgx.Tx, tenantID, userID uuid.
 	}
 	role := target.Role
 	target.Remove()
-	return s.memberChanged(ctx, tx, target, port.MemberRemoved, &role, now)
+	if err := s.memberChanged(ctx, tx, target, port.MemberRemoved, &role, now); err != nil {
+		return err
+	}
+	// Журнал действий организации (FR-35a, R2.7.1): участник вышел сам —
+	// он же субъект записи. Запись хранит только его идентификатор: имя
+	// затирается вместе с профилем.
+	return adminport.PublishActivity(ctx, tx, s.events, adminport.UserActivity(tenantID, userID,
+		adminport.ActivityMemberRemoved, adminport.TargetMember, userID.String(), uuid.Nil, now))
 }
 
 // Пояснения отказов для клиента (apperr.Explained): причину показывает

@@ -8,7 +8,6 @@ psql:
     - audit
   shared_schema: public
   uuid_pkg: google
-  # ACTIVITY_LOG появится в той же схеме (R2.7.1) и получит модели здесь же.
 
 aliases:
   audit.audit_log:
@@ -24,6 +23,14 @@ aliases:
     up_plural: PlatformIncidents
     down_singular: platformIncident
     down_plural: platformIncidents
+  # Журнал действий организации (R2.7.1). Хранилище repo.Activity пишет
+  # SQL-строками (ON CONFLICT DO NOTHING, отбор с курсором), модели
+  # порождаются для полноты схемы.
+  audit.activity_log:
+    up_singular: ActivityLog
+    up_plural: ActivityLogs
+    down_singular: activityLog
+    down_plural: activityLogs
   audit.maintenance_windows:
     up_singular: MaintenanceWindow
     up_plural: MaintenanceWindows

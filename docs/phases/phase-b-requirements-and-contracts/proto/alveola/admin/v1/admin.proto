@@ -44,15 +44,21 @@ service PlatformAdminService {
   // пустой ответ без новой записи.
   rpc DestroyTenantKeys(DestroyTenantKeysRequest) returns (DestroyTenantKeysResponse);
 
-  // ---- Журнал действий в организациях (FR-55a) ----
+  // ---- Журнал действий в организациях (FR-35a) ----
 
   // Запись события от владельца данных. Вызывается потребителем событий
   // из outbox владельца, а не самим владельцем напрямую: межсхемная
   // запись запрещена, а требование «аудит в той же транзакции» для записи
-  // в чужую схему невыполнимо.
+  // в чужую схему невыполнимо. Событие владельца — activity.recorded.v1
+  // (06-data-contracts.md, раздел 3; R2.7.1). Субъект — пользователь или
+  // автоматика; действия сотрудников платформы в журнал организации не
+  // входят (US-705), такая запись отвергается (INVALID_ARGUMENT).
   rpc RecordActivity(RecordActivityRequest) returns (RecordActivityResponse);
 
-  // Чтение журнала организацией. Доступно на тарифах Pro и Enterprise.
+  // Чтение журнала организации. Просмотр в интерфейсе доступен владельцу
+  // на тарифах Pro и Enterprise — это проверяет Gateway (R2.7.1): метод
+  // вызывает и выгрузка данных организации (FR-46), которой журнал
+  // возвращается при любом тарифе.
   //
   // Метод НЕ проходит через перехватчики, требующие идентификатора
   // оператора платформы: иначе клиентское чтение своего журнала
@@ -109,10 +115,19 @@ enum ActivityAction {
   ACTIVITY_ACTION_RULE_DELETED = 12;
   ACTIVITY_ACTION_ALERT_ACKNOWLEDGED = 13;
   ACTIVITY_ACTION_ALERT_RESOLVED = 14;
+  // Зарезервировано (R2.7.1): смены тарифа без биллинга нет (R3).
   ACTIVITY_ACTION_PLAN_CHANGED = 15;
   ACTIVITY_ACTION_DATA_EXPORT_REQUESTED = 16;
+  // Зарезервировано (R2.7.1): заявка организации на удаление той же
+  // транзакцией переводит её в PENDING_DELETION, журнал такой организации
+  // записей не принимает и стирается сагой удаления.
   ACTIVITY_ACTION_DATA_DELETION_REQUESTED = 17;
+  // Зарезервировано (R2.7.1): очистка по сроку записей о себе не оставляет.
   ACTIVITY_ACTION_RETENTION_CLEANUP = 18;
+  // Отзыв операционного сертификата устройства по запросу организации
+  // (FR-17a, R1.6.2); reason_code — причина отзыва. Отзыв сотрудником
+  // платформы — в журнале операторов (ADMIN_ACTION_CERTIFICATE_REVOKED).
+  ACTIVITY_ACTION_DEVICE_CERTIFICATE_REVOKED = 19;
 }
 
 enum ActionPhase {

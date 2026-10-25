@@ -19,6 +19,75 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for ActivityAction.
+const (
+	ActivityActionAlertAcknowledged        ActivityAction = "alert.acknowledged"
+	ActivityActionAlertResolved            ActivityAction = "alert.resolved"
+	ActivityActionDataDeletionRequested    ActivityAction = "data_deletion.requested"
+	ActivityActionDataExportRequested      ActivityAction = "data_export.requested"
+	ActivityActionDeviceBound              ActivityAction = "device.bound"
+	ActivityActionDeviceCertificateRevoked ActivityAction = "device_certificate.revoked"
+	ActivityActionDeviceSiteChanged        ActivityAction = "device_site.changed"
+	ActivityActionDeviceUnbound            ActivityAction = "device.unbound"
+	ActivityActionMemberInvited            ActivityAction = "member.invited"
+	ActivityActionMemberRemoved            ActivityAction = "member.removed"
+	ActivityActionPlanChanged              ActivityAction = "plan.changed"
+	ActivityActionRetentionCleanup         ActivityAction = "retention.cleanup"
+	ActivityActionRoleGranted              ActivityAction = "role.granted"
+	ActivityActionRoleRevoked              ActivityAction = "role.revoked"
+	ActivityActionRuleCreated              ActivityAction = "rule.created"
+	ActivityActionRuleDeleted              ActivityAction = "rule.deleted"
+	ActivityActionRuleUpdated              ActivityAction = "rule.updated"
+	ActivityActionSiteRoleGranted          ActivityAction = "site_role.granted"
+	ActivityActionSiteRoleRevoked          ActivityAction = "site_role.revoked"
+)
+
+// Valid indicates whether the value is a known member of the ActivityAction enum.
+func (e ActivityAction) Valid() bool {
+	switch e {
+	case ActivityActionAlertAcknowledged:
+		return true
+	case ActivityActionAlertResolved:
+		return true
+	case ActivityActionDataDeletionRequested:
+		return true
+	case ActivityActionDataExportRequested:
+		return true
+	case ActivityActionDeviceBound:
+		return true
+	case ActivityActionDeviceCertificateRevoked:
+		return true
+	case ActivityActionDeviceSiteChanged:
+		return true
+	case ActivityActionDeviceUnbound:
+		return true
+	case ActivityActionMemberInvited:
+		return true
+	case ActivityActionMemberRemoved:
+		return true
+	case ActivityActionPlanChanged:
+		return true
+	case ActivityActionRetentionCleanup:
+		return true
+	case ActivityActionRoleGranted:
+		return true
+	case ActivityActionRoleRevoked:
+		return true
+	case ActivityActionRuleCreated:
+		return true
+	case ActivityActionRuleDeleted:
+		return true
+	case ActivityActionRuleUpdated:
+		return true
+	case ActivityActionSiteRoleGranted:
+		return true
+	case ActivityActionSiteRoleRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ActivityLogEntryActorType.
 const (
 	ActivityLogEntryActorTypeSystem ActivityLogEntryActorType = "system"
@@ -41,7 +110,9 @@ func (e ActivityLogEntryActorType) Valid() bool {
 const (
 	ActivityLogEntryTargetTypeAlert        ActivityLogEntryTargetType = "alert"
 	ActivityLogEntryTargetTypeChannel      ActivityLogEntryTargetType = "channel"
+	ActivityLogEntryTargetTypeDataRequest  ActivityLogEntryTargetType = "data_request"
 	ActivityLogEntryTargetTypeDevice       ActivityLogEntryTargetType = "device"
+	ActivityLogEntryTargetTypeInvitation   ActivityLogEntryTargetType = "invitation"
 	ActivityLogEntryTargetTypeMember       ActivityLogEntryTargetType = "member"
 	ActivityLogEntryTargetTypeRule         ActivityLogEntryTargetType = "rule"
 	ActivityLogEntryTargetTypeSite         ActivityLogEntryTargetType = "site"
@@ -55,7 +126,11 @@ func (e ActivityLogEntryTargetType) Valid() bool {
 		return true
 	case ActivityLogEntryTargetTypeChannel:
 		return true
+	case ActivityLogEntryTargetTypeDataRequest:
+		return true
 	case ActivityLogEntryTargetTypeDevice:
+		return true
+	case ActivityLogEntryTargetTypeInvitation:
 		return true
 	case ActivityLogEntryTargetTypeMember:
 		return true
@@ -2203,27 +2278,38 @@ func (e CreateSubscriptionJSONBodyPlan) Valid() bool {
 	}
 }
 
+// ActivityAction Вид действия: alveola.admin.v1.ActivityAction без префикса, в нижнем регистре, объект и событие через точку (SITE_ROLE_GRANTED — site_role.granted). plan.changed, data_deletion.requested и retention.cleanup зарезервированы: смены тарифа без биллинга нет (R3); заявка организации на удаление данных той же операцией переводит её в ожидание удаления, и журнал организации стирается вместе с её данными (след заявки — сама заявка); очистка по сроку хранения записей о себе не оставляет.
+type ActivityAction string
+
 // ActivityLogEntry defines model for ActivityLogEntry.
 type ActivityLogEntry struct {
-	// Action Examples: site_role.granted
-	Action           string  `json:"action"`
+	// Action Вид действия: alveola.admin.v1.ActivityAction без префикса, в нижнем регистре, объект и событие через точку (SITE_ROLE_GRANTED — site_role.granted). plan.changed, data_deletion.requested и retention.cleanup зарезервированы: смены тарифа без биллинга нет (R3); заявка организации на удаление данных той же операцией переводит её в ожидание удаления, и журнал организации стирается вместе с её данными (след заявки — сама заявка); очистка по сроку хранения записей о себе не оставляет.
+	Action ActivityAction `json:"action"`
+
+	// ActorDisplayName Имя участника-субъекта; null — автоматика либо участник исключён из организации (его имя затёрто).
 	ActorDisplayName *string `json:"actorDisplayName,omitempty"`
-	ActorId          *string `json:"actorId,omitempty"`
+
+	// ActorId user — идентификатор пользователя; system — имя процесса автоматики (например, monitoring).
+	ActorId *string `json:"actorId,omitempty"`
 
 	// ActorType Пара actorType и actorId заменяет прежнее поле, которое предполагало, что действие всегда совершает сотрудник платформы. В журнал организации пишутся действия участников и автоматики, но не сотрудников платформы.
-	ActorType  ActivityLogEntryActorType  `json:"actorType"`
-	Id         openapi_types.UUID         `json:"id"`
-	OccurredAt time.Time                  `json:"occurredAt"`
-	ReasonCode *string                    `json:"reasonCode,omitempty"`
-	SiteId     *openapi_types.UUID        `json:"siteId,omitempty"`
-	TargetId   *string                    `json:"targetId,omitempty"`
+	ActorType  ActivityLogEntryActorType `json:"actorType"`
+	Id         openapi_types.UUID        `json:"id"`
+	OccurredAt time.Time                 `json:"occurredAt"`
+
+	// ReasonCode Код основания из закрытого перечня источника, например причина отзыва сертификата устройства (COMPROMISED).
+	ReasonCode *string             `json:"reasonCode,omitempty"`
+	SiteId     *openapi_types.UUID `json:"siteId,omitempty"`
+	TargetId   *string             `json:"targetId,omitempty"`
+
+	// TargetType invitation — приглашение (до его принятия пользователя ещё нет), data_request — заявка на выгрузку или удаление данных.
 	TargetType ActivityLogEntryTargetType `json:"targetType"`
 }
 
 // ActivityLogEntryActorType Пара actorType и actorId заменяет прежнее поле, которое предполагало, что действие всегда совершает сотрудник платформы. В журнал организации пишутся действия участников и автоматики, но не сотрудников платформы.
 type ActivityLogEntryActorType string
 
-// ActivityLogEntryTargetType defines model for ActivityLogEntry.TargetType.
+// ActivityLogEntryTargetType invitation — приглашение (до его принятия пользователя ещё нет), data_request — заявка на выгрузку или удаление данных.
 type ActivityLogEntryTargetType string
 
 // ActivityLogPage defines model for ActivityLogPage.
@@ -3670,12 +3756,15 @@ type ResolveAlertParams struct {
 
 // ListActivityLogParams defines parameters for ListActivityLog.
 type ListActivityLogParams struct {
+	// ActorUserId Только действия этого пользователя.
 	ActorUserId *openapi_types.UUID `form:"actorUserId,omitempty" json:"actorUserId,omitempty"`
-	Action      *string             `form:"action,omitempty" json:"action,omitempty"`
-	From        *time.Time          `form:"from,omitempty" json:"from,omitempty"`
-	To          *time.Time          `form:"to,omitempty" json:"to,omitempty"`
-	Cursor      *Cursor             `form:"cursor,omitempty" json:"cursor,omitempty"`
-	Limit       *Limit              `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Action Только действия этого вида.
+	Action *ActivityAction `form:"action,omitempty" json:"action,omitempty"`
+	From   *time.Time      `form:"from,omitempty" json:"from,omitempty"`
+	To     *time.Time      `form:"to,omitempty" json:"to,omitempty"`
+	Cursor *Cursor         `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit          `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListDataRequestsParams defines parameters for ListDataRequests.
@@ -4673,7 +4762,7 @@ type ServerInterface interface {
 	// ResolveAlert Закрыть тревогу вручную (FR-22d)
 	// (POST /organizations/{orgId}/alerts/{alertId}/resolve)
 	ResolveAlert(w http.ResponseWriter, r *http.Request, orgId OrgId, alertId AlertId, params ResolveAlertParams)
-	// ListActivityLog Журнал действий в организации (FR-55a)
+	// ListActivityLog Журнал действий в организации (FR-35a)
 	// (GET /organizations/{orgId}/audit-log)
 	ListActivityLog(w http.ResponseWriter, r *http.Request, orgId OrgId, params ListActivityLogParams)
 	// ListDataRequests Список запросов на выгрузку и удаление данных (FR-48)
@@ -21829,7 +21918,7 @@ type StrictServerInterface interface {
 	// ResolveAlert Закрыть тревогу вручную (FR-22d)
 	// (POST /organizations/{orgId}/alerts/{alertId}/resolve)
 	ResolveAlert(ctx context.Context, request ResolveAlertRequestObject) (ResolveAlertResponseObject, error)
-	// ListActivityLog Журнал действий в организации (FR-55a)
+	// ListActivityLog Журнал действий в организации (FR-35a)
 	// (GET /organizations/{orgId}/audit-log)
 	ListActivityLog(ctx context.Context, request ListActivityLogRequestObject) (ListActivityLogResponseObject, error)
 	// ListDataRequests Список запросов на выгрузку и удаление данных (FR-48)

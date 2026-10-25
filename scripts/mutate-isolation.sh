@@ -38,6 +38,10 @@
 #             предикат политики роли alveola_liveness_seeder расширен до
 #             USING (true) → шаг 9 (TC-NFR-PERF3-02) видит непривязанное
 #             устройство.
+#   activity-cleaner-predicate — та же мутация для строки И-15 (R2.7.1):
+#             предикат политик роли alveola_activity_cleaner расширен до
+#             USING (true) → шаг 9 (TC-FR35a-03) видит и удаляет
+#             действующую запись журнала действий организации.
 #
 # SQL-предикат (ClickHouse защиты на уровне строк не имеет):
 #   ch-latest-predicate  — из запроса текущих показаний снят предикат
@@ -117,6 +121,7 @@ MUTATIONS=(
     "invitation-reader-predicate|$SQL_FILES|line|s/USING \(expires_at > now\(\) AND status = 'PENDING'\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR7-02"
     "liveness-seeder-predicate|$SQL_FILES|line|s/USING \(tenant_id IS NOT NULL\);/USING (true);/; print|TestStep9_ServiceAccessRegistry|TC-NFR-PERF3-02"
     "binder-predicate|$SQL_FILES|line|s/USING \(tenant_id IS NULL OR tenant_id = NULLIF\(current_setting\('app\.tenant_id', true\), ''\)::uuid\)/USING (true)/; print|TestStep9_ServiceAccessRegistry|TC-FR14-03"
+    "activity-cleaner-predicate|$SQL_FILES|line|s/USING \(expires_at <= now\(\)\);/USING (true);/; print|TestStep9_ServiceAccessRegistry|И-15: роли очистки"
     "ch-latest-predicate|internal/telemetry/aggregation/adapter/chquery/latest.go|slurp|s/WHERE tenant_id = \@tenant_id AND buffered = 0/WHERE buffered = 0/g|TestStep7_SQLPredicateLayer|СЛОЙ SQL-ПРЕДИКАТ"
     "ch-history-predicate|internal/telemetry/aggregation/adapter/chquery/history.go|slurp|s/WHERE tenant_id = \@tenant_id AND device_id/WHERE device_id/g|TestStep7_SQLPredicateLayer|СЛОЙ SQL-ПРЕДИКАТ"
     "gateway-orgid|internal/gateway/app/tenantctx/tenantctx.go|slurp|s/ \x7c\x7c id != p\.TenantID \{/ {/|TestStep7_GatewayLayer|СЛОЙ GATEWAY"

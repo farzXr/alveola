@@ -5,7 +5,8 @@ package pg
 // 0020401_platform_roles.sql (И-10 — 1010301_devices_certificates.sql,
 // И-11 — 1040402_platform_dlq_reader.sql, И-12 —
 // 1050103_platform_outbox_cleaner.sql, И-13 —
-// 1050301_platform_data_eraser.sql);
+// 1050301_platform_data_eraser.sql, И-15 —
+// 2070101_audit_activity_log.sql);
 // пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
 // SET TRUE).
 type SystemRole string
@@ -51,9 +52,14 @@ const (
 	// platform.tenant_keys (FR-47a, R1.5.4) — только с контекстом
 	// организации; роль создаёт 1050401_platform_key_shredder.sql.
 	RoleKeyShredder SystemRole = "alveola_key_shredder"
+	// RoleActivityCleaner — И-15: удаление записей журнала действий
+	// организаций audit.activity_log с истёкшим сроком хранения заданием
+	// планировщика (FR-35a, R2.7.1); роль создаёт
+	// 2070101_audit_activity_log.sql.
+	RoleActivityCleaner SystemRole = "alveola_activity_cleaner"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-14.
+// SystemRoles — все роли реестра в порядке строк И-1…И-15.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -69,6 +75,7 @@ var SystemRoles = []SystemRole{
 	RoleOutboxCleaner,
 	RoleDataEraser,
 	RoleKeyShredder,
+	RoleActivityCleaner,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики

@@ -40,6 +40,8 @@ const NAV: NavItem[] = [
   { to: PATHS.alerts, label: 'Тревоги' },
   { to: PATHS.members, label: 'Участники', requires: 'viewOrganization' },
   { to: PATHS.deliveryLog, label: 'Журнал доставки' },
+  // Журнал действий в организации — только владельцу (R2.7.1).
+  { to: PATHS.activityLog, label: 'Журнал действий', requires: 'viewActivityLog' },
   { to: PATHS.organization, label: 'Организация', requires: 'viewOrganization' },
   // Свои каналы и подписка на push — self (R1.3.8): раздел виден и
   // пользователю только с ролями на площадках.

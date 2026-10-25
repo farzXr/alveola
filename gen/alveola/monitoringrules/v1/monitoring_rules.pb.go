@@ -346,9 +346,12 @@ type CreateRuleRequest struct {
 	// Заполняется при scope = RULE_SCOPE_SITE. Существование и
 	// принадлежность площадки проверяются вызовом TenantService.GetSite;
 	// площадка чужой организации → NOT_FOUND (FR-51).
-	SiteId        string `protobuf:"bytes,12,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SiteId string `protobuf:"bytes,12,opt,name=site_id,json=siteId,proto3" json:"site_id,omitempty"`
+	// Пользователь, создающий правило, — субъект записи журнала действий
+	// организации (FR-35a, R2.7.1); пусто — запись не ведётся.
+	CreatedByUserId string `protobuf:"bytes,13,opt,name=created_by_user_id,json=createdByUserId,proto3" json:"created_by_user_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *CreateRuleRequest) Reset() {
@@ -465,6 +468,13 @@ func (x *CreateRuleRequest) GetSiteId() string {
 	return ""
 }
 
+func (x *CreateRuleRequest) GetCreatedByUserId() string {
+	if x != nil {
+		return x.CreatedByUserId
+	}
+	return ""
+}
+
 type UpdateRuleRequest struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	RuleId   string                 `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
@@ -482,9 +492,12 @@ type UpdateRuleRequest struct {
 	// параллельных изменений, который клиент разрешает перечитыванием и
 	// повтором, а FAILED_PRECONDITION означает состояние, которое повтор
 	// не исправит; пусто — без проверки.
-	IfMatch       string `protobuf:"bytes,13,opt,name=if_match,json=ifMatch,proto3" json:"if_match,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	IfMatch string `protobuf:"bytes,13,opt,name=if_match,json=ifMatch,proto3" json:"if_match,omitempty"`
+	// Пользователь, изменяющий правило, — субъект записи журнала действий
+	// организации (FR-35a, R2.7.1); пусто — запись не ведётся.
+	ChangedByUserId string `protobuf:"bytes,14,opt,name=changed_by_user_id,json=changedByUserId,proto3" json:"changed_by_user_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateRuleRequest) Reset() {
@@ -555,6 +568,13 @@ func (x *UpdateRuleRequest) GetIdempotencyKey() string {
 func (x *UpdateRuleRequest) GetIfMatch() string {
 	if x != nil {
 		return x.IfMatch
+	}
+	return ""
+}
+
+func (x *UpdateRuleRequest) GetChangedByUserId() string {
+	if x != nil {
+		return x.ChangedByUserId
 	}
 	return ""
 }
@@ -807,11 +827,14 @@ func (x *ThresholdRuleList) GetPage() *v1.PageResponse {
 }
 
 type DeleteRuleRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RuleId        string                 `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
-	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	RuleId   string                 `protobuf:"bytes,1,opt,name=rule_id,json=ruleId,proto3" json:"rule_id,omitempty"`
+	TenantId string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Пользователь, удаляющий правило, — субъект записи журнала действий
+	// организации (FR-35a, R2.7.1); пусто — запись не ведётся.
+	DeletedByUserId string `protobuf:"bytes,3,opt,name=deleted_by_user_id,json=deletedByUserId,proto3" json:"deleted_by_user_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *DeleteRuleRequest) Reset() {
@@ -854,6 +877,13 @@ func (x *DeleteRuleRequest) GetRuleId() string {
 func (x *DeleteRuleRequest) GetTenantId() string {
 	if x != nil {
 		return x.TenantId
+	}
+	return ""
+}
+
+func (x *DeleteRuleRequest) GetDeletedByUserId() string {
+	if x != nil {
+		return x.DeletedByUserId
 	}
 	return ""
 }
@@ -2137,7 +2167,7 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\x11effective_site_id\x18\x12 \x01(\tR\x0feffectiveSiteIdB\x13\n" +
 	"\x11_hysteresis_valueB\x13\n" +
 	"\x11_for_duration_secB\x16\n" +
-	"\x14_repeat_interval_sec\"\x96\x04\n" +
+	"\x14_repeat_interval_sec\"\xc3\x04\n" +
 	"\x11CreateRuleRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x121\n" +
@@ -2151,7 +2181,8 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\x0fidempotency_key\x18\n" +
 	" \x01(\tR\x0eidempotencyKey\x12;\n" +
 	"\x05scope\x18\v \x01(\x0e2%.alveola.monitoringrules.v1.RuleScopeR\x05scope\x12\x17\n" +
-	"\asite_id\x18\f \x01(\tR\x06siteId\"\xec\x02\n" +
+	"\asite_id\x18\f \x01(\tR\x06siteId\x12+\n" +
+	"\x12created_by_user_id\x18\r \x01(\tR\x0fcreatedByUserId\"\x99\x03\n" +
 	"\x11UpdateRuleRequest\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12=\n" +
@@ -2159,7 +2190,8 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\vupdate_mask\x18\x04 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\x12'\n" +
 	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\x12\x19\n" +
-	"\bif_match\x18\r \x01(\tR\aifMatchJ\x04\b\x06\x10\rR\boperatorR\x05valueR\x10hysteresis_valueR\x10for_duration_secR\x13repeat_interval_secR\bseverityR\aenabled\"F\n" +
+	"\bif_match\x18\r \x01(\tR\aifMatch\x12+\n" +
+	"\x12changed_by_user_id\x18\x0e \x01(\tR\x0fchangedByUserIdJ\x04\b\x06\x10\rR\boperatorR\x05valueR\x10hysteresis_valueR\x10for_duration_secR\x13repeat_interval_secR\bseverityR\aenabled\"F\n" +
 	"\x0eGetRuleRequest\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"\xc8\x01\n" +
@@ -2175,10 +2207,11 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\x04page\x18\x03 \x01(\v2\x1e.alveola.common.v1.PageRequestR\x04page\"\x89\x01\n" +
 	"\x11ThresholdRuleList\x12?\n" +
 	"\x05rules\x18\x01 \x03(\v2).alveola.monitoringrules.v1.ThresholdRuleR\x05rules\x123\n" +
-	"\x04page\x18\x02 \x01(\v2\x1f.alveola.common.v1.PageResponseR\x04page\"I\n" +
+	"\x04page\x18\x02 \x01(\v2\x1f.alveola.common.v1.PageResponseR\x04page\"v\n" +
 	"\x11DeleteRuleRequest\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
-	"\ttenant_id\x18\x02 \x01(\tR\btenantId\".\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12+\n" +
+	"\x12deleted_by_user_id\x18\x03 \x01(\tR\x0fdeletedByUserId\".\n" +
 	"\x12DeleteRuleResponse\x12\x18\n" +
 	"\adeleted\x18\x01 \x01(\bR\adeleted\"0\n" +
 	"\x11CountRulesRequest\x12\x1b\n" +

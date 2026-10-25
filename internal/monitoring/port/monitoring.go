@@ -220,6 +220,10 @@ type CreateRuleRequest struct {
 	RepeatIntervalSec *int32
 	// Severity — пусто — WARNING.
 	Severity Severity
+	// CreatedByUserID — пользователь, создающий правило: субъект записи
+	// журнала действий организации (FR-35a, R2.7.1); uuid.Nil — запись не
+	// ведётся.
+	CreatedByUserID uuid.UUID
 }
 
 // CreateRuleResponse — сообщение CreateRuleResponse.
@@ -250,6 +254,10 @@ type UpdateRuleRequest struct {
 	// IfMatch — ожидаемая версия (ThresholdRule.ETag); пусто — без
 	// проверки.
 	IfMatch string
+	// ChangedByUserID — пользователь, изменяющий правило: субъект записи
+	// журнала действий организации (FR-35a, R2.7.1); uuid.Nil — запись не
+	// ведётся.
+	ChangedByUserID uuid.UUID
 }
 
 // UpdateRuleResponse — сообщение UpdateRuleResponse.
@@ -295,6 +303,10 @@ type ListRulesResponse struct {
 type DeleteRuleRequest struct {
 	RuleID   uuid.UUID
 	TenantID uuid.UUID
+	// DeletedByUserID — пользователь, удаляющий правило: субъект записи
+	// журнала действий организации (FR-35a, R2.7.1); uuid.Nil — запись не
+	// ведётся.
+	DeletedByUserID uuid.UUID
 }
 
 // DeleteRuleResponse — сообщение DeleteRuleResponse.

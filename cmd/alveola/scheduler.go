@@ -60,14 +60,18 @@ type SchedulerSources struct {
 	Identity identityport.Identity
 	// Keys — уничтожение ключей организации (модуль admin, R1.5.4).
 	Keys adminport.KeyDestruction
+	// Activity — журнал действий организации (модуль admin, R2.7.1):
+	// выгрузка организации и субъекта.
+	Activity adminport.ActivityLog
 }
 
 // newSchedulerSources — порты владельцев данных для планировщика.
 func newSchedulerSources(tenants tenantport.Tenant, devices deviceport.DeviceRegistry, rules monitoringport.MonitoringRules,
 	notifications notificationport.Notifications, telemetry aggregationport.TelemetryAggregation,
-	runtime runtimeport.DeviceRuntime, identity identityport.Identity, keys adminport.KeyDestruction) SchedulerSources {
+	runtime runtimeport.DeviceRuntime, identity identityport.Identity, keys adminport.KeyDestruction,
+	activity adminport.ActivityLog) SchedulerSources {
 	return SchedulerSources{Tenants: tenants, Devices: devices, Rules: rules, Notifications: notifications, Telemetry: telemetry,
-		Runtime: runtime, Identity: identity, Keys: keys}
+		Runtime: runtime, Identity: identity, Keys: keys, Activity: activity}
 }
 
 // newKeyDestruction — уничтожение ключей организации с записью в журнал
@@ -101,7 +105,9 @@ func newRelationsPurger(cfg config.Config) (datareq.RelationsPurger, error) {
 // datalifecycle.bucket, сроки — наблюдатель с показателем
 // AL-SCHED-FR47. Заявки на удаление (R1.5.3) — сага по владельцам
 // данных; ключи организации (R1.5.4) — последним шагом, после записи в
-// журнал уничтожений в том же бакете (key-destructions/).
+// журнал уничтожений в том же бакете (key-destructions/). Журнал
+// действий организаций (R2.7.1) — очистка по сроку хранения ролью И-15;
+// удаление журнала организации — в шаге outbox саги.
 func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src SchedulerSources, exports ExportBucket,
 	clk clock.Clock, tel *otel.Telemetry) (*SchedulerJobs, error) {
 	defs := schedulerjobs.Definitions()
@@ -132,7 +138,7 @@ func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src Sch
 	executor := datareq.NewExecutor(datareq.ExecutorDeps{
 		Tenants: src.Tenants,
 		Exporter: datareq.NewExporter(datareq.Sources{Tenants: src.Tenants, Devices: src.Devices, Rules: src.Rules,
-			Notifications: src.Notifications, Telemetry: src.Telemetry}),
+			Notifications: src.Notifications, Telemetry: src.Telemetry, Activity: src.Activity}),
 		Archives: archives, ExportTTL: cfg.DataLifecycle.ExportTTL, Planner: planner, Clock: clk, Logger: tel.Logger,
 	})
 	monitor, err := datareq.NewMonitor(src.Tenants, clk, tel.MeterProvider, tel.Logger)
@@ -155,6 +161,7 @@ func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src Sch
 		Requests:  executor,
 		Deadlines: monitor,
 		Deletions: deleter,
+		Activity:  cleanup.NewActivity(schedulerrepo.NewActivityPurger(pool)),
 		Logger:    tel.Logger,
 	}); err != nil {
 		return nil, err

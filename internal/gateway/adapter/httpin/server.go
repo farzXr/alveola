@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"alveola/api"
+	adminport "alveola/internal/admin/port"
 	deviceport "alveola/internal/device/identity/port"
 	provisioningport "alveola/internal/device/provisioning/port"
 	runtimeport "alveola/internal/device/runtime/port"
@@ -54,6 +55,8 @@ type Server struct {
 	clock clock.Clock
 	// identity — настройки федерации корпоративного провайдера (R1.8.3).
 	identity identityport.Identity
+	// activity — журнал действий организации (R2.7.1).
+	activity adminport.ActivityLog
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -100,6 +103,9 @@ type Deps struct {
 	// Identity — Identity & Access: настройки федерации корпоративного
 	// провайдера идентификации (R1.8.3); nil — операции отвечают 503.
 	Identity identityport.Identity
+	// Activity — журнал действий организации модуля admin (R2.7.1); nil —
+	// операция listActivityLog отвечает 503.
+	Activity adminport.ActivityLog
 }
 
 // NewServer собирает обработчики над портами модулей.
@@ -107,7 +113,8 @@ func NewServer(d Deps) *Server {
 	s := &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
 		rules: d.Monitoring, provisioning: d.Provisioning, notifications: d.Notifications, webPushKey: d.WebPushPublicKey, authz: d.Authz,
 		sessions:  d.Sessions,
-		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks, clock: d.Clock, identity: d.Identity}
+		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks, clock: d.Clock, identity: d.Identity,
+		activity: d.Activity}
 	if s.clock == nil {
 		s.clock = clock.System{}
 	}

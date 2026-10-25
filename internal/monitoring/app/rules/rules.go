@@ -24,6 +24,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	adminport "alveola/internal/admin/port"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/monitoring/domain"
 	"alveola/internal/monitoring/port"
@@ -220,7 +221,13 @@ func (m *Manager) CreateRule(ctx context.Context, req port.CreateRuleRequest) (p
 		if _, err = m.repo.SetDeviceSite(ctx, tx, req.TenantID, req.DeviceID, dev.Device.SiteID, readAt); err != nil {
 			return err
 		}
-		return m.publishThreshold(ctx, tx, req.TenantID, req.DeviceID, used, limits.RulesPerDeviceLimit)
+		if err := m.publishThreshold(ctx, tx, req.TenantID, req.DeviceID, used, limits.RulesPerDeviceLimit); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1): площадка записи —
+		// площадка правила в области действия.
+		return adminport.PublishActivity(ctx, tx, m.events, adminport.UserActivity(req.TenantID, req.CreatedByUserID,
+			adminport.ActivityRuleCreated, adminport.TargetRule, rule.ID.String(), rule.EffectiveSiteID, now))
 	})
 	if err != nil {
 		return port.CreateRuleResponse{}, fmt.Errorf("monitoring: создание правила: %w", err)
@@ -285,7 +292,9 @@ func (m *Manager) UpdateRule(ctx context.Context, req port.UpdateRuleRequest) (p
 			return err
 		}
 		out = next
-		return nil
+		// Журнал действий организации (FR-35a, R2.7.1).
+		return adminport.PublishActivity(ctx, tx, m.events, adminport.UserActivity(req.TenantID, req.ChangedByUserID,
+			adminport.ActivityRuleUpdated, adminport.TargetRule, next.ID.String(), next.EffectiveSiteID, next.UpdatedAt))
 	})
 	if err != nil {
 		return port.UpdateRuleResponse{}, fmt.Errorf("monitoring: изменение правила: %w", err)
@@ -396,7 +405,8 @@ func (m *Manager) DeleteRule(ctx context.Context, req port.DeleteRuleRequest) (p
 		return port.DeleteRuleResponse{}, apperr.Wrap(apperr.Unavailable, errNoDelete)
 	}
 	err := m.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
-		deleted, err := m.repo.DeleteRule(ctx, tx, req.RuleID, m.clock.Now().UTC())
+		now := m.clock.Now().UTC()
+		deleted, err := m.repo.DeleteRule(ctx, tx, req.RuleID, now)
 		if err != nil {
 			return err
 		}
@@ -406,7 +416,13 @@ func (m *Manager) DeleteRule(ctx context.Context, req port.DeleteRuleRequest) (p
 		if err := m.repo.ResetRuleStates(ctx, tx, req.RuleID); err != nil {
 			return err
 		}
-		return m.alerts.CloseRuleAlerts(ctx, tx, req.RuleID)
+		if err := m.alerts.CloseRuleAlerts(ctx, tx, req.RuleID); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1). Площадки в записи
+		// нет: удаление не читает правило.
+		return adminport.PublishActivity(ctx, tx, m.events, adminport.UserActivity(req.TenantID, req.DeletedByUserID,
+			adminport.ActivityRuleDeleted, adminport.TargetRule, req.RuleID.String(), uuid.Nil, now))
 	})
 	if err != nil {
 		return port.DeleteRuleResponse{}, fmt.Errorf("monitoring: удаление правила: %w", err)

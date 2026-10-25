@@ -188,6 +188,9 @@ message CreateRuleRequest {
   // принадлежность площадки проверяются вызовом TenantService.GetSite;
   // площадка чужой организации → NOT_FOUND (FR-51).
   string site_id = 12;
+  // Пользователь, создающий правило, — субъект записи журнала действий
+  // организации (FR-35a, R2.7.1); пусто — запись не ведётся.
+  string created_by_user_id = 13;
 }
 
 message UpdateRuleRequest {
@@ -207,6 +210,9 @@ message UpdateRuleRequest {
   // повтором, а FAILED_PRECONDITION означает состояние, которое повтор
   // не исправит; пусто — без проверки.
   string if_match = 13;
+  // Пользователь, изменяющий правило, — субъект записи журнала действий
+  // организации (FR-35a, R2.7.1); пусто — запись не ведётся.
+  string changed_by_user_id = 14;
 
   reserved 6 to 12;
   reserved "operator", "value", "hysteresis_value", "for_duration_sec",
@@ -247,6 +253,9 @@ message ThresholdRuleList {
 message DeleteRuleRequest {
   string rule_id = 1;
   string tenant_id = 2;
+  // Пользователь, удаляющий правило, — субъект записи журнала действий
+  // организации (FR-35a, R2.7.1); пусто — запись не ведётся.
+  string deleted_by_user_id = 3;
 }
 
 message DeleteRuleResponse {

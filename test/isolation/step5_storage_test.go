@@ -62,7 +62,7 @@ func TestStep5_TenantSeesNoForeignRows(t *testing.T) {
 				"notifications.notification_deliveries", "tenants.users", "profiles.profiles", "tenants.invitations",
 				"platform.tenant_keys", "notifications.contact_channels", "notifications.alert_progress",
 				"runtime.device_commands", "tenants.data_requests", "notifications.notification_preferences",
-				"profiles.sso_configs"} {
+				"profiles.sso_configs", "audit.activity_log"} {
 				var n int
 				require.NoError(t, tx.QueryRow(t.Context(), `SELECT count(*) FROM `+table).Scan(&n))
 				assert.Equal(t, 1, n, "%s: своя строка %s", tenant.name, table)

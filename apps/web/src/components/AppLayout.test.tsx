@@ -3,7 +3,17 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dropSession } from '../session.ts';
 import { json, mockApi, noContent, problem } from '../test/api.ts';
-import { CSRF_TOKEN, ORG_ID, SITE_A, SITE_B, clearCsrfCookie, owner, setCsrfCookie, siteMember } from '../test/fixtures.ts';
+import {
+  CSRF_TOKEN,
+  ORG_ID,
+  SITE_A,
+  SITE_B,
+  clearCsrfCookie,
+  member,
+  owner,
+  setCsrfCookie,
+  siteMember,
+} from '../test/fixtures.ts';
 import { VAPID_KEY, fakePush, unfakePush } from '../test/push.ts';
 import { renderAt } from '../test/render.tsx';
 
@@ -144,6 +154,21 @@ describe('доступ по ролям (R1.3.12)', () => {
     expect(await screen.findByText('e***@example.com')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Включить уведомления' })).toBeInTheDocument();
     expect(api.calls(`GET ${notifications}/push-config`)).toHaveLength(1);
+  });
+
+  it('журнал действий в организации — раздел только владельца (R2.7.1)', async () => {
+    mockApi({ 'GET /me': () => json(200, owner) });
+    renderAt('/settings/x');
+    const nav = await screen.findByRole('navigation', { name: 'Разделы' });
+    expect(within(nav).getByRole('link', { name: 'Журнал действий' })).toHaveAttribute('href', '/activity-log');
+  });
+
+  it.each(['admin', 'operator', 'viewer'] as const)('%s: раздела «Журнал действий» нет', async (role) => {
+    mockApi({ 'GET /me': () => json(200, member(role)) });
+    renderAt('/settings/x');
+    const nav = await screen.findByRole('navigation', { name: 'Разделы' });
+    expect(within(nav).getByRole('link', { name: 'Организация' })).toBeInTheDocument();
+    expect(within(nav).queryByRole('link', { name: 'Журнал действий' })).not.toBeInTheDocument();
   });
 
   it('роль организации — внизу навигации', async () => {

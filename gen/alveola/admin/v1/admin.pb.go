@@ -100,25 +100,34 @@ func (AdminAction) EnumDescriptor() ([]byte, []int) {
 type ActivityAction int32
 
 const (
-	ActivityAction_ACTIVITY_ACTION_UNSPECIFIED             ActivityAction = 0
-	ActivityAction_ACTIVITY_ACTION_ROLE_GRANTED            ActivityAction = 1
-	ActivityAction_ACTIVITY_ACTION_ROLE_REVOKED            ActivityAction = 2
-	ActivityAction_ACTIVITY_ACTION_SITE_ROLE_GRANTED       ActivityAction = 3
-	ActivityAction_ACTIVITY_ACTION_SITE_ROLE_REVOKED       ActivityAction = 4
-	ActivityAction_ACTIVITY_ACTION_MEMBER_INVITED          ActivityAction = 5
-	ActivityAction_ACTIVITY_ACTION_MEMBER_REMOVED          ActivityAction = 6
-	ActivityAction_ACTIVITY_ACTION_DEVICE_BOUND            ActivityAction = 7
-	ActivityAction_ACTIVITY_ACTION_DEVICE_UNBOUND          ActivityAction = 8
-	ActivityAction_ACTIVITY_ACTION_DEVICE_SITE_CHANGED     ActivityAction = 9
-	ActivityAction_ACTIVITY_ACTION_RULE_CREATED            ActivityAction = 10
-	ActivityAction_ACTIVITY_ACTION_RULE_UPDATED            ActivityAction = 11
-	ActivityAction_ACTIVITY_ACTION_RULE_DELETED            ActivityAction = 12
-	ActivityAction_ACTIVITY_ACTION_ALERT_ACKNOWLEDGED      ActivityAction = 13
-	ActivityAction_ACTIVITY_ACTION_ALERT_RESOLVED          ActivityAction = 14
-	ActivityAction_ACTIVITY_ACTION_PLAN_CHANGED            ActivityAction = 15
-	ActivityAction_ACTIVITY_ACTION_DATA_EXPORT_REQUESTED   ActivityAction = 16
+	ActivityAction_ACTIVITY_ACTION_UNSPECIFIED         ActivityAction = 0
+	ActivityAction_ACTIVITY_ACTION_ROLE_GRANTED        ActivityAction = 1
+	ActivityAction_ACTIVITY_ACTION_ROLE_REVOKED        ActivityAction = 2
+	ActivityAction_ACTIVITY_ACTION_SITE_ROLE_GRANTED   ActivityAction = 3
+	ActivityAction_ACTIVITY_ACTION_SITE_ROLE_REVOKED   ActivityAction = 4
+	ActivityAction_ACTIVITY_ACTION_MEMBER_INVITED      ActivityAction = 5
+	ActivityAction_ACTIVITY_ACTION_MEMBER_REMOVED      ActivityAction = 6
+	ActivityAction_ACTIVITY_ACTION_DEVICE_BOUND        ActivityAction = 7
+	ActivityAction_ACTIVITY_ACTION_DEVICE_UNBOUND      ActivityAction = 8
+	ActivityAction_ACTIVITY_ACTION_DEVICE_SITE_CHANGED ActivityAction = 9
+	ActivityAction_ACTIVITY_ACTION_RULE_CREATED        ActivityAction = 10
+	ActivityAction_ACTIVITY_ACTION_RULE_UPDATED        ActivityAction = 11
+	ActivityAction_ACTIVITY_ACTION_RULE_DELETED        ActivityAction = 12
+	ActivityAction_ACTIVITY_ACTION_ALERT_ACKNOWLEDGED  ActivityAction = 13
+	ActivityAction_ACTIVITY_ACTION_ALERT_RESOLVED      ActivityAction = 14
+	// Зарезервировано (R2.7.1): смены тарифа без биллинга нет (R3).
+	ActivityAction_ACTIVITY_ACTION_PLAN_CHANGED          ActivityAction = 15
+	ActivityAction_ACTIVITY_ACTION_DATA_EXPORT_REQUESTED ActivityAction = 16
+	// Зарезервировано (R2.7.1): заявка организации на удаление той же
+	// транзакцией переводит её в PENDING_DELETION, журнал такой организации
+	// записей не принимает и стирается сагой удаления.
 	ActivityAction_ACTIVITY_ACTION_DATA_DELETION_REQUESTED ActivityAction = 17
-	ActivityAction_ACTIVITY_ACTION_RETENTION_CLEANUP       ActivityAction = 18
+	// Зарезервировано (R2.7.1): очистка по сроку записей о себе не оставляет.
+	ActivityAction_ACTIVITY_ACTION_RETENTION_CLEANUP ActivityAction = 18
+	// Отзыв операционного сертификата устройства по запросу организации
+	// (FR-17a, R1.6.2); reason_code — причина отзыва. Отзыв сотрудником
+	// платформы — в журнале операторов (ADMIN_ACTION_CERTIFICATE_REVOKED).
+	ActivityAction_ACTIVITY_ACTION_DEVICE_CERTIFICATE_REVOKED ActivityAction = 19
 )
 
 // Enum value maps for ActivityAction.
@@ -143,27 +152,29 @@ var (
 		16: "ACTIVITY_ACTION_DATA_EXPORT_REQUESTED",
 		17: "ACTIVITY_ACTION_DATA_DELETION_REQUESTED",
 		18: "ACTIVITY_ACTION_RETENTION_CLEANUP",
+		19: "ACTIVITY_ACTION_DEVICE_CERTIFICATE_REVOKED",
 	}
 	ActivityAction_value = map[string]int32{
-		"ACTIVITY_ACTION_UNSPECIFIED":             0,
-		"ACTIVITY_ACTION_ROLE_GRANTED":            1,
-		"ACTIVITY_ACTION_ROLE_REVOKED":            2,
-		"ACTIVITY_ACTION_SITE_ROLE_GRANTED":       3,
-		"ACTIVITY_ACTION_SITE_ROLE_REVOKED":       4,
-		"ACTIVITY_ACTION_MEMBER_INVITED":          5,
-		"ACTIVITY_ACTION_MEMBER_REMOVED":          6,
-		"ACTIVITY_ACTION_DEVICE_BOUND":            7,
-		"ACTIVITY_ACTION_DEVICE_UNBOUND":          8,
-		"ACTIVITY_ACTION_DEVICE_SITE_CHANGED":     9,
-		"ACTIVITY_ACTION_RULE_CREATED":            10,
-		"ACTIVITY_ACTION_RULE_UPDATED":            11,
-		"ACTIVITY_ACTION_RULE_DELETED":            12,
-		"ACTIVITY_ACTION_ALERT_ACKNOWLEDGED":      13,
-		"ACTIVITY_ACTION_ALERT_RESOLVED":          14,
-		"ACTIVITY_ACTION_PLAN_CHANGED":            15,
-		"ACTIVITY_ACTION_DATA_EXPORT_REQUESTED":   16,
-		"ACTIVITY_ACTION_DATA_DELETION_REQUESTED": 17,
-		"ACTIVITY_ACTION_RETENTION_CLEANUP":       18,
+		"ACTIVITY_ACTION_UNSPECIFIED":                0,
+		"ACTIVITY_ACTION_ROLE_GRANTED":               1,
+		"ACTIVITY_ACTION_ROLE_REVOKED":               2,
+		"ACTIVITY_ACTION_SITE_ROLE_GRANTED":          3,
+		"ACTIVITY_ACTION_SITE_ROLE_REVOKED":          4,
+		"ACTIVITY_ACTION_MEMBER_INVITED":             5,
+		"ACTIVITY_ACTION_MEMBER_REMOVED":             6,
+		"ACTIVITY_ACTION_DEVICE_BOUND":               7,
+		"ACTIVITY_ACTION_DEVICE_UNBOUND":             8,
+		"ACTIVITY_ACTION_DEVICE_SITE_CHANGED":        9,
+		"ACTIVITY_ACTION_RULE_CREATED":               10,
+		"ACTIVITY_ACTION_RULE_UPDATED":               11,
+		"ACTIVITY_ACTION_RULE_DELETED":               12,
+		"ACTIVITY_ACTION_ALERT_ACKNOWLEDGED":         13,
+		"ACTIVITY_ACTION_ALERT_RESOLVED":             14,
+		"ACTIVITY_ACTION_PLAN_CHANGED":               15,
+		"ACTIVITY_ACTION_DATA_EXPORT_REQUESTED":      16,
+		"ACTIVITY_ACTION_DATA_DELETION_REQUESTED":    17,
+		"ACTIVITY_ACTION_RETENTION_CLEANUP":          18,
+		"ACTIVITY_ACTION_DEVICE_CERTIFICATE_REVOKED": 19,
 	}
 )
 
@@ -2224,7 +2235,7 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	"\x1dADMIN_ACTION_CLAIM_CODE_RESET\x10\x05\x12$\n" +
 	" ADMIN_ACTION_CERTIFICATE_REVOKED\x10\x06\x12#\n" +
 	"\x1fADMIN_ACTION_CLIENT_DATA_VIEWED\x10\a\x12&\n" +
-	"\"ADMIN_ACTION_TENANT_KEYS_DESTROYED\x10\b*\xcd\x05\n" +
+	"\"ADMIN_ACTION_TENANT_KEYS_DESTROYED\x10\b*\xfd\x05\n" +
 	"\x0eActivityAction\x12\x1f\n" +
 	"\x1bACTIVITY_ACTION_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cACTIVITY_ACTION_ROLE_GRANTED\x10\x01\x12 \n" +
@@ -2245,7 +2256,8 @@ const file_alveola_admin_v1_admin_proto_rawDesc = "" +
 	"\x1cACTIVITY_ACTION_PLAN_CHANGED\x10\x0f\x12)\n" +
 	"%ACTIVITY_ACTION_DATA_EXPORT_REQUESTED\x10\x10\x12+\n" +
 	"'ACTIVITY_ACTION_DATA_DELETION_REQUESTED\x10\x11\x12%\n" +
-	"!ACTIVITY_ACTION_RETENTION_CLEANUP\x10\x12*w\n" +
+	"!ACTIVITY_ACTION_RETENTION_CLEANUP\x10\x12\x12.\n" +
+	"*ACTIVITY_ACTION_DEVICE_CERTIFICATE_REVOKED\x10\x13*w\n" +
 	"\vActionPhase\x12\x1c\n" +
 	"\x18ACTION_PHASE_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13ACTION_PHASE_SINGLE\x10\x01\x12\x16\n" +

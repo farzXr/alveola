@@ -64,8 +64,8 @@ type dataRequestJSON struct {
 // до готовности архива». Заявка — 202 со сроком 30 дней; планировщик
 // исполняет её по событию; состояние доходит до ready со ссылкой на архив
 // и сроком его хранения; архив по ссылке — ZIP с оглавлением, организацией,
-// участником-владельцем и показаниями (FR-46); повторная заявка во время
-// исполнения не создаёт второй.
+// участником-владельцем, журналом действий и показаниями (FR-46);
+// повторная заявка во время исполнения не создаёт второй.
 func TestServe_US205_DataExport(t *testing.T) {
 	a, base := startAppWithExports(t)
 	owner := uuid.New()
@@ -95,7 +95,8 @@ func TestServe_US205_DataExport(t *testing.T) {
 
 	files := download(t, *ready.ExportURI)
 	for _, name := range []string{"manifest.json", "organization.json", "members.json", "invitations.json", "sites.json",
-		"site_roles.json", "devices.json", "rules.json", "alerts.json", "notification_log.json", "readings.csv"} {
+		"site_roles.json", "devices.json", "rules.json", "alerts.json", "notification_log.json", "activity_log.json",
+		"readings.csv"} {
 		assert.Contains(t, files, name)
 	}
 	var manifest struct {
@@ -108,8 +109,10 @@ func TestServe_US205_DataExport(t *testing.T) {
 	require.NoError(t, json.Unmarshal(files["manifest.json"], &manifest))
 	assert.Equal(t, "alveola-export/1", manifest.Format)
 	assert.Equal(t, created.ID, manifest.RequestID)
-	require.Len(t, manifest.Omitted, 1)
-	assert.Equal(t, "журнал действий", manifest.Omitted[0].What)
+	// Журнал действий организации (R2.7.1) — в архиве, а не в перечне
+	// невыгруженного.
+	assert.Empty(t, manifest.Omitted)
+	assert.True(t, json.Valid(files["activity_log.json"]), "журнал действий — JSON")
 	assert.Contains(t, string(files["organization.json"]), "Гимназия № 1")
 	assert.Contains(t, string(files["members.json"]), owner.String()+"@example.test", "адрес владельца")
 	assert.Contains(t, string(files["readings.csv"]), "device_id,site_id,observed_at")

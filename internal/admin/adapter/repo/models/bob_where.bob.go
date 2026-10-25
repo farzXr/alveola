@@ -17,15 +17,18 @@ var (
 )
 
 func Where[Q psql.Filterable]() struct {
+	ActivityLogs       activityLogWhere[Q]
 	AuditLogs          auditLogWhere[Q]
 	MaintenanceWindows maintenanceWindowWhere[Q]
 	PlatformIncidents  platformIncidentWhere[Q]
 } {
 	return struct {
+		ActivityLogs       activityLogWhere[Q]
 		AuditLogs          auditLogWhere[Q]
 		MaintenanceWindows maintenanceWindowWhere[Q]
 		PlatformIncidents  platformIncidentWhere[Q]
 	}{
+		ActivityLogs:       buildActivityLogWhere[Q](ActivityLogs.Columns),
 		AuditLogs:          buildAuditLogWhere[Q](AuditLogs.Columns),
 		MaintenanceWindows: buildMaintenanceWindowWhere[Q](MaintenanceWindows.Columns),
 		PlatformIncidents:  buildPlatformIncidentWhere[Q](PlatformIncidents.Columns),

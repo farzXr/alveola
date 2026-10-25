@@ -97,7 +97,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
 	"listSiteRoles", "grantSiteRole", "revokeSiteRole",
 	"listDataRequests", "createDataRequest", "getDataRequest", "exportOwnData", "deleteOwnProfile", "getOwnDataRequest",
-	"getPlatformStatus", "getSsoConfig", "updateSsoConfig"}
+	"getPlatformStatus", "getSsoConfig", "updateSsoConfig", "listActivityLog"}
 
 // supportOperations — реализованные операции консоли поддержки (R1.4):
 // Schemathesis проверяет их отдельным проходом против слушателя консоли
@@ -175,10 +175,13 @@ func TestSchemathesis(t *testing.T) {
 			return out, nil
 		}).Maybe()
 	tenants := tenantmocks.NewTenant(t)
+	// Организация теста — на тарифе Pro (R2.7.1): журнал действий
+	// listActivityLog доступен на Pro и Enterprise, на пробном тарифе
+	// Schemathesis видел бы только 403 и не проверил бы схему ответа 200.
 	tenants.EXPECT().GetTenant(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error) {
 			return tenantport.GetTenantResponse{Tenant: tenantport.TenantInfo{
-				TenantID: req.TenantID, Name: "Школа", Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial,
+				TenantID: req.TenantID, Name: "Школа", Plan: tenantport.PlanPro, Status: tenantport.StatusActive,
 			}}, nil
 		}).Maybe()
 
@@ -759,6 +762,25 @@ func TestSchemathesis(t *testing.T) {
 				EffectiveAt: at, ActiveSessionTerminated: true, ClientIDBanned: true}, nil
 		}).Maybe()
 
+	// Журнал действий организации (R2.7.1): действие участника с
+	// площадкой и действие автоматики; организация теста — на тарифе Pro
+	// (мок GetTenant), владелец — по роли из GetEffectiveScope. Отбор,
+	// страницы, тариф Basic и чужие записи проверяют модульный тест
+	// Gateway и интеграционные тесты модуля admin.
+	activity := adminmocks.NewActivityLog(t)
+	activity.EXPECT().QueryActivityLog(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req adminport.QueryActivityLogRequest) (adminport.QueryActivityLogResponse, error) {
+			at := time.Now().UTC().Truncate(time.Second)
+			return adminport.QueryActivityLogResponse{Entries: []adminport.ActivityLogEntry{
+				{ID: uuid.New(), TenantID: req.TenantID, ActorType: adminport.ActivityActorUser, ActorID: uuid.NewString(),
+					Action: adminport.ActivitySiteRoleGranted, TargetType: adminport.TargetMember, TargetID: uuid.NewString(),
+					SiteID: uuid.New(), OccurredAt: at},
+				{ID: uuid.New(), TenantID: req.TenantID, ActorType: adminport.ActivityActorSystem, ActorID: "monitoring",
+					Action: adminport.ActivityAlertResolved, TargetType: adminport.TargetAlert, TargetID: uuid.NewString(),
+					OccurredAt: at.Add(-time.Minute)},
+			}, Page: adminport.PageResponse{NextCursor: "next"}}, nil
+		}).Maybe()
+
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
@@ -767,7 +789,7 @@ func TestSchemathesis(t *testing.T) {
 		// Публичный ключ VAPID (R0.8.6): getPushConfig отдаёт его клиенту.
 		WebPushPublicKey: "BIYSftUzj-gIs4oh75VMgXczX-HqmBqa01CSDeN8_2bU3HV02hC1QNhxSQWmH42nNTcmqeYB1cGDmoQl_dqsk-8",
 		Authz:            authz.NewEmbedded(roles, authz.Locators{Device: located, Site: sitesLocated}),
-		Sessions:         sessions, Confirmer: binder, Identity: identity,
+		Sessions:         sessions, Confirmer: binder, Identity: identity, Activity: activity,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
 		Tenant:      binder.Middleware(pw),

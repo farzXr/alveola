@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 
+	adminmocks "alveola/internal/admin/port/mocks"
 	devicemocks "alveola/internal/device/identity/port/mocks"
 	provisioningmocks "alveola/internal/device/provisioning/port/mocks"
 	runtimeport "alveola/internal/device/runtime/port"
@@ -57,6 +58,8 @@ type env struct {
 	provisioning *provisioningmocks.DeviceProvisioning
 	// identity — порт Identity & Access: федерация SSO (R1.8.3).
 	identity *identitymocks.Identity
+	// activity — журнал действий организации модуля admin (R2.7.1).
+	activity *adminmocks.ActivityLog
 }
 
 // newEnv — маршруты Gateway на собственном mux с настоящей проверкой
@@ -65,6 +68,13 @@ type env struct {
 // источник ролей — моки. Любая организация — на пробном периоде, любой
 // пользователь — её владелец, если тест не задал иначе.
 func newEnv(t *testing.T) *env {
+	t.Helper()
+	return newEnvPlan(t, tenantport.PlanTrial)
+}
+
+// newEnvPlan — newEnv с тарифом организации plan (журнал действий,
+// R2.7.1, доступен только на Pro и Enterprise).
+func newEnvPlan(t *testing.T, plan tenantport.Plan) *env {
 	t.Helper()
 	idp := testkit.OIDC(t)
 	a, err := authn.New(idp.Config())
@@ -76,7 +86,7 @@ func newEnv(t *testing.T) *env {
 	tenants.EXPECT().GetTenant(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error) {
 			return tenantport.GetTenantResponse{Tenant: tenantport.TenantInfo{
-				TenantID: req.TenantID, Name: "Школа № 42", Plan: tenantport.PlanTrial, Status: tenantport.StatusTrial,
+				TenantID: req.TenantID, Name: "Школа № 42", Plan: plan, Status: tenantport.StatusTrial,
 			}}, nil
 		}).Maybe()
 	tenants.EXPECT().GetEffectiveScope(mock.Anything, mock.Anything).RunAndReturn(
@@ -93,13 +103,14 @@ func newEnv(t *testing.T) *env {
 	notifications := notificationmocks.NewNotifications(t)
 	provisioning := provisioningmocks.NewDeviceProvisioning(t)
 	identity := identitymocks.NewIdentity(t)
+	activity := adminmocks.NewActivityLog(t)
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: rules,
 		Provisioning:  provisioning,
 		Notifications: notifications, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located, Site: located}),
-		Confirmer: binder, Identity: identity,
+		Confirmer: binder, Identity: identity, Activity: activity,
 	}), pw, logger, httpin.Options{
 		Auth:   authn.Middleware(a, pw, authn.RealmClient),
 		Tenant: binder.Middleware(pw),
@@ -107,7 +118,8 @@ func newEnv(t *testing.T) *env {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, idp: idp, port: agg, tenants: tenants, roles: roles, devices: devices, located: located,
-		runtime: runtime, rules: rules, notifications: notifications, provisioning: provisioning, identity: identity}
+		runtime: runtime, rules: rules, notifications: notifications, provisioning: provisioning, identity: identity,
+		activity: activity}
 }
 
 // owner — пользователь — владелец любой организации.
@@ -301,7 +313,7 @@ func TestUnimplementedOperation(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	tenant := uuid.New()
-	status, h, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/audit-log", e.idp.Token(t, uuid.New(), tenant))
+	status, h, body := e.get(t, "/api/v1/organizations/"+tenant.String()+"/invoices", e.idp.Token(t, uuid.New(), tenant))
 	assert.Equal(t, http.StatusNotFound, status)
 	assert.Equal(t, "application/problem+json", h.Get("Content-Type"))
 	assert.Contains(t, string(body), "not-found")

@@ -95,6 +95,13 @@ export const routes: RouteObject[] = [
                 lazy: async () => ({ Component: (await import('./pages/DeliveryLogPage.tsx')).DeliveryLogPage }),
                 hydrateFallbackElement: <PageLoader />,
               },
+              // Журнал действий в организации (R2.7.1) — лениво, как журнал
+              // доставки.
+              {
+                path: PATHS.activityLog,
+                lazy: async () => ({ Component: (await import('./pages/ActivityLogPage.tsx')).ActivityLogPage }),
+                hydrateFallbackElement: <PageLoader />,
+              },
               {
                 path: PATHS.organization,
                 lazy: async () => ({ Component: (await import('./pages/OrganizationPage.tsx')).OrganizationPage }),

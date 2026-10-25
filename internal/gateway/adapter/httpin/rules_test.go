@@ -41,7 +41,7 @@ func TestCreateRule_Created(t *testing.T) {
 	created := rule(tenant, device)
 	e.rules.EXPECT().CreateRule(mock.Anything, monitoringport.CreateRuleRequest{TenantID: tenant,
 		Scope: monitoringport.RuleScopeDevice, DeviceID: device, Metric: monitoringport.RuleMetricCO2PPM,
-		Operator: monitoringport.OperatorGT, Value: 1000}).
+		Operator: monitoringport.OperatorGT, Value: 1000, CreatedByUserID: user}).
 		Return(monitoringport.CreateRuleResponse{Rule: created}, nil).Once()
 
 	status, h, body := e.do(t, http.MethodPost, "/api/v1/organizations/"+tenant.String()+"/rules", e.idp.Token(t, user, tenant),
@@ -181,7 +181,7 @@ func TestUpdateRule(t *testing.T) {
 			RepeatIntervalSec: 600},
 		UpdateMask: []string{monitoringport.FieldValue, monitoringport.FieldHysteresisValue,
 			monitoringport.FieldForDurationSec, monitoringport.FieldRepeatIntervalSec},
-		IfMatch: `"v1"`,
+		IfMatch: `"v1"`, ChangedByUserID: user,
 	}).Return(monitoringport.UpdateRuleResponse{Rule: updated}, nil).Once()
 	e.rules.EXPECT().UpdateRule(mock.Anything, mock.MatchedBy(func(r monitoringport.UpdateRuleRequest) bool {
 		return r.IfMatch == `"stale"`
@@ -238,7 +238,8 @@ func TestRules_GetDeleteList(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Equal(t, `"v1"`, h.Get("ETag"))
 
-	e.rules.EXPECT().DeleteRule(mock.Anything, monitoringport.DeleteRuleRequest{RuleID: current.RuleID, TenantID: tenant}).
+	e.rules.EXPECT().DeleteRule(mock.Anything, monitoringport.DeleteRuleRequest{RuleID: current.RuleID, TenantID: tenant,
+		DeletedByUserID: user}).
 		Return(monitoringport.DeleteRuleResponse{Deleted: true}, nil).Once()
 	status, _, body = e.do(t, http.MethodDelete, path+"/"+current.RuleID.String(), token, "")
 	require.Equal(t, http.StatusNoContent, status, string(body))

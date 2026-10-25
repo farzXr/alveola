@@ -33,7 +33,7 @@ type operation struct {
 	name, method, path, body string
 }
 
-// orgOperations — все реализованные операции R0 и R1 с {orgId}
+// orgOperations — все реализованные операции R0–R2 с {orgId}
 // (httpin.Server). TestStep7_OperationListIsComplete сверяет перечень с
 // исходным кодом Gateway: новая операция без строки здесь роняет набор.
 var orgOperations = []operation{
@@ -96,6 +96,7 @@ var orgOperations = []operation{
 	{"CreateSubscription", http.MethodPost, "/subscription/checkout", `{"plan":"basic","billingPeriod":"monthly"}`},
 	{"CancelSubscription", http.MethodPost, "/subscription/cancel", ""},
 	{"ResumeSubscription", http.MethodPost, "/subscription/resume", ""},
+	{"ListActivityLog", http.MethodGet, "/audit-log", ""},
 }
 
 // operationsWithoutOrg — реализованные операции без {orgId}: вход и выход

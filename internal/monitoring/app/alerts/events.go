@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	adminport "alveola/internal/admin/port"
 	domainalerts "alveola/internal/monitoring/domain/alerts"
 	"alveola/internal/monitoring/port"
 	"alveola/internal/platform/msgbus"
@@ -35,14 +36,63 @@ func (s *Service) publishTriggered(ctx context.Context, tx pgx.Tx, a domainalert
 }
 
 // publishStateChanged записывает AlertStateChanged тревоги a после
-// перехода, выполненного актором actor.
+// перехода, выполненного актором actor, и запись журнала действий
+// организации о подтверждении или закрытии.
 func (s *Service) publishStateChanged(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, actor domainalerts.Actor) error {
 	ev := StateChangedEvent(a, actor, s.clock.Now())
 	payload, err := json.Marshal(ev)
 	if err != nil {
 		return fmt.Errorf("monitoring: тело AlertStateChanged: %w", err)
 	}
-	return s.publish(ctx, tx, a, port.EventTypeAlertStateChanged, payload, ev.OccurredAt.Time)
+	if err := s.publish(ctx, tx, a, port.EventTypeAlertStateChanged, payload, ev.OccurredAt.Time); err != nil {
+		return err
+	}
+	activity, ok := AlertActivity(a, actor, ev.OccurredAt.Time)
+	if !ok {
+		return nil
+	}
+	return adminport.PublishActivity(ctx, tx, s.events, activity)
+}
+
+// ActivitySystemJob — имя процесса автоматики в журнале действий
+// организации (Actor.system_job): закрытие тревог по восстановлению
+// показаний, связи, удалению правила, отвязке устройства.
+const ActivitySystemJob = "monitoring"
+
+// AlertActivity — запись журнала действий организации (FR-35a, R2.7.1)
+// о переходе тревоги a, выполненном актором actor в момент at:
+// подтверждение и закрытие пользователем либо автоматикой. Переход,
+// выполненный сотрудником платформы, в журнал организации не входит
+// (US-705) — ok = false; другие переходы (срабатывание) — тоже.
+func AlertActivity(a domainalerts.Alert, actor domainalerts.Actor, at time.Time) (adminport.ActivityRecorded, bool) {
+	var action adminport.ActivityAction
+	switch a.State {
+	case domainalerts.StateAcknowledged:
+		action = adminport.ActivityAlertAcknowledged
+	case domainalerts.StateResolved:
+		action = adminport.ActivityAlertResolved
+	case domainalerts.StateFiring:
+		return adminport.ActivityRecorded{}, false
+	default:
+		return adminport.ActivityRecorded{}, false
+	}
+	var out adminport.ActivityRecorded
+	switch actor.Type {
+	case domainalerts.ActorUser:
+		out = adminport.UserActivity(a.TenantID, actor.ID, action, adminport.TargetAlert, a.ID.String(), a.SiteID, at)
+	case domainalerts.ActorSystem:
+		out = adminport.UserActivity(a.TenantID, uuid.Nil, action, adminport.TargetAlert, a.ID.String(), a.SiteID, at)
+		out.ActorType, out.ActorID = adminport.ActivityActorSystem, ActivitySystemJob
+	case domainalerts.ActorPlatformOperator:
+		// Действие сотрудника платформы — в журнале операторов (US-705).
+		return adminport.ActivityRecorded{}, false
+	default:
+		return adminport.ActivityRecorded{}, false
+	}
+	if a.State == domainalerts.StateResolved && a.Resolution != "" {
+		out.ReasonCode = string(a.Resolution)
+	}
+	return out, true
 }
 
 func (s *Service) publish(ctx context.Context, tx pgx.Tx, a domainalerts.Alert, typ string, payload []byte, at time.Time) error {

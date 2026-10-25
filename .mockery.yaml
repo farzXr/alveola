@@ -32,6 +32,9 @@ packages:
       # Сводка состояния платформы (R1.7.2): вебхук Alertmanager и
       # операция getPlatformStatus Gateway.
       PlatformHealth:
+      # Журнал действий организации (R2.7.1): операция listActivityLog
+      # Gateway и выгрузка данных организации.
+      ActivityLog:
   alveola/internal/identity/port:
     interfaces:
       Identity:

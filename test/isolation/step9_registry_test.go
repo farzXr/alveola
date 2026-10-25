@@ -44,7 +44,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-14.
+// registry — все строки реестра в порядке И-1…И-15.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -86,6 +86,8 @@ var registry = []registryRow{
 	{ID: "И-13", Role: pg.RoleDataEraser, Tables: eraserTables, Check: checkDataEraser},
 	// Уничтожение ключей организации (R1.5.4): только platform.tenant_keys.
 	{ID: "И-14", Role: pg.RoleKeyShredder, Tables: []string{"platform.tenant_keys"}, Check: checkKeyShredder},
+	// Очистка журнала действий организаций по сроку хранения (R2.7.1).
+	{ID: "И-15", Role: pg.RoleActivityCleaner, Tables: []string{"audit.activity_log"}, Check: checkActivityCleaner},
 }
 
 // eraserTables — таблицы строки И-13.
@@ -94,7 +96,7 @@ var eraserTables = []string{
 	"rules.rules", "rules.alerts", "rules.rule_eval_state", "rules.device_sites",
 	"notifications.notification_deliveries", "notifications.contact_channels", "notifications.alert_progress",
 	"notifications.notification_preferences", "profiles.profiles", "profiles.sso_configs", "runtime.device_commands",
-	"platform.failed_messages",
+	"platform.failed_messages", "audit.activity_log",
 	"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox", "testkit.outbox",
 }
 
@@ -448,7 +450,7 @@ func checkDataEraser(t *testing.T, e *env) {
 	tables := []string{"rules.rule_eval_state", "rules.alerts", "rules.rules",
 		"notifications.notification_deliveries", "notifications.alert_progress", "notifications.contact_channels",
 		"notifications.notification_preferences", "runtime.device_commands", "profiles.sso_configs", "profiles.profiles",
-		"tenants.invitations",
+		"tenants.invitations", "audit.activity_log",
 		"tenants.sites", "tenants.users", "tenants.tenants"}
 	want := make(map[string]int64, len(tables))
 	for _, table := range tables {
@@ -486,6 +488,7 @@ func checkDataEraser(t *testing.T, e *env) {
 		`SELECT name FROM tenants.tenants`,
 		`SELECT email_ciphertext FROM tenants.users`,
 		`SELECT payload FROM testkit.outbox`,
+		`SELECT actor_id FROM audit.activity_log`,
 		`UPDATE rules.rules SET value = 1`,
 		`INSERT INTO tenants.sites (site_id, tenant_id, name, created_at) VALUES (gen_random_uuid(), gen_random_uuid(), 'x', now())`,
 		`DELETE FROM platform.tenant_keys`,
@@ -558,6 +561,80 @@ func checkKeyShredder(t *testing.T, e *env) {
 		return errRollback
 	})
 	require.ErrorIs(t, err, errRollback)
+}
+
+// checkActivityCleaner — И-15 (R2.7.1): роль очистки журнала действий
+// организаций видит и удаляет записи с истёкшим сроком хранения ВСЕХ
+// организаций, а действующих записей не видит и не удаляет даже без
+// условия срока; содержимого записи (субъект, объект) не читает, записи
+// не меняет и не вставляет, чужих таблиц не касается.
+func checkActivityCleaner(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	a, b := e.tenants.A, e.tenants.B
+	var expired []uuid.UUID
+	for _, tenant := range []uuid.UUID{a.ID, b.ID} {
+		id := uuid.New()
+		_, err := e.admin.Exec(ctx, `
+			INSERT INTO audit.activity_log (activity_id, tenant_id, actor_type, actor_id, action, target_type,
+			                                occurred_at, expires_at, recorded_at)
+			VALUES ($1, $2, 'SYSTEM', 'monitoring', 'ALERT_RESOLVED', 'alert', now() - interval '91 days',
+			        now() - interval '1 day', now() - interval '91 days')`, id, tenant)
+		require.NoError(t, err)
+		expired = append(expired, id)
+	}
+	live := []uuid.UUID{a.ActivityIDs[0], b.ActivityIDs[0]}
+
+	// И-15 tenant-isolation.md: очистка журнала действий организаций по сроку.
+	err := e.pool.InSystemTx(ctx, pg.RoleActivityCleaner, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM audit.activity_log WHERE activity_id = ANY ($1)`, live)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "И-15: роли очистки доступна действующая запись журнала")
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
+
+	// И-15 tenant-isolation.md: очистка журнала действий организаций по сроку.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleActivityCleaner, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT activity_id FROM audit.activity_log`)
+		if err != nil {
+			return err
+		}
+		visible, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		assert.ElementsMatch(t, expired, visible, "И-15: роли очистки видны только истёкшие записи")
+		rows, err = tx.Query(ctx, `DELETE FROM audit.activity_log WHERE expires_at <= now() RETURNING activity_id`)
+		if err != nil {
+			return err
+		}
+		deleted, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		assert.ElementsMatch(t, expired, deleted, "удалены истёкшие записи обеих организаций")
+		return err
+	}))
+	for _, id := range live {
+		var exists bool
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit.activity_log WHERE activity_id = $1)`,
+			id).Scan(&exists))
+		assert.True(t, exists, "действующая запись на месте")
+	}
+
+	for _, stmt := range []string{
+		`SELECT actor_id FROM audit.activity_log`,
+		`SELECT tenant_id FROM audit.activity_log`,
+		`UPDATE audit.activity_log SET expires_at = now()`,
+		`INSERT INTO audit.activity_log (activity_id, tenant_id, actor_type, actor_id, action, target_type, occurred_at,
+		                                 expires_at, recorded_at)
+		 VALUES (gen_random_uuid(), gen_random_uuid(), 'SYSTEM', 'x', 'RULE_CREATED', 'rule', now(), now(), now())`,
+		`DELETE FROM audit.audit_log`,
+		`SELECT 1 FROM tenants.users`,
+	} {
+		// И-15 tenant-isolation.md: операция за пределами прав очистки.
+		err := e.pool.InSystemTx(ctx, pg.RoleActivityCleaner, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "очистка журнала: %s", stmt)
+	}
 }
 
 // policiesOf — политики таблицы в виде «имя:команда:роли».

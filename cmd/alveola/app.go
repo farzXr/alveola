@@ -6,6 +6,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	adminbus "alveola/internal/admin/adapter/bus"
 	devicebus "alveola/internal/device/identity/adapter/bus"
 	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
 	"alveola/internal/device/runtime/app/liveness"
@@ -115,6 +116,10 @@ type App struct {
 	// SchedulerRetention — подписка планировщика на tenant.status.changed:
 	// срок хранения показаний по тарифу (R0.6.5); цикл — у шины.
 	SchedulerRetention *schedulerbus.TenantStatus
+	// AdminActivity — подписки модуля admin на activity.recorded и
+	// tenant.status.changed: журнал действий организации (R2.7.1); цикл —
+	// у шины.
+	AdminActivity *adminbus.Activity
 	// TenantJobs — задания модуля tenant: окончание пробного периода
 	// (R0.4.4).
 	TenantJobs *TenantJobs

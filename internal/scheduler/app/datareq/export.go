@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	adminport "alveola/internal/admin/port"
 	deviceport "alveola/internal/device/identity/port"
 	monitoringport "alveola/internal/monitoring/port"
 	notificationport "alveola/internal/notification/port"
@@ -27,13 +28,15 @@ const pageLimit = 200
 
 // Sources — владельцы данных, чьи порты читает выгрузка (состав — FR-46:
 // участники, устройства, площадки, правила, показания, журнал тревог,
-// журнал доставки).
+// журнал доставки, журнал действий).
 type Sources struct {
 	Tenants       tenantport.Tenant
 	Devices       deviceport.DeviceRegistry
 	Rules         monitoringport.MonitoringRules
 	Notifications notificationport.Notifications
 	Telemetry     aggregationport.TelemetryAggregation
+	// Activity — журнал действий организации (модуль admin, R2.7.1).
+	Activity adminport.ActivityLog
 }
 
 // ManifestFile — файл архива и число записей в нём.
@@ -76,11 +79,7 @@ func NewExporter(src Sources) *Exporter { return &Exporter{src: src} }
 // архив; показания идут строками прямо из ClickHouse.
 func (e *Exporter) Write(ctx context.Context, w io.Writer, tenantID, requestID uuid.UUID, now time.Time) (Manifest, error) {
 	m := Manifest{Format: ExportFormat, RequestID: requestID, TenantID: tenantID, GeneratedAt: now.UTC(),
-		Omitted: []Omission{{
-			What: "журнал действий",
-			Reason: "журнал действий в организации (ACTIVITY_LOG, FR-35a) ведётся с релиза R2 (R2.7.1); " +
-				"до него действий в организации не записывается",
-		}}}
+		Omitted: []Omission{}}
 	zw := zip.NewWriter(w)
 
 	org, err := e.src.Tenants.GetTenant(ctx, tenantport.GetTenantRequest{TenantID: tenantID})
@@ -190,6 +189,18 @@ func (e *Exporter) Write(ctx context.Context, w io.Writer, tenantID, requestID u
 		return m, err
 	}
 
+	// Журнал действий (R2.7.1) — при любом тарифе: просмотр в интерфейсе
+	// ограничен тарифами Pro и Enterprise, но выгрузка возвращает
+	// организации её данные, а журнал ведётся при любом тарифе.
+	activity, err := e.activity(ctx, tenantID, uuid.Nil)
+	if err != nil {
+		return m, fmt.Errorf("выгрузка: журнал действий: %w", err)
+	}
+	if err := e.json(zw, &m, "activity_log.json", "журнал действий участников и автоматики за срок хранения тарифа",
+		len(activity), activity); err != nil {
+		return m, err
+	}
+
 	readings, err := zw.Create("readings.csv")
 	if err != nil {
 		return m, err
@@ -209,6 +220,16 @@ func (e *Exporter) Write(ctx context.Context, w io.Writer, tenantID, requestID u
 		return m, fmt.Errorf("выгрузка: архив: %w", err)
 	}
 	return m, nil
+}
+
+// activity — журнал действий организации tenantID целиком (userID —
+// только действия этого пользователя; uuid.Nil — все).
+func (e *Exporter) activity(ctx context.Context, tenantID, userID uuid.UUID) ([]adminport.ActivityLogEntry, error) {
+	return collect(ctx, func(cursor string) ([]adminport.ActivityLogEntry, string, error) {
+		r, err := e.src.Activity.QueryActivityLog(ctx, adminport.QueryActivityLogRequest{TenantID: tenantID,
+			ActorUserID: userID, Page: adminport.PageRequest{Cursor: cursor, Limit: pageLimit}})
+		return r.Entries, r.Page.NextCursor, err
+	})
 }
 
 // json пишет в архив файл name: перечень v в JSON с отступами. Файл

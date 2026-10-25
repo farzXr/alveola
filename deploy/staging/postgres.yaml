@@ -130,6 +130,7 @@ spec:
           - alveola_outbox_cleaner
           - alveola_data_eraser
           - alveola_key_shredder
+          - alveola_activity_cleaner
         passwordSecret:
           name: alveola-pg-app
       # Владелец базы keycloak (Database ниже); пароль — Secret keycloak-db.

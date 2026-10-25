@@ -299,6 +299,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
+	activityService := newActivityLog(pool, tenant, clock, logger)
+	activity, err := newAdminActivity(activityService, bus)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	tenantJobs, err := newTenantJobs(pool, service2, logger)
 	if err != nil {
 		cleanup4()
@@ -319,7 +328,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	deviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
 	keyDestruction := newKeyDestruction(pool, clock)
-	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity, keyDestruction)
+	activityLog := newActivityLogPort(activityService)
+	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity, keyDestruction, activityLog)
 	exportBucket, err := newExportBucket(cfg, telemetry)
 	if err != nil {
 		cleanup4()
@@ -348,7 +358,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	binder := newBinder(tenant, clock, logger)
 	exportLinks := newExportLinks(cfg, exportBucket)
 	platformHealth := newPlatformHealth(cfg, pool, clock)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth, activityLog)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -413,6 +423,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		DeviceTenantStatus:  tenantStatus,
 		DeviceCommands:      commands,
 		SchedulerRetention:  busTenantStatus,
+		AdminActivity:       activity,
 		TenantJobs:          tenantJobs,
 		MonitoringJobs:      monitoringJobs,
 		NotificationJobs:    notificationJobs,

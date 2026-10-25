@@ -34,6 +34,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	adminport "alveola/internal/admin/port"
 	"alveola/internal/device/identity/app/claim"
 	"alveola/internal/device/identity/app/devicequota"
 	"alveola/internal/device/identity/domain"
@@ -302,6 +303,11 @@ func (m *Manager) Bind(ctx context.Context, req port.BindDeviceRequest) (domain.
 		if err := publish(ctx, tx, m.events, ev, b.TenantID, b.BoundAt); err != nil {
 			return err
 		}
+		// Журнал действий организации (FR-35a, R2.7.1).
+		if err := adminport.PublishActivity(ctx, tx, m.events, adminport.UserActivity(b.TenantID, req.RequestedBy,
+			adminport.ActivityDeviceBound, adminport.TargetDevice, b.DeviceID.String(), req.SiteID, b.BoundAt)); err != nil {
+			return err
+		}
 		return publishThreshold(ctx, tx, m.events, b.TenantID, used, limits.DeviceLimit, b.BoundAt)
 	})
 	if verified != uuid.Nil {
@@ -357,7 +363,7 @@ func (m *Manager) AssignSite(ctx context.Context, req port.AssignDeviceToSiteReq
 	if err := m.checkSite(ctx, req.TenantID, req.SiteID); err != nil {
 		return domain.Device{}, err
 	}
-	return m.setSite(ctx, req.TenantID, req.DeviceID, req.SiteID)
+	return m.setSite(ctx, req.TenantID, req.DeviceID, req.SiteID, req.ChangedByUserID)
 }
 
 // DetachSite открепляет устройство (port.DeviceRegistry.DetachDeviceFromSite;
@@ -367,11 +373,12 @@ func (m *Manager) DetachSite(ctx context.Context, req port.DetachDeviceFromSiteR
 	if req.TenantID == uuid.Nil || req.DeviceID == uuid.Nil {
 		return domain.Device{}, apperr.Wrap(apperr.NotFound, domain.ErrDeviceNotFound)
 	}
-	return m.setSite(ctx, req.TenantID, req.DeviceID, uuid.Nil)
+	return m.setSite(ctx, req.TenantID, req.DeviceID, uuid.Nil, req.ChangedByUserID)
 }
 
-// setSite — общая часть закрепления и открепления.
-func (m *Manager) setSite(ctx context.Context, tenantID, deviceID, siteID uuid.UUID) (domain.Device, error) {
+// setSite — общая часть закрепления и открепления; by — пользователь,
+// субъект записи журнала действий организации (R2.7.1).
+func (m *Manager) setSite(ctx context.Context, tenantID, deviceID, siteID, by uuid.UUID) (domain.Device, error) {
 	now := m.clock.Now()
 	var d domain.Device
 	err := m.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
@@ -409,7 +416,13 @@ func (m *Manager) setSite(ctx context.Context, tenantID, deviceID, siteID uuid.U
 			cur := siteID
 			ev.CurrentSiteID = &cur
 		}
-		return publish(ctx, tx, m.events, ev, tenantID, now)
+		if err := publish(ctx, tx, m.events, ev, tenantID, now); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1): площадка записи —
+		// новая площадка устройства; открепление — без площадки.
+		return adminport.PublishActivity(ctx, tx, m.events, adminport.UserActivity(tenantID, by,
+			adminport.ActivityDeviceSiteChanged, adminport.TargetDevice, deviceID.String(), siteID, now))
 	})
 	if errors.Is(err, domain.ErrDeviceNotFound) {
 		return domain.Device{}, apperr.Wrap(apperr.NotFound, err)
@@ -482,7 +495,14 @@ func (m *Manager) Unbind(ctx context.Context, req port.UnbindDeviceRequest) (dom
 		if old.SiteID != uuid.Nil {
 			ev.PreviousSiteID = &old.SiteID
 		}
-		return publish(ctx, tx, m.events, ev, req.TenantID, now)
+		if err := publish(ctx, tx, m.events, ev, req.TenantID, now); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1): площадка записи —
+		// площадка устройства до отвязки. Отвязка без пользователя (шаг
+		// саги удаления данных) в журнал не пишется.
+		return adminport.PublishActivity(ctx, tx, m.events, adminport.UserActivity(req.TenantID, req.RequestedBy,
+			adminport.ActivityDeviceUnbound, adminport.TargetDevice, d.ID.String(), old.SiteID, now))
 	})
 	if errors.Is(err, domain.ErrDeviceNotFound) {
 		return domain.Device{}, "", apperr.Wrap(apperr.NotFound, err)

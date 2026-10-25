@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	adminport "alveola/internal/admin/port"
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
@@ -163,7 +164,14 @@ func (s *Service) InviteUser(ctx context.Context, req port.InviteUserRequest) (p
 				return err
 			}
 		}
-		return s.requestInvitationEmail(ctx, tx, t, inv, sealed, now)
+		if err := s.requestInvitationEmail(ctx, tx, t, inv, sealed, now); err != nil {
+			return err
+		}
+		// Журнал действий организации (FR-35a, R2.7.1): объект —
+		// приглашение (пользователя до принятия ещё нет); адреса
+		// приглашённого в записи нет.
+		return adminport.PublishActivity(ctx, tx, s.events, adminport.UserActivity(inv.TenantID, req.InvitedByUserID,
+			adminport.ActivityMemberInvited, adminport.TargetInvitation, inv.ID.String(), uuid.Nil, now))
 	})
 	if err != nil {
 		return port.InviteUserResponse{}, inviteError(err)

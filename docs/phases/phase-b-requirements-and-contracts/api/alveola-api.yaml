@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.38"
+  version: "1.3.39"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -2820,26 +2820,42 @@ paths:
   # Журнал действий в организации (тариф Pro — просмотр, Enterprise — экспорт)
   # В тарифной модели заявлен, в контракте отсутствовал: был только
   # административный журнал платформы.
+  #
+  # Право — organization.manage_billing (только Owner, SA/10-role-policy.md,
+  # строка «Просмотр журнала действий организации»; US-705: «When Owner
+  # открывает его»). Прежнее organization.administer давало журнал и Admin
+  # вопреки матрице (сверка R0.10.6, G1-68; решено в R2.7.1).
   # ========================================================================
   /organizations/{orgId}/audit-log:
     get:
       operationId: listActivityLog
-      x-required-permission: organization.administer
+      x-required-permission: organization.manage_billing
       tags: [compliance]
-      summary: Журнал действий в организации (FR-55a)
+      summary: Журнал действий в организации (FR-35a)
       description: >
-        Действия участников организации и автоматики: выдача и отзыв
-        ролей, изменение правил, привязка устройств, подтверждение
-        тревог. Административные действия сотрудников платформы в этот
-        журнал не входят — они в отдельном журнале, недоступном клиенту.
+        Действия участников организации и автоматики: приглашение и
+        исключение участников, выдача и отзыв ролей (в организации и на
+        площадках), изменение правил, привязка, отвязка и перенос
+        устройств, отзыв сертификата устройства, подтверждение и
+        закрытие тревог, заявки на выгрузку и удаление данных.
+        Административные действия сотрудников платформы в этот журнал не
+        входят — они в отдельном журнале, недоступном клиенту (US-705).
+        Записи — новые первыми; хранятся по сроку истории тарифа
+        организации. Доступно владельцу организации на тарифах Pro и
+        Enterprise; на других тарифах — 403 plan-feature-unavailable
+        (журнал при этом ведётся и входит в выгрузку данных организации).
+        Участник, исключённый из организации, остаётся субъектом своих
+        записей: actorId сохраняется, actorDisplayName — null.
       parameters:
         - $ref: '#/components/parameters/OrgId'
         - name: actorUserId
           in: query
+          description: Только действия этого пользователя.
           schema: { type: string, format: uuid }
         - name: action
           in: query
-          schema: { type: string }
+          description: Только действия этого вида.
+          schema: { $ref: '#/components/schemas/ActivityAction' }
         - name: from
           in: query
           schema: { type: string, format: date-time }
@@ -3644,14 +3660,63 @@ components:
             предполагало, что действие всегда совершает сотрудник
             платформы. В журнал организации пишутся действия участников
             и автоматики, но не сотрудников платформы.
-        actorId: { type: [string, 'null'] }
-        actorDisplayName: { type: [string, 'null'] }
-        action: { type: string, examples: ["site_role.granted"] }
-        targetType: { type: string, enum: [site, device, rule, alert, member, subscription, channel] }
+        actorId:
+          type: [string, 'null']
+          description: >
+            user — идентификатор пользователя; system — имя процесса
+            автоматики (например, monitoring).
+        actorDisplayName:
+          type: [string, 'null']
+          description: >
+            Имя участника-субъекта; null — автоматика либо участник
+            исключён из организации (его имя затёрто).
+        action: { $ref: '#/components/schemas/ActivityAction' }
+        targetType:
+          type: string
+          enum: [site, device, rule, alert, member, invitation, data_request, subscription, channel]
+          description: >
+            invitation — приглашение (до его принятия пользователя ещё
+            нет), data_request — заявка на выгрузку или удаление данных.
         targetId: { type: [string, 'null'] }
         siteId: { type: [string, 'null'], format: uuid }
-        reasonCode: { type: [string, 'null'] }
+        reasonCode:
+          type: [string, 'null']
+          description: >
+            Код основания из закрытого перечня источника, например
+            причина отзыва сертификата устройства (COMPROMISED).
         occurredAt: { type: string, format: date-time }
+
+    ActivityAction:
+      type: string
+      description: >
+        Вид действия: alveola.admin.v1.ActivityAction без префикса, в
+        нижнем регистре, объект и событие через точку
+        (SITE_ROLE_GRANTED — site_role.granted). plan.changed,
+        data_deletion.requested и retention.cleanup зарезервированы: смены
+        тарифа без биллинга нет (R3); заявка организации на удаление
+        данных той же операцией переводит её в ожидание удаления, и журнал
+        организации стирается вместе с её данными (след заявки — сама
+        заявка); очистка по сроку хранения записей о себе не оставляет.
+      enum:
+        - role.granted
+        - role.revoked
+        - site_role.granted
+        - site_role.revoked
+        - member.invited
+        - member.removed
+        - device.bound
+        - device.unbound
+        - device_site.changed
+        - rule.created
+        - rule.updated
+        - rule.deleted
+        - alert.acknowledged
+        - alert.resolved
+        - plan.changed
+        - data_export.requested
+        - data_deletion.requested
+        - retention.cleanup
+        - device_certificate.revoked
 
     ActivityLogPage:
       type: object
@@ -5391,3 +5456,14 @@ components:
 #       corporate-sso и перенаправление на /login?error=sso_unavailable
 #       и /login?error=sso_denied при отказе; описание CurrentUser —
 #       учётная запись входа через SSO до принятия приглашения.
+#
+# v1.3.39 Журнал действий в организации (R2.7.1), 2026-10-25:
+#       listActivityLog — право organization.manage_billing (только
+#       Owner, как в матрице SA/10 и US-705; сверка R0.10.6, G1-68),
+#       ссылка на FR-35a вместо FR-55a, описание состава журнала, тарифа
+#       и исключённого участника; параметр action — перечень
+#       ActivityAction; ActivityLogEntry.action — ActivityAction (было
+#       строкой без перечня); targetType — invitation и data_request;
+#       описания actorId, actorDisplayName, reasonCode. Новая схема
+#       ActivityAction; plan.changed, data_deletion.requested и
+#       retention.cleanup — зарезервированы (описание схемы).
