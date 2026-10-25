@@ -189,6 +189,12 @@ func InspectImage(img []byte, trusted []*rsa.PublicKey) (ImageInfo, error) {
 	return info, nil
 }
 
+// AppDescription — описание приложения образа без проверки подписи: что
+// читает прошивка из начала скачиваемого образа до записи (версия и
+// secure_version против предложения и eFuse; R1.8.5 — эмуляция устройства
+// в test/devicesim).
+func AppDescription(img []byte) (ImageInfo, error) { return parseAppDesc(img) }
+
 // parseAppDesc — заголовок образа и описание приложения (esp_app_desc_t:
 // magic_word, secure_version, reserv1[2], version[32], project_name[32],
 // time[16], date[16], idf_ver[32], …).
@@ -240,6 +246,35 @@ func cstring(b []byte) string {
 // доверенными по модулю и экспоненте: открытый ключ блока — лишь
 // заявление подписавшего.
 func VerifySignature(img []byte, trusted []*rsa.PublicKey) (string, error) {
+	return verifySignature(img, func(pub *rsa.PublicKey, _ string) bool {
+		for _, k := range trusted {
+			if k != nil && k.E == pub.E && k.N.Cmp(pub.N) == 0 {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// VerifyBurned — та же проверка так, как её выполняет загрузчик устройства
+// с Secure Boot v2 (R1.8.5; эмуляция устройства партии — test/devicesim):
+// ключ блока принимается, если его дайджест прожжён в eFuse
+// (SECURE_BOOT_DIGESTn, burned — digests.txt партии). Возвращается
+// дайджест ключа подписавшего блока.
+func VerifyBurned(img []byte, burned []string) (string, error) {
+	return verifySignature(img, func(_ *rsa.PublicKey, digest string) bool {
+		for _, d := range burned {
+			if d == digest {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// verifySignature — проверка сектора подписи с правилом доверия к ключу
+// блока accept (ключ и его дайджест).
+func verifySignature(img []byte, accept func(pub *rsa.PublicKey, digest string) bool) (string, error) {
 	if len(img) < 2*sectorSize || len(img)%sectorSize != 0 {
 		return "", fmt.Errorf("%w: размер не кратен 4096", ErrImageUnsigned)
 	}
@@ -268,11 +303,9 @@ func VerifySignature(img []byte, trusted []*rsa.PublicKey) (string, error) {
 			invalid = true
 			continue
 		}
-		for _, k := range trusted {
-			if k != nil && k.E == pub.E && k.N.Cmp(pub.N) == 0 {
-				keyDigest := sha256.Sum256(blk[offN:offSig])
-				return hex.EncodeToString(keyDigest[:]), nil
-			}
+		keyDigest := sha256.Sum256(blk[offN:offSig])
+		if d := hex.EncodeToString(keyDigest[:]); accept(pub, d) {
+			return d, nil
 		}
 		untrusted = true
 	}
@@ -383,9 +416,14 @@ type Rollout struct {
 	State     RolloutState
 	// Percent — доля парка (0–100) по корзине устройства; устройства
 	// явной группы (Devices) получают предложение при любой доле.
-	Percent     int
+	Percent int
+	// MaxFailures — абсолютный порог остановки по отказам; NoFailureLimit
+	// — не задан (только доля, R1.8.5).
 	MaxFailures int
-	PauseReason PauseReason
+	// MaxFailurePercent — порог доли отказов среди завершивших обновление,
+	// 1–100; 0 — не задан (R1.8.5, ShouldPause).
+	MaxFailurePercent int
+	PauseReason       PauseReason
 }
 
 // DeviceUpdate — состояние обновления устройства (devices.device_firmware).

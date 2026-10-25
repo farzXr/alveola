@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/pem"
 	"hash/crc32"
+	"math/big"
 	"sync"
 	"testing"
 )
@@ -94,7 +95,16 @@ func SignFirmware(t testing.TB, img []byte, keys ...*rsa.PrivateKey) []byte {
 		blk = append(blk, digest[:]...)
 		blk = append(blk, le(k.N.FillBytes(make([]byte, 384)))...)
 		blk = binary.LittleEndian.AppendUint32(blk, uint32(k.E)) // #nosec G115 -- экспонента 65537
-		blk = append(blk, make([]byte, 384+4)...)                // rinv и m' загрузчику нужны, проверке — нет
+		// R⁻¹ = 2^(2·3072) mod N и M′ = −N⁻¹ mod 2^32 — как у espsecure:
+		// по ним считается дайджест ключа, прожигаемый в eFuse (R1.8.5
+		// сверяет его с digests.txt партии).
+		rinv := new(big.Int).Lsh(big.NewInt(1), 2*3072)
+		rinv.Mod(rinv, k.N)
+		word := new(big.Int).Lsh(big.NewInt(1), 32)
+		mdash := new(big.Int).Sub(word, new(big.Int).ModInverse(new(big.Int).Mod(k.N, word), word))
+		mdash.Mod(mdash, word)
+		blk = append(blk, le(rinv.FillBytes(make([]byte, 384)))...)
+		blk = binary.LittleEndian.AppendUint32(blk, uint32(mdash.Uint64())) // #nosec G115 -- M′ < 2^32 по построению
 		blk = append(blk, le(sig)...)
 		blk = binary.LittleEndian.AppendUint32(blk, crc32.ChecksumIEEE(blk))
 		blk = append(blk, make([]byte, 16)...)

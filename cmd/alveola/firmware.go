@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/csv"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -11,7 +12,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -29,8 +32,12 @@ import (
 const firmwareUsage = `использование:
   alveola firmware publish --file <app-signed.bin>
   alveola firmware releases
-  alveola firmware rollout start --version <MAJOR.MINOR.PATCH> [--devices <id,…>] [--percent <0–100>] [--max-failures <n>]
-  alveola firmware rollout set [--percent <0–100>] [--add-devices <id,…>] [--max-failures <n>]
+  alveola firmware keys [--digests <digests.txt>]
+  alveola firmware rollout start --version <MAJOR.MINOR.PATCH> [--devices <id,…>] [--batch <партия.csv>]
+      [--percent <0–100>] [--max-failures <n>] [--max-failure-percent <1–100>]
+      [--key-digests <digests.txt|hex,…>] [--confirm-secure-version <n>]
+  alveola firmware rollout set [--percent <0–100>] [--add-devices <id,…>] [--add-batch <партия.csv>]
+      [--max-failures <n> | --no-failure-limit] [--max-failure-percent <0–100>]
   alveola firmware rollout pause|resume|complete|cancel
   alveola firmware rollout status`
 
@@ -42,7 +49,11 @@ const maxImageFile = domain.MaxImageSize
 // — kubectl exec в под приложения). Публикация проверяет подпись образа
 // открытыми ключами firmware.signing_keys_file и запрет понижения; выкат —
 // по явной группе (устройство-образец, группа OTA партии) и доле парка,
-// с остановкой по порогу отказов (R1.8.5 — выкат на партии пилота).
+// с остановкой по порогу отказов. Выкат на партию пилота (R1.8.5):
+// группа — файлом партии (серийные номера), остановка — и по доле отказов,
+// ключ подписи выпуска сверяется с выжженными в устройствах (digests.txt),
+// повышение secure_version — только с подтверждением числом; keys —
+// дайджесты ключей firmware.signing_keys_file против digests.txt.
 func firmwareCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(firmwareUsage)
@@ -89,6 +100,18 @@ func runFirmwareCmd(ctx context.Context, svc *ota.Service, cfg config.Firmware, 
 			return err
 		}
 		return printRelease(stdout, r)
+	case "keys":
+		fs := flag.NewFlagSet("firmware keys", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		digests := fs.String("digests", "", "digests.txt партии: ключи подписи обязаны совпасть с выжженными")
+		if err := fs.Parse(args[1:]); err != nil {
+			return fmt.Errorf("firmware keys: %w\n%s", err, firmwareUsage)
+		}
+		trusted, err := signingKeys(cfg.SigningKeysFile)
+		if err != nil {
+			return err
+		}
+		return checkKeys(stdout, trusted, *digests)
 	case "releases":
 		releases, err := svc.Releases(ctx)
 		if err != nil {
@@ -122,17 +145,29 @@ func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string,
 		fs.SetOutput(io.Discard)
 		version := fs.String("version", "", "версия опубликованного выпуска")
 		devices := fs.String("devices", "", "явная группа: device_id через запятую")
+		batch := fs.String("batch", "", "явная группа: файл партии CSV (serial_number[,device_id])")
 		percent := fs.Int("percent", 0, "доля парка, 0–100")
-		maxFailures := fs.Int("max-failures", ota.DefaultMaxFailures, "отказов до остановки выката")
+		maxFailures := fs.Int("max-failures", 0, "отказов до остановки выката (по умолчанию 1; с --max-failure-percent — без предела)")
+		failurePercent := fs.Int("max-failure-percent", 0, "доля отказов среди завершивших, %, выше которой выкат останавливается")
+		keyDigests := fs.String("key-digests", "", "дайджесты ключей, выжженных в партии: digests.txt или hex через запятую")
+		confirm := fs.Int("confirm-secure-version", 0, "подтверждение необратимого повышения secure_version: его новое значение")
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("firmware rollout start: %w\n%s", err, firmwareUsage)
 		}
-		ids, err := deviceIDs(*devices)
-		if err != nil {
+		req := ota.StartRequest{Version: *version, Percent: *percent, MaxFailures: *maxFailures,
+			MaxFailurePercent: *failurePercent, ConfirmSecureVersion: *confirm}
+		if req.Devices, err = deviceIDs(*devices); err != nil {
 			return err
 		}
-		r, err = svc.StartRollout(ctx, ota.StartRequest{Version: *version, Devices: ids, Percent: *percent,
-			MaxFailures: *maxFailures})
+		if req.Serials, err = batchSerials(*batch); err != nil {
+			return err
+		}
+		if *keyDigests != "" {
+			if req.KeyDigests, err = readKeyDigests(*keyDigests); err != nil {
+				return err
+			}
+		}
+		r, err = svc.StartRollout(ctx, req)
 		if err != nil {
 			return err
 		}
@@ -141,7 +176,10 @@ func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string,
 		fs.SetOutput(io.Discard)
 		percent := fs.Int("percent", -1, "новая доля парка, 0–100")
 		add := fs.String("add-devices", "", "пополнить явную группу: device_id через запятую")
+		addBatch := fs.String("add-batch", "", "пополнить явную группу: файл партии CSV")
 		maxFailures := fs.Int("max-failures", 0, "новый порог отказов")
+		noFailureLimit := fs.Bool("no-failure-limit", false, "снять порог отказов: выкат останавливает только порог доли")
+		failurePercent := fs.Int("max-failure-percent", -1, "новый порог доли отказов, % (0 — снять)")
 		if err := fs.Parse(args); err != nil {
 			return fmt.Errorf("firmware rollout set: %w\n%s", err, firmwareUsage)
 		}
@@ -152,7 +190,20 @@ func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string,
 		if *maxFailures > 0 {
 			c.MaxFailures = maxFailures
 		}
+		if *noFailureLimit {
+			if *maxFailures > 0 {
+				return fmt.Errorf("firmware rollout set: --max-failures и --no-failure-limit взаимоисключающие\n%s", firmwareUsage)
+			}
+			none := domain.NoFailureLimit
+			c.MaxFailures = &none
+		}
+		if *failurePercent >= 0 {
+			c.MaxFailurePercent = failurePercent
+		}
 		if c.AddDevices, err = deviceIDs(*add); err != nil {
+			return err
+		}
+		if c.AddSerials, err = batchSerials(*addBatch); err != nil {
 			return err
 		}
 		r, err = svc.ChangeRollout(ctx, c)
@@ -176,8 +227,123 @@ func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string,
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "rollout_id: %s\nstate: %s\npercent: %d\nmax_failures: %d\n", r.ID, r.State,
-		r.Percent, r.MaxFailures)
+	_, err = fmt.Fprintf(stdout, "rollout_id: %s\nstate: %s\npercent: %d\nmax_failures: %s\nmax_failure_percent: %s\n",
+		r.ID, r.State, r.Percent, failureLimit(r.MaxFailures), percentLimit(r.MaxFailurePercent))
+	return err
+}
+
+// failureLimit — абсолютный порог для вывода; «-» — не задан.
+func failureLimit(n int) string {
+	if n == domain.NoFailureLimit {
+		return "-"
+	}
+	return strconv.Itoa(n)
+}
+
+// percentLimit — порог доли для вывода; «-» — не задан.
+func percentLimit(p int) string {
+	if p == 0 {
+		return "-"
+	}
+	return strconv.Itoa(p)
+}
+
+// batchSerials — серийные номера файла партии (R1.8.5): CSV с заголовком,
+// колонка serial_number обязательна — тот же файл, что принимает alveola
+// device import (R0.3.1), без кодов привязки. Пустой путь — нет номеров.
+func batchSerials(path string) ([]string, error) {
+	if path == "" {
+		return nil, nil
+	}
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return nil, fmt.Errorf("firmware: файл партии: %w", err)
+	}
+	defer f.Close() //nolint:errcheck // файл только читается
+	r := csv.NewReader(f)
+	r.FieldsPerRecord = -1
+	r.TrimLeadingSpace = true
+	rows, err := r.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("firmware: файл партии %s: %w", path, err)
+	}
+	if len(rows) == 0 {
+		return nil, fmt.Errorf("firmware: файл партии %s пуст", path)
+	}
+	col := slices.Index(rows[0], "serial_number")
+	if col < 0 {
+		return nil, fmt.Errorf("firmware: файл партии %s: нет колонки serial_number", path)
+	}
+	var out []string
+	for i, row := range rows[1:] {
+		if col >= len(row) || strings.TrimSpace(row[col]) == "" {
+			if len(strings.Join(row, "")) == 0 {
+				continue
+			}
+			return nil, fmt.Errorf("firmware: файл партии %s, строка %d: пустой serial_number", path, i+2)
+		}
+		if serial := strings.TrimSpace(row[col]); !slices.Contains(out, serial) {
+			out = append(out, serial)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("firmware: файл партии %s: ни одного устройства", path)
+	}
+	return out, nil
+}
+
+// readKeyDigests — дайджесты выжженных ключей: файл digests.txt выпуска
+// подготовки партии (R1.0.3, раздел 4.5) либо перечень hex через запятую.
+func readKeyDigests(arg string) ([]string, error) {
+	text := arg
+	if data, err := os.ReadFile(filepath.Clean(arg)); err == nil {
+		text = string(data)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("firmware: дайджесты ключей: %w", err)
+	}
+	return domain.ParseKeyDigests(text)
+}
+
+// checkKeys — дайджесты открытых ключей подписи (как в eFuse,
+// SECURE_BOOT_DIGESTn); с digests — сверка с выжженными в партии: набор
+// обязан совпасть. Ключ, которого нет в устройствах, сервер принял бы, а
+// загрузчик — нет; выжженный ключ, которого нет у сервера, не дал бы
+// опубликовать выпуск, подписанный им (резервный ключ 1, R1.0.3, раздел
+// 4.6.2).
+func checkKeys(w io.Writer, trusted []*rsa.PublicKey, digestsFile string) error {
+	have := make([]string, 0, len(trusted))
+	for i, k := range trusted {
+		d, err := domain.KeyDigest(k)
+		if err != nil {
+			return err
+		}
+		have = append(have, d)
+		if _, err := fmt.Fprintf(w, "key %d: %s\n", i, d); err != nil {
+			return err
+		}
+	}
+	if digestsFile == "" {
+		return nil
+	}
+	burned, err := readKeyDigests(digestsFile)
+	if err != nil {
+		return err
+	}
+	var problems []string
+	for _, d := range have {
+		if !slices.Contains(burned, d) {
+			problems = append(problems, "ключ сервера не выжжен в партии: "+d)
+		}
+	}
+	for _, d := range burned {
+		if !slices.Contains(have, d) {
+			problems = append(problems, "выжженного ключа нет в firmware.signing_keys_file: "+d)
+		}
+	}
+	if len(problems) > 0 {
+		return errors.New("firmware keys: " + strings.Join(problems, "; "))
+	}
+	_, err = fmt.Fprintln(w, "ключи подписи совпадают с выжженными в партии")
 	return err
 }
 
@@ -261,9 +427,11 @@ func printStatus(w io.Writer, st ota.Status) error {
 	if reason == "" {
 		reason = "-"
 	}
-	if _, err := fmt.Fprintf(w, "rollout_id: %s\nversion: %s\nstate: %s\npause_reason: %s\npercent: %d\n"+
-		"group: %d\nfailures: %d/%d\n", st.Rollout.ID, st.Release.Version, st.Rollout.State, reason,
-		st.Rollout.Percent, st.GroupSize, st.Failures, st.Rollout.MaxFailures); err != nil {
+	if _, err := fmt.Fprintf(w, "rollout_id: %s\nversion: %s\nsecure_version: %d (выкачено: %d)\nstate: %s\n"+
+		"pause_reason: %s\npercent: %d\ngroup: %d\nfailures: %d/%s\nmax_failure_percent: %s\n", st.Rollout.ID,
+		st.Release.Version, st.Release.SecureVersion, st.BaselineSecureVersion, st.Rollout.State, reason,
+		st.Rollout.Percent, st.GroupSize, st.Failures, failureLimit(st.Rollout.MaxFailures),
+		percentLimit(st.Rollout.MaxFailurePercent)); err != nil {
 		return err
 	}
 	states := make([]string, 0, len(st.Devices))

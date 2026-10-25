@@ -8,8 +8,11 @@
 // сведения — в devices.firmware_releases.
 //
 // Выкат (alveola firmware rollout …): один активный выкат выпуска на
-// явную группу устройств и долю парка; останавливается вручную либо сам —
-// по порогу отказов. Устройство раз в несколько часов и после каждого
+// явную группу устройств (в том числе партию по серийным номерам, R1.8.5)
+// и долю парка; останавливается вручную либо сам — по числу отказов или их
+// доле среди завершивших обновление (R1.8.5). До начала выкат на партию
+// проверяет ключ подписи против выжженных в устройствах и правила
+// secure_version (domain.CheckSigner, domain.CheckSecureVersion). Устройство раз в несколько часов и после каждого
 // подключения спрашивает точку входа устройств (mTLS операционным
 // сертификатом), есть ли обновление для его версии, скачивает образ оттуда
 // же и сообщает результат.
@@ -27,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,6 +56,11 @@ type Repository interface {
 	InsertRollout(ctx context.Context, tx pgx.Tx, r domain.Rollout, at time.Time) error
 	UpdateRollout(ctx context.Context, tx pgx.Tx, r domain.Rollout, at time.Time) error
 	AddRolloutDevices(ctx context.Context, tx pgx.Tx, rolloutID uuid.UUID, ids []uuid.UUID) error
+	// DevicesBySerial — устройства по серийным номерам партии (R1.8.5).
+	DevicesBySerial(ctx context.Context, tx pgx.Tx, serials []string) (map[string]uuid.UUID, error)
+	// RolledOutSecureVersion — наибольший secure_version выкатывавшихся
+	// выпусков; false — выкатов не было (R1.8.5).
+	RolledOutSecureVersion(ctx context.Context, tx pgx.Tx) (int, bool, error)
 	InGroup(ctx context.Context, tx pgx.Tx, rolloutID, deviceID uuid.UUID) (bool, error)
 	GroupSize(ctx context.Context, tx pgx.Tx, rolloutID uuid.UUID) (int, error)
 	ReportVersion(ctx context.Context, tx pgx.Tx, deviceID uuid.UUID, version string, at time.Time) error
@@ -84,8 +93,9 @@ var (
 	// ErrNoOffer — устройству не предлагался этот выпуск в действующем
 	// выкате: скачивать и сообщать о нём нечего.
 	ErrNoOffer = errors.New("ota: устройству этот выпуск не предлагался")
-	// ErrInvalidRollout — доля вне 0–100 либо порог отказов меньше 1.
-	ErrInvalidRollout = errors.New("ota: доля выката — 0…100, порог отказов — не меньше 1")
+	// ErrInvalidRollout — доля вне 0–100, порог отказов меньше 1 либо
+	// порог доли отказов вне 1–100.
+	ErrInvalidRollout = errors.New("ota: доля выката — 0…100, порог отказов — не меньше 1, порог доли отказов — 1…100")
 )
 
 // DefaultMaxFailures — порог остановки выката по умолчанию: первый же
@@ -203,18 +213,50 @@ type StartRequest struct {
 	Version string
 	// Devices — явная группа (устройство-образец, группа OTA партии).
 	Devices []uuid.UUID
+	// Serials — явная группа серийными номерами партии (файл партии,
+	// R1.8.5); номер не из реестра — NotFound.
+	Serials []string
 	// Percent — доля парка 0–100.
 	Percent int
-	// MaxFailures — порог остановки; 0 — DefaultMaxFailures.
+	// MaxFailures — абсолютный порог остановки; 0 — DefaultMaxFailures,
+	// а при заданном MaxFailurePercent — domain.NoFailureLimit.
 	MaxFailures int
+	// MaxFailurePercent — порог доли отказов 1–100; 0 — не задан (R1.8.5).
+	MaxFailurePercent int
+	// KeyDigests — дайджесты ключей, выжженных в устройствах партии
+	// (digests.txt, R1.8.5): ключ подписи выпуска обязан быть среди них;
+	// nil — без проверки (выкат R1.2.1 на стенде).
+	KeyDigests []string
+	// ConfirmSecureVersion — подтверждение необратимого повышения
+	// secure_version: равно secure_version выпуска (R1.8.5).
+	ConfirmSecureVersion int
+}
+
+// thresholds — пороги остановки нового выката по умолчанию.
+func thresholds(maxFailures, percent int) (int, int, error) {
+	if maxFailures == 0 {
+		maxFailures = DefaultMaxFailures
+		if percent > 0 {
+			maxFailures = domain.NoFailureLimit
+		}
+	}
+	if maxFailures < 1 || percent < 0 || percent > 100 {
+		return 0, 0, apperr.Wrap(apperr.Invalid, ErrInvalidRollout)
+	}
+	return maxFailures, percent, nil
 }
 
 // StartRollout начинает выкат выпуска; активный выкат уже есть — Conflict.
+// Выкат на партию (R1.8.5) проверяет до начала, что образ запустят
+// устройства партии: ключ подписи — среди выжженных (KeyDigests), а
+// secure_version не ниже уже выкаченного и, если выше, — подтверждён
+// (domain.CheckSecureVersion); нарушение — Conflict без выката.
 func (s *Service) StartRollout(ctx context.Context, req StartRequest) (domain.Rollout, error) {
-	if req.MaxFailures == 0 {
-		req.MaxFailures = DefaultMaxFailures
+	maxFailures, failurePercent, err := thresholds(req.MaxFailures, req.MaxFailurePercent)
+	if err != nil {
+		return domain.Rollout{}, err
 	}
-	if req.Percent < 0 || req.Percent > 100 || req.MaxFailures < 1 {
+	if req.Percent < 0 || req.Percent > 100 {
 		return domain.Rollout{}, apperr.Wrap(apperr.Invalid, ErrInvalidRollout)
 	}
 	v, err := domain.ParseVersion(req.Version)
@@ -236,20 +278,44 @@ func (s *Service) StartRollout(ctx context.Context, req StartRequest) (domain.Ro
 		if !ok {
 			return apperr.Wrap(apperr.NotFound, ErrUnknownRelease)
 		}
+		if req.KeyDigests != nil {
+			if err := domain.CheckSigner(release, req.KeyDigests); err != nil {
+				return apperr.Wrap(apperr.Conflict, err)
+			}
+		}
+		baseline, rolled, err := s.repo.RolledOutSecureVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if !rolled {
+			baseline = domain.FactorySecureVersion
+		}
+		if err := domain.CheckSecureVersion(release, baseline, req.ConfirmSecureVersion); err != nil {
+			return apperr.Wrap(apperr.Conflict, err)
+		}
+		devices, err := s.withSerials(ctx, tx, req.Devices, req.Serials)
+		if err != nil {
+			return err
+		}
 		id, err := uuid.NewV7()
 		if err != nil {
 			return fmt.Errorf("ota: идентификатор выката: %w", err)
 		}
 		out = domain.Rollout{ID: id, ReleaseID: release.ID, State: domain.RolloutRunning, Percent: req.Percent,
-			MaxFailures: req.MaxFailures}
+			MaxFailures: maxFailures, MaxFailurePercent: failurePercent}
 		if err := s.repo.InsertRollout(ctx, tx, out, s.clock.Now()); err != nil {
 			return err
 		}
-		if err := s.repo.AddRolloutDevices(ctx, tx, id, req.Devices); err != nil {
+		if err := s.repo.AddRolloutDevices(ctx, tx, id, devices); err != nil {
 			if errors.Is(err, ErrUnknownDevice) {
 				return apperr.Wrap(apperr.NotFound, err)
 			}
 			return err
+		}
+		req.Devices = devices
+		if release.SecureVersion > baseline {
+			s.logger.WarnContext(ctx, "ota: выкат повышает secure_version необратимо", "version", release.Version.String(),
+				"from", baseline, "to", release.SecureVersion)
 		}
 		return nil
 	})
@@ -257,7 +323,38 @@ func (s *Service) StartRollout(ctx context.Context, req StartRequest) (domain.Ro
 		return domain.Rollout{}, fmt.Errorf("ota: начало выката: %w", err)
 	}
 	s.logger.InfoContext(ctx, "ota: выкат начат", "rollout_id", out.ID, "version", v.String(),
-		"devices", len(req.Devices), "percent", out.Percent, "max_failures", out.MaxFailures)
+		"devices", len(req.Devices), "percent", out.Percent, "max_failures", out.MaxFailures,
+		"max_failure_percent", out.MaxFailurePercent)
+	return out, nil
+}
+
+// ErrUnknownSerial — серийного номера партии нет в реестре устройств.
+var ErrUnknownSerial = errors.New("ota: серийных номеров партии нет в реестре")
+
+// withSerials — явная группа: идентификаторы и устройства партии по
+// серийным номерам; номера не из реестра — NotFound со всеми такими
+// номерами (партия импортируется alveola device import до выката).
+func (s *Service) withSerials(ctx context.Context, tx pgx.Tx, ids []uuid.UUID, serials []string) ([]uuid.UUID, error) {
+	if len(serials) == 0 {
+		return ids, nil
+	}
+	found, err := s.repo.DevicesBySerial(ctx, tx, serials)
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	out := append([]uuid.UUID(nil), ids...)
+	for _, serial := range serials {
+		id, ok := found[serial]
+		if !ok {
+			missing = append(missing, serial)
+			continue
+		}
+		out = append(out, id)
+	}
+	if len(missing) > 0 {
+		return nil, apperr.Wrap(apperr.NotFound, fmt.Errorf("%w: %s", ErrUnknownSerial, strings.Join(missing, ", ")))
+	}
 	return out, nil
 }
 
@@ -267,8 +364,13 @@ type Change struct {
 	Percent *int
 	// AddDevices — пополнение явной группы.
 	AddDevices []uuid.UUID
+	// AddSerials — пополнение явной группы серийными номерами (R1.8.5).
+	AddSerials []string
 	// MaxFailures — новый порог; nil — без изменения.
 	MaxFailures *int
+	// MaxFailurePercent — новый порог доли отказов (0 — снять); nil — без
+	// изменения (R1.8.5).
+	MaxFailurePercent *int
 	// State — Running (возобновить), Paused (остановить), Completed,
 	// Cancelled; пусто — без изменения.
 	State domain.RolloutState
@@ -278,7 +380,8 @@ type Change struct {
 // остановленного порогом отказов, — решение ответственного за выпуск
 // (обычно вместе с повышением порога или после разбора отказов).
 func (s *Service) ChangeRollout(ctx context.Context, c Change) (domain.Rollout, error) {
-	if (c.Percent != nil && (*c.Percent < 0 || *c.Percent > 100)) || (c.MaxFailures != nil && *c.MaxFailures < 1) {
+	if (c.Percent != nil && (*c.Percent < 0 || *c.Percent > 100)) || (c.MaxFailures != nil && *c.MaxFailures < 1) ||
+		(c.MaxFailurePercent != nil && (*c.MaxFailurePercent < 0 || *c.MaxFailurePercent > 100)) {
 		return domain.Rollout{}, apperr.Wrap(apperr.Invalid, ErrInvalidRollout)
 	}
 	var out domain.Rollout
@@ -296,6 +399,14 @@ func (s *Service) ChangeRollout(ctx context.Context, c Change) (domain.Rollout, 
 		if c.MaxFailures != nil {
 			r.MaxFailures = *c.MaxFailures
 		}
+		if c.MaxFailurePercent != nil {
+			r.MaxFailurePercent = *c.MaxFailurePercent
+		}
+		if r.MaxFailures == domain.NoFailureLimit && r.MaxFailurePercent == 0 {
+			// Без обоих порогов выкат испорченного образа дошёл бы до
+			// последнего устройства партии.
+			return apperr.Wrap(apperr.Invalid, ErrInvalidRollout)
+		}
 		switch c.State {
 		case "":
 		case domain.RolloutRunning:
@@ -310,12 +421,17 @@ func (s *Service) ChangeRollout(ctx context.Context, c Change) (domain.Rollout, 
 		if err := s.repo.UpdateRollout(ctx, tx, r, s.clock.Now()); err != nil {
 			return err
 		}
-		if err := s.repo.AddRolloutDevices(ctx, tx, r.ID, c.AddDevices); err != nil {
+		add, err := s.withSerials(ctx, tx, c.AddDevices, c.AddSerials)
+		if err != nil {
+			return err
+		}
+		if err := s.repo.AddRolloutDevices(ctx, tx, r.ID, add); err != nil {
 			if errors.Is(err, ErrUnknownDevice) {
 				return apperr.Wrap(apperr.NotFound, err)
 			}
 			return err
 		}
+		c.AddDevices = add
 		out = r
 		return nil
 	})
@@ -336,6 +452,9 @@ type Status struct {
 	Devices map[domain.UpdateState]int
 	// Failures — отказы, учитываемые в порог остановки.
 	Failures int
+	// BaselineSecureVersion — наибольший secure_version, уже выкаченный на
+	// устройства (выкатов не было — domain.FactorySecureVersion; R1.8.5).
+	BaselineSecureVersion int
 }
 
 // RolloutStatus — сводка активного выката; нет выката — NotFound.
@@ -359,7 +478,14 @@ func (s *Service) RolloutStatus(ctx context.Context) (Status, error) {
 		if st.Devices, err = s.repo.Summary(ctx, tx, r.ID); err != nil {
 			return err
 		}
-		st.Failures, err = s.repo.CountFinalFailures(ctx, tx, r.ID, s.maxAttempts)
+		if st.Failures, err = s.repo.CountFinalFailures(ctx, tx, r.ID, s.maxAttempts); err != nil {
+			return err
+		}
+		baseline, rolled, err := s.repo.RolledOutSecureVersion(ctx, tx)
+		if !rolled {
+			baseline = domain.FactorySecureVersion
+		}
+		st.BaselineSecureVersion = baseline
 		return err
 	})
 	return st, err
@@ -534,7 +660,11 @@ func (s *Service) Report(ctx context.Context, deviceID, releaseID uuid.UUID, out
 			return nil
 		}
 		failures, err := s.repo.CountFinalFailures(ctx, tx, r.ID, s.maxAttempts)
-		if err != nil || failures < r.MaxFailures {
+		if err != nil {
+			return err
+		}
+		summary, err := s.repo.Summary(ctx, tx, r.ID)
+		if err != nil || !r.ShouldPause(failures, summary[domain.UpdateSucceeded]) {
 			return err
 		}
 		r.State, r.PauseReason = domain.RolloutPaused, domain.PauseFailureThreshold
@@ -551,7 +681,7 @@ func (s *Service) Report(ctx context.Context, deviceID, releaseID uuid.UUID, out
 		"outcome", string(outcome), "reason", reason)
 	if paused.ID != uuid.Nil {
 		s.logger.WarnContext(ctx, "ota: выкат остановлен по порогу отказов", "rollout_id", paused.ID,
-			"max_failures", paused.MaxFailures)
+			"max_failures", paused.MaxFailures, "max_failure_percent", paused.MaxFailurePercent)
 	}
 	return nil
 }

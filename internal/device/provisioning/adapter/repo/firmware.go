@@ -85,11 +85,12 @@ func (Firmware) InsertRelease(ctx context.Context, tx pgx.Tx, r domain.Release, 
 	return nil
 }
 
-const rolloutColumns = `rollout_id, release_id, state, percent, max_failures, coalesce(pause_reason, '')`
+const rolloutColumns = `rollout_id, release_id, state, percent, max_failures, coalesce(max_failure_percent, 0),
+	coalesce(pause_reason, '')`
 
 func scanRollout(row pgx.Row) (domain.Rollout, error) {
 	var r domain.Rollout
-	err := row.Scan(&r.ID, &r.ReleaseID, &r.State, &r.Percent, &r.MaxFailures, &r.PauseReason)
+	err := row.Scan(&r.ID, &r.ReleaseID, &r.State, &r.Percent, &r.MaxFailures, &r.MaxFailurePercent, &r.PauseReason)
 	return r, err
 }
 
@@ -118,23 +119,24 @@ func (Firmware) Rollout(ctx context.Context, tx pgx.Tx, id uuid.UUID, lock bool)
 // InsertRollout записывает новый выкат.
 func (Firmware) InsertRollout(ctx context.Context, tx pgx.Tx, r domain.Rollout, at time.Time) error {
 	_, err := tx.Exec(ctx, `
-		INSERT INTO devices.firmware_rollouts (rollout_id, release_id, state, percent, max_failures, pause_reason,
-		    created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, nullif($6, ''), $7, $7)`,
-		r.ID, r.ReleaseID, string(r.State), r.Percent, r.MaxFailures, string(r.PauseReason), at.UTC())
+		INSERT INTO devices.firmware_rollouts (rollout_id, release_id, state, percent, max_failures, max_failure_percent,
+		    pause_reason, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, nullif($6, 0), nullif($7, ''), $8, $8)`,
+		r.ID, r.ReleaseID, string(r.State), r.Percent, r.MaxFailures, r.MaxFailurePercent, string(r.PauseReason), at.UTC())
 	if err != nil {
 		return fmt.Errorf("devices.firmware_rollouts: запись: %w", err)
 	}
 	return nil
 }
 
-// UpdateRollout сохраняет состояние, долю, порог и причину остановки.
+// UpdateRollout сохраняет состояние, долю, пороги и причину остановки.
 func (Firmware) UpdateRollout(ctx context.Context, tx pgx.Tx, r domain.Rollout, at time.Time) error {
 	_, err := tx.Exec(ctx, `
 		UPDATE devices.firmware_rollouts
-		SET state = $2, percent = $3, max_failures = $4, pause_reason = nullif($5, ''), updated_at = $6
+		SET state = $2, percent = $3, max_failures = $4, max_failure_percent = nullif($5, 0),
+		    pause_reason = nullif($6, ''), updated_at = $7
 		WHERE rollout_id = $1`,
-		r.ID, string(r.State), r.Percent, r.MaxFailures, string(r.PauseReason), at.UTC())
+		r.ID, string(r.State), r.Percent, r.MaxFailures, r.MaxFailurePercent, string(r.PauseReason), at.UTC())
 	if err != nil {
 		return fmt.Errorf("devices.firmware_rollouts: изменение: %w", err)
 	}
@@ -160,6 +162,48 @@ func (Firmware) AddRolloutDevices(ctx context.Context, tx pgx.Tx, rolloutID uuid
 		}
 	}
 	return nil
+}
+
+// DevicesBySerial — устройства реестра по серийным номерам партии
+// (R1.8.5): номер → device_id; номеров, которых в реестре нет, в ответе
+// нет.
+func (Firmware) DevicesBySerial(ctx context.Context, tx pgx.Tx, serials []string) (map[string]uuid.UUID, error) {
+	rows, err := tx.Query(ctx, `SELECT serial_number, device_id FROM devices.devices WHERE serial_number = ANY($1)`, serials)
+	if err != nil {
+		return nil, fmt.Errorf("devices.devices: устройства партии: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[string]uuid.UUID, len(serials))
+	for rows.Next() {
+		var (
+			serial string
+			id     uuid.UUID
+		)
+		if err := rows.Scan(&serial, &id); err != nil {
+			return nil, fmt.Errorf("devices.devices: устройства партии: %w", err)
+		}
+		out[serial] = id
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("devices.devices: устройства партии: %w", err)
+	}
+	return out, nil
+}
+
+// RolledOutSecureVersion — наибольший secure_version выпусков, которые
+// выкатывались хоть раз (любой выкат, в том числе отменённый: часть
+// устройств могла успеть принять образ); false — выкатов не было.
+func (Firmware) RolledOutSecureVersion(ctx context.Context, tx pgx.Tx) (int, bool, error) {
+	var sv *int
+	if err := tx.QueryRow(ctx, `
+		SELECT max(r.secure_version) FROM devices.firmware_releases r
+		JOIN devices.firmware_rollouts o ON o.release_id = r.release_id`).Scan(&sv); err != nil {
+		return 0, false, fmt.Errorf("devices.firmware_releases: выкаченный secure_version: %w", err)
+	}
+	if sv == nil {
+		return 0, false, nil
+	}
+	return *sv, true, nil
 }
 
 // InGroup — устройство в явной группе выката.
