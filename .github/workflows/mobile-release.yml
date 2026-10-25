@@ -1,0 +1,141 @@
+# Подписанная сборка мобильного приложения для магазинов (R2.7.4;
+# 13a-technology-stack.md, раздел 9.4: RuStore — основная площадка, Google
+# Play — дополнительная, APK — прямая установка и MDM).
+#
+# Запуск — только вручную (Actions → mobile-release → Run workflow) с
+# полным SHA коммита main и версией для людей. Задание:
+#   1. коммит в main, прогон ci этого коммита успешен;
+#   2. окружение GitHub mobile-release — обязательное одобрение (Required
+#      reviewers) и секреты с ключами; ключи раскладываются во временный
+#      каталог раннера и стираются в конце;
+#   3. make mobile-release: проверка ключей по ожидаемым отпечаткам
+#      (vars), сборка APK ключом подписи приложения и AAB ключом загрузки,
+#      проверка подписи, пакета, версии и targetSdk результата;
+#   4. APK, AAB и SHA256SUMS — артефакт прогона.
+# В магазины задание ничего не отправляет: загрузку в RuStore Консоль и
+# Play Console выполняет человек по чек-листу R2.7.4, раздел 3.
+#
+# versionCode — номер прогона этого файла (github.run_number): растёт с
+# каждым запуском, магазины требуют строгого роста; повторный запуск того
+# же прогона даёт тот же номер и ту же сборку.
+#
+# Окружение mobile-release (Settings → Environments):
+#   секреты  ANDROID_APP_KEYSTORE_BASE64, ANDROID_APP_KEYSTORE_PASSWORD,
+#            ANDROID_APP_KEY_ALIAS, ANDROID_APP_KEY_PASSWORD,
+#            ANDROID_UPLOAD_KEYSTORE_BASE64, ANDROID_UPLOAD_KEYSTORE_PASSWORD,
+#            ANDROID_UPLOAD_KEY_ALIAS, ANDROID_UPLOAD_KEY_PASSWORD,
+#            GOOGLE_SERVICES_JSON (google-services.json проекта Firebase);
+#   переменные ANDROID_APP_CERT_SHA256, ANDROID_UPLOAD_CERT_SHA256
+#            (отпечатки сертификатов — не секрет), ALVEOLA_RUSTORE_PROJECT_ID.
+
+name: mobile-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Полный SHA коммита main"
+        required: true
+        type: string
+      version_name:
+        description: "Версия для людей, X.Y.Z (versionName)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  # Чтение результатов прогонов ci (условие «ci этого коммита успешен»).
+  actions: read
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Подписанные APK и AAB
+    runs-on: ubuntu-24.04
+    environment: mobile-release
+    timeout-minutes: 60
+    env:
+      SHA: ${{ inputs.sha }}
+      ALVEOLA_VERSION_NAME: ${{ inputs.version_name }}
+      ALVEOLA_VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+      - name: Коммит в main, ci успешен
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "ожидается полный SHA (40 знаков): $SHA"; exit 1; }
+          git merge-base --is-ancestor "$SHA" origin/main || { echo "$SHA не в main"; exit 1; }
+          run="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${SHA}&event=push&status=success" \
+            --jq '.workflow_runs[0].id // empty')"
+          [[ -n "$run" ]] || { echo "нет успешного прогона ci для $SHA"; exit 1; }
+          echo "ci ${run}: success"
+      - name: Секреты и переменные окружения mobile-release
+        env:
+          APP_KEYSTORE_BASE64: ${{ secrets.ANDROID_APP_KEYSTORE_BASE64 }}
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          ALVEOLA_RUSTORE_PROJECT_ID: ${{ vars.ALVEOLA_RUSTORE_PROJECT_ID }}
+        run: |
+          [[ "$ALVEOLA_VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version_name — X.Y.Z: $ALVEOLA_VERSION_NAME"; exit 1; }
+          missing=()
+          for v in APP_KEYSTORE_BASE64 UPLOAD_KEYSTORE_BASE64 GOOGLE_SERVICES_JSON ALVEOLA_RUSTORE_PROJECT_ID; do
+            [[ -n "${!v}" ]] || missing+=("$v")
+          done
+          (( ${#missing[@]} == 0 )) || { echo "окружение mobile-release: не заданы ${missing[*]}"; exit 1; }
+          keys="$RUNNER_TEMP/keys"
+          mkdir -m 700 "$keys"
+          base64 -d <<<"$APP_KEYSTORE_BASE64" > "$keys/app.p12"
+          base64 -d <<<"$UPLOAD_KEYSTORE_BASE64" > "$keys/upload.p12"
+          printf '%s' "$GOOGLE_SERVICES_JSON" > "$keys/google-services.json"
+          jq -e '.client[] | select(.client_info.android_client_info.package_name == "ru.alveola.mobile")' \
+            "$keys/google-services.json" > /dev/null || { echo "GOOGLE_SERVICES_JSON: нет клиента ru.alveola.mobile"; exit 1; }
+          {
+            echo "ALVEOLA_APP_KEYSTORE=$keys/app.p12"
+            echo "ALVEOLA_UPLOAD_KEYSTORE=$keys/upload.p12"
+            echo "ALVEOLA_GOOGLE_SERVICES_FILE=$keys/google-services.json"
+            echo "ALVEOLA_RUSTORE_PROJECT_ID=$ALVEOLA_RUSTORE_PROJECT_ID"
+          } >> "$GITHUB_ENV"
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      # Android SDK есть на образе ubuntu-24.04 (ANDROID_HOME); пакеты —
+      # версий React Native приложения (R2.7.2, раздел 2).
+      - name: Пакеты Android SDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" \
+            "ndk;27.1.12297006" "cmake;3.22.1" > /dev/null
+      - name: Проверка ключей, сборка, проверка результата
+        env:
+          ALVEOLA_APP_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_APP_KEYSTORE_PASSWORD }}
+          ALVEOLA_APP_KEY_ALIAS: ${{ secrets.ANDROID_APP_KEY_ALIAS }}
+          ALVEOLA_APP_KEY_PASSWORD: ${{ secrets.ANDROID_APP_KEY_PASSWORD }}
+          ALVEOLA_APP_CERT_SHA256: ${{ vars.ANDROID_APP_CERT_SHA256 }}
+          ALVEOLA_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+          ALVEOLA_UPLOAD_KEY_ALIAS: ${{ secrets.ANDROID_UPLOAD_KEY_ALIAS }}
+          ALVEOLA_UPLOAD_KEY_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEY_PASSWORD }}
+          ALVEOLA_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
+        run: make mobile-release
+      - name: Ключи стираются
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/keys"
+      - name: APK, AAB и контрольные суммы
+        uses: actions/upload-artifact@v7
+        with:
+          name: alveola-mobile-${{ inputs.version_name }}-${{ github.run_number }}
+          path: apps/mobile/release/
+          if-no-files-found: error
+          retention-days: 30

@@ -7,3 +7,12 @@
 /.expo/
 # Вывод Gradle локальных модулей Expo (modules/alveola-push, R2.7.3).
 /modules/*/android/build/
+# Подписанные сборки для магазинов (make mobile-release, R2.7.4).
+/release/
+# Хранилища ключей подписи — только в секретах окружения GitHub
+# mobile-release и у владельца ключа, не в репозитории (R2.7.4).
+*.jks
+*.keystore
+*.p12
+*.pepk
+google-services.json

@@ -819,7 +819,11 @@ web-dev: web-install ## Dev-сервер веб-клиента на :5173, /api 
 # входит в clients. mobile-android — APK локально: нативный проект
 # порождает expo prebuild, собирает Gradle (нужны ANDROID_HOME и JAVA_HOME
 # с JDK 17); облачная сборка EAS не используется. EXPO_NO_TELEMETRY —
-# сборка не отправляет сведения в Expo.
+# сборка не отправляет сведения в Expo. С R2.7.4 release подписывается
+# только ключом из ALVEOLA_SIGNING_* (plugins/withReleaseSigning.js):
+# без него assembleRelease останавливается, отладочная подпись выпуска
+# невозможна. mobile-release — подписанные APK и AAB для магазинов
+# (apps/mobile/scripts/release.sh; задание .github/workflows/mobile-release.yml).
 MOBILE_GRADLE_TASK ?= assembleRelease
 
 .PHONY: mobile-export
@@ -830,6 +834,10 @@ mobile-export: web-install ## Пакет JS приложения для Android 
 mobile-android: web-install ## APK приложения: expo prebuild и gradlew $(MOBILE_GRADLE_TASK) (ANDROID_HOME, JAVA_HOME 17)
 	EXPO_NO_TELEMETRY=1 $(PNPM) --filter @alveola/mobile run prebuild
 	cd apps/mobile/android && ./gradlew --no-daemon $(MOBILE_GRADLE_TASK)
+
+.PHONY: mobile-release
+mobile-release: web-install ## Подписанные APK (ключ подписи приложения) и AAB (ключ загрузки) → apps/mobile/release (ALVEOLA_APP_*, ALVEOLA_UPLOAD_*)
+	PNPM="$(PNPM)" apps/mobile/scripts/release.sh build
 
 .PHONY: clients
 clients: gen-ts web-lint web-test web-build mobile-export ## Шаг 13: типы клиента из спецификации, проверка типов, тесты, сборка веб-клиента и пакета приложения

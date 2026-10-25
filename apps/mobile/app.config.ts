@@ -11,7 +11,10 @@
 //   ALVEOLA_OIDC_CLIENT_ID — публичный клиент приложения, alveola-mobile
 //                            (deploy/keycloak/alveola-realm.json);
 //   ALVEOLA_VERSION_CODE   — versionCode Android, целое, растёт с каждой
-//                            выкладкой в магазин (R2.7.4);
+//                            выкладкой в магазин (R2.7.4: номер прогона
+//                            задания mobile-release);
+//   ALVEOLA_VERSION_NAME   — версия для людей X.Y.Z (versionName), по
+//                            умолчанию 1.0.0 (R2.7.4);
 //   ALVEOLA_RUSTORE_PROJECT_ID — проект RuStore Push (R2.7.3): задан —
 //                            сборка с SDK RuStore (plugins/withRuStorePush.js),
 //                            пусто — без него, только FCM;
@@ -38,6 +41,15 @@ const env: Record<string, string | undefined> = process.env;
 /** Идентификатор приложения Android и схема перенаправления OAuth (RFC 8252, раздел 7.1). */
 export const APPLICATION_ID = 'ru.alveola.mobile';
 
+function versionName(): string {
+  const raw = env.ALVEOLA_VERSION_NAME;
+  if (raw === undefined || raw === '') return '1.0.0';
+  if (!/^\d+\.\d+\.\d+$/.test(raw)) {
+    throw new Error(`ALVEOLA_VERSION_NAME — X.Y.Z, получено «${raw}»`);
+  }
+  return raw;
+}
+
 function versionCode(): number {
   const raw = env.ALVEOLA_VERSION_CODE;
   if (raw === undefined || raw === '') return 1;
@@ -53,7 +65,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Alveola',
   slug: 'alveola',
   // Версия для людей; versionCode — для магазина.
-  version: '1.0.0',
+  version: versionName(),
   orientation: 'portrait',
   icon: './assets/icon.png',
   // Схема перенаправления после входа: обратное доменное имя
@@ -84,7 +96,21 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Только то, что нужно: сеть и показ уведомлений (Android 13+,
     // запрашивается при включении push, R2.7.3).
     permissions: ['android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS'],
-    blockedPermissions: ['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE'],
+    // Разрешения, которые добавляют шаблон и библиотеки, а приложению они
+    // не нужны (R2.7.4: декларация разрешений в магазинах):
+    // SYSTEM_ALERT_WINDOW — манифест шаблона Expo (окна поверх других —
+    // для меню разработчика); биометрия — androidx.biometric модуля
+    // expo-secure-store (вход по отпечатку не используется); Install
+    // Referrer — библиотека com.android.installreferrer (источник установки
+    // из Google Play не читается).
+    blockedPermissions: [
+      'android.permission.READ_EXTERNAL_STORAGE',
+      'android.permission.WRITE_EXTERNAL_STORAGE',
+      'android.permission.SYSTEM_ALERT_WINDOW',
+      'android.permission.USE_BIOMETRIC',
+      'android.permission.USE_FINGERPRINT',
+      'com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE',
+    ],
   },
   // iOS не собирается до положительного ответа Apple Developer Program
   // (ОВ-5, R1.0.4): поддерживаемый режим для iOS — PWA.
@@ -96,6 +122,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // что задаёт сервер в сообщениях FCM и RuStore (adapter/push).
     ['expo-notifications', { defaultChannel: 'alerts', color: '#1c7ed6' }],
     ['./plugins/withRuStorePush.js', { projectId: env.ALVEOLA_RUSTORE_PROJECT_ID }],
+    // Подпись выпуска ключом из ALVEOLA_SIGNING_* (R2.7.4); без ключа
+    // assembleRelease и bundleRelease останавливаются.
+    './plugins/withReleaseSigning.js',
   ],
   extra: {
     apiBaseUrl: env.ALVEOLA_API_URL ?? 'https://api.alveola.ru/api/v1',

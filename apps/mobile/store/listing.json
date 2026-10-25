@@ -1,0 +1,71 @@
+{
+  "$comment": "Карточки приложения в RuStore (основная площадка) и Google Play (дополнительная), R2.7.4. Источник текста для консолей магазинов: поля переносятся вручную при первой публикации и при изменении; пределы длины и совпадение адресов с приложением проверяет src/store.test.ts.",
+  "applicationId": "ru.alveola.mobile",
+  "defaultLanguage": "ru-RU",
+  "privacyPolicyUrl": "https://alveola.ru/privacy",
+  "accountDeletionUrl": "https://alveola.ru/delete-account",
+  "contacts": {
+    "email": "support@alveola.ru",
+    "website": "https://alveola.ru"
+  },
+  "title": "Alveola — качество воздуха",
+  "shortDescription": "Тревоги о CO₂, температуре и влажности в помещениях вашей организации",
+  "fullDescription": "Alveola следит за качеством воздуха в офисах, школах, клиниках и других помещениях, где установлены датчики Alveola, и сразу сообщает дежурному, когда показатели выходят за пределы.\n\nВ приложении:\n• тревоги организации с важностью, площадкой и устройством; подтверждение тревоги в одно касание;\n• push-уведомления о новых и повторных тревогах — через RuStore Push, а на телефонах без него — через Firebase Cloud Messaging;\n• текущие показания устройств — индекс качества воздуха, CO₂, температура, влажность — и история за сутки по часам;\n• вход учётной записью Alveola или корпоративной учётной записью организации (SSO).\n\nПриложение — клиент платформы Alveola для участников организаций, подключённых к ней. Подключение датчиков, правила тревог, участники и каналы почты и SMS настраиваются в веб-клиенте Alveola.\n\nPush-уведомления включаются только с согласия: приложение показывает, какой службе push передаётся идентификатор телефона, а в тексте уведомления нет ни показаний, ни названий помещений — только сам факт тревоги. Удалить профиль можно в разделе «Профиль» приложения.",
+  "releaseNotes": "Первая версия: тревоги и их подтверждение, push-уведомления через RuStore Push или FCM, текущие показания устройств и история за сутки.",
+  "rustore": {
+    "appType": "Универсальный",
+    "category": "Бизнес",
+    "ageRating": "0+",
+    "tags": ["качество воздуха", "датчики CO2", "мониторинг помещений"],
+    "screenshots": "не менее 3 снимков телефона, вертикальных, PNG или JPG до 3 МБ, не больше 2160×3840"
+  },
+  "googlePlay": {
+    "category": "Business",
+    "appOrGame": "App",
+    "free": true,
+    "containsAds": false,
+    "targetAudience": "18+",
+    "contentRating": "IARC: насилия, сексуального содержания, азартных игр, обмена пользовательским содержимым и передачи местоположения нет",
+    "featureGraphic": "store/feature-graphic.png",
+    "screenshots": "от 2 до 8 снимков телефона"
+  },
+  "icon": "store/icon-512.png",
+  "dataSafety": {
+    "encryptedInTransit": true,
+    "deletionRequest": true,
+    "collected": [
+      {
+        "category": "Personal info",
+        "type": "Name",
+        "optional": false,
+        "shared": false,
+        "purposes": ["App functionality", "Account management"],
+        "note": "Отображаемое имя участника организации"
+      },
+      {
+        "category": "Personal info",
+        "type": "Email address",
+        "optional": false,
+        "shared": false,
+        "purposes": ["App functionality", "Account management"],
+        "note": "Адрес учётной записи; вход и уведомления по почте"
+      },
+      {
+        "category": "App activity",
+        "type": "Other actions",
+        "optional": false,
+        "shared": false,
+        "purposes": ["App functionality"],
+        "note": "Подтверждение тревог и другие действия участника — журнал действий организации"
+      },
+      {
+        "category": "Device or other IDs",
+        "type": "Device or other IDs",
+        "optional": true,
+        "shared": false,
+        "purposes": ["App functionality"],
+        "note": "Токен push RuStore Push или FCM — только при включении push-уведомлений"
+      }
+    ]
+  }
+}

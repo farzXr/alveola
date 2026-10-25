@@ -15,12 +15,19 @@
 //                                       backgroundColor из app.config.ts;
 //   android-icon-monochrome.png 1024 — тематический значок Android 13+:
 //                                       тот же силуэт, цвет задаёт система.
+//
+// Графика карточек магазинов (R2.7.4) — в store/:
+//   icon-512.png 512                 — значок карточки RuStore и Google
+//                                       Play: 512×512, фон во весь квадрат
+//                                       (RuStore не принимает прозрачных
+//                                       краёв), до 1 МБ;
+//   feature-graphic.png 1024×500     — обложка карточки Google Play.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateSync } from 'node:zlib';
 
-const OUT = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BLUE = [0x1c, 0x7e, 0xd6];
 const WHITE = [0xff, 0xff, 0xff];
 
@@ -46,14 +53,17 @@ function roundedSquare(px, py, size, radius) {
 }
 
 /**
- * Рисунок size×size: background — 'rounded' | 'full' | 'none'; scale —
- * доля стороны под рисунок (безопасная зона maskable — 0,8).
+ * Рисунок width×height: background — 'rounded' | 'full' | 'none'; scale —
+ * доля меньшей стороны под рисунок (безопасная зона maskable — 0,8);
+ * рисунок — по центру.
  */
-function draw(size, background, scale) {
-  const rgba = Buffer.alloc(size * size * 4);
-  const offset = (size * (1 - scale)) / 2;
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
+function draw(width, height, background, scale) {
+  const rgba = Buffer.alloc(width * height * 4);
+  const size = Math.min(width, height);
+  const offsetX = (width - size * scale) / 2;
+  const offsetY = (height - size * scale) / 2;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
       const px = x + 0.5;
       const py = y + 0.5;
       let bg = 0;
@@ -61,12 +71,12 @@ function draw(size, background, scale) {
       if (background === 'rounded') bg = roundedSquare(px, py, size, 0.22);
       let fg = 0;
       for (const c of CIRCLES) {
-        fg = Math.max(fg, coverage(px, py, offset + c.x * size * scale, offset + c.y * size * scale, c.r * size * scale));
+        fg = Math.max(fg, coverage(px, py, offsetX + c.x * size * scale, offsetY + c.y * size * scale, c.r * size * scale));
       }
       // Белый рисунок поверх фона: смешение по покрытию.
       const alpha = background === 'none' ? fg : Math.max(bg, fg);
       const color = BLUE.map((b, i) => Math.round(b * (1 - fg) + WHITE[i] * fg));
-      const i = (y * size + x) * 4;
+      const i = (y * width + x) * 4;
       rgba[i] = background === 'none' ? 255 : color[0];
       rgba[i + 1] = background === 'none' ? 255 : color[1];
       rgba[i + 2] = background === 'none' ? 255 : color[2];
@@ -99,17 +109,18 @@ function chunk(type, data) {
   return Buffer.concat([len, body, crc]);
 }
 
-function png(size, rgba) {
+function png(width, height, rgba) {
   const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(size, 0);
-  ihdr.writeUInt32BE(size, 4);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // бит на канал
   ihdr[9] = 6; // RGBA
   // Каждая строка — байт фильтра (0, без фильтра) и пиксели.
-  const raw = Buffer.alloc(size * (size * 4 + 1));
-  for (let y = 0; y < size; y++) {
-    raw[y * (size * 4 + 1)] = 0;
-    rgba.copy(raw, y * (size * 4 + 1) + 1, y * size * 4, (y + 1) * size * 4);
+  const row = width * 4 + 1;
+  const raw = Buffer.alloc(height * row);
+  for (let y = 0; y < height; y++) {
+    raw[y * row] = 0;
+    rgba.copy(raw, y * row + 1, y * width * 4, (y + 1) * width * 4);
   }
   return Buffer.concat([
     Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
@@ -120,13 +131,16 @@ function png(size, rgba) {
 }
 
 const ICONS = [
-  { name: 'icon.png', size: 1024, background: 'full', scale: 0.8 },
-  { name: 'android-icon-foreground.png', size: 1024, background: 'none', scale: 0.6 },
-  { name: 'android-icon-monochrome.png', size: 1024, background: 'none', scale: 0.6 },
+  { name: 'assets/icon.png', width: 1024, height: 1024, background: 'full', scale: 0.8 },
+  { name: 'assets/android-icon-foreground.png', width: 1024, height: 1024, background: 'none', scale: 0.6 },
+  { name: 'assets/android-icon-monochrome.png', width: 1024, height: 1024, background: 'none', scale: 0.6 },
+  { name: 'store/icon-512.png', width: 512, height: 512, background: 'full', scale: 0.8 },
+  { name: 'store/feature-graphic.png', width: 1024, height: 500, background: 'full', scale: 0.8 },
 ];
 
-mkdirSync(OUT, { recursive: true });
 for (const icon of ICONS) {
-  writeFileSync(join(OUT, icon.name), png(icon.size, draw(icon.size, icon.background, icon.scale)));
-  console.log(`assets/${icon.name} ${icon.size}×${icon.size}`);
+  const file = join(ROOT, icon.name);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, png(icon.width, icon.height, draw(icon.width, icon.height, icon.background, icon.scale)));
+  console.log(`${icon.name} ${icon.width}×${icon.height}`);
 }

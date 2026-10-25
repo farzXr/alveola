@@ -1,5 +1,5 @@
 // Профиль: кто вошёл, в какой организации, push-уведомления этого
-// телефона (R2.7.3) и выход. Изменения организации, участников, правил и
+// телефона (R2.7.3), выход и удаление профиля (R2.7.4). Изменения организации, участников, правил и
 // прочих каналов — в веб-клиенте: приложение покрывает функции дежурного
 // (13a, раздел 9.3).
 import { Linking, ScrollView, StyleSheet, Text } from 'react-native';
@@ -9,6 +9,7 @@ import { PushSection } from '../push/PushSection.tsx';
 import { disablePush, loadDevice, saveDevice } from '../push/registration.ts';
 import { useServices } from '../services.tsx';
 import { colors, space } from '../theme.ts';
+import { DeleteProfile } from './DeleteProfile.tsx';
 import { PRIVACY_URL } from './LoginScreen.tsx';
 
 const ROLES: Record<NonNullable<CurrentUser['orgRole']>, string> = {
@@ -49,6 +50,7 @@ export function ProfileScreen({ user, orgId }: { user: CurrentUser; orgId: strin
           void logout();
         }}
       />
+      <DeleteProfile />
       <Text
         accessibilityRole="link"
         onPress={() => {
