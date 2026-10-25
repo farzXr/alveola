@@ -71,6 +71,10 @@ spec:
               valueFrom: {secretKeyRef: {name: keycloak-db, key: username}}
             - name: KC_DB_PASSWORD
               valueFrom: {secretKeyRef: {name: keycloak-db, key: password}}
+            # Пул подключений к базе — 20 (по умолчанию 100): предел базы
+            # keycloak в общем кластере — 40 на две реплики (R2.1.2,
+            # postgres.yaml, connectionLimit).
+            - {name: KC_DB_POOL_MAX_SIZE, value: "20"}
             # Внешний адрес — издатель токенов (iss): по нему токен
             # проверяет приложение и на него уходит браузер при входе.
             - {name: KC_HOSTNAME, value: "https://auth.staging.alveola.ru"}

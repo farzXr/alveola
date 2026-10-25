@@ -59,6 +59,34 @@ tests:
               runbook: 13-runbook.md, 4.25 «Отставание репликации»
               summary: "Отставание реплики PostgreSQL: alveola-pg-2"
 
+  # AL-PG-SYNC: у главного alveola-pg-1 две реплики, на 10-й минуте — ни
+  # одной; у реплики alveola-pg-2 своих реплик нет всегда — тихо.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_replication_streaming_replicas{namespace="data",pod="alveola-pg-1"}'
+        values: '2x9 0x10'
+      - series: 'cnpg_pg_replication_in_recovery{namespace="data",pod="alveola-pg-1"}'
+        values: '0x19'
+      - series: 'cnpg_pg_replication_streaming_replicas{namespace="data",pod="alveola-pg-2"}'
+        values: '0x19'
+      - series: 'cnpg_pg_replication_in_recovery{namespace="data",pod="alveola-pg-2"}'
+        values: '1x19'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AL-PG-SYNC
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AL-PG-SYNC
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: data
+              pod: alveola-pg-1
+            exp_annotations:
+              description: "Главный экземпляр alveola-pg-1 не передаёт журнал ни одной реплике: фиксация транзакций ждёт синхронной реплики, запись в базу остановлена."
+              runbook: 13-runbook.md, 4.24 «Переключение главного экземпляра базы данных»
+              summary: "PostgreSQL без синхронной реплики: alveola-pg-1"
+
   # AL-REDIS-DOWN: одна из двух реплик не достаёт до Redis 2 минуты.
   - interval: 1m
     input_series:

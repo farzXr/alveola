@@ -9,6 +9,7 @@ import (
 	"github.com/exaring/otelpgx"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"alveola/internal/platform/config"
@@ -26,6 +27,15 @@ var ErrUnknownSystemRole = errors.New("pg: роль не из реестра с�
 // не достучавшийся до базы, завершается с понятной ошибкой, а не висит.
 const connectTimeout = 10 * time.Second
 
+// dialTimeout ограничивает установку каждого нового соединения пула
+// (TCP, TLS, аутентификация), если в pg.dsn нет connect_timeout. Без него
+// подключение к адресу экземпляра на отказавшем узле ждёт исчерпания
+// повторов SYN ядром — около двух минут, — занимая место в пуле: пул
+// создаёт соединение в фоне и после отмены контекста запроса. Учение
+// отказа узла (R2.1.2): приложение возвращалось через 2 минуты после
+// остановки узла, при новом главном экземпляре уже через 70–90 с.
+const dialTimeout = 5 * time.Second
+
 // Pool — пул соединений пользователя приложения alveola.
 type Pool struct {
 	pool *pgxpool.Pool
@@ -41,6 +51,9 @@ func New(ctx context.Context, cfg config.PG) (*Pool, func(), error) {
 		return nil, nil, errors.New("pg.dsn: строка подключения не разбирается")
 	}
 	pcfg.MaxConns = cfg.MaxConns
+	if pcfg.ConnConfig.ConnectTimeout == 0 {
+		pcfg.ConnConfig.ConnectTimeout = dialTimeout
+	}
 	// Спаны запросов (13a, раздел 7: otelpgx). Значения параметров в
 	// атрибуты не попадают — только текст запроса.
 	pcfg.ConnConfig.Tracer = otelpgx.NewTracer()
@@ -59,8 +72,21 @@ func New(ctx context.Context, cfg config.PG) (*Pool, func(), error) {
 }
 
 // Ping проверяет соединение (зонд готовности /readyz).
+//
+// Отказ не ошибкой сервера (таймаут, обрыв) сбрасывает пул: при отказе
+// узла главного экземпляра соединения к нему не рвутся — пакеты уходят в
+// пустоту, и каждое простаивающее соединение отдаёт зависание первому, кто
+// его возьмёт. Без сброса зонд закрывал по одному такому соединению за
+// попытку, и под возвращался в балансировку через десятки секунд после
+// переключения на реплику (учение отказа узла, R2.1.2). Ошибка сервера
+// (PgError) — база отвечает, соединения живы, сброс не нужен.
 func (p *Pool) Ping(ctx context.Context) error {
-	return p.pool.Ping(ctx)
+	err := p.pool.Ping(ctx)
+	var pgErr *pgconn.PgError
+	if err != nil && !errors.As(err, &pgErr) {
+		p.pool.Reset()
+	}
+	return err
 }
 
 // InTenantTx выполняет fn в транзакции с установленным контекстом

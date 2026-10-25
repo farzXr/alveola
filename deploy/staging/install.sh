@@ -158,6 +158,24 @@ case "$BACKUP_ENV" in staging|prod) ;; *) echo "BACKUP_ENV: staging или prod,
 
 log() { printf '==> %s\n' "$*" >&2; }
 
+# operator_ha <deployment> <метка=значение> <готовых> — две реплики
+# развёртывания в cnpg-system на разных узлах, вытеснение с неготового узла
+# через 30 с; ожидание — пока готовых реплик не станет <готовых>.
+operator_ha() {
+    local k="${2%%=*}" v="${2#*=}"
+    kubectl -n cnpg-system patch deployment "$1" --type strategic -p "$(cat <<EOF
+{"spec": {"replicas": 2, "template": {"spec": {
+  "affinity": {"podAntiAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": [
+    {"labelSelector": {"matchLabels": {"$k": "$v"}}, "topologyKey": "kubernetes.io/hostname"}]}},
+  "tolerations": [
+    {"key": "node.kubernetes.io/not-ready", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": 30},
+    {"key": "node.kubernetes.io/unreachable", "operator": "Exists", "effect": "NoExecute", "tolerationSeconds": 30}]}}}}
+EOF
+)"
+    kubectl -n cnpg-system wait deployment/"$1" --for=jsonpath='{.status.updatedReplicas}'=2 --timeout=300s
+    kubectl -n cnpg-system wait deployment/"$1" --for=jsonpath='{.status.readyReplicas}'="$3" --timeout=300s
+}
+
 # ns_of — пространство имён Secret и ConfigMap по имени: объект лежит там,
 # где его читают (под ссылается только на Secret своего пространства имён).
 # Пароли владельцев баз — в data: их читает оператор CloudNativePG
@@ -209,6 +227,27 @@ if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
     kubectl apply -f \
         "https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v${BARMAN_PLUGIN_VERSION}/manifest.yaml"
     kubectl -n cnpg-system rollout status deployment/barman-cloud --timeout=300s
+
+    # Оператор и плагин — по две реплики на разных узлах (R2.1.2): переключение
+    # на реплику PostgreSQL выполняет оператор, а сверку кластера с плагином
+    # он не продолжает без ответа плагина («error while interacting with
+    # plugins»). Одна реплика на отказавшем узле откладывала переключение на
+    # вытеснение пода — 5 минут по умолчанию (учение отказа узла, R2.1.2,
+    # раздел 6). Ведущего выбирают оба (--leader-elect в манифестах);
+    # допуск на неготовый узел — 30 секунд вместо 300. Оператор отвечает
+    # на вебхуки обеими репликами — готовы обе; плагин открывает порт gRPC
+    # только ведущей репликой, вторая — горячий резерв, неготовый до
+    # перехода аренды (проба готовности — TCP-порт 9090).
+    operator_ha cnpg-controller-manager app.kubernetes.io/name=cloudnative-pg 2
+    operator_ha barman-cloud app=barman-cloud 1
+    # Имя плагина оператор разрешает через CoreDNS кластера: одна реплика
+    # CoreDNS на отказавшем узле так же останавливает переключение. CoreDNS
+    # — дополнение управляемого Kubernetes, процедура его не меняет, а
+    # предупреждает.
+    dns_ready="$(kubectl -n kube-system get deployment coredns -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
+    if (( ${dns_ready:-0} < 2 )); then
+        log "ВНИМАНИЕ: CoreDNS — меньше двух готовых реплик; отказ его узла задержит переключение PostgreSQL (13-runbook.md, 4.24)"
+    fi
 
     log "Altinity ClickHouse Operator $ALTINITY_VERSION"
     kubectl apply -f \

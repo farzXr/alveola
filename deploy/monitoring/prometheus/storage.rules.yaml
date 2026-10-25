@@ -3,9 +3,10 @@
 # PostgreSQL — метрики CloudNativePG (менеджер экземпляра, порт metrics
 # 9187, задание опроса cnpg — deploy/monitoring/README.md):
 # cnpg_pg_replication_in_recovery (1 — реплика, 0 — главный) и
-# cnpg_pg_replication_lag (отставание реплики, с). В staging один экземпляр
-# (deploy/staging/postgres.yaml) — правил нечему срабатывать; в prod — два
-# (R0.10.5).
+# cnpg_pg_replication_lag (отставание реплики, с),
+# cnpg_pg_replication_streaming_replicas (реплик, получающих журнал от
+# экземпляра). С R2.1.2 в staging и prod — главный и две реплики с
+# синхронной репликацией кворумом (deploy/staging/postgres.yaml).
 #
 # Redis — доступность для приложения: alveola_dependency_up{dependency=
 # "redis"}, та же проверка, что снимает готовность пода (httpx.Health,
@@ -42,6 +43,26 @@ groups:
             Реплика {{ $labels.pod }} отстаёт от главного экземпляра на
             {{ $value | humanizeDuration }} (норма — до 30 с).
           runbook: 13-runbook.md, 4.25 «Отставание репликации»
+
+      # AL-PG-SYNC — у главного экземпляра нет ни одной реплики, получающей
+      # журнал, минуту подряд (R2.1.2). Синхронная репликация с
+      # dataDurability: required: без реплики фиксация транзакций ждёт и
+      # запись в базу стоит — отказ двух узлов из трёх. AL-PG-FAILOVER при
+      # этом молчит (роли не менялись), отставания мерить не у кого.
+      - alert: AL-PG-SYNC
+        expr: >-
+          max by (namespace, pod) (cnpg_pg_replication_streaming_replicas) < 1
+          and on (namespace, pod) cnpg_pg_replication_in_recovery == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'PostgreSQL без синхронной реплики: {{ $labels.pod }}'
+          description: >-
+            Главный экземпляр {{ $labels.pod }} не передаёт журнал ни одной
+            реплике: фиксация транзакций ждёт синхронной реплики, запись в
+            базу остановлена.
+          runbook: 13-runbook.md, 4.24 «Переключение главного экземпляра базы данных»
 
       # AL-REDIS-DOWN — хотя бы одна реплика приложения не достаёт до Redis
       # 2 минуты подряд (min: частичная недоступность — тоже отказ для

@@ -1,9 +1,10 @@
 # Хранилища, брокер и Keycloak пилотного prod (R0.10.5): те же манифесты,
 # что staging (deploy/staging, R0.3.9, R0.10.4), с отличиями prod —
-# PostgreSQL с репликой, без SMTP-заглушки, внешние имена alveola.ru,
+# размеры PostgreSQL, без SMTP-заглушки, внешние имена alveola.ru,
 # почтовый релей с входом. Вход (Traefik, сертификаты cert-manager) — тот
-# же, что в staging, отличаются только имена. Один источник манифестов: исправление в staging доходит до
-# prod тем же коммитом, и staging проверяет то, что работает в prod.
+# же, что в staging, отличаются только имена. Один источник манифестов:
+# исправление в staging доходит до prod тем же коммитом, и staging
+# проверяет то, что работает в prod.
 # Ставит администратор: deploy/prod/install.sh.
 #
 # Пространства имён — те же, что в staging (R2.1.1, deploy/staging/
@@ -43,31 +44,23 @@ patches:
       metadata:
         name: allow-keycloak-to-mailpit-egress
         namespace: identity
-  # PostgreSQL: главный экземпляр и реплика на разных узлах (R0.0.4, шаг 1:
-  # топология R0–R1 по 14-pricing-model.md, раздел 8.1); копия снимается с
-  # реплики (ScheduledBackup, target prefer-standby).
+  # PostgreSQL: состав (главный и две синхронные реплики по сегментам) —
+  # общий с staging (R2.1.2, deploy/staging/postgres.yaml); prod отличается
+  # размерами — 12-deployment-plan.md, раздел 3: 1000m / 4Gi в запросах,
+  # 2000m / 8Gi в пределах.
   - target:
       group: postgresql.cnpg.io
       kind: Cluster
       name: alveola-pg
     patch: |-
       - op: replace
-        path: /spec/instances
-        value: 2
-      - op: replace
         path: /spec/storage/size
         value: 50Gi
       - op: replace
         path: /spec/resources
         value:
-          requests: {cpu: "1", memory: 2Gi}
-          limits: {cpu: "2", memory: 4Gi}
-      - op: add
-        path: /spec/affinity
-        value:
-          enablePodAntiAffinity: true
-          topologyKey: kubernetes.io/hostname
-          podAntiAffinityType: required
+          requests: {cpu: "1", memory: 4Gi}
+          limits: {cpu: "2", memory: 8Gi}
   # Permify (R1.3.1): две реплики на разных узлах — движок на пути каждого
   # запроса, и при fail-closed его отказ — отказ API (риск R-7; три реплики
   # в разных зонах — R2).

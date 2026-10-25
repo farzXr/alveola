@@ -1,7 +1,16 @@
-# PostgreSQL staging — CloudNativePG (решение ОВ-9, 01-decisions.md):
-# оператор, а не чарт с зашитым в него образом. Один экземпляр — «по
-# одному узлу на кластерный компонент» (11-cicd-and-environments.md,
-# раздел 4); в prod (R0.10.5) — instances: 2 (главный и реплика).
+# PostgreSQL — CloudNativePG (решение ОВ-9, 01-decisions.md): оператор, а
+# не чарт с зашитым в него образом; собственный кластер, а не managed
+# PostgreSQL Selectel (R2.0.4: миграции создают роли, а managed-вариант
+# заводит пользователей только через панель и API).
+#
+# С R2.1.2 — один главный и две реплики (12-deployment-plan.md, раздел
+# 4) в staging и prod одинаково (prod — только размеры, deploy/prod):
+# каждый экземпляр — на своём узле (антиаффинность required), узлы — в
+# разных сегментах пула (topologySpreadConstraints по
+# topology.kubernetes.io/zone: в многозонном ru-6 — по экземпляру на
+# сегмент, в одном сегменте staging условие выполнено всегда). Отказ узла
+# или сегмента — переключение на синхронную реплику без потери
+# подтверждённых транзакций (13-runbook.md, плейбук 4.24).
 #
 # Пользователи входа — те же, что создаёт deploy/postgres/bootstrap.sql в
 # dev и тестах (00-conventions.md, раздел 10.1): alveola_owner — владелец
@@ -25,7 +34,35 @@ metadata:
   name: alveola-pg
   namespace: data
 spec:
-  instances: 1
+  instances: 3
+  # Синхронная репликация кворумом (ANY 1): фиксация транзакции ждёт
+  # подтверждения записи журнала хотя бы одной из двух реплик — это
+  # minSyncReplicas: 1 решения R2.0.4 в нынешнем API оператора
+  # (minSyncReplicas/maxSyncReplicas объявлены устаревшими). Переключение
+  # — только на реплику из кворума, поэтому подтверждённое клиенту не
+  # теряется (RPO 0 при отказе узла). dataDurability: required —
+  # при недоступности обеих реплик запись останавливается, а не
+  # продолжается без копии: отказ двух узлов из трёх — Sev-1 (плейбук
+  # 4.24), молчаливая деградация до асинхронной репликации нарушила бы
+  # обещание без сигнала.
+  # Пробы: главный экземпляр с отказавшим узлом признаётся недоступным,
+  # когда узел перестаёт отвечать (NotReady, около 40 с), и оператор
+  # продвигает реплику сразу (failoverDelay 0).
+  failoverDelay: 0
+  # Каждый экземпляр на своём узле: два экземпляра на одном узле — отказ
+  # узла уносит кворум. Пока узла нет, экземпляр ждёт (Pending), а не
+  # садится рядом с другим.
+  affinity:
+    enablePodAntiAffinity: true
+    topologyKey: kubernetes.io/hostname
+    podAntiAffinityType: required
+  topologySpreadConstraints:
+    - maxSkew: 1
+      topologyKey: topology.kubernetes.io/zone
+      whenUnsatisfiable: DoNotSchedule
+      labelSelector:
+        matchLabels:
+          cnpg.io/cluster: alveola-pg
   # 17 — 13a-technology-stack.md, раздел 2.2 (как postgres:17-alpine в
   # dev и тестах); minimal — без расширений: миграции их не используют.
   imageName: ghcr.io/cloudnative-pg/postgresql:17.11-minimal-trixie
@@ -58,6 +95,13 @@ spec:
   postgresql:
     parameters:
       archive_timeout: "5min"
+      # Сумма CONNECTION LIMIT баз (Database ниже: 120 + 40 + 40 + 10) и
+      # запас для служебных подключений оператора и экспортёра метрик.
+      max_connections: "250"
+    synchronous:
+      method: any
+      number: 1
+      dataDurability: required
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true
@@ -173,7 +217,29 @@ spec:
         passwordSecret:
           name: permify-db
 ---
-# База Keycloak (R0.4.1). Оператор создаёт её после роли keycloak.
+# База приложения (R2.1.2): создана initdb выше, объект Database задаёт
+# ей только предел подключений — оператор принимает существующую базу под
+# управление, не пересоздавая её. Пределы баз (CONNECTION LIMIT) делят
+# max_connections общего кластера так, чтобы утечка подключений одного
+# потребителя не исчерпала его для остальных (R2.0.4, раздел 1.6): 120 —
+# два пода приложения по пулу 20, удвоенные на время синего-зелёного
+# переключения, плюс публикаторы и задача миграций.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: alveola
+  namespace: data
+spec:
+  cluster:
+    name: alveola-pg
+  name: alveola
+  owner: alveola_owner
+  encoding: UTF8
+  ensure: present
+  connectionLimit: 120
+---
+# База Keycloak (R0.4.1). Оператор создаёт её после роли keycloak. Предел
+# 40 — пул Keycloak 20 (KC_DB_POOL_MAX_SIZE, keycloak.yaml) на две реплики.
 apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
@@ -186,6 +252,7 @@ spec:
   owner: keycloak
   encoding: UTF8
   ensure: present
+  connectionLimit: 40
 ---
 # База удостоверяющего центра устройств (R1.1.1): выпущенные и отозванные
 # сертификаты step-ca. В том же кластере — значит, в той же суточной копии
@@ -202,6 +269,8 @@ spec:
   owner: step_ca
   encoding: UTF8
   ensure: present
+  # Удостоверяющий центр подключается редко (выпуск, отзыв, список отзыва).
+  connectionLimit: 10
 ---
 # База движка авторизации (R1.3.1): схема Permify (его собственные таблицы
 # создаёт он сам при старте), отношения и версии схемы отношений. В том же
@@ -220,13 +289,16 @@ spec:
   owner: permify
   encoding: UTF8
   ensure: present
+  # Пул движка 10 (PERMIFY_DATABASE_MAX_OPEN_CONNECTIONS) на реплику; 40 —
+  # три реплики R2 (по сегменту) и запас на перекат.
+  connectionLimit: 40
 ---
 # Суточная копия (R0.10.4; 16-roadmap-backlog.md, раздел 2.1: RPO 24 ч).
 # Расписание — шесть полей, первое — секунды; время оператора — UTC:
 # 00:00 UTC = 03:00 МСК, вне пиковых часов пилотных организаций.
 # immediate — первая копия сразу после создания объекта: кластер не живёт
-# сутки без копии. В prod (instances: 2) копия снимается с реплики
-# (target по умолчанию — prefer-standby) и не нагружает главный экземпляр.
+# сутки без копии. Копия снимается с реплики (target по умолчанию —
+# prefer-standby) и не нагружает главный экземпляр.
 apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
 metadata:
