@@ -61,3 +61,44 @@ func TestTrace_MetricLabels(t *testing.T) {
 	assert.Equal(t, "503", labels["http_response_status_code"])
 	assert.Equal(t, "8000", labels["server_port"])
 }
+
+// Результат задачи R2.6.1: точка гистограммы задержки несёт exemplar с
+// trace_id и span_id спана запроса — по нему Grafana переходит от точки на
+// графике к трассе в Tempo и к записям журнала в Loki (datasource
+// prometheus, exemplarTraceIdDestinations в
+// deploy/observability/values/grafana.yaml). Exemplar отдаётся только в
+// формате OpenMetrics — его и запрашивает Prometheus с включённым
+// exemplar-storage.
+func TestTrace_ExemplarCarriesTraceID(t *testing.T) {
+	t.Parallel()
+	tel, exp, _ := newTelemetry(t)
+	h := stack(t, tel, &recordingWriter{}, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	h.ServeHTTP(httptest.NewRecorder(), newRequest(t, http.MethodGet, "/api/v1/devices/0198d1c2"))
+	spans := exp.GetSpans()
+	require.Len(t, spans, 1)
+	traceID := spans[0].SpanContext.TraceID().String()
+	spanID := spans[0].SpanContext.SpanID().String()
+
+	req := newRequest(t, http.MethodGet, "/metrics")
+	req.Header.Set("Accept", "application/openmetrics-text; version=1.0.0")
+	rec := httptest.NewRecorder()
+	tel.MetricsHandler().ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Header().Get("Content-Type"), "application/openmetrics-text")
+
+	// Строка ведра: http_server_request_duration_seconds_bucket{...} N # {span_id="…",trace_id="…"} V T
+	re := regexp.MustCompile(`(?m)^http_server_request_duration_seconds_bucket\{.*\} \S+ # \{([^}]*)\}`)
+	m := re.FindAllStringSubmatch(rec.Body.String(), -1)
+	require.NotEmpty(t, m, "exemplar на ведре гистограммы задержки")
+	ex := m[0][1]
+	assert.Contains(t, ex, `trace_id="`+traceID+`"`)
+	assert.Contains(t, ex, `span_id="`+spanID+`"`)
+
+	// Без OpenMetrics (обычный text/plain) exemplar не отдаётся — формат
+	// его не допускает; служебный слушатель обслуживает оба.
+	plain := httptest.NewRecorder()
+	tel.MetricsHandler().ServeHTTP(plain, newRequest(t, http.MethodGet, "/metrics"))
+	assert.NotContains(t, plain.Body.String(), "trace_id=")
+}

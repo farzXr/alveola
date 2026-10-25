@@ -1,0 +1,65 @@
+# S3 стенда k3d проверки стека (scripts/test-observability.sh): RustFS —
+# объектное хранилище dev (deploy/compose) вместо бакетов Selectel.
+# Слушает порт 443 без TLS: сетевые политики Loki и Tempo открывают
+# объектное хранилище только портом 443 (deploy/observability/networkpolicy.yaml),
+# а порт пода после DNAT сервиса должен совпасть с ним. Порт ниже 1024 —
+# поэтому от root; только стенд.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: s3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rustfs
+  namespace: s3
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rustfs
+  template:
+    metadata:
+      labels:
+        app: rustfs
+    spec:
+      securityContext:
+        runAsUser: 0
+      containers:
+        - name: rustfs
+          image: rustfs/rustfs:1.0.1
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: RUSTFS_ADDRESS
+              value: ":443"
+            - name: RUSTFS_ACCESS_KEY
+              value: obs-test
+            - name: RUSTFS_SECRET_KEY
+              value: obs-test-secret
+          ports:
+            - name: s3
+              containerPort: 443
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 443
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rustfs
+  namespace: s3
+spec:
+  selector:
+    app: rustfs
+  ports:
+    - name: s3
+      port: 443
+      targetPort: s3

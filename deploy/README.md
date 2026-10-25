@@ -16,3 +16,4 @@
 | `step-ca/` | Конфигурация удостоверяющего центра устройств step-ca: шаблон `ca.json`, профиль сертификата устройства | R1.1.1 |
 | `policy/` | Политика допуска Kyverno: подпись образов платформы и перечня состава (`verify-images.yaml`), что может выкатить конвейер (`ci-deployer.yaml`), порождение (`render.py`), значения чарта Kyverno, тесты `kyverno test` | R1.8.1 |
 | `ci/` | Права конвейера в кластере по OIDC-токену задания GitHub Actions (`ci-deployer.sh`, администратор) | R1.8.1 |
+| `observability/` | Стек наблюдаемости пространства имён `observability`: OTel Collector, Tempo, Loki, Prometheus с Alertmanager, Grafana — значения чартов, сетевые политики, `install.sh` администратора | R2.6.1 |

@@ -1,12 +1,17 @@
 # deploy/monitoring
 
 Правила Prometheus платформы и их модульные тесты (R0.6.4), дашборды
-Grafana (R1.7.1). Сами Prometheus, Alertmanager и Grafana в этом
-репозитории не разворачиваются: на R0–R1 их предоставляет кластерный стек
-наблюдаемости (пространство имён `observability`, `12-deployment-plan.md`),
-которому передаются файлы правил, дашборды и задания опроса ниже. Для
-стенда dev — профиль `observability` в `deploy/compose` (`make
-observability-up`, раздел «Стенд dev»).
+Grafana (R1.7.1). На R0–R1 Prometheus, Alertmanager и Grafana
+предоставлял кластерный стек наблюдаемости (пространство имён
+`observability`, `12-deployment-plan.md`), которому передавались файлы
+правил, дашборды и задания опроса ниже. С R2.6.1 стек разворачивает
+`deploy/observability/install.sh`: правила этого каталога — ConfigMap
+`alveola-prometheus-rules`, маршруты `alertmanager/alveola.yaml` —
+значение Alertmanager, `loki/retention.yaml` — значения Loki, дашборды —
+ConfigMap `alveola-dashboards`; задания опроса — в
+`deploy/observability/values/prometheus.yaml`. Для стенда dev — профиль
+`observability` в `deploy/compose` (`make observability-up`, раздел
+«Стенд dev»).
 
 | Файл | Назначение |
 |---|---|
@@ -31,6 +36,7 @@ observability-up`, раздел «Стенд dev»).
 | `alertmanager/alveola.yaml` | Маршрут Alertmanager к сводке состояния платформы: оповещения с меткой `status_page` → вебхук приложения `POST /alertmanager/webhook` (R1.7.2) |
 | `loki/retention.yaml` | Срок хранения журналов пространств имён платформы в кластерном Loki — 90 суток (журналы безопасности и входа, R1.8.4 П-6; R1.8.6) |
 | `grafana/alveola-modules.json` | Дашборд «Alveola — модули ядра»: задержка и доля ошибок по каждому модулю ядра, конвейер показаний и тревог, шина и исходящие таблицы, движок авторизации и планировщик, отметки выпусков (US-801, FR-36; R1.7.1) |
+| `grafana/alveola-requests.json` | Дашборд «Alveola — запросы и трассы»: задержка P95/P99, ответы 5xx и медленные запросы клиентского API по сырой гистограмме с exemplar — переход к трассе в Tempo и журналу в Loki (13a, раздел 7; R2.6.1) |
 
 Проверка — `make lint-alerts` (входит в `make lint`, шаг 1 CI):
 `promtool check rules`, `promtool test rules` и `scripts/check-alerts.py`
@@ -144,6 +150,14 @@ Grafana (`http://localhost:3000`, вход без пароля на чтение
 их.
 
 ## Задания опроса
+
+С R2.6.1 задания опроса кластерного Prometheus —
+`deploy/observability/values/prometheus.yaml` (`extraScrapeConfigs`):
+приложение опрашивается ролью `pod` (serve обоих слотов и публикаторы
+отношений), ряды несут метки `namespace`, `pod` и
+`rollouts_pod_template_hash` (хэш шаблона пода Argo Rollouts, R2.5.7);
+добавлены kube-state-metrics, kubelet (`kubelet_volume_stats_*`) и OTel
+Collector. Ниже — задания R0–R1 в исходном виде.
 
 Оповещению нужны оба источника: брокер (принятые показания) и
 приложение (позиция в шине).

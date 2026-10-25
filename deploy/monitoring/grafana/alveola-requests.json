@@ -1,0 +1,259 @@
+{
+  "uid": "alveola-requests",
+  "title": "Alveola — запросы и трассы",
+  "description": "Задержка и ошибки клиентского API по сырой гистограмме с exemplar: точка графика → трасса в Tempo → журнал в Loki (13a, раздел 7; R2.6.1). Дашборд как код: deploy/monitoring/grafana; проверка — make lint-dashboards.",
+  "tags": [
+    "alveola",
+    "traces"
+  ],
+  "timezone": "browser",
+  "editable": false,
+  "graphTooltip": 1,
+  "schemaVersion": 41,
+  "version": 1,
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0,
+        "refresh": 1,
+        "regex": "",
+        "options": []
+      }
+    ]
+  },
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "name": "Выпуски",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "purple",
+        "expr": "alveola:release_started:5m",
+        "step": "1m",
+        "titleFormat": "Выпуск {{service_version}}",
+        "textFormat": "{{deployment_environment_name}}",
+        "tagKeys": "deployment_environment_name",
+        "useValueForTime": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Клиентский API: задержка и ошибки с exemplar",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "panels": []
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Задержка P95 и P99 (с exemplar)",
+      "description": "Перцентили задержки клиентского API по сырой гистограмме otelhttp за 5 минут. Ромбы — exemplar: запрос с trace_id; по нему — трасса в Tempo и, второй ссылкой, записи журнала этой трассы в Loki (13a, раздел 7; R2.6.1). Соответствие SLO — по записям alveola:api_latency_seconds:* (дашборд «Alveola — модули ядра»).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{job=\"alveola\",http_route=~\"/api/v1/.+\"}[5m])))",
+          "legendFormat": "P95",
+          "range": true,
+          "exemplar": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_request_duration_seconds_bucket{job=\"alveola\",http_route=~\"/api/v1/.+\"}[5m])))",
+          "legendFormat": "P99",
+          "range": true,
+          "exemplar": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Ответы 5xx по маршрутам (с exemplar)",
+      "description": "Ответы 5xx клиентского API в секунду по шаблону маршрута. Exemplar — запросы с ошибкой: их трассы сохраняет tail sampling Collector всегда (политика status_code = ERROR), поэтому ссылка на трассу и журнал не пустая.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_bucket{job=\"alveola\",http_route=~\"/api/v1/.+\",http_response_status_code=~\"5..\",le=\"+Inf\"}[5m]))",
+          "legendFormat": "{{http_route}}",
+          "range": true,
+          "exemplar": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Медленные запросы по маршрутам (с exemplar)",
+      "description": "Запросы клиентского API длиннее 500 мс (P99 из 07-slo-catalog.md, раздел 3) в секунду по маршруту. Их трассы сохраняет политика задержки tail sampling.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 0,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_count{job=\"alveola\",http_route=~\"/api/v1/.+\"}[5m])) - sum by (http_route) (rate(http_server_request_duration_seconds_bucket{job=\"alveola\",http_route=~\"/api/v1/.+\",le=\"0.5\"}[5m]))",
+          "legendFormat": "{{http_route}}",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (http_route) (rate(http_server_request_duration_seconds_bucket{job=\"alveola\",http_route=~\"/api/v1/.+\",le=\"+Inf\"}[5m]))",
+          "legendFormat": "все: {{http_route}}",
+          "range": true,
+          "exemplar": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+# Стенд k3d проверки стека (scripts/test-observability.sh).
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi

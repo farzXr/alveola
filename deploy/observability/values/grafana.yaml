@@ -1,0 +1,143 @@
+# Grafana пространства имён observability (R2.6.1; 13a, раздел 7): чарт
+# grafana-community/grafana (версия — install.sh). Источники данных и
+# дашборды — из репозитория (дашборды deploy/monitoring/grafana — ConfigMap
+# alveola-dashboards, который создаёт install.sh); в интерфейсе их не
+# правят, поэтому тома с состоянием нет. Пароль администратора — Secret
+# grafana-admin (install.sh). Доступ — kubectl port-forward
+# svc/grafana 3000:80 (наружу не публикуется).
+#
+# Корреляция метрика → трасса → журнал (13a, раздел 7: «exemplar на
+# графике латентности открывает конкретный трейс, из трейса выполняется
+# переход к логам по trace_id»):
+#   - Prometheus: exemplar точки гистограммы (trace_id) — ссылка на трассу
+#     в Tempo и, вторая, сразу на записи журнала этой трассы в Loki: от
+#     метрики к журналу в один шаг;
+#   - Tempo: от трассы или спана — к журналу по trace_id (tracesToLogsV2);
+#   - Loki: от записи журнала — к трассе (поле trace_id структурных
+#     метаданных записи OTLP либо, для журнала stdout, поле JSON).
+#
+# «$$» в источниках данных — буквальный «$»: Grafana подставляет
+# переменные окружения в файлы provisioning, а ${__value.raw},
+# ${__trace.traceId} — переменные ссылок самой Grafana.
+fullnameOverride: grafana
+replicas: 1
+
+admin:
+  existingSecret: grafana-admin
+  userKey: admin-user
+  passwordKey: admin-password
+
+persistence:
+  enabled: false
+
+testFramework:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 192Mi
+  limits:
+    memory: 512Mi
+
+grafana.ini:
+  analytics:
+    reporting_enabled: false
+    check_for_updates: false
+    check_for_plugin_updates: false
+  auth.anonymous:
+    enabled: false
+  users:
+    allow_sign_up: false
+
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - name: Prometheus
+        uid: prometheus
+        type: prometheus
+        access: proxy
+        url: http://prometheus.observability.svc:9090
+        isDefault: true
+        editable: false
+        jsonData:
+          timeInterval: 15s
+          # Ссылки из exemplar (метка trace_id, internal/platform/httpx,
+          # TestTrace_ExemplarCarriesTraceID). Вторая — Explore с запросом
+          #   {service_name=~".+"} | trace_id="<trace_id>"
+          # к Loki (адрес закодирован: Grafana подставляет значение в URL).
+          exemplarTraceIdDestinations:
+            - name: trace_id
+              datasourceUid: tempo
+              urlDisplayLabel: Трасса в Tempo
+            - name: trace_id
+              urlDisplayLabel: Журнал трассы в Loki
+              url: '/explore?schemaVersion=1&orgId=1&panes=%7B%22loki%22%3A%7B%22datasource%22%3A%22loki%22%2C%22queries%22%3A%5B%7B%22refId%22%3A%22A%22%2C%22datasource%22%3A%7B%22type%22%3A%22loki%22%2C%22uid%22%3A%22loki%22%7D%2C%22expr%22%3A%22%7Bservice_name%3D~%5C%22.%2B%5C%22%7D%20%7C%20trace_id%3D%5C%22$${__value.raw}%5C%22%22%2C%22queryType%22%3A%22range%22%7D%5D%2C%22range%22%3A%7B%22from%22%3A%22now-6h%22%2C%22to%22%3A%22now%22%7D%7D%7D'
+      - name: Tempo
+        uid: tempo
+        type: tempo
+        access: proxy
+        url: http://tempo.observability.svc:3200
+        editable: false
+        jsonData:
+          tracesToLogsV2:
+            datasourceUid: loki
+            spanStartTimeShift: -5m
+            spanEndTimeShift: 5m
+            customQuery: true
+            query: '{service_name="$${__span.tags["service.name"]}"} | trace_id="$${__trace.traceId}"'
+          tracesToMetrics:
+            datasourceUid: prometheus
+          lokiSearch:
+            datasourceUid: loki
+          nodeGraph:
+            enabled: false
+      - name: Loki
+        uid: loki
+        type: loki
+        access: proxy
+        url: http://loki.observability.svc:3100
+        editable: false
+        jsonData:
+          maxLines: 1000
+          derivedFields:
+            # Запись OTLP: trace_id — структурные метаданные (Loki 3).
+            - name: trace_id
+              matcherType: label
+              matcherRegex: trace_id
+              datasourceUid: tempo
+              url: '$${__value.raw}'
+              urlDisplayLabel: Трасса в Tempo
+            # Журнал stdout в формате JSON (internal/platform/otel, log.go).
+            - name: trace_id_json
+              matcherType: regex
+              matcherRegex: '"trace_id":"(\w+)"'
+              datasourceUid: tempo
+              url: '$${__value.raw}'
+              urlDisplayLabel: Трасса в Tempo
+      - name: Alertmanager
+        uid: alertmanager
+        type: alertmanager
+        access: proxy
+        url: http://alertmanager.observability.svc:9093
+        editable: false
+        jsonData:
+          implementation: prometheus
+          handleGrafanaManagedAlerts: false
+
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+      - name: alveola
+        folder: Alveola
+        type: file
+        disableDeletion: true
+        editable: false
+        allowUiUpdates: false
+        options:
+          path: /var/lib/grafana/dashboards/alveola
+
+dashboardsConfigMaps:
+  alveola: alveola-dashboards

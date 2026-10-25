@@ -1,0 +1,16 @@
+# Стенд k3d проверки стека (scripts/test-observability.sh): S3 — RustFS
+# пространства имён s3 без TLS.
+tempo:
+  memBallastSizeMbs: 0
+  resources:
+    requests:
+      cpu: 20m
+      memory: 128Mi
+    limits:
+      memory: 768Mi
+  storage:
+    trace:
+      s3:
+        insecure: true
+persistence:
+  size: 1Gi

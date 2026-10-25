@@ -60,8 +60,11 @@ GO_DIRS = ("internal", "cmd")
 DATASOURCE = "${datasource}"
 RELEASES = "alveola:release_started:5m"
 
-# Метки цели опроса, которые Prometheus добавляет к каждому ряду.
-TARGET_LABELS = {"job", "instance"}
+# Метки цели опроса, которые Prometheus добавляет к каждому ряду: job и
+# instance — всегда; namespace, pod и rollouts_pod_template_hash (хэш
+# шаблона пода Argo Rollouts, R2.5.7) — переразметкой задания alveola
+# (deploy/observability/values/prometheus.yaml, R2.6.1).
+TARGET_LABELS = {"job", "instance", "namespace", "pod", "rollouts_pod_template_hash"}
 # Метки области инструментирования экспортёра OpenTelemetry.
 SCOPE_LABELS = {"otel_scope_name", "otel_scope_version", "otel_scope_schema_url"}
 

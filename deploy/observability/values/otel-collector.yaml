@@ -1,0 +1,159 @@
+# OTel Collector пространства имён observability (R2.6.1; 13a, раздел 7):
+# чарт open-telemetry/opentelemetry-collector (версия — install.sh),
+# дистрибутив contrib (tail_sampling, k8s_attributes, redaction, transform
+# есть только в нём). Имена компонентов — новые (otlp_grpc, otlp_http,
+# k8s_attributes): прежние otlp, otlphttp, k8sattributes чарт переименовывает
+# сам (rewriteDeprecatedComponentNames).
+#
+# Приём — OTLP от SDK приложения (config.otel.endpoint чарта
+# deploy/helm/alveola: http://otel-collector.observability.svc:4317).
+# Трассы → Tempo, журнал → Loki (OTLP). Метрики приложения в Collector не
+# идут: соответствие SLO измеряется гистограммами Prometheus, второй
+# источник тех же рядов не нужен (internal/platform/otel, newMeterProvider).
+#
+# Одна реплика: tail sampling решает по трассе целиком, и все её спаны
+# должны прийти в один экземпляр. Масштабирование — второй слой
+# Collector с экспортёром loadbalancing по trace_id перед этим, когда
+# одной реплики перестанет хватать (12-deployment-plan.md, раздел 3:
+# observability — 1–2 реплики на компонент).
+fullnameOverride: otel-collector
+mode: deployment
+replicaCount: 1
+
+image:
+  repository: otel/opentelemetry-collector-contrib
+command:
+  name: otelcol-contrib
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 512Mi
+
+# k8s_attributes по адресу пода-отправителя добавляет k8s.namespace.name,
+# k8s.pod.name и имя Deployment — по ним Loki отбирает журнал пространства
+# имён (срок хранения, deploy/monitoring/loki/retention.yaml), а Grafana
+# переходит от трассы к журналу пода.
+presets:
+  kubernetesAttributes:
+    enabled: true
+
+ports:
+  otlp:
+    enabled: true
+    hostPort: null
+  otlp-http:
+    enabled: true
+    hostPort: null
+  jaeger-compact:
+    enabled: false
+  jaeger-thrift:
+    enabled: false
+  jaeger-grpc:
+    enabled: false
+  zipkin:
+    enabled: false
+  # Собственные метрики Collector (otelcol_*) — задание otel-collector
+  # Prometheus (values/prometheus.yaml).
+  metrics:
+    enabled: true
+
+config:
+  receivers:
+    jaeger: null
+    zipkin: null
+    prometheus: null
+    otlp:
+      protocols:
+        grpc:
+          endpoint: ${env:MY_POD_IP}:4317
+        http:
+          endpoint: ${env:MY_POD_IP}:4318
+
+  processors:
+    # Метка namespace — та, что в селекторе срока хранения Loki
+    # (deploy/monitoring/loki/retention.yaml) и в индексных метках Loki
+    # (values/loki.yaml, otlp_config).
+    resource/namespace:
+      attributes:
+        - key: namespace
+          from_attribute: k8s.namespace.name
+          action: upsert
+
+    # Запрет ПДн в атрибутах спанов и журнала (13a, раздел 7, правило 3):
+    # Tempo и Loki не входят в контур обработки ПДн. Ключи с адресом
+    # электронной почты, телефоном, push-токеном и значением телеметрии
+    # удаляются целиком — по шаблону имени, чтобы новое поле с тем же
+    # смыслом не прошло мимо перечня. Допустимы tenant_id, device_id,
+    # rule_id, alert_id.
+    attributes/pii:
+      actions:
+        - pattern: (?i)(^|[._])(e-?mail|phone|phone_number|msisdn|push[._-]?token|fcm[._-]?token|apns[._-]?token|telemetry[._]value|reading[._]value)($|[._])
+          action: delete
+    # Значения, похожие на адрес электронной почты или телефон (+7 с
+    # разделителями либо 11 цифр с 7 или 8 в начале — не часть
+    # идентификатора), в любых
+    # оставшихся атрибутах (в том числе с непредусмотренным именем)
+    # маскируются: ошибка разработчика не выносит ПДн в Tempo и Loki.
+    redaction/pii:
+      allow_all_keys: true
+      blocked_values:
+        - '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+        - '\+7[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}'
+        - '\b[78]\d{10}\b'
+      summary: silent
+    # Тело записи журнала — то же маскирование (redaction смотрит только
+    # атрибуты).
+    transform/pii:
+      error_mode: ignore
+      log_statements:
+        - context: log
+          statements:
+            - replace_pattern(log.body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "****")
+            - replace_pattern(log.body, "\\+7[\\s(-]*\\d{3}[\\s)-]*\\d{3}[\\s-]*\\d{2}[\\s-]*\\d{2}", "****")
+            - replace_pattern(log.body, "\\b[78]\\d{10}\\b", "****")
+
+    # Только tail-based sampling (13a, раздел 7, правило 2): SDK отправляет
+    # все спаны (ParentBased, sample_ratio 1.0), решение — по трассе
+    # целиком: все трассы с ошибкой, все длиннее P99 клиентского API
+    # (500 мс, 07-slo-catalog.md, раздел 3) и 1 % остальных.
+    tail_sampling:
+      decision_wait: 10s
+      num_traces: 50000
+      expected_new_traces_per_sec: 100
+      policies:
+        - name: errors
+          type: status_code
+          status_code:
+            status_codes: [ERROR]
+        - name: slow
+          type: latency
+          latency:
+            threshold_ms: 500
+        - name: baseline
+          type: probabilistic
+          probabilistic:
+            sampling_percentage: 1
+
+  exporters:
+    debug: null
+    otlp_grpc/tempo:
+      endpoint: tempo.observability.svc:4317
+      tls:
+        insecure: true
+    otlp_http/loki:
+      endpoint: http://loki.observability.svc:3100/otlp
+
+  service:
+    pipelines:
+      metrics: null
+      traces:
+        receivers: [otlp]
+        processors: [memory_limiter, k8s_attributes, resource/namespace, attributes/pii, redaction/pii, tail_sampling, batch]
+        exporters: [otlp_grpc/tempo]
+      logs:
+        receivers: [otlp]
+        processors: [memory_limiter, k8s_attributes, resource/namespace, attributes/pii, redaction/pii, transform/pii, batch]
+        exporters: [otlp_http/loki]

@@ -1,0 +1,375 @@
+# Сетевые политики пространства имён observability (R2.6.1;
+# 12-deployment-plan.md, раздел 1.1): как во всех пространствах имён
+# платформы, по умолчанию запрещено всё, входящие и исходящие (R1.8.6,
+# G2-52), разрешения — явно, каждому компоненту стека
+# (deploy/observability/values). Соседи из других пространств имён — пара
+# namespaceSelector + podSelector в одном элементе списка (оба условия
+# сразу); пространство имён отбирается по неизменяемой метке
+# kubernetes.io/metadata.name. Внешние адреса (объектное хранилище, API
+# Kubernetes, kubelet узлов) — только портом: NetworkPolicy не знает имён
+# хостов, а адреса узлов и API не постоянны; сужение по именам —
+# сеткой (R2.1.4).
+#
+# Входящие в поды платформы от стека открывают их собственные политики:
+# служебный порт приложения — networkPolicy.metricsFrom чарта
+# (deploy/helm/alveola), Keycloak, EMQX и PostgreSQL —
+# deploy/staging/networkpolicy.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+# DNS — всем подам стека: адреса сервисов и внешних хранилищ по имени.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# OTel Collector: OTLP от сервисов платформы (gRPC 4317, HTTP 4318;
+# приложение — gateway, выделяемые на R2.5 сервисы — свои пространства
+# имён), собственные метрики 8888 — Prometheus. Исходящие: Tempo (OTLP
+# gRPC), Loki (OTLP HTTP), API Kubernetes (k8s_attributes: метаданные
+# подов-отправителей).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-otel-collector
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: opentelemetry-collector
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [gateway, identity, tenant, devices, telemetry, monitoring-rules, notifications,
+                  platform-admin, scheduler, platform-services, data]
+      ports:
+        - port: 4317
+        - port: 4318
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 8888
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tempo
+      ports:
+        - port: 4317
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+      ports:
+        - port: 3100
+    - ports:
+        - port: 443
+        - port: 6443
+---
+# Tempo: приём трасс от Collector, запросы Grafana. Исходящие —
+# объектное хранилище (S3, 443); memberlist и gRPC — сам с собой.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-tempo
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: tempo
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - port: 3200
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tempo
+      ports:
+        - port: 7946
+        - port: 9095
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tempo
+      ports:
+        - port: 7946
+        - port: 9095
+    - ports:
+        - port: 443
+---
+# Loki: приём журнала OTLP от Collector, запросы Grafana. Исходящие —
+# объектное хранилище (S3, 443); memberlist и gRPC compactor — сам с собой.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-loki
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loki
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 3100
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - port: 3100
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+      ports:
+        - port: 3100
+        - port: 7946
+        - port: 9095
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+      ports:
+        - port: 3100
+        - port: 7946
+        - port: 9095
+    - ports:
+        - port: 443
+---
+# Prometheus: запросы Grafana. Исходящие — цели опроса
+# (deploy/observability/values/prometheus.yaml, extraScrapeConfigs):
+# приложение (gateway, ops 9090), Keycloak (identity, management 9000),
+# EMQX (devices, 18083), PostgreSQL (data, metrics 9187), kube-state-metrics
+# и Collector; Alertmanager; API Kubernetes (обнаружение целей) и kubelet
+# узлов (10250).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - port: 9090
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 9090
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - port: 9000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: emqx
+      ports:
+        - port: 18083
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 9187
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: kube-state-metrics
+      ports:
+        - port: 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 8888
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - port: 9093
+    - ports:
+        - port: 443
+        - port: 6443
+        - port: 10250
+---
+# Alertmanager: оповещения от Prometheus, чтение Grafana. Исходящие —
+# вебхук сводки состояния на служебном слушателе приложения (gateway,
+# ops 9090; deploy/monitoring/alertmanager/alveola.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alertmanager
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 9093
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: grafana
+      ports:
+        - port: 9093
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 9090
+---
+# kube-state-metrics: опрос Prometheus; исходящие — API Kubernetes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-kube-state-metrics
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kube-state-metrics
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 8080
+  egress:
+    - ports:
+        - port: 443
+        - port: 6443
+---
+# Grafana: входящих нет — интерфейс открывается через kubectl
+# port-forward (трафик через kubelet политикой не ограничивается).
+# Исходящие — источники данных.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-grafana
+  namespace: observability
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 9090
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tempo
+      ports:
+        - port: 3200
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: loki
+      ports:
+        - port: 3100
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alertmanager
+      ports:
+        - port: 9093

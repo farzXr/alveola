@@ -210,8 +210,12 @@ config:
     base_url: http://keycloak.identity.svc:8080
     realm: alveola
     client_id: alveola-admin
+  # OTel Collector стека наблюдаемости (R2.6.1, deploy/observability):
+  # трассы и журнал по OTLP/gRPC; исходящие к нему открыты в
+  # networkPolicy.dependencies. Без Collector экспорт копится в буфере и
+  # отбрасывается — запросы это не задерживает.
   otel:
-    endpoint: ""
+    endpoint: http://otel-collector.observability.svc:4317
   # Движок авторизации (R1.3.1; deploy/staging/permify.yaml): HTTP API в
   # пространстве имён identity, арендатор по умолчанию. Ключ — ALVEOLA_PERMIFY__TOKEN
   # секретов приложения и задачи миграций (install.sh).

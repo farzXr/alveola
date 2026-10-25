@@ -434,6 +434,9 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 	@# ArgoCD (R2.1.1): проект и приложение staging (подстановки @…@ —
 	@# строки, схеме они не мешают) и значения чарта argo-cd.
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/argocd/project.yaml deploy/argocd/staging/application.yaml
+	@# Стек наблюдаемости (R2.6.1): сетевые политики observability и
+	@# манифесты стенда проверки make test-observability.
+	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/observability/networkpolicy.yaml test/observability/k8s/*.yaml
 
 # Описания облачной инфраструктуры (R2.1.1, deploy/tofu): формат, проверка
 # конфигурации, модульные тесты tofu test (поставщики — заглушки
@@ -568,9 +571,14 @@ firmware-sign: dev-firmware-keys ## Подписать образ прошивк
 
 # --- Шаг 11. Integration ----------------------------------------------
 
+# Предел времени на пакет (R2.6.1): умолчание go test — 10 минут, а пакет
+# cmd/alveola с ростом набора идёт 500–600 с при -p 6 (в R2.7 — падение по
+# пределу на 603 с). Предел ловит зависший тест, а не медленный пакет.
+TEST_INTEGRATION_TIMEOUT ?= 20m
+
 .PHONY: test-integration
 test-integration: ## Шаг 11: модульные и интеграционные тесты (testcontainers, нужен Docker)
-	$(GO) test -race -tags=integration ./...
+	$(GO) test -race -tags=integration -timeout $(TEST_INTEGRATION_TIMEOUT) ./...
 
 # --- Шаг 12. Tenant isolation -----------------------------------------
 
@@ -815,6 +823,14 @@ verify-image: image-ref-check ## Шаг 9: подпись и перечень с
 # Учебный кластер политики допуска (TC-NFR-SEC8-01): k3d с Kyverno и
 # политиками deploy/policy, подпись ключом cosign, федерация OIDC с
 # издателем-заглушкой (scripts/test-admission.sh). Нужны Docker и сеть.
+# Стек наблюдаемости (R2.6.1): учебный кластер k3d — тот же
+# deploy/observability/install.sh, источник запросов
+# test/observability/emitter; корреляция exemplar → трасса → журнал, tail
+# sampling, вырезание ПДн, источники данных Grafana, сетевые политики.
+.PHONY: test-observability
+test-observability: ## Стек наблюдаемости на учебном кластере k3d: exemplar → трасса в Tempo → журнал в Loki, tail sampling, ПДн, Grafana
+	bash scripts/test-observability.sh
+
 .PHONY: test-admission
 test-admission: ## Шаг 9: учебный кластер — неподписанный образ не запускается, конвейер запускает только образы и Secret чарта (k3d, Kyverno)
 	KYVERNO_CHART_VERSION=$(KYVERNO_CHART_VERSION) COSIGN=$(COSIGN) bash scripts/test-admission.sh

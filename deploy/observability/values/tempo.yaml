@@ -1,0 +1,50 @@
+# Tempo пространства имён observability (R2.6.1; 13a, раздел 7): чарт
+# grafana-community/tempo (версия — install.sh), монолитный режим — одна
+# реплика (12-deployment-plan.md, раздел 3). Блоки трасс — в бакете
+# объектного хранилища (deploy/tofu, observability_buckets.traces);
+# адрес, регион, имя бакета и ключ — переменные окружения из Secret
+# observability-s3 (install.sh), подставляет их сам Tempo
+# (-config.expand-env).
+fullnameOverride: tempo
+replicas: 1
+
+tempo:
+  reportingEnabled: false
+  # 14 суток: трасса нужна для разбора инцидента, а не для отчётности
+  # (соответствие SLO — по гистограммам Prometheus). Разбор по
+  # 13-runbook.md, раздел 5, начинается в часы реакции, а постмортем —
+  # в течение недели; ещё неделя — запас.
+  retention: 336h
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1536Mi
+  extraArgs:
+    config.expand-env: "true"
+  extraEnvFrom:
+    - secretRef:
+        name: observability-s3
+  storage:
+    trace:
+      backend: s3
+      s3:
+        bucket: ${S3_TRACES_BUCKET}
+        endpoint: ${S3_ENDPOINT}
+        region: ${S3_REGION}
+        access_key: ${S3_ACCESS_KEY_ID}
+        secret_key: ${S3_SECRET_ACCESS_KEY}
+        forcepathstyle: true
+        insecure: false
+      wal:
+        path: /var/tempo/wal
+  # Приём — OTLP/gRPC от Collector. Приёмники jaeger чарт требует сам
+  # (шаблон сервиса); сетевая политика открывает Tempo только порт 4317
+  # для Collector и 3200 для Grafana (deploy/observability/networkpolicy.yaml).
+
+# Журнал предзаписи и незавершённые блоки — на томе: перезапуск пода не
+# теряет трассы последних минут.
+persistence:
+  enabled: true
+  size: 10Gi

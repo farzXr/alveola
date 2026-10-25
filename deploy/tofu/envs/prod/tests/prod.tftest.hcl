@@ -33,4 +33,8 @@ run "plan" {
     condition     = module.cluster.buckets.backups == "alveola-backups-prod"
     error_message = "бакет копий prod"
   }
+  assert {
+    condition     = module.cluster.observability_buckets.logs == "alveola-logs-prod" && module.cluster.observability_buckets.traces == "alveola-traces-prod"
+    error_message = "бакеты журналов и трасс prod (R2.6.1)"
+  }
 }

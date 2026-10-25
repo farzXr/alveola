@@ -1,0 +1,86 @@
+# Источник запросов, трасс и журнала стенда (test/observability/emitter) в
+# пространстве имён приложения gateway с метками подов чарта
+# deploy/helm/alveola: его сетевая политика (templates/networkpolicy.yaml,
+# порождается scripts/test-observability.sh) и задание опроса alveola
+# Prometheus применяются к нему, как к alveola serve.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alveola
+  namespace: gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alveola
+      app.kubernetes.io/instance: alveola
+      app.kubernetes.io/component: server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: alveola
+        app.kubernetes.io/instance: alveola
+        app.kubernetes.io/component: server
+        # Как у подов Argo Rollouts (R2.5.7): метка шаблона, которую
+        # задание опроса переносит в rollouts_pod_template_hash.
+        rollouts-pod-template-hash: emitter1
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: emitter
+          image: alveola-obs-emitter:dev
+          imagePullPolicy: Never
+          env:
+            - name: OTEL_ENDPOINT
+              value: http://otel-collector.observability.svc:4317
+            - name: EMIT_RPS
+              value: "5"
+            - name: EMIT_ERROR_RATIO
+              value: "0.02"
+          ports:
+            - name: http
+              containerPort: 8000
+            - name: ops
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: ops
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alveola
+  namespace: gateway
+spec:
+  selector:
+    app.kubernetes.io/name: alveola
+    app.kubernetes.io/component: server
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+    - name: ops
+      port: 9090
+      targetPort: ops

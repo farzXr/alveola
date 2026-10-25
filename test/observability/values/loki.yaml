@@ -1,0 +1,15 @@
+# Стенд k3d проверки стека (scripts/test-observability.sh): S3 — RustFS
+# пространства имён s3 без TLS.
+loki:
+  storage:
+    s3:
+      insecure: true
+singleBinary:
+  persistence:
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 20m
+      memory: 128Mi
+    limits:
+      memory: 768Mi

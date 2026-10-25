@@ -154,3 +154,20 @@ variable "labels" {
   type        = map(string)
   default     = {}
 }
+
+# Бакеты стека наблюдаемости (R2.6.1, observability.tf). null — бакеты не
+# создаются (окружение без кластерного стека).
+variable "observability_buckets" {
+  description = "Имена бакетов стека наблюдаемости в рабочем пуле: журналы Loki и трассы Tempo; null — не создавать"
+  type = object({
+    logs   = string
+    traces = string
+  })
+  default = null
+
+  validation {
+    condition = var.observability_buckets == null || alltrue([for b in [try(var.observability_buckets.logs, ""), try(var.observability_buckets.traces, "")] :
+    can(regex("^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", b))])
+    error_message = "observability_buckets: имена бакетов S3 — строчные буквы, цифры, дефис, 3–63 символа."
+  }
+}

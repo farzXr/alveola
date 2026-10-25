@@ -1,7 +1,7 @@
 # Технологический стек
 
 **Проект:** Alveola
-**Версия документа:** 1.8
+**Версия документа:** 1.9
 **Связанные документы:** SA (`docs/SA/`), `03-srs.md`, `11-cicd-and-environments.md`, `10-test-strategy.md`, `12-deployment-plan.md`, `08-threat-model-and-data-protection.md`, `16-roadmap-backlog.md`
 
 > **Назначение документа.** Предыдущие документы комплекта фиксируют
@@ -149,8 +149,8 @@ Device Identity — за принадлежность устройства ор�
 | PKI устройств | smallstep/step-ca | 0.28.x | Apache 2.0 | FR-17c: выпуск, ротация, отзыв сертификатов |
 | Секреты | OpenBao; External Secrets Operator | 2.7.x; чарт 2.14.x | MPL 2.0; Apache 2.0 | Раздел 11.4; с R2.1.4 |
 | Feature flags | OpenFeature + flagd | flagd 0.11.x (реализация — 0.16, раздел 11.2) | Apache 2.0 | Включение по организации (`11-cicd`, раздел 1) |
-| Метрики | Prometheus + Grafana | Prometheus 3.x, Grafana 11.x | Apache 2.0 / AGPL 3.0 | Зафиксировано в SA |
-| Трассировка | OTel Collector → Grafana Tempo | Tempo 2.6.x | Apache 2.0 | О-6, корреляция exemplar → трейс → лог |
+| Метрики | Prometheus + Grafana | Prometheus 3.x, Grafana 13.x | Apache 2.0 / AGPL 3.0 | Зафиксировано в SA |
+| Трассировка | OTel Collector (дистрибутив contrib) → Grafana Tempo | Collector 0.16x, Tempo 2.10.x | Apache 2.0 | О-6, корреляция exemplar → трейс → лог |
 | Логи | OTel Collector → Grafana Loki | Loki 3.x | AGPL 3.0 | Единый UI с метриками и трейсами |
 | Объектное хранилище | S3-совместимое хранилище Selectel: пилот — пул `ru-3` (Санкт-Петербург); с R2 — рабочие объекты в многозонном пуле `ru-6` (Москва), резервные копии и архив журнала предзаписи — в пуле `ru-1` (Санкт-Петербург, регион восстановления) | — | — | Выгрузки FR-46, образы прошивки, резервные копии с Object Lock (Compliance, 35 дней — M-72, M-73). Копии пишутся сразу в бакеты региона восстановления: встроенной межрегиональной репликации бакетов у провайдера нет (ОВ-6, R2.0.1) |
 | Резервные копии PostgreSQL | Barman Cloud Plugin для CloudNativePG | 0.15.x | Apache 2.0 | Суточная копия кластера и архив журнала предзаписи в бакет РФ; замена встроенного `barmanObjectStore`; требует cert-manager |
@@ -1536,3 +1536,4 @@ P95 «приём → тревога» достигал 29 с; при 50 — ме
 | 1.6 | 2026-10-26. R2.1.4: раздел 2.2 — версии OpenBao 2.7.x, External Secrets Operator, Istio 1.31.3 и Gateway API 1.6.0; раздел 11.4 — OpenBao: raft из трёх узлов, статический ключ распечатывания, хранилища секретов и ключей организаций (порт `crypto.KeyStore`), собственный клиент; раздел 11.5 — Redis Sentinel в `staging` и `prod` |
 | 1.7 | 2026-11-01. R2.2.3: разделы 2 и 4.1 — версия `hamba/avro/v2` 2.31.0 и принятый риск GO-2026-5046, -5047, -5048 до 2027-01-31 |
 | 1.8 | 2026-11-01. R2.2.5: реализация моста MQTT → Kafka (раздел 4.4): чарт, образ, что клиент коннектора подтверждает до записи в Kafka |
+| 1.9 | 2026-10-26. R2.6.1: версии раздела 2 — Grafana 13.x (линия 11.x к развёртыванию стека в R2.6 без исправлений безопасности), Tempo 2.10.x (вместо 2.6.x, той же мажорной линии 2), Collector — дистрибутив contrib (tail sampling, k8s_attributes, redaction есть только в нём) |

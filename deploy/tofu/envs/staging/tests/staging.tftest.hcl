@@ -29,4 +29,8 @@ run "plan" {
     condition     = module.cluster.buckets.backups == "alveola-backups-staging"
     error_message = "бакет копий staging"
   }
+  assert {
+    condition     = module.cluster.observability_buckets.logs == "alveola-logs-staging" && module.cluster.observability_buckets.traces == "alveola-traces-staging"
+    error_message = "бакеты журналов и трасс staging (R2.6.1)"
+  }
 }

@@ -1,0 +1,240 @@
+# Prometheus, Alertmanager и kube-state-metrics пространства имён
+# observability (R2.6.1): чарт prometheus-community/prometheus (версия —
+# deploy/observability/install.sh). Правила — deploy/monitoring/prometheus
+# (ConfigMap alveola-prometheus-rules), маршруты Alertmanager —
+# deploy/monitoring/alertmanager/alveola.yaml (install.sh передаёт их
+# значением alertmanager.config).
+#
+# Соответствие SLO измеряется гистограммами Prometheus (13a, раздел 7,
+# правило 1): exemplar приложения (trace_id и span_id в формате
+# OpenMetrics) хранит exemplar-storage — по нему Grafana переходит от точки
+# графика к трассе в Tempo и журналу в Loki.
+server:
+  fullnameOverride: prometheus
+  extraFlags:
+    - web.enable-lifecycle
+    - enable-feature=exemplar-storage
+  global:
+    # 15 с: окно 5 мин быстрых правил скорости расходования бюджета
+    # (07-slo-catalog.md, раздел 2.1) — 20 точек.
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    evaluation_interval: 30s
+  exemplars:
+    max_exemplars: 100000
+  # 35 суток: окно бюджета ошибок 30 суток (07-slo-catalog.md, раздел 2)
+  # плюс неделя на разбор после его конца.
+  retention: 35d
+  persistentVolume:
+    size: 20Gi
+  resources:
+    requests:
+      cpu: 300m
+      memory: 1536Mi
+    limits:
+      memory: 3Gi
+  # Правила deploy/monitoring/prometheus/*.rules.yaml (без тестов) —
+  # ConfigMap, который создаёт install.sh; перезагрузку по смене файлов
+  # выполняет configmap-reload чарта.
+  extraConfigmapMounts:
+    - name: alveola-rules
+      mountPath: /etc/alveola/rules
+      subPath: ""
+      configMap: alveola-prometheus-rules
+      readOnly: true
+  # Сеть — deploy/observability/networkpolicy.yaml (одним файлом со
+  # всеми компонентами пространства имён).
+  service:
+    servicePort: 9090
+
+configmapReload:
+  prometheus:
+    extraConfigmapMounts:
+      - name: alveola-rules
+        mountPath: /etc/alveola/rules
+        subPath: ""
+        configMap: alveola-prometheus-rules
+        readOnly: true
+    extraVolumeDirs:
+      - /etc/alveola/rules
+
+serverFiles:
+  prometheus.yml:
+    rule_files:
+      - /etc/alveola/rules/*.rules.yaml
+
+# Задания опроса по умолчанию выключены: kubernetes-pods и
+# kubernetes-service-endpoints опросили бы поды приложения (аннотации
+# prometheus.io/*) вторым заданием — ряды удвоились бы в суммах правил.
+# Задания платформы — extraScrapeConfigs ниже (deploy/monitoring/README.md,
+# «Задания опроса»).
+scrapeConfigs:
+  prometheus:
+    enabled: true
+  kubernetes-api-servers:
+    enabled: false
+  kubernetes-nodes:
+    enabled: false
+  kubernetes-nodes-cadvisor:
+    enabled: false
+  kubernetes-service-endpoints:
+    enabled: false
+  kubernetes-service-endpoints-slow:
+    enabled: false
+  prometheus-pushgateway:
+    enabled: false
+  kubernetes-services:
+    enabled: false
+  kubernetes-pods:
+    enabled: false
+  kubernetes-pods-slow:
+    enabled: false
+
+extraScrapeConfigs: |
+  # Приложение: служебный слушатель (порт ops 9090) подов alveola
+  # пространства имён gateway — serve обоих слотов prod (R0.10.5) и
+  # публикаторы отношений (R1.3.2). Роль pod, а не endpoints сервиса
+  # alveola: публикаторы за сервисом не стоят. Метка
+  # rollouts_pod_template_hash — хэш шаблона пода Argo Rollouts
+  # (R2.5.7; 11-cicd-and-environments.md, раздел 3.2): по ней анализ
+  # выката сравнивает новую версию с прежней (записи
+  # alveola:*_by_revision правил deploy/monitoring/prometheus).
+  - job_name: alveola
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [gateway]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_annotation_prometheus_io_scrape, __meta_kubernetes_pod_container_port_name]
+        regex: alveola;true;ops
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: rollouts_pod_template_hash
+  # Брокер: счётчик правила telemetry_received (deploy/emqx/emqx.conf).
+  - job_name: emqx
+    metrics_path: /api/v5/prometheus/data_integration
+    static_configs:
+      - targets: ["emqx.devices.svc:18083"]
+  # Счётчики брокера: подключения и вытеснения сессий (AL-DEVICE-DUP).
+  - job_name: emqx-stats
+    metrics_path: /api/v5/prometheus/stats
+    static_configs:
+      - targets: ["emqx.devices.svc:18083"]
+  # PostgreSQL: менеджер экземпляра CloudNativePG, порт metrics (9187).
+  - job_name: cnpg
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [data]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster, __meta_kubernetes_pod_container_port_name]
+        regex: alveola-pg;metrics
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+  # Keycloak: порт management (AL-KC-AVAIL, AL-AUTH-FAIL).
+  - job_name: keycloak
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [identity]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: keycloak;management
+        action: keep
+  # Состояние объектов Kubernetes (kube_cronjob_* — AL-BACKUP-AGE): метки
+  # namespace и cronjob ряда — объекта, а не цели опроса (honor_labels).
+  - job_name: kube-state-metrics
+    honor_labels: true
+    kubernetes_sd_configs:
+      - role: service
+        namespaces:
+          names: [observability]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_service_label_app_kubernetes_io_name, __meta_kubernetes_service_port_name]
+        regex: kube-state-metrics;http
+        action: keep
+  # kubelet узлов (порт 10250, право nodes/metrics ClusterRole чарта):
+  # заполнение томов kubelet_volume_stats_* — прогноз места PostgreSQL
+  # (09-reliability-model.md, раздел 3.2). Сертификат kubelet в
+  # управляемом кластере самоподписан узлом — проверка имени отключена,
+  # как в задании kubernetes-nodes чарта; доступ — по ключу ServiceAccount.
+  - job_name: kubelet
+    scheme: https
+    tls_config:
+      ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+      insecure_skip_verify: true
+    bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    kubernetes_sd_configs:
+      - role: node
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_node_name]
+        target_label: node
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: kubelet_volume_stats_.*
+        action: keep
+  # OTel Collector: принятые, отклонённые и отброшенные спаны и записи
+  # (otelcol_*), решения tail sampling.
+  - job_name: otel-collector
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [observability]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: opentelemetry-collector;metrics
+        action: keep
+
+alertmanager:
+  enabled: true
+  fullnameOverride: alertmanager
+  persistence:
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  # Ключ вебхука сводки состояния (deploy/monitoring/README.md,
+  # «Страница состояния платформы»): Secret alveola-status-webhook создаёт
+  # install.sh. optional — Alertmanager запускается и без него, вебхук
+  # тогда отказывает (install.sh предупреждает).
+  extraSecretMounts:
+    - name: alveola-status-webhook
+      mountPath: /etc/alertmanager/secrets/alveola-status-webhook
+      subPath: ""
+      secretName: alveola-status-webhook
+      readOnly: true
+      optional: true
+
+kube-state-metrics:
+  enabled: true
+  fullnameOverride: kube-state-metrics
+  # Только используемые правилами объекты: меньше рядов и прав.
+  collectors:
+    - cronjobs
+    - jobs
+    - persistentvolumeclaims
+    - pods
+    - deployments
+    - statefulsets
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+prometheus-node-exporter:
+  enabled: false
+
+prometheus-pushgateway:
+  enabled: false

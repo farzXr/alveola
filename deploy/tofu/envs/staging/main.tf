@@ -95,4 +95,9 @@ module "cluster" {
     firmware = "alveola-firmware-staging"
     exports  = "alveola-exports-staging"
   }
+  # Журналы Loki и трассы Tempo (R2.6.1, deploy/observability).
+  observability_buckets = {
+    logs   = "alveola-logs-staging"
+    traces = "alveola-traces-staging"
+  }
 }

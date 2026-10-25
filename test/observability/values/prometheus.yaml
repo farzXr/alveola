@@ -1,0 +1,15 @@
+# Стенд k3d проверки стека (scripts/test-observability.sh): поверх
+# deploy/observability/values/prometheus.yaml — малые ресурсы и тома.
+server:
+  retention: 1d
+  persistentVolume:
+    size: 1Gi
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+alertmanager:
+  persistence:
+    size: 100Mi

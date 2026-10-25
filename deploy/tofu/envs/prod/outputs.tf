@@ -7,3 +7,8 @@ output "cluster" {
     buckets     = module.cluster.buckets
   }
 }
+
+output "observability" {
+  description = "Бакеты стека наблюдаемости (R2.6.1): журналы Loki и трассы Tempo — для deploy/observability/install.sh"
+  value       = module.cluster.observability_buckets
+}

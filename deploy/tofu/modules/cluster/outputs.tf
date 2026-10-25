@@ -22,3 +22,12 @@ output "buckets" {
     exports        = aws_s3_bucket.exports.bucket
   }
 }
+
+output "observability_buckets" {
+  description = "Бакеты стека наблюдаемости (R2.6.1): журналы Loki и трассы Tempo в рабочем пуле; null — не созданы"
+  value = var.observability_buckets == null ? null : {
+    logs   = aws_s3_bucket.logs[0].bucket
+    traces = aws_s3_bucket.traces[0].bucket
+    region = var.region
+  }
+}
