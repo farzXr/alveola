@@ -8,7 +8,8 @@
 # ClusterIssuer letsencrypt — как в prod; удостоверяющий центр устройств
 # step-ca (R1.1.1): материал PKI из каталога офлайн-процедуры; движок
 # авторизации Permify (R1.3.1): база и ключи; политика допуска (R1.8.1):
-# Kyverno и политики deploy/policy. Выполняет администратор
+# Kyverno и политики deploy/policy; пространства имён по
+# 12-deployment-plan.md, раздел 1.1, и ArgoCD (R2.1.1). Выполняет администратор
 # кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
 # нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
@@ -23,7 +24,27 @@
 #     deploy/staging/install.sh
 #
 # Переменные:
-#   NAMESPACE             пространство имён приложения (alveola, R0.0.4)
+#   Пространства имён (R2.1.1; 12-deployment-plan.md, раздел 1.1) —
+#   deploy/staging/namespaces.yaml, имена постоянны: gateway —
+#   приложение, identity — Keycloak и Permify, devices — EMQX,
+#   platform-services — step-ca, data — хранилища и копии,
+#   notifications — SMTP-заглушка staging. Каждый Secret и ConfigMap
+#   создаётся в пространстве имён того, кто его читает (ns_of ниже).
+#   До запуска в gateway должен быть секрет забора образов registry-pull
+#   (R0.0.4, шаг 6; namespaces.yaml применяется командой из
+#   R2.1.1, раздел 3), а права конвейера — deploy/ci/ci-deployer.sh.
+#
+#   ARGOCD_REPO_URL       репозиторий манифестов ArgoCD (R2.1.1; по
+#                         умолчанию https://github.com/<GITHUB_REPOSITORY>.git)
+#   ARGOCD_REVISION       ветка, которую синхронизирует приложение staging
+#                         (main)
+#   ARGOCD_REPO_USERNAME, ARGOCD_REPO_PASSWORD
+#                         вход в закрытый репозиторий (токен только
+#                         чтения); для открытого — не задаются. Только при
+#                         первом запуске: существующий секрет не меняется
+#   ARGOCD_IMAGE_TAG      тег образа для первой синхронизации приложения
+#                         staging (дальше тег задаёт задание deploy-staging
+#                         конвейера, make deploy-staging)
 #   STAGING_DEVICE_CIDRS  сети тестовых устройств через запятую: только
 #                         им открыт слушатель устройств 8883 (mTLS, R1.1.4);
 #                         пусто — балансировщик без ограничения
@@ -99,7 +120,15 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-NS="${NAMESPACE:-alveola}"
+# Пространства имён компонентов (deploy/staging/namespaces.yaml). Имена не
+# настраиваются: на них ссылаются сетевые политики, адреса сервисов в
+# значениях чарта и проект ArgoCD.
+NS_GATEWAY=gateway
+NS_IDENTITY=identity
+NS_DEVICES=devices
+NS_PLATFORM=platform-services
+NS_DATA=data
+NS_NOTIFICATIONS=notifications
 MANIFESTS="${MANIFESTS:-$ROOT/deploy/staging}"
 CNPG_VERSION="1.30.1"
 ALTINITY_VERSION="0.27.4"
@@ -113,6 +142,9 @@ TRAEFIK_CHART_VERSION="41.6.1"
 # Kyverno — политика допуска (R1.8.1): подпись образов платформы и права
 # конвейера; версия чарта — та же, что KYVERNO_CHART_VERSION в Makefile.
 KYVERNO_CHART_VERSION="3.9.1"
+# ArgoCD (R2.1.1; 12-deployment-plan.md, раздел 2): чарт argo-cd 10.10.2 —
+# Argo CD v3.5.4; значения — deploy/argocd/values.yaml.
+ARGOCD_CHART_VERSION="10.10.2"
 
 BACKUP_ENV="${BACKUP_ENV:-staging}"
 BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-https://s3.ru-3.storage.selcloud.ru}"
@@ -126,7 +158,37 @@ case "$BACKUP_ENV" in staging|prod) ;; *) echo "BACKUP_ENV: staging или prod,
 
 log() { printf '==> %s\n' "$*" >&2; }
 
-kubectl get namespace "$NS" >/dev/null
+# ns_of — пространство имён Secret и ConfigMap по имени: объект лежит там,
+# где его читают (под ссылается только на Secret своего пространства имён).
+# Пароли владельцев баз — в data: их читает оператор CloudNativePG
+# (managed.roles); Keycloak получает копию своего (keycloak-db) в identity.
+ns_of() {
+    case "$1" in
+        alveola-pg-owner|alveola-pg-app|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
+            echo "$NS_DATA" ;;
+        emqx|emqx-config)
+            echo "$NS_DEVICES" ;;
+        keycloak-admin|keycloak-clients|permify|smtp|keycloak-realms|keycloak-theme)
+            echo "$NS_IDENTITY" ;;
+        step-ca|step-ca-config|step-ca-templates)
+            echo "$NS_PLATFORM" ;;
+        # Центр серверов — Secret ClusterIssuer server-ca: cert-manager
+        # читает его из своего пространства имён (device-endpoint.yaml).
+        server-ca)
+            echo cert-manager ;;
+        alveola-app|alveola-migrate|alveola-publisher|step-ca-provisioner|load-staging|registry-pull|firmware-signing-keys|flagd-flags|device-pki)
+            echo "$NS_GATEWAY" ;;
+        *) echo "ns_of: пространство имён объекта $1 не задано" >&2; return 1 ;;
+    esac
+}
+
+# --- 0. Пространства имён (R2.1.1) ------------------------------------------
+log "пространства имён (deploy/staging/namespaces.yaml)"
+kubectl apply -f "$ROOT/deploy/staging/namespaces.yaml"
+kubectl -n "$NS_GATEWAY" get secret registry-pull >/dev/null 2>&1 || {
+    echo "нет секрета registry-pull в $NS_GATEWAY: секрет забора образов (R0.0.4, шаг 6) — до install.sh" >&2
+    exit 2
+}
 
 # --- 1. Операторы (кластерные ресурсы) ---------------------------------
 if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
@@ -162,6 +224,11 @@ if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
     helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno/ \
         --version "$KYVERNO_CHART_VERSION" -n kyverno --create-namespace \
         -f "$ROOT/deploy/policy/kyverno-values.yaml" --wait --timeout 10m
+
+    log "ArgoCD (чарт ${ARGOCD_CHART_VERSION})"
+    helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
+        --version "$ARGOCD_CHART_VERSION" -n argocd --create-namespace \
+        -f "$ROOT/deploy/argocd/values.yaml" --wait --timeout 10m
 fi
 
 # ClusterIssuer — после cert-manager (его CRD); кластерный ресурс, поэтому
@@ -180,10 +247,10 @@ kubectl apply -f "$ROOT/deploy/staging/cluster-issuer.yaml"
 # неподписанного образа будет отвергнут. Подписи в закрытом реестре
 # Kyverno читает ключом забора образов — копия registry-pull в kyverno.
 log "политика допуска: образы ${REGISTRY_URL}/alveola/*, подпись — ${GITHUB_REPOSITORY}"
-pull_config="$(kubectl -n "$NS" get secret registry-pull -o 'jsonpath={.data.\.dockerconfigjson}' | base64 -d)"
+pull_config="$(kubectl -n "$(ns_of registry-pull)" get secret registry-pull -o 'jsonpath={.data.\.dockerconfigjson}' | base64 -d)"
 kubectl -n kyverno create secret generic registry-pull --type=kubernetes.io/dockerconfigjson \
     --from-literal=.dockerconfigjson="$pull_config" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-POLICY_IMAGE_PREFIX="${REGISTRY_URL}/alveola" POLICY_NAMESPACE="$NS" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+POLICY_IMAGE_PREFIX="${REGISTRY_URL}/alveola" POLICY_NAMESPACE="$NS_GATEWAY" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
     python3 "$ROOT/deploy/policy/render.py" | kubectl apply -f -
 for p in imagevalidatingpolicy/alveola-verify-images validatingpolicy/alveola-ci-deployer; do
     kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true "$p" --timeout=120s
@@ -192,16 +259,16 @@ done
 # --- 2. Секреты ----------------------------------------------------------
 # Пароли создаются здесь и в репозиторий не попадают. Существующий секрет
 # не перезаписывается: смена пароля — отдельная процедура (13-runbook.md).
-secret_exists() { kubectl -n "$NS" get secret "$1" >/dev/null 2>&1; }
-secret_value() { kubectl -n "$NS" get secret "$1" -o "jsonpath={.data.$2}" | base64 -d; }
+secret_exists() { kubectl -n "$(ns_of "$1")" get secret "$1" >/dev/null 2>&1; }
+secret_value() { kubectl -n "$(ns_of "$1")" get secret "$1" -o "jsonpath={.data.$2}" | base64 -d; }
 # ensure_key дописывает ключ в существующий секрет, если его там нет:
 # задачи, вводящие новый раздел конфигурации (R0.4.2+), добавляют его
 # приложению без пересоздания секрета (существующие значения не меняются).
 ensure_key() {
     local secret="$1" key="$2" value="$3"
-    if [[ -z "$(kubectl -n "$NS" get secret "$secret" -o "jsonpath={.data.${key}}")" ]]; then
+    if [[ -z "$(kubectl -n "$(ns_of "$secret")" get secret "$secret" -o "jsonpath={.data.${key}}")" ]]; then
         log "секрет $secret: ключ $key"
-        kubectl -n "$NS" patch secret "$secret" --type merge \
+        kubectl -n "$(ns_of "$secret")" patch secret "$secret" --type merge \
             -p "{\"stringData\":{\"${key}\":\"${value}\"}}"
     fi
 }
@@ -209,36 +276,36 @@ rand() { openssl rand -hex 24; }
 # drop_key удаляет ключ из существующего секрета, если он там есть.
 drop_key() {
     local secret="$1" key="$2"
-    if secret_exists "$secret" && [[ -n "$(kubectl -n "$NS" get secret "$secret" -o "jsonpath={.data.${key//./\\.}}")" ]]; then
+    if secret_exists "$secret" && [[ -n "$(kubectl -n "$(ns_of "$secret")" get secret "$secret" -o "jsonpath={.data.${key//./\\.}}")" ]]; then
         log "секрет $secret: удаление ключа $key"
-        kubectl -n "$NS" patch secret "$secret" --type json -p "[{\"op\":\"remove\",\"path\":\"/data/${key}\"}]"
+        kubectl -n "$(ns_of "$secret")" patch secret "$secret" --type json -p "[{\"op\":\"remove\",\"path\":\"/data/${key}\"}]"
     fi
 }
 
 if ! secret_exists alveola-pg-owner; then
     log "секрет alveola-pg-owner"
-    kubectl -n "$NS" create secret generic alveola-pg-owner --type=kubernetes.io/basic-auth \
+    kubectl -n "$(ns_of alveola-pg-owner)" create secret generic alveola-pg-owner --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola_owner --from-literal=password="$(rand)"
 fi
 if ! secret_exists alveola-pg-app; then
     log "секрет alveola-pg-app"
-    kubectl -n "$NS" create secret generic alveola-pg-app --type=kubernetes.io/basic-auth \
+    kubectl -n "$(ns_of alveola-pg-app)" create secret generic alveola-pg-app --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola --from-literal=password="$(rand)"
 fi
 if ! secret_exists alveola-ch; then
     log "секрет alveola-ch"
-    kubectl -n "$NS" create secret generic alveola-ch --from-literal=password="$(rand)"
+    kubectl -n "$(ns_of alveola-ch)" create secret generic alveola-ch --from-literal=password="$(rand)"
 fi
 if ! secret_exists redis; then
     log "секрет redis"
-    kubectl -n "$NS" create secret generic redis --from-literal=password="$(rand)"
+    kubectl -n "$(ns_of redis)" create secret generic redis --from-literal=password="$(rand)"
 fi
 if ! secret_exists emqx; then
     log "секрет emqx"
     tmp="$(mktemp)"
     trap 'rm -f "$tmp"' EXIT
     printf 'user_id,password,is_superuser\nalveola-ingestion,%s,false\n' "$(rand)" > "$tmp"
-    kubectl -n "$NS" create secret generic emqx \
+    kubectl -n "$(ns_of emqx)" create secret generic emqx \
         --from-literal=node-cookie="$(rand)" \
         --from-literal=dashboard-password="$(rand)" \
         --from-file=auth-bootstrap.csv="$tmp"
@@ -253,31 +320,36 @@ ensure_key emqx api-keys "alveola-revoker:$(rand):administrator"
 # KC_*_CLIENT_SECRET, deploy/keycloak/README.md).
 if ! secret_exists keycloak-db; then
     log "секрет keycloak-db"
-    kubectl -n "$NS" create secret generic keycloak-db --type=kubernetes.io/basic-auth \
+    kubectl -n "$(ns_of keycloak-db)" create secret generic keycloak-db --type=kubernetes.io/basic-auth \
         --from-literal=username=keycloak --from-literal=password="$(rand)"
 fi
+# Копия для Keycloak (identity): пароль задаётся в одном месте — в data.
+kubectl -n "$NS_IDENTITY" create secret generic keycloak-db --type=kubernetes.io/basic-auth \
+    --from-literal=username="$(secret_value keycloak-db username)" \
+    --from-literal=password="$(secret_value keycloak-db password)" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 if ! secret_exists keycloak-admin; then
     log "секрет keycloak-admin"
-    kubectl -n "$NS" create secret generic keycloak-admin \
+    kubectl -n "$(ns_of keycloak-admin)" create secret generic keycloak-admin \
         --from-literal=username=admin --from-literal=password="$(rand)"
 fi
 if ! secret_exists keycloak-clients; then
     log "секрет keycloak-clients"
-    kubectl -n "$NS" create secret generic keycloak-clients \
+    kubectl -n "$(ns_of keycloak-clients)" create secret generic keycloak-clients \
         --from-literal=bff="$(rand)" --from-literal=support="$(rand)" --from-literal=admin="$(rand)"
 fi
 
 # Владелец базы stepca удостоверяющего центра устройств (R1.1.1).
 if ! secret_exists step-ca-db; then
     log "секрет step-ca-db"
-    kubectl -n "$NS" create secret generic step-ca-db --type=kubernetes.io/basic-auth \
+    kubectl -n "$(ns_of step-ca-db)" create secret generic step-ca-db --type=kubernetes.io/basic-auth \
         --from-literal=username=step_ca --from-literal=password="$(rand)"
 fi
 
 # Владелец базы permify движка авторизации (R1.3.1).
 if ! secret_exists permify-db; then
     log "секрет permify-db"
-    kubectl -n "$NS" create secret generic permify-db --type=kubernetes.io/basic-auth \
+    kubectl -n "$(ns_of permify-db)" create secret generic permify-db --type=kubernetes.io/basic-auth \
         --from-literal=username=permify --from-literal=password="$(rand)"
 fi
 
@@ -287,7 +359,7 @@ owner_pw="$(secret_value alveola-pg-owner password)"
 app_pw="$(secret_value alveola-pg-app password)"
 ch_pw="$(secret_value alveola-ch password)"
 mqtt_pw="$(secret_value emqx auth-bootstrap\\.csv | awk -F, '$1 == "alveola-ingestion" {print $2}')"
-pg_host="alveola-pg-rw.${NS}.svc"
+pg_host="alveola-pg-rw.${NS_DATA}.svc"
 
 # Permify (R1.3.1): адрес его базы и заранее выданные ключи — app (serve и
 # задача миграций: проверки и схема) и publisher (публикаторы отношений,
@@ -296,7 +368,7 @@ if ! secret_exists permify; then
     log "секрет permify"
     permify_app="$(rand)"
     permify_publisher="$(rand)"
-    kubectl -n "$NS" create secret generic permify \
+    kubectl -n "$(ns_of permify)" create secret generic permify \
         --from-literal=database-uri="postgres://permify:$(secret_value permify-db password)@${pg_host}:5432/permify?sslmode=require" \
         --from-literal=app-key="$permify_app" \
         --from-literal=publisher-key="$permify_publisher" \
@@ -305,7 +377,7 @@ fi
 
 if ! secret_exists alveola-app; then
     log "секрет alveola-app"
-    kubectl -n "$NS" create secret generic alveola-app \
+    kubectl -n "$(ns_of alveola-app)" create secret generic alveola-app \
         --from-literal=ALVEOLA_PG__DSN="postgres://alveola:${app_pw}@${pg_host}:5432/alveola?sslmode=require" \
         --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw" \
         --from-literal=ALVEOLA_MQTT__PASSWORD="$mqtt_pw" \
@@ -342,7 +414,7 @@ if [[ -n "${FIRMWARE_S3_ACCESS_KEY:-}" ]]; then
     ensure_key alveola-app ALVEOLA_OBJECTSTORE__ACCESS_KEY "$FIRMWARE_S3_ACCESS_KEY"
     ensure_key alveola-app ALVEOLA_OBJECTSTORE__SECRET_KEY "${FIRMWARE_S3_SECRET_KEY:?FIRMWARE_S3_SECRET_KEY обязателен вместе с FIRMWARE_S3_ACCESS_KEY}"
 fi
-[[ -n "$(kubectl -n "$NS" get secret alveola-app -o 'jsonpath={.data.ALVEOLA_OBJECTSTORE__ACCESS_KEY}')" ]] || \
+[[ -n "$(kubectl -n "$(ns_of alveola-app)" get secret alveola-app -o 'jsonpath={.data.ALVEOLA_OBJECTSTORE__ACCESS_KEY}')" ]] || \
     { echo "FIRMWARE_S3_ACCESS_KEY и FIRMWARE_S3_SECRET_KEY обязательны: ключ бакета образов прошивки (R1.2.1)" >&2; exit 2; }
 if [[ -n "${FIRMWARE_SIGNING_KEYS:-}" ]]; then
     [[ "$(grep -c 'BEGIN PUBLIC KEY' "$FIRMWARE_SIGNING_KEYS")" -ge 1 ]] || \
@@ -350,11 +422,11 @@ if [[ -n "${FIRMWARE_SIGNING_KEYS:-}" ]]; then
     ! grep -q 'PRIVATE KEY' "$FIRMWARE_SIGNING_KEYS" || \
         { echo "FIRMWARE_SIGNING_KEYS: закрытый ключ подписи хранится только офлайн (R1.0.3, раздел 4.5.1)" >&2; exit 2; }
     log "ConfigMap firmware-signing-keys"
-    kubectl -n "$NS" create configmap firmware-signing-keys \
+    kubectl -n "$(ns_of firmware-signing-keys)" create configmap firmware-signing-keys \
         --from-file=signing-keys.pem="$FIRMWARE_SIGNING_KEYS" \
         --dry-run=client -o yaml | kubectl apply -f -
 fi
-kubectl -n "$NS" get configmap firmware-signing-keys >/dev/null 2>&1 || \
+kubectl -n "$(ns_of firmware-signing-keys)" get configmap firmware-signing-keys >/dev/null 2>&1 || \
     { echo "FIRMWARE_SIGNING_KEYS обязателен при первом запуске: открытые ключи подписи выпусков (R1.2.1)" >&2; exit 2; }
 # Признаки функциональности flagd (R1.8.3, templates/flagd.yaml чарта):
 # файл признаков — ConfigMap flagd-flags. Создаётся один раз: дальше
@@ -362,9 +434,9 @@ kubectl -n "$NS" get configmap firmware-signing-keys >/dev/null 2>&1 || \
 # повторный запуск install.sh не должен возвращать его к файлу
 # репозитория. Без ConfigMap под flagd не стартует, поэтому install.sh
 # запускается ДО выката образа R1.8.3.
-if ! kubectl -n "$NS" get configmap flagd-flags >/dev/null 2>&1; then
+if ! kubectl -n "$(ns_of flagd-flags)" get configmap flagd-flags >/dev/null 2>&1; then
     log "ConfigMap flagd-flags"
-    kubectl -n "$NS" create configmap flagd-flags \
+    kubectl -n "$(ns_of flagd-flags)" create configmap flagd-flags \
         --from-file=flags.json="${FLAGD_FLAGS_FILE:-$ROOT/deploy/flagd/flags.json}"
 fi
 # Ключ app движка авторизации (R1.3.1): проверки прав процесса serve.
@@ -372,12 +444,12 @@ ensure_key alveola-app ALVEOLA_PERMIFY__TOKEN "$(secret_value permify app-key)"
 # Ключ вебхука Alertmanager сводки состояния платформы (R1.7.2): его же
 # Alertmanager кластерного стека передаёт в заголовке Authorization
 # (deploy/monitoring/alertmanager/alveola.yaml); значение —
-# kubectl -n alveola get secret alveola-app -o jsonpath='{.data.ALVEOLA_STATUS__WEBHOOK_TOKEN}' | base64 -d.
+# kubectl -n gateway get secret alveola-app -o jsonpath='{.data.ALVEOLA_STATUS__WEBHOOK_TOKEN}' | base64 -d.
 ensure_key alveola-app ALVEOLA_STATUS__WEBHOOK_TOKEN "$(openssl rand -hex 32)"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"
-    kubectl -n "$NS" create secret generic alveola-migrate \
+    kubectl -n "$(ns_of alveola-migrate)" create secret generic alveola-migrate \
         --from-literal=ALVEOLA_PG__MIGRATE_DSN="$owner_dsn" \
         --from-literal=ALVEOLA_PG__DSN="$owner_dsn" \
         --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
@@ -388,7 +460,7 @@ fi
 # только для проверки конфигурации (тот же config, что у serve).
 if ! secret_exists alveola-publisher; then
     log "секрет alveola-publisher"
-    kubectl -n "$NS" create secret generic alveola-publisher \
+    kubectl -n "$(ns_of alveola-publisher)" create secret generic alveola-publisher \
         --from-literal=ALVEOLA_PG__DSN="postgres://alveola:${app_pw}@${pg_host}:5432/alveola?sslmode=require" \
         --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
         --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)" \
@@ -426,13 +498,13 @@ if ! secret_exists backup-s3; then
     : "${BACKUP_S3_ACCESS_KEY:?BACKUP_S3_ACCESS_KEY обязателен при первом запуске (ключ alveola-backup)}"
     : "${BACKUP_S3_SECRET_KEY:?BACKUP_S3_SECRET_KEY обязателен при первом запуске}"
     log "секрет backup-s3"
-    kubectl -n "$NS" create secret generic backup-s3 \
+    kubectl -n "$(ns_of backup-s3)" create secret generic backup-s3 \
         --from-literal=ACCESS_KEY_ID="$BACKUP_S3_ACCESS_KEY" \
         --from-literal=ACCESS_SECRET_KEY="$BACKUP_S3_SECRET_KEY" \
         --from-literal=REGION="$BACKUP_S3_REGION"
 fi
 log "ConfigMap backup-config"
-kubectl -n "$NS" create configmap backup-config \
+kubectl -n "$(ns_of backup-config)" create configmap backup-config \
     --from-literal=BACKUP_ENV="$BACKUP_ENV" \
     --from-literal=BACKUP_S3_BUCKET="$BACKUP_S3_BUCKET" \
     --from-literal=BACKUP_S3_ENDPOINT="$BACKUP_S3_ENDPOINT" \
@@ -452,7 +524,7 @@ if [[ -n "$BACKUP_S3_SSE" ]]; then
     encryption="encryption: ${BACKUP_S3_SSE}"
 fi
 log "ObjectStore alveola-backups → s3://${BACKUP_S3_BUCKET}/postgres"
-kubectl -n "$NS" apply -f - <<YAML
+kubectl -n "$NS_DATA" apply -f - <<YAML
 apiVersion: barmancloud.cnpg.io/v1
 kind: ObjectStore
 metadata:
@@ -486,7 +558,7 @@ if [[ -n "${SMTP_PASSWORD:-}" ]]; then
     : "${SMTP_USERNAME:?SMTP_USERNAME обязателен вместе с SMTP_PASSWORD}"
     if ! secret_exists smtp; then
         log "секрет smtp"
-        kubectl -n "$NS" create secret generic smtp --type=kubernetes.io/basic-auth \
+        kubectl -n "$(ns_of smtp)" create secret generic smtp --type=kubernetes.io/basic-auth \
             --from-literal=username="$SMTP_USERNAME" --from-literal=password="$SMTP_PASSWORD"
     fi
     ensure_key alveola-app ALVEOLA_SMTP__USERNAME "$SMTP_USERNAME"
@@ -495,21 +567,21 @@ fi
 
 # --- 3. Конфигурация брокера — из deploy/emqx, как в dev и тестах --------
 log "ConfigMap emqx-config"
-kubectl -n "$NS" create configmap emqx-config \
+kubectl -n "$(ns_of emqx-config)" create configmap emqx-config \
     --from-file=emqx.conf="$ROOT/deploy/emqx/emqx.conf" \
     --from-file=acl.conf="$ROOT/deploy/emqx/acl.conf" \
     --dry-run=client -o yaml | kubectl apply -f -
 
 # --- 3а. Области Keycloak — из deploy/keycloak, как в dev и тестах --------
 log "ConfigMap keycloak-realms, keycloak-theme"
-kubectl -n "$NS" create configmap keycloak-realms \
+kubectl -n "$(ns_of keycloak-realms)" create configmap keycloak-realms \
     --from-file=alveola-realm.json="$ROOT/deploy/keycloak/alveola-realm.json" \
     --from-file=alveola-platform-realm.json="$ROOT/deploy/keycloak/alveola-platform-realm.json" \
     --dry-run=client -o yaml | kubectl apply -f -
 # Тема входа alveola (R1.8.6): ссылка на политику обработки ПДн. Ключи
 # ConfigMap плоские, раскладка каталога темы — в items тома keycloak.yaml.
 THEME="$ROOT/deploy/keycloak/themes/alveola/login"
-kubectl -n "$NS" create configmap keycloak-theme \
+kubectl -n "$(ns_of keycloak-theme)" create configmap keycloak-theme \
     --from-file=theme.properties="$THEME/theme.properties" \
     --from-file=footer.ftl="$THEME/footer.ftl" \
     --from-file=messages_ru.properties="$THEME/messages/messages_ru.properties" \
@@ -524,6 +596,12 @@ kubectl -n "$NS" create configmap keycloak-theme \
 # пароль — Secret step-ca (не перезаписывается). ca.json заполняется из
 # шаблона deploy/step-ca/ca.json при каждом запуске (в нём пароль базы —
 # поэтому Secret step-ca-config).
+#
+# device-pki читают три пространства имён (R2.1.1): gateway (точка входа
+# устройств — factory-ca.pem, отзыв — device-root.crt), devices (брокер —
+# device-ca.pem) и platform-services (step-ca — корень и промежуточный
+# центр); ConfigMap — открытые данные, копия в каждом.
+PKI_NAMESPACES=("$NS_GATEWAY" "$NS_DEVICES" "$NS_PLATFORM")
 if [[ -n "${PKI_DIR:-}" ]]; then
     for f in device-root.crt device-issuing.crt device-ca.pem factory-ca.pem server-root.crt provisioner.pub.json; do
         [[ -f "$PKI_DIR/$f" ]] || { echo "PKI_DIR: нет $f (deploy/pki/pki.sh)" >&2; exit 2; }
@@ -531,35 +609,40 @@ if [[ -n "${PKI_DIR:-}" ]]; then
     for f in device-root.key server-root.key factory-root.key; do
         [[ ! -e "$PKI_DIR/$f" ]] || { echo "PKI_DIR: $f — ключ корня хранится только офлайн (13-runbook.md, плейбук 4.43)" >&2; exit 2; }
     done
-    log "ConfigMap device-pki"
-    kubectl -n "$NS" create configmap device-pki \
-        --from-file=device-root.crt="$PKI_DIR/device-root.crt" \
-        --from-file=device-issuing.crt="$PKI_DIR/device-issuing.crt" \
-        --from-file=device-ca.pem="$PKI_DIR/device-ca.pem" \
-        --from-file=factory-ca.pem="$PKI_DIR/factory-ca.pem" \
-        --from-file=server-root.crt="$PKI_DIR/server-root.crt" \
-        --from-file=provisioner.pub.json="$PKI_DIR/provisioner.pub.json" \
-        --dry-run=client -o yaml | kubectl apply -f -
+    for ns in "${PKI_NAMESPACES[@]}"; do
+        log "ConfigMap device-pki ($ns)"
+        kubectl -n "$ns" create configmap device-pki \
+            --from-file=device-root.crt="$PKI_DIR/device-root.crt" \
+            --from-file=device-issuing.crt="$PKI_DIR/device-issuing.crt" \
+            --from-file=device-ca.pem="$PKI_DIR/device-ca.pem" \
+            --from-file=factory-ca.pem="$PKI_DIR/factory-ca.pem" \
+            --from-file=server-root.crt="$PKI_DIR/server-root.crt" \
+            --from-file=provisioner.pub.json="$PKI_DIR/provisioner.pub.json" \
+            --dry-run=client -o yaml | kubectl apply -f -
+    done
 fi
-kubectl -n "$NS" get configmap device-pki >/dev/null 2>&1 || \
-    { echo "PKI_DIR обязателен при первом запуске: материал PKI устройств (deploy/pki/pki.sh)" >&2; exit 2; }
+for ns in "${PKI_NAMESPACES[@]}"; do
+    kubectl -n "$ns" get configmap device-pki >/dev/null 2>&1 || \
+        { echo "PKI_DIR обязателен при первом запуске: материал PKI устройств в $ns (deploy/pki/pki.sh)" >&2; exit 2; }
+done
 if ! secret_exists step-ca; then
     : "${PKI_DIR:?PKI_DIR обязателен при первом запуске: ключ промежуточного центра устройств}"
     for f in device-issuing.key device-issuing.password; do
         [[ -f "$PKI_DIR/$f" ]] || { echo "PKI_DIR: нет $f" >&2; exit 2; }
     done
     log "секрет step-ca"
-    kubectl -n "$NS" create secret generic step-ca \
+    kubectl -n "$(ns_of step-ca)" create secret generic step-ca \
         --from-file=device-issuing.key="$PKI_DIR/device-issuing.key" \
         --from-file=password="$PKI_DIR/device-issuing.password"
 fi
-# Центр серверов (R1.1.2): Issuer cert-manager server-ca выпускает от него
-# сертификат точки входа устройств (device-endpoint.yaml). Ключ — без
-# пароля (pki.sh server-ca): cert-manager читает его открытым.
+# Центр серверов (R1.1.2): ClusterIssuer cert-manager server-ca выпускает
+# от него сертификаты точки входа устройств и брокера (device-endpoint.yaml);
+# Secret — в пространстве имён cert-manager (R2.1.1). Ключ — без пароля
+# (pki.sh server-ca): cert-manager читает его открытым.
 if ! secret_exists server-ca; then
     : "${PKI_DIR:?PKI_DIR обязателен при первом запуске: центр серверов (server-ca.crt, server-ca.key)}"
     log "секрет server-ca"
-    kubectl -n "$NS" create secret tls server-ca \
+    kubectl -n "$(ns_of server-ca)" create secret tls server-ca \
         --cert="$PKI_DIR/server-ca.crt" --key="$PKI_DIR/server-ca.key"
 fi
 # Ключ провизионера step-ca (R1.1.3): им приложение подписывает
@@ -567,19 +650,19 @@ fi
 if ! secret_exists step-ca-provisioner; then
     : "${PKI_DIR:?PKI_DIR обязателен при первом запуске: ключ провизионера (provisioner.key.json)}"
     log "секрет step-ca-provisioner"
-    kubectl -n "$NS" create secret generic step-ca-provisioner \
+    kubectl -n "$(ns_of step-ca-provisioner)" create secret generic step-ca-provisioner \
         --from-file=provisioner.key.json="$PKI_DIR/provisioner.key.json"
 fi
 log "ConfigMap step-ca-templates"
-kubectl -n "$NS" create configmap step-ca-templates \
+kubectl -n "$(ns_of step-ca-templates)" create configmap step-ca-templates \
     --from-file=device.tpl="$ROOT/deploy/step-ca/device.tpl" \
     --dry-run=client -o yaml | kubectl apply -f -
 # Имена центра: сервис внутри кластера и localhost — для kubectl
 # port-forward (подготовка нагрузочного стенда, R0.10.3). По имени из
 # адреса центра (provisioning.ca_url) центр проверяет аудиторию токена.
-step_ca_names='["step-ca", "step-ca.'"$NS"'.svc", "step-ca.'"$NS"'.svc.cluster.local", "localhost", "127.0.0.1"]'
+step_ca_names='["step-ca", "step-ca.'"$NS_PLATFORM"'.svc", "step-ca.'"$NS_PLATFORM"'.svc.cluster.local", "localhost", "127.0.0.1"]'
 step_ca_db='{"type": "postgresql", "dataSource": "postgresql://step_ca:'"$(secret_value step-ca-db password)"'@'"$pg_host"':5432/?sslmode=require", "database": "stepca"}'
-step_ca_key="$(kubectl -n "$NS" get configmap device-pki -o 'jsonpath={.data.provisioner\.pub\.json}')"
+step_ca_key="$(kubectl -n "$NS_PLATFORM" get configmap device-pki -o 'jsonpath={.data.provisioner\.pub\.json}')"
 # Подстановка без sed: значения содержат «/» и «&» (bash 5.2 трактует «&»
 # в замене как найденный текст — patsub_replacement выключается).
 shopt -u patsub_replacement 2>/dev/null || true
@@ -588,11 +671,14 @@ ca_json="${ca_json//\"@DNS_NAMES@\"/$step_ca_names}"
 ca_json="${ca_json//\"@DB@\"/$step_ca_db}"
 ca_json="${ca_json//\"@PROVISIONER_KEY@\"/$step_ca_key}"
 # Адрес списка отзыва в сертификатах устройств (R1.1.5): служебный слушатель
-# приложения (Service alveola, порт ops) — брокер в том же пространстве
-# имён забирает список у приложения, а не у центра (одна реплика).
+# приложения (Service alveola, порт ops) — брокер забирает список у
+# приложения, а не у центра (одна реплика). С R2.1.1 брокер — в devices, а
+# приложение — в gateway; адрес не меняется (он зашит в выпущенные
+# сертификаты и в IDP списка), имя alveola в devices — псевдоним сервиса
+# приложения (ExternalName, deploy/staging/emqx.yaml).
 ca_json="${ca_json//@CRL_URL@/http://alveola:9090/pki/device.crl}"
 log "секрет step-ca-config"
-kubectl -n "$NS" create secret generic step-ca-config --from-literal=ca.json="$ca_json" \
+kubectl -n "$(ns_of step-ca-config)" create secret generic step-ca-config --from-literal=ca.json="$ca_json" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 
 # --- 4. Манифесты -------------------------------------------------------
@@ -602,7 +688,7 @@ kubectl apply -k "$MANIFESTS"
 # Перезапуск брокера при смене конфигурации: хеш файлов — в аннотации
 # шаблона пода (смена ConfigMap сама под не перезапускает).
 config_sha="$(cat "$ROOT/deploy/emqx/emqx.conf" "$ROOT/deploy/emqx/acl.conf" | openssl dgst -sha256 | awk '{print $NF}')"
-kubectl -n "$NS" patch statefulset emqx --type merge \
+kubectl -n "$NS_DEVICES" patch statefulset emqx --type merge \
     -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${config_sha}\"}}}}}"
 
 # Ключи подготовки нагрузочного стенда (R0.10.3) для задания load-staging
@@ -614,7 +700,7 @@ kubectl -n "$NS" patch statefulset emqx --type merge \
 # сертификатов устройств подготовки).
 if [[ "$BACKUP_ENV" == "staging" ]]; then
     log "секрет load-staging"
-    kubectl -n "$NS" create secret generic load-staging \
+    kubectl -n "$(ns_of load-staging)" create secret generic load-staging \
         --from-literal=ALVEOLA_PG__DSN="$(secret_value alveola-app ALVEOLA_PG__DSN)" \
         --from-literal=ALVEOLA_CRYPTO__HMAC_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)" \
         --from-literal=provisioner.key.json="$(secret_value step-ca-provisioner 'provisioner\.key\.json')" \
@@ -623,34 +709,75 @@ fi
 
 # Перезапуск step-ca при смене конфигурации, шаблона или материала.
 step_ca_sha="$( (printf '%s' "$ca_json"; cat "$ROOT/deploy/step-ca/device.tpl"; \
-    kubectl -n "$NS" get configmap device-pki -o yaml) | openssl dgst -sha256 | awk '{print $NF}')"
-kubectl -n "$NS" patch deployment step-ca --type merge \
+    kubectl -n "$NS_PLATFORM" get configmap device-pki -o yaml) | openssl dgst -sha256 | awk '{print $NF}')"
+kubectl -n "$NS_PLATFORM" patch deployment step-ca --type merge \
     -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${step_ca_sha}\"}}}}}"
 
 if [[ -n "${STAGING_DEVICE_CIDRS:-}" ]]; then
     ranges="$(printf '"%s",' ${STAGING_DEVICE_CIDRS//,/ })"
-    kubectl -n "$NS" patch service emqx-devices --type merge \
+    kubectl -n "$NS_DEVICES" patch service emqx-devices --type merge \
         -p "{\"spec\":{\"loadBalancerSourceRanges\":[${ranges%,}]}}"
 else
     log "ВНИМАНИЕ: STAGING_DEVICE_CIDRS не задан — слушатель устройств 8883 открыт любому адресу (защищён mTLS)"
 fi
 
+# --- 4а. ArgoCD: проект и приложение (R2.1.1) ------------------------------
+# Репозиторий манифестов — этот репозиторий; приложение staging следит за
+# веткой ARGOCD_REVISION. В prod приложения нет (до R2.5.7 — синее-зелёное
+# развёртывание scripts/blue-green.sh), проект ставится в обоих
+# окружениях: состав кластера одинаков.
+ARGOCD_REPO_URL="${ARGOCD_REPO_URL:-https://github.com/${GITHUB_REPOSITORY}.git}"
+ARGOCD_REVISION="${ARGOCD_REVISION:-main}"
+if [[ -n "${ARGOCD_REPO_PASSWORD:-}" ]] && ! kubectl -n argocd get secret alveola-repo >/dev/null 2>&1; then
+    : "${ARGOCD_REPO_USERNAME:?ARGOCD_REPO_USERNAME обязателен вместе с ARGOCD_REPO_PASSWORD}"
+    log "секрет репозитория ArgoCD alveola-repo"
+    kubectl -n argocd create secret generic alveola-repo \
+        --from-literal=type=git --from-literal=url="$ARGOCD_REPO_URL" \
+        --from-literal=username="$ARGOCD_REPO_USERNAME" --from-literal=password="$ARGOCD_REPO_PASSWORD"
+    kubectl -n argocd label secret alveola-repo argocd.argoproj.io/secret-type=repository >/dev/null
+fi
+argocd_render() {
+    local text
+    text="$(cat "$1")"
+    text="${text//@REPO_URL@/$ARGOCD_REPO_URL}"
+    text="${text//@REVISION@/$ARGOCD_REVISION}"
+    text="${text//@IMAGE_REPOSITORY@/${REGISTRY_URL}/alveola/alveola}"
+    text="${text//@IMAGE_TAG@/${2:-}}"
+    printf '%s\n' "$text"
+}
+log "ArgoCD: проект alveola ($ARGOCD_REPO_URL)"
+argocd_render "$ROOT/deploy/argocd/project.yaml" | kubectl apply -f -
+if [[ "$BACKUP_ENV" == "staging" ]]; then
+    # Тег — тот, что уже выкачен (его задаёт конвейер), либо
+    # ARGOCD_IMAGE_TAG; без тега чарт не отрисовывается, и приложение ждёт
+    # первого выката конвейера.
+    tag="$(kubectl -n argocd get application alveola \
+        -o 'jsonpath={.spec.source.helm.parameters[?(@.name=="image.tag")].value}' 2>/dev/null || true)"
+    tag="${ARGOCD_IMAGE_TAG:-$tag}"
+    log "ArgoCD: приложение alveola (ветка ${ARGOCD_REVISION}, тег ${tag:-не задан})"
+    argocd_render "$ROOT/deploy/argocd/staging/application.yaml" "$tag" | kubectl apply -f -
+fi
+
 # --- 5. Готовность -------------------------------------------------------
 log "ожидание готовности"
-kubectl -n "$NS" wait cluster.postgresql.cnpg.io/alveola-pg --for=condition=Ready --timeout=600s
-kubectl -n "$NS" rollout status statefulset/emqx --timeout=300s
-kubectl -n "$NS" rollout status statefulset/redis --timeout=300s
+kubectl -n "$NS_DATA" wait cluster.postgresql.cnpg.io/alveola-pg --for=condition=Ready --timeout=600s
+kubectl -n "$NS_DEVICES" rollout status statefulset/emqx --timeout=300s
+kubectl -n "$NS_DATA" rollout status statefulset/redis --timeout=300s
 # SMTP-заглушка — только в staging (в prod её нет, deploy/prod).
-if kubectl -n "$NS" get deployment mailpit >/dev/null 2>&1; then
-    kubectl -n "$NS" rollout status deployment/mailpit --timeout=300s
+if kubectl -n "$NS_NOTIFICATIONS" get deployment mailpit >/dev/null 2>&1; then
+    kubectl -n "$NS_NOTIFICATIONS" rollout status deployment/mailpit --timeout=300s
 fi
-kubectl -n "$NS" rollout status deployment/keycloak --timeout=600s
-kubectl -n "$NS" rollout status deployment/step-ca --timeout=300s
+kubectl -n "$NS_IDENTITY" rollout status deployment/keycloak --timeout=600s
+kubectl -n "$NS_PLATFORM" rollout status deployment/step-ca --timeout=300s
 for _ in $(seq 1 60); do
-    status="$(kubectl -n "$NS" get chi alveola -o jsonpath='{.status.status}' 2>/dev/null || true)"
+    status="$(kubectl -n "$NS_DATA" get chi alveola -o jsonpath='{.status.status}' 2>/dev/null || true)"
     [[ "$status" == "Completed" ]] && break
     sleep 5
 done
 [[ "$status" == "Completed" ]] || { echo "ClickHouseInstallation alveola не готов: ${status:-нет статуса}" >&2; exit 1; }
-kubectl -n "$NS" rollout status statefulset/chi-alveola-alveola-0-0 --timeout=300s
-log "готово: хранилища и Keycloak staging работают; приложение — helm upgrade --install (R0.3.9, раздел 3)"
+kubectl -n "$NS_DATA" rollout status statefulset/chi-alveola-alveola-0-0 --timeout=300s
+if [[ "$BACKUP_ENV" == "staging" ]]; then
+    log "готово: хранилища и Keycloak staging работают; приложение — ArgoCD alveola (make deploy-staging задаёт тег образа)"
+else
+    log "готово: хранилища и Keycloak prod работают; приложение — make deploy-prod (scripts/blue-green.sh)"
+fi

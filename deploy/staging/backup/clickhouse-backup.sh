@@ -9,7 +9,7 @@
 #
 # Выполняется заданием clickhouse-backup (backup.yaml) в образе curl; тот
 # же скрипт — для копии по требованию:
-#   kubectl -n alveola create job --from=cronjob/clickhouse-backup <имя>
+#   kubectl -n data create job --from=cronjob/clickhouse-backup <имя>
 #
 # Переменные:
 #   CH_BACKUP_URL     адрес REST API clickhouse-backup (сервис clickhouse-backup)

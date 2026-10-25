@@ -61,7 +61,7 @@ jobs:
             "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/plantuml-${PLANTUML_VERSION}.jar"
           echo "PLANTUML_JAR=$RUNNER_TEMP/plantuml.jar" >> "$GITHUB_ENV"
       - name: Инструменты
-        run: make tool-golangci-lint tool-actionlint tool-helm tool-kubeconform tool-promtool tool-kyverno
+        run: make tool-golangci-lint tool-actionlint tool-helm tool-kubeconform tool-promtool tool-kyverno tool-tofu tool-tflint
       # kubectl (kubectl kustomize в lint-helm) на раннерах ubuntu уже есть.
       - name: golangci-lint, depguard, buf lint, spectral, скрипты комплекта, диаграммы, actionlint, helm, правила Prometheus, дашборды Grafana, политики допуска
         run: make lint
@@ -380,23 +380,24 @@ jobs:
   deploy-staging:
     name: Выкат в staging
     # Автоматически при слиянии в main (11-cicd-and-environments.md,
-    # раздел 3): тот же образ, что опубликован заданием publish. Миграции —
-    # хук чарта до обновления Deployment (R0.3.9).
+    # раздел 3): тот же образ, что опубликован заданием publish. С R2.1.1
+    # выпуском владеет ArgoCD (deploy/argocd): задание задаёт тег образа
+    # приложению alveola и ждёт синхронизации (scripts/argocd-deploy.sh);
+    # миграции — хук PreSync до обновления Deployment.
     if: github.event_name == 'push'
     needs: [publish]
     runs-on: ubuntu-24.04
-    # Окружение GitHub staging (R0.0.4, шаг 7): Role ci-deployer только в
-    # пространстве имён alveola и без чтения Secret (выпуски Helm — в
-    # ConfigMap, HELM_DRIVER в Makefile), с R1.8.1 привязанная к
-    # пользователю OIDC «repo:<репозиторий>:environment:staging»
-    # (deploy/ci/ci-deployer.sh) вместо бессрочного токена в секрете.
+    # Окружение GitHub staging (R0.0.4, шаг 7): Role ci-deployer в
+    # пространстве имён приложения gateway и в argocd (только приложение
+    # alveola), без чтения Secret, привязанная к пользователю OIDC
+    # «repo:<репозиторий>:environment:staging» (deploy/ci/ci-deployer.sh).
     environment: staging
     permissions:
       contents: read
       id-token: write
     concurrency:
-      # Выкаты не идут параллельно и не отменяют друг друга: прерванный
-      # helm upgrade оставил бы выпуск в состоянии pending-upgrade.
+      # Выкаты не идут параллельно и не отменяют друг друга: ожидание
+      # синхронизации одного выката не должно видеть тег другого.
       group: deploy-staging
       cancel-in-progress: false
     env:
@@ -407,7 +408,6 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: make tool-helm
       # Учётные данные — OIDC-токен этого задания (R1.8.1, M-65): адрес и
       # корень API-сервера — переменные окружения staging, токен на время
       # задания выпускает GitHub (permissions: id-token: write).
@@ -421,7 +421,7 @@ jobs:
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
       - name: Учётная запись конвейера
         run: kubectl auth whoami
-      - name: helm upgrade --install
+      - name: Выкат через ArgoCD
         run: make deploy-staging
 
   e2e-staging:
@@ -454,7 +454,7 @@ jobs:
       E2E_MQTT_URL: mqtts://127.0.0.1:18883
       E2E_MQTT_SERVER_NAME: mqtt.staging.alveola.ru
       E2E_DEVICE_URL: https://device.staging.alveola.ru
-      E2E_CLI: kubectl -n alveola exec -i deploy/alveola -c alveola -- /alveola
+      E2E_CLI: kubectl -n gateway exec -i deploy/alveola -c alveola -- /alveola
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -475,8 +475,8 @@ jobs:
         run: kubectl auth whoami
       - name: port-forward Mailpit и EMQX
         run: |
-          kubectl -n alveola port-forward svc/mailpit 18025:8025 >"$RUNNER_TEMP/pf-mailpit.log" 2>&1 &
-          kubectl -n alveola port-forward svc/emqx 18883:8883 >"$RUNNER_TEMP/pf-emqx.log" 2>&1 &
+          kubectl -n notifications port-forward svc/mailpit 18025:8025 >"$RUNNER_TEMP/pf-mailpit.log" 2>&1 &
+          kubectl -n devices port-forward svc/emqx 18883:8883 >"$RUNNER_TEMP/pf-emqx.log" 2>&1 &
           for port in 18025 18883; do
             timeout 30 bash -c "until (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 1; done"
           done
@@ -489,7 +489,7 @@ jobs:
           E2E_FACTORY_CA: ${{ secrets.E2E_FACTORY_CA }}
         run: |
           install -d -m 700 "$RUNNER_TEMP/pki"
-          kubectl -n alveola get configmap device-pki -o 'jsonpath={.data.server-root\.crt}' > "$RUNNER_TEMP/pki/server-root.crt"
+          kubectl -n gateway get configmap device-pki -o 'jsonpath={.data.server-root\.crt}' > "$RUNNER_TEMP/pki/server-root.crt"
           printf '%s' "$E2E_FACTORY_CA" | base64 -d > "$RUNNER_TEMP/pki/factory-ca-bundle.pem"
           cp "$RUNNER_TEMP/pki/factory-ca-bundle.pem" "$RUNNER_TEMP/pki/factory-issuing.crt"
           cp "$RUNNER_TEMP/pki/factory-ca-bundle.pem" "$RUNNER_TEMP/pki/factory-issuing.key"

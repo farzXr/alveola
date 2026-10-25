@@ -32,7 +32,7 @@
 #   finalize  выключить неактивный слот (0 реплик) после окна наблюдения
 #
 # Переменные:
-#   NAMESPACE      пространство имён (alveola)
+#   NAMESPACE      пространство имён (gateway, R2.1.1)
 #   RELEASE        выпуск Helm (alveola)
 #   CHART          чарт (deploy/helm/alveola)
 #   VALUES         файлы значений через пробел (deploy/helm/alveola/values-prod.yaml)
@@ -44,7 +44,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-NS="${NAMESPACE:-alveola}"
+NS="${NAMESPACE:-gateway}"
 RELEASE="${RELEASE:-alveola}"
 CHART="${CHART:-$ROOT/deploy/helm/alveola}"
 VALUES="${VALUES:-$ROOT/deploy/helm/alveola/values-prod.yaml}"

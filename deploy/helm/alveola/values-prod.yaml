@@ -1,7 +1,8 @@
-# Пилотный prod (R0.10.5): кластер alveola-prod, пространство имён alveola
-# (R0.0.4). Хранилища, брокер и Keycloak — deploy/prod (install.sh
-# администратора). Профиль ресурсов, две реплики на разных узлах, PDB и
-# сетевая политика — значения по умолчанию (values.yaml — профиль prod).
+# prod (R0.10.5): кластер alveola-prod, с R2.1.1 — пространство имён
+# gateway (12-deployment-plan.md, раздел 1.1). Хранилища, брокер и
+# Keycloak — deploy/prod (install.sh администратора). Профиль ресурсов,
+# две реплики на разных узлах, PDB и сетевая политика — значения по
+# умолчанию (values.yaml — профиль prod).
 # Выкат — синее-зелёное развёртывание scripts/blue-green.sh: задание
 # deploy-prod конвейера (.github/workflows/deploy-prod.yml) или
 #   KUBECONFIG=~/.kube/alveola-prod.yaml make deploy-prod IMAGE_TAG=<SHA> IMAGE_DIGEST=<sha256:…>

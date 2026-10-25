@@ -29,7 +29,7 @@ observability-up`, раздел «Стенд dev»).
 | `prometheus/admin.rules.yaml` | Журнал аудита: `AL-AUDIT-FAIL` — R1.7.3 |
 | `prometheus/*.rules.test.yaml` | Модульные тесты каждого файла правил (`promtool test rules`) |
 | `alertmanager/alveola.yaml` | Маршрут Alertmanager к сводке состояния платформы: оповещения с меткой `status_page` → вебхук приложения `POST /alertmanager/webhook` (R1.7.2) |
-| `loki/retention.yaml` | Срок хранения журналов пространства имён `alveola` в кластерном Loki — 90 суток (журналы безопасности и входа, R1.8.4 П-6; R1.8.6) |
+| `loki/retention.yaml` | Срок хранения журналов пространств имён платформы в кластерном Loki — 90 суток (журналы безопасности и входа, R1.8.4 П-6; R1.8.6) |
 | `grafana/alveola-modules.json` | Дашборд «Alveola — модули ядра»: задержка и доля ошибок по каждому модулю ядра, конвейер показаний и тревог, шина и исходящие таблицы, движок авторизации и планировщик, отметки выпусков (US-801, FR-36; R1.7.1) |
 
 Проверка — `make lint-alerts` (входит в `make lint`, шаг 1 CI):
@@ -121,13 +121,13 @@ Alertmanager:
 
 ```sh
 kubectl -n observability create secret generic alveola-status-webhook \
-  --from-literal=token="$(kubectl -n alveola get secret alveola-app \
+  --from-literal=token="$(kubectl -n gateway get secret alveola-app \
     -o jsonpath='{.data.ALVEOLA_STATUS__WEBHOOK_TOKEN}' | base64 -d)"
 ```
 
 Инцидент без оповещения (подозрение на нарушение изоляции, отказ внешнего
 провайдера) и окно планового обслуживания объявляет дежурный подкомандой
-`alveola status` (`kubectl -n alveola exec deploy/alveola -- /alveola status …`).
+`alveola status` (`kubectl -n gateway exec deploy/alveola -- /alveola status …`).
 
 ## Стенд dev
 
@@ -157,7 +157,7 @@ scrape_configs:
   - job_name: alveola
     kubernetes_sd_configs:
       - role: endpoints
-        namespaces: {names: [alveola]}
+        namespaces: {names: [gateway]}
     relabel_configs:
       - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
         regex: alveola(-preview)?;ops
@@ -166,13 +166,13 @@ scrape_configs:
   - job_name: emqx
     metrics_path: /api/v5/prometheus/data_integration
     static_configs:
-      - targets: ["emqx.alveola.svc:18083"]
+      - targets: ["emqx.devices.svc:18083"]
   # PostgreSQL: менеджер экземпляра CloudNativePG, порт metrics (9187) —
   # в том числе время последней копии Barman Cloud Plugin (AL-BACKUP-AGE).
   - job_name: cnpg
     kubernetes_sd_configs:
       - role: pod
-        namespaces: {names: [alveola]}
+        namespaces: {names: [data]}
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster, __meta_kubernetes_pod_container_port_name]
         regex: alveola-pg;metrics
@@ -188,11 +188,11 @@ scrape_configs:
   - job_name: emqx-stats
     metrics_path: /api/v5/prometheus/stats
     static_configs:
-      - targets: ["emqx.alveola.svc:18083"]
+      - targets: ["emqx.devices.svc:18083"]
   - job_name: keycloak
     kubernetes_sd_configs:
       - role: pod
-        namespaces: {names: [alveola]}
+        namespaces: {names: [identity]}
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
         regex: keycloak;management

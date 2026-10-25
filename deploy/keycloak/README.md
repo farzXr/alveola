@@ -145,7 +145,7 @@ configuration → User Session Note»; R2.7.2: клиент `alveola-mobile` —
 после `install.sh` (ConfigMap `keycloak-theme` и том пода):
 
 ```bash
-kubectl -n alveola exec -it deploy/keycloak -- bash -c '
+kubectl -n identity exec -it deploy/keycloak -- bash -c '
   K=/opt/keycloak/bin/kcadm.sh; C="--config /tmp/kcadm.config"
   $K config credentials $C --server http://localhost:8080 --realm master \
     --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD"

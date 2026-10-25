@@ -1,0 +1,38 @@
+# Проект ArgoCD платформы (R2.1.1). Источник — только репозиторий
+# манифестов (@REPO_URL@ подставляет deploy/staging/install.sh из
+# ARGOCD_REPO_URL), назначения — пространства имён сервисов
+# (12-deployment-plan.md, раздел 1.1; deploy/staging/namespaces.yaml):
+# приложение не развернёт объекты в data, kube-system или argocd.
+#
+# Кластерные объекты приложениям запрещены (пустой
+# clusterResourceWhitelist), из объектов пространства имён — Secret
+# (их создаёт install.sh, с R2.1.4 — External Secrets Operator из OpenBao),
+# RBAC, квоты и ограничения: ни ошибочный, ни подменённый манифест в Git
+# не выдаст себе прав и не прочитает чужой секрет.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: alveola
+  namespace: argocd
+spec:
+  description: Платформа Alveola — приложения пространств имён сервисов
+  sourceRepos:
+    - "@REPO_URL@"
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: gateway}
+    - {server: https://kubernetes.default.svc, namespace: identity}
+    - {server: https://kubernetes.default.svc, namespace: tenant}
+    - {server: https://kubernetes.default.svc, namespace: devices}
+    - {server: https://kubernetes.default.svc, namespace: telemetry}
+    - {server: https://kubernetes.default.svc, namespace: monitoring-rules}
+    - {server: https://kubernetes.default.svc, namespace: notifications}
+    - {server: https://kubernetes.default.svc, namespace: platform-admin}
+    - {server: https://kubernetes.default.svc, namespace: scheduler}
+    - {server: https://kubernetes.default.svc, namespace: platform-services}
+  clusterResourceWhitelist: []
+  namespaceResourceBlacklist:
+    - {group: "", kind: Secret}
+    - {group: "", kind: ResourceQuota}
+    - {group: "", kind: LimitRange}
+    - {group: rbac.authorization.k8s.io, kind: Role}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}

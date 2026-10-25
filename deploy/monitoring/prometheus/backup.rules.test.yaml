@@ -14,9 +14,9 @@ tests:
   # 0, значения метрик — Unix-время копии) — оповещения нет.
   - interval: 1m
     input_series:
-      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="alveola",pod="alveola-pg-1"}'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="data",pod="alveola-pg-1"}'
         values: '0x120'
-      - series: 'kube_cronjob_status_last_successful_time{namespace="alveola",cronjob="clickhouse-backup"}'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="data",cronjob="clickhouse-backup"}'
         values: '0x120'
     alert_rule_test:
       - eval_time: 2h
@@ -29,9 +29,9 @@ tests:
   # выпадает из окна выборки (5 минут), и «for» сбрасывается.
   - interval: 1m
     input_series:
-      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="alveola",pod="alveola-pg-1"}'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="data",pod="alveola-pg-1"}'
         values: '0x1600'
-      - series: 'kube_cronjob_status_last_successful_time{namespace="alveola",cronjob="clickhouse-backup"}'
+      - series: 'kube_cronjob_status_last_successful_time{namespace="data",cronjob="clickhouse-backup"}'
         values: '0x1439 86400x160'
     alert_rule_test:
       - eval_time: 24h
@@ -43,7 +43,7 @@ tests:
           - exp_labels:
               severity: critical
               storage: postgresql
-              namespace: alveola
+              namespace: data
             exp_annotations:
               summary: 'Нет суточной резервной копии: postgresql'
               description: >-
@@ -56,7 +56,7 @@ tests:
   # по ClickHouse через час.
   - interval: 1m
     input_series:
-      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="alveola",pod="alveola-pg-1"}'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="data",pod="alveola-pg-1"}'
         values: '0x120'
     alert_rule_test:
       - eval_time: 30m
@@ -80,9 +80,9 @@ tests:
   # Ряды AL-BACKUP-AGE — тоже в норме, чтобы его тест не мешал.
   - interval: 1m
     input_series:
-      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="alveola",pod="alveola-pg-1"}'
+      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="data",pod="alveola-pg-1"}'
         values: '120x120'
-      - series: 'cnpg_collector_pg_wal_archive_status{namespace="alveola",pod="alveola-pg-1",value="ready"}'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",pod="alveola-pg-1",value="ready"}'
         values: '0x120'
     alert_rule_test:
       - eval_time: 2h
@@ -94,9 +94,9 @@ tests:
   # 30 минут возраст превышает порог, ещё через 5 — оповещение.
   - interval: 1m
     input_series:
-      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="alveola",pod="alveola-pg-1"}'
+      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="data",pod="alveola-pg-1"}'
         values: '0+60x60'
-      - series: 'cnpg_collector_pg_wal_archive_status{namespace="alveola",pod="alveola-pg-1",value="ready"}'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",pod="alveola-pg-1",value="ready"}'
         values: '0+1x60'
     alert_rule_test:
       - eval_time: 32m
@@ -107,7 +107,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
-              namespace: alveola
+              namespace: data
             exp_annotations:
               summary: 'Архив журнала предзаписи PostgreSQL отстаёт: RPO 1 ч под угрозой'
               description: >-
@@ -120,9 +120,9 @@ tests:
   # пуста — данных под угрозой нет, оповещения нет.
   - interval: 1m
     input_series:
-      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="alveola",pod="alveola-pg-1"}'
+      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="data",pod="alveola-pg-1"}'
         values: '0+60x180'
-      - series: 'cnpg_collector_pg_wal_archive_status{namespace="alveola",pod="alveola-pg-1",value="ready"}'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",pod="alveola-pg-1",value="ready"}'
         values: '0x180'
     alert_rule_test:
       - eval_time: 3h
@@ -133,7 +133,7 @@ tests:
   # оповещение через 5 минут.
   - interval: 1m
     input_series:
-      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="alveola",pod="alveola-pg-1"}'
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="data",pod="alveola-pg-1"}'
         values: '0x20'
     alert_rule_test:
       - eval_time: 3m
@@ -156,9 +156,9 @@ tests:
   # отказывает с самого начала.
   - interval: 1m
     input_series:
-      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="alveola",pod="alveola-pg-1"}'
+      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="data",pod="alveola-pg-1"}'
         values: '-1x20'
-      - series: 'cnpg_collector_pg_wal_archive_status{namespace="alveola",pod="alveola-pg-1",value="ready"}'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="data",pod="alveola-pg-1",value="ready"}'
         values: '0x20'
     alert_rule_test:
       - eval_time: 10m
@@ -166,7 +166,7 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
-              namespace: alveola
+              namespace: data
             exp_annotations:
               summary: 'Архив журнала предзаписи PostgreSQL отстаёт: RPO 1 ч под угрозой'
               description: >-

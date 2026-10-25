@@ -10,11 +10,16 @@
 # deploy/keycloak/*.json, создаёт install.sh), если их ещё нет в базе.
 # Административная консоль наружу не публикуется: Ingress пропускает
 # только /realms/ и /resources/, консоль — через
-#   kubectl -n alveola port-forward svc/keycloak 8080
+#   kubectl -n identity port-forward svc/keycloak 8080
+#
+# Пространство имён identity (12-deployment-plan.md, раздел 1.1; R2.1.1):
+# Keycloak и движок авторизации; их базы — в кластере PostgreSQL
+# пространства имён data, поэтому адрес базы — полное имя сервиса.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: keycloak
+  namespace: identity
   labels:
     app.kubernetes.io/name: keycloak
 spec:
@@ -61,7 +66,7 @@ spec:
           env:
             - {name: KC_DB, value: postgres}
             # TLS к PostgreSQL CloudNativePG включает сам.
-            - {name: KC_DB_URL, value: "jdbc:postgresql://alveola-pg-rw:5432/keycloak?sslmode=require"}
+            - {name: KC_DB_URL, value: "jdbc:postgresql://alveola-pg-rw.data.svc:5432/keycloak?sslmode=require"}
             - name: KC_DB_USERNAME
               valueFrom: {secretKeyRef: {name: keycloak-db, key: username}}
             - name: KC_DB_PASSWORD
@@ -85,7 +90,7 @@ spec:
             - name: KC_BOOTSTRAP_ADMIN_PASSWORD
               valueFrom: {secretKeyRef: {name: keycloak-admin, key: password}}
             # Подстановки файлов областей (deploy/keycloak/README.md).
-            - {name: KC_SMTP_HOST, value: mailpit}
+            - {name: KC_SMTP_HOST, value: mailpit.notifications.svc}
             - {name: KC_SMTP_PORT, value: "1025"}
             - {name: KC_SMTP_FROM, value: noreply@staging.alveola.ru}
             - {name: KC_BFF_WEB_ORIGIN, value: "https://api.staging.alveola.ru"}
@@ -146,6 +151,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: keycloak
+  namespace: identity
   labels:
     app.kubernetes.io/name: keycloak
 spec:
@@ -163,6 +169,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: keycloak
+  namespace: identity
   labels:
     app.kubernetes.io/name: keycloak
   annotations:

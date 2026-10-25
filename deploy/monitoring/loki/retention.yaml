@@ -1,8 +1,10 @@
 # Срок хранения журналов платформы в кластерном Loki (пространство имён
 # observability, 12-deployment-plan.md) — R1.8.6.
 #
-# Журналы приложения (пространство имён alveola: монолит, Keycloak, брокер,
-# step-ca) несут события безопасности и входа: IP-адрес, время,
+# Журналы платформы (с R2.1.1 — пространства имён по 12-deployment-plan.md,
+# раздел 1.1: монолит в gateway, Keycloak в identity, брокер в devices,
+# step-ca в platform-services, хранилища в data, выделяемые на R2.5
+# сервисы — в своих) несут события безопасности и входа: IP-адрес, время,
 # идентификатор пользователя. Перечень процессов обработки ПДн (R1.8.4,
 # раздел 4.2, П-6) задаёт им срок 90 суток — и не меньше (расследование
 # инцидента), и не больше (ст. 5 ч. 7 152-ФЗ: хранить не дольше цели).
@@ -27,8 +29,9 @@ limits_config:
   # срока журналов платформы; меняется администратором стека.
   retention_period: 2160h
   retention_stream:
-    # 90 суток = 2160 ч — журналы пространства имён alveola (метка
-    # namespace ставит агент сбора Kubernetes).
-    - selector: '{namespace="alveola"}'
+    # 90 суток = 2160 ч — журналы пространств имён платформы
+    # (deploy/staging/namespaces.yaml без observability; метку namespace
+    # ставит агент сбора Kubernetes).
+    - selector: '{namespace=~"gateway|identity|tenant|devices|telemetry|monitoring-rules|notifications|platform-admin|scheduler|platform-services|data"}'
       priority: 1
       period: 2160h

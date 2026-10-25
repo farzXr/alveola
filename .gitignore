@@ -31,6 +31,14 @@ docs/diagrams/**/*.png
 # Отчёты проверок и перечень состава образа (make vuln, make sbom)
 /dist/
 
+# OpenTofu (R2.1.1): каталоги поставщиков и модулей tofu init, настройки
+# хранилища состояния окружения (ключи и адрес бакета — у администратора).
+# Файлы блокировки версий поставщиков (.terraform.lock.hcl) — в репозитории.
+/deploy/tofu/**/.terraform/
+/deploy/tofu/envs/backend.hcl
+*.tfstate
+*.tfstate.*
+
 # Клиентская часть (R0.9.1): зависимости, кэш turbo, сборка
 node_modules/
 .turbo/

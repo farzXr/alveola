@@ -47,9 +47,18 @@ except ImportError:
 ALLOWED_DOMAINS = ("alveola.ru", "selcloud.ru")
 
 # Пространства имён кластера, которых может не быть в отрисованных
-# манифестах (операторы и мониторинг ставит install.sh).
+# манифестах (операторы и мониторинг ставит install.sh). С R2.1.1 —
+# пространства имён платформы по 12-deployment-plan.md, раздел 1.1
+# (deploy/staging/namespaces.yaml; чарт отрисовывается с -n gateway и
+# называет соседей полными именами), сетка Istio (istio-system, R2.0.2) и
+# контроллер Argo Rollouts (argo-rollouts, R2.0.5). alveola — пространство
+# имён пилота R0–R1 до переноса данных в кластер R2 (R2.0.1, раздел 1.4).
 CLUSTER_NAMESPACES = {"alveola", "monitoring", "kyverno", "cnpg-system",
-                      "cert-manager", "traefik", "kube-system", "argocd"}
+                      "cert-manager", "traefik", "kube-system", "argocd",
+                      "gateway", "identity", "tenant", "devices", "telemetry",
+                      "monitoring-rules", "notifications", "platform-admin",
+                      "scheduler", "platform-services", "data", "observability",
+                      "istio-system", "argo-rollouts"}
 
 # Ключи, значения которых — не адреса получателей данных.
 SKIP_KEYS = {"metadata", "image", "apiVersion", "kind", "imagePullPolicy"}

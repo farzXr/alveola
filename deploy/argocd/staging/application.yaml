@@ -1,0 +1,57 @@
+# Приложение staging (R2.1.1): чарт монолита deploy/helm/alveola ветки
+# @REVISION@ (main) со значениями values-staging.yaml в пространстве имён
+# gateway. Подстановки @…@ — deploy/staging/install.sh.
+#
+# Синхронизация автоматическая: слияние в main (чарт, значения) доходит
+# до staging без конвейера, ручная правка объектов выпуска откатывается
+# (selfHeal), удалённые из чарта объекты удаляются (prune). Задача
+# миграций — хук PreSync (аннотация argocd.argoproj.io/hook в
+# templates/migrate-job.yaml): её отказ останавливает синхронизацию до
+# изменения Deployment, и прежняя версия продолжает работать.
+#
+# Тег образа — параметр image.tag: его задаёт задание deploy-staging
+# конвейера (make deploy-staging → scripts/argocd-deploy.sh), и политика
+# допуска alveola-ci-argocd разрешает конвейеру менять в приложении
+# только его (deploy/policy/ci-deployer.yaml). image.repository — реестр
+# платформы, задаёт install.sh.
+#
+# Финализатора resources-finalizer нет: удаление объекта Application
+# (ошибочное или при переустановке ArgoCD) не удаляет работающее
+# приложение.
+#
+# prod так не выкатывается до R2.5.7: синее-зелёное развёртывание
+# потребителей сообщений — scripts/blue-green.sh (11-cicd-and-
+# environments.md, раздел 3.2), переход на Argo Rollouts — R2.5.7.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alveola
+  namespace: argocd
+spec:
+  project: alveola
+  source:
+    repoURL: "@REPO_URL@"
+    targetRevision: "@REVISION@"
+    path: deploy/helm/alveola
+    helm:
+      releaseName: alveola
+      valueFiles:
+        - values-staging.yaml
+      parameters:
+        - name: image.repository
+          value: "@IMAGE_REPOSITORY@"
+        - name: image.tag
+          value: "@IMAGE_TAG@"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: gateway
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 3
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

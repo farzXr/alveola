@@ -128,6 +128,11 @@ secrets:
 # Конфигурация приложения без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>
 # (00-conventions.md, раздел 5). Не указанные ключи берутся по умолчанию
 # из кода.
+#
+# Адреса зависимостей — полные имена сервисов (R2.1.1): приложение — в
+# пространстве имён gateway, хранилища — в data, Keycloak и Permify — в
+# identity, брокер — в devices, step-ca — в platform-services
+# (12-deployment-plan.md, раздел 1.1; deploy/staging/namespaces.yaml).
 config:
   app:
     env: prod
@@ -143,11 +148,11 @@ config:
   pg:
     max_conns: 20
   ch:
-    addr: clickhouse-alveola:9000
+    addr: clickhouse-alveola.data.svc:9000
     database: telemetry
     user: alveola
   mqtt:
-    broker_url: mqtt://emqx:1884
+    broker_url: mqtt://emqx.devices.svc:1884
     username: alveola-ingestion
   smtp:
     addr: smtp.alveola.ru:587
@@ -169,20 +174,20 @@ config:
     platform_redirect_url: http://localhost:8001/api/v1/auth/callback
   # Хранилище сессий BFF (R0.4.2); пароль — Secret приложения.
   redis:
-    addr: redis:6379
+    addr: redis.data.svc:6379
   # Административный API Keycloak (R0.4.3) — внутренний адрес сервиса:
   # токен сервисной учётной записи и её запросы не идут через Ingress.
   keycloak_admin:
-    base_url: http://keycloak:8080
+    base_url: http://keycloak.identity.svc:8080
     realm: alveola
     client_id: alveola-admin
   otel:
     endpoint: ""
   # Движок авторизации (R1.3.1; deploy/staging/permify.yaml): HTTP API в
-  # пространстве имён, арендатор по умолчанию. Ключ — ALVEOLA_PERMIFY__TOKEN
+  # пространстве имён identity, арендатор по умолчанию. Ключ — ALVEOLA_PERMIFY__TOKEN
   # секретов приложения и задачи миграций (install.sh).
   permify:
-    url: http://permify:3476
+    url: http://permify.identity.svc:3476
     tenant: t1
   # Реализация проверок прав (R1.3.3): permify — после переноса отношений
   # в движок первой сверкой (R1.3.4, 13-runbook.md, плейбук 4.16); до неё
@@ -208,11 +213,14 @@ networkPolicy:
         matchLabels:
           kubernetes.io/metadata.name: observability
   # Источник запросов авторизационного hook (POST /broker/authz на
-  # служебном порту, R0.6.1) и вебхука присутствия (POST /broker/presence,
-  # R1.2.5) — поды брокера EMQX своего пространства имён
-  # (deploy/staging/emqx.yaml).
+  # служебном порту, R0.6.1), вебхука присутствия (POST /broker/presence,
+  # R1.2.5) и списка отзыва (GET /pki/device.crl, R1.1.5) — поды брокера
+  # EMQX пространства имён devices (deploy/staging/emqx.yaml; R2.1.1).
   brokerHookFrom:
-    - podSelector:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: devices
+      podSelector:
         matchLabels:
           app.kubernetes.io/name: emqx
   # Источник соединений точки входа устройств (8443, R1.1.2) — поды
@@ -221,7 +229,82 @@ networkPolicy:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: traefik
-  # Исходящие вне пространства имён (правила NetworkPolicyEgressRule).
+  # Зависимости приложения в других пространствах имён (R2.1.1;
+  # 12-deployment-plan.md, раздел 1.1) — правила NetworkPolicyEgressRule:
+  # пары namespaceSelector + podSelector и порты, те же, что открывают
+  # входящие политики этих пространств имён (deploy/staging/networkpolicy.yaml).
+  # Пространство имён самого выпуска (flagd) открыто шаблоном.
+  dependencies:
+    # PostgreSQL (CloudNativePG), ClickHouse и Redis — data.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              clickhouse.altinity.com/chi: alveola
+      ports:
+        - port: 9000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - port: 6379
+    # Административный API Keycloak (R0.4.3) и движок авторизации — identity.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - port: 8080
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+      ports:
+        - port: 3476
+    # Брокер — devices: слушатель сервисов и HTTP API (отзыв, R1.1.5).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: emqx
+      ports:
+        - port: 1884
+        - port: 18083
+    # Удостоверяющий центр устройств — platform-services.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-services
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: step-ca
+      ports:
+        - port: 9000
+  # Исходящие сверх зависимостей — значения окружения (почтовый релей,
+  # Traefik, объектное хранилище, OTel Collector).
   extraEgress: []
 
 ingress:
@@ -246,12 +329,12 @@ provisioning:
   # Выпуск операционных сертификатов (R1.1.3): API step-ca (имя — в его
   # dnsNames), Secret с ключом провизионера JWK (install.sh из каталога
   # процедуры PKI_DIR), слушатель устройств брокера в ответе bootstrap.
-  caURL: https://step-ca:9000
+  caURL: https://step-ca.platform-services.svc:9000
   provisionerSecret: step-ca-provisioner
   mqttURL: ""
   # Отзыв сертификатов (R1.1.5): HTTP API брокера (сервис emqx, порт
   # панели) — запрет идентификатора клиента и разрыв сессии.
-  brokerAPIURL: http://emqx:18083
+  brokerAPIURL: http://emqx.devices.svc:18083
 
 # Обновление прошивки по воздуху (R1.2.1; FR-19b): сервер OTA на точке
 # входа устройств (требует provisioning.enabled). Образы — бакет bucket

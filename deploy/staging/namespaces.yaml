@@ -1,0 +1,108 @@
+# Пространства имён платформы (12-deployment-plan.md, раздел 1.1; R2.1.1):
+# одно на ограниченный контекст, запрет по умолчанию в каждом
+# (networkpolicy.yaml). Состав одинаков в staging и prod
+# (11-cicd-and-environments.md, раздел 4): prod — тот же файл через
+# deploy/prod.
+#
+# До выделения сервисов (R2.5) приложение — один чарт монолита в gateway
+# (единственное пространство имён с Ingress наружу), и пространства имён
+# tenant, telemetry, monitoring-rules, notifications (кроме SMTP-заглушки
+# staging), platform-admin и scheduler пусты: в них переезжают выделяемые
+# сервисы, а их сетевые политики и квоты задаются вместе с ними.
+#
+# data — общие хранилища (кластер PostgreSQL с базами приложения,
+# Keycloak, Permify и step-ca — решение ОВ-9, R2.0.4; ClickHouse; Redis) и
+# их резервное копирование: в таблице раздела 1.1 хранилище не
+# принадлежит одному контексту, и отдельное пространство имён держит
+# ключи S3 копий и пароли владельцев баз вне пространств имён сервисов.
+#
+# observability создаёт кластерный стек наблюдаемости; здесь — только
+# объявление, чтобы метка kubernetes.io/metadata.name, на которую
+# ссылаются политики, существовала с первого запуска install.sh.
+#
+# Метка alveola.ru/tier — для отбора пространств имён платформы
+# (проект ArgoCD, проверки install.sh), не для сетевых политик: те
+# ссылаются на неизменяемую kubernetes.io/metadata.name.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gateway
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: identity
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: devices
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: telemetry
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring-rules
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: notifications
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-admin
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: scheduler
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: platform-services
+  labels:
+    alveola.ru/tier: service
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: data
+  labels:
+    alveola.ru/tier: data
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    alveola.ru/tier: observability

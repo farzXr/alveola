@@ -14,7 +14,11 @@
 #     scripts/ci-kube-token.sh) входит токеном издателя-заглушки
 #     test/admission/fakeoidc, Secret ему недоступны;
 #   - конвейеру политика разрешает только образы реестра и Secret чарта,
-#     а Deployment с неподписанным образом не получает подов.
+#     а Deployment с неподписанным образом не получает подов;
+#   - в приложении ArgoCD alveola (R2.1.1) конвейер меняет только тег
+#     образа: чужой репозиторий образа, другая ветка, выключение
+#     синхронизации и встроенные значения чарта отвергаются политикой
+#     alveola-ci-argocd (нужен только CRD Application, без ArgoCD).
 # Подпись — ключом cosign (режим key политики, render.py): keyless требует
 # GitHub Actions и Fulcio, его проверяет первый выкат (R1.8.1, раздел 6).
 # ВНИМАНИЕ: по умолчанию (ADMISSION_TLOG=1) записи о подписи учебных
@@ -38,6 +42,9 @@
 #   KYVERNO_CHART_VERSION    чарт Kyverno (как в install.sh)
 #   ADMISSION_BASE_IMAGE     основа учебных образов (gcr.io/distroless/static-debian12:nonroot)
 #   ADMISSION_TLOG           1 — журнал прозрачности Rekor (по умолчанию), 0 — без него
+#   ADMISSION_ARGOCD_VERSION версия ArgoCD, чей CRD Application ставится
+#                            (v3.5.4 — appVersion чарта ARGOCD_CHART_VERSION
+#                            install.sh)
 
 set -euo pipefail
 
@@ -55,8 +62,9 @@ PREFIX="${REGISTRY}:${REG_PORT}/alveola"           # из кластера: об
 ISSUER="https://host.k3d.internal:${OIDC_PORT}"
 AUDIENCE="alveola-staging"
 REPO="example/alveola"
-NS=alveola
+NS=gateway
 TLOG="${ADMISSION_TLOG:-1}"
+ARGOCD_VERSION="${ADMISSION_ARGOCD_VERSION:-v3.5.4}"
 
 log() { printf '==> %s\n' "$*" >&2; }
 failures=0
@@ -130,6 +138,13 @@ helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno/
     -f "$ROOT/deploy/policy/kyverno-values.yaml" --set admissionController.replicas=1 \
     --wait --timeout 10m >&2
 kubectl create namespace "$NS" >/dev/null
+# CRD Application ArgoCD — до политик: Kyverno строит веб-хук политики
+# alveola-ci-argocd по ресурсам, известным API-серверу.
+log "CRD Application ArgoCD ${ARGOCD_VERSION}"
+kubectl apply --server-side -f \
+    "https://raw.githubusercontent.com/argoproj/argo-cd/${ARGOCD_VERSION}/manifests/crds/application-crd.yaml" >&2
+kubectl wait --for=condition=Established crd/applications.argoproj.io --timeout=60s >&2
+kubectl create namespace argocd >/dev/null
 kubectl -n kyverno create secret docker-registry registry-pull \
     --docker-server="${REGISTRY}:${REG_PORT}" --docker-username=admission --docker-password=admission >/dev/null
 
@@ -166,9 +181,14 @@ log "политики допуска (режим key)"
 POLICY_IMAGE_PREFIX="$PREFIX" POLICY_SIGNER_KEY="$WORK/cosign.pub" POLICY_INSECURE_REGISTRY=true POLICY_TLOG="$policy_tlog" \
     "$ROOT/deploy/policy/render.py" > "$WORK/policies.yaml"
 kubectl apply -f "$WORK/policies.yaml" >&2
-for p in imagevalidatingpolicy/alveola-verify-images validatingpolicy/alveola-ci-deployer; do
+for p in imagevalidatingpolicy/alveola-verify-images validatingpolicy/alveola-ci-deployer validatingpolicy/alveola-ci-argocd; do
     kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true "$p" --timeout=120s >&2
 done
+# Приложение staging — как его создаёт install.sh (подстановки — значения
+# учебного кластера); контроллера ArgoCD нет, объект только хранится.
+sed -e "s#@REPO_URL@#https://github.com/${REPO}.git#" -e 's#@REVISION@#main#' \
+    -e "s#@IMAGE_REPOSITORY@#${PREFIX}/alveola#" -e "s#@IMAGE_TAG@#$(printf '0%.0s' $(seq 40))#" \
+    "$ROOT/deploy/argocd/staging/application.yaml" | kubectl apply -f - >&2
 # Веб-хуки Kyverno перенастраиваются асинхронно после готовности политик.
 for _ in $(seq 1 60); do
     if ! kubectl -n "$NS" run probe-unsigned --image="${PREFIX}/alveola:unsigned" --restart=Never \
@@ -209,7 +229,8 @@ else fail "сторонний образ администратора отвер
 
 # --- 2. Федерация OIDC и права конвейера (M-65) ----------------------------
 log "2. конвейер: deploy/ci/ci-deployer.sh и kubeconfig задания"
-CI_OIDC_ISSUER="$ISSUER" CI_OIDC_AUDIENCE="$AUDIENCE" CI_KEEP_LEGACY=1 \
+# Пространств имён соседей (проброс портов) в учебном кластере нет.
+CI_OIDC_ISSUER="$ISSUER" CI_OIDC_AUDIENCE="$AUDIENCE" CI_KEEP_LEGACY=1 CI_PORT_FORWARD_NAMESPACES="" \
     "$ROOT/deploy/ci/ci-deployer.sh" staging "$REPO" "$NS" > "$WORK/ci-vars.env"
 ci_user="$(sed -n 's/^CI_USER=//p' "$WORK/ci-vars.env")"
 (
@@ -232,6 +253,21 @@ ci_user="$(sed -n 's/^CI_USER=//p' "$WORK/ci-vars.env")"
     deploy ci-unsigned "${PREFIX}/alveola:unsigned"
     deploy ci-foreign docker.io/amazon/aws-cli:2.37.9
     deploy ci-backup-secret "${PREFIX}/alveola:signed" backup-s3
+    # Приложение ArgoCD (R2.1.1): тот же запрос, что scripts/argocd-deploy.sh,
+    # и попытки изменить в нём что-то кроме тега.
+    app_patch() { # имя JSON-патч-слияние
+        kubectl -n argocd patch application alveola --type merge -p "$2" > "$WORK/ci/$1.out" 2>&1 \
+            && echo patched >> "$WORK/ci/$1.out" || true
+    }
+    sha="$(printf 'a%.0s' $(seq 40))"
+    params() { printf '{"spec":{"source":{"helm":{"parameters":[{"name":"image.repository","value":"%s"},{"name":"image.tag","value":"%s"}]}}}}' "$1" "$2"; }
+    app_patch argo-tag "$(params "${PREFIX}/alveola" "$sha")"
+    app_patch argo-foreign "$(params docker.io/library/busybox "$sha")"
+    app_patch argo-tag-latest "$(params "${PREFIX}/alveola" latest)"
+    app_patch argo-revision '{"spec":{"source":{"targetRevision":"attacker-branch"}}}'
+    app_patch argo-values '{"spec":{"source":{"helm":{"values":"image:\n  repository: docker.io/library/busybox\n"}}}}'
+    kubectl -n argocd patch application alveola --type json -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]' \
+        > "$WORK/ci/argo-no-sync.out" 2>&1 && echo patched >> "$WORK/ci/argo-no-sync.out" || true
 )
 whoami="$(cat "$WORK/ci/whoami")"
 if [[ "$whoami" == "$ci_user" && "$whoami" == "${ISSUER}#repo:${REPO}:environment:staging" ]]; then
@@ -245,6 +281,17 @@ if grep -q "только образы реестра платформы" "$WORK/
 else fail "чужой образ конвейера: $(cat "$WORK/ci/ci-foreign.out")"; fi
 if grep -q "только на Secret чарта" "$WORK/ci/ci-backup-secret.out"; then pass "Secret копий в выкате конвейера отвергнут"
 else fail "Secret копий в выкате конвейера: $(cat "$WORK/ci/ci-backup-secret.out")"; fi
+if grep -q patched "$WORK/ci/argo-tag.out" \
+    && [[ "$(kubectl -n argocd get application alveola -o 'jsonpath={.spec.source.helm.parameters[?(@.name=="image.tag")].value}')" == "$(printf 'a%.0s' $(seq 40))" ]]; then
+    pass "конвейер задаёт тег образа приложению ArgoCD"
+else fail "тег образа приложения ArgoCD: $(cat "$WORK/ci/argo-tag.out")"; fi
+for c in argo-foreign:"чужой репозиторий образа" argo-tag-latest:"тег не SHA" argo-revision:"другая ветка" \
+         argo-values:"встроенные значения чарта" argo-no-sync:"выключение синхронизации"; do
+    f="${c%%:*}"; what="${c#*:}"
+    if grep -q "alveola-ci-argocd" "$WORK/ci/$f.out" && ! grep -q patched "$WORK/ci/$f.out"; then
+        pass "приложение ArgoCD: ${what} отвергнут(а) политикой"
+    else fail "приложение ArgoCD, ${what}: $(cat "$WORK/ci/$f.out")"; fi
+done
 # Deployment с неподписанным образом своего реестра создаётся (проверка
 # подписи — на подах), но подов не получает: ReplicaSet — FailedCreate.
 kubectl -n "$NS" rollout status deployment/ci-signed --timeout=10s >/dev/null 2>&1 || true

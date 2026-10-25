@@ -19,7 +19,7 @@
                           (https://token.actions.githubusercontent.com)
   POLICY_SIGNER_KEY       файл открытого ключа cosign: режим key вместо
                           keyless (учебный кластер, запасной режим)
-  POLICY_NAMESPACE        пространство имён приложения (alveola)
+  POLICY_NAMESPACE        пространство имён приложения (gateway, R2.1.1)
   POLICY_PULL_SECRET      Secret забора образов в пространстве имён kyverno
                           (registry-pull)
   POLICY_INSECURE_REGISTRY  true — реестр без TLS (только учебный кластер)
@@ -82,7 +82,7 @@ def values() -> dict:
         "POLICY_SIGNER_IDENTITY": identity,
         "POLICY_SIGNER_ISSUER": env.get("POLICY_SIGNER_ISSUER", "https://token.actions.githubusercontent.com"),
         "POLICY_SIGNER_KEY": key,
-        "POLICY_NAMESPACE": env.get("POLICY_NAMESPACE", "alveola"),
+        "POLICY_NAMESPACE": env.get("POLICY_NAMESPACE", "gateway"),
         "POLICY_PULL_SECRET": env.get("POLICY_PULL_SECRET", "registry-pull"),
         "POLICY_INSECURE_REGISTRY": insecure,
     }

@@ -1,8 +1,10 @@
-# Окружение staging (R0.3.9): кластер alveola-staging, пространство имён
-# alveola (R0.0.4). Хранилища, брокер и SMTP-заглушка — deploy/staging.
-# Выкат — задание deploy-staging конвейера при слиянии в main:
-#   helm upgrade --install alveola deploy/helm/alveola -n alveola \
-#     -f deploy/helm/alveola/values-staging.yaml --set image.tag=<SHA>
+# Окружение staging (R0.3.9): кластер alveola-staging, с R2.1.1 —
+# пространство имён gateway (12-deployment-plan.md, раздел 1.1).
+# Хранилища, брокер и SMTP-заглушка — deploy/staging. Выкат — приложение
+# ArgoCD alveola (deploy/argocd/staging/application.yaml): задание
+# deploy-staging конвейера при слиянии в main задаёт тег образа
+# (make deploy-staging), ArgoCD синхронизирует чарт этой ветки с этими
+# значениями.
 
 # Узлы staging — 4 vCPU / 16 ГБ (R0.0.4); две реплики на разных узлах,
 # как в prod, но вчетверо меньшие запросы: нагрузка — синтетическая.
@@ -27,14 +29,14 @@ config:
   pg:
     max_conns: 10
   ch:
-    addr: clickhouse-alveola:9000
+    addr: clickhouse-alveola.data.svc:9000
   mqtt:
-    broker_url: mqtt://emqx:1884
-  # SMTP-заглушка Mailpit в пространстве имён (deploy/staging): письма
-  # тестовых тревог не уходят наружу и видны в её веб-интерфейсе
-  # (kubectl port-forward svc/mailpit 8025).
+    broker_url: mqtt://emqx.devices.svc:1884
+  # SMTP-заглушка Mailpit в пространстве имён notifications
+  # (deploy/staging): письма тестовых тревог не уходят наружу и видны в её
+  # веб-интерфейсе (kubectl -n notifications port-forward svc/mailpit 8025).
   smtp:
-    addr: mailpit:1025
+    addr: mailpit.notifications.svc:1025
     from: noreply@staging.alveola.ru
     tls: none
   # Keycloak staging (deploy/staging/keycloak.yaml, R0.4.1). Издатель
@@ -78,6 +80,16 @@ networkPolicy:
     # Объектное хранилище Selectel (образы прошивки, R1.2.1) — вне кластера.
     - ports:
         - port: 443
+    # SMTP-заглушка (notifications).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mailpit
+      ports:
+        - port: 1025
 
 # Точка входа устройств device.staging.alveola.ru (R1.1.2): DNS имени — на внешний адрес
 # Traefik, как у api.

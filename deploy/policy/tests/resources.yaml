@@ -9,7 +9,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: chart-server
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: chart-server}
@@ -43,7 +43,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: chart-migrate
-  namespace: alveola
+  namespace: gateway
 spec:
   template:
     spec:
@@ -72,7 +72,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: foreign-image
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: foreign-image}
@@ -91,7 +91,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: lookalike-registry
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: lookalike-registry}
@@ -108,7 +108,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: foreign-init
-  namespace: alveola
+  namespace: gateway
 spec:
   template:
     spec:
@@ -126,7 +126,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: backup-secret-env
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: backup-secret-env}
@@ -145,7 +145,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: ca-secret-projected
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: ca-secret-projected}
@@ -167,7 +167,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: superuser-secret-key-ref
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: superuser-secret-key-ref}
@@ -188,7 +188,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: operator-service-account
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: operator-service-account}
@@ -205,7 +205,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: host-path
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: host-path}
@@ -224,7 +224,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: privileged
-  namespace: alveola
+  namespace: gateway
 spec:
   selector:
     matchLabels: {app: privileged}

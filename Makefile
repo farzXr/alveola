@@ -91,9 +91,10 @@ KUBECONFORM   ?= kubeconform
 COSIGN        ?= cosign
 
 # Чарт монолита и окружение staging (R0.3.9). Версия Kubernetes проверки
-# схем — нижняя граница кластеров Selectel (R0.0.4).
+# схем — нижняя граница кластеров Selectel (R0.0.4). Пространство имён
+# приложения — gateway (R2.1.1; 12-deployment-plan.md, раздел 1.1).
 HELM_CHART      := deploy/helm/alveola
-HELM_NAMESPACE  := alveola
+HELM_NAMESPACE  := gateway
 K8S_VERSION     := 1.34.0
 # Схемы CRD операторов (CloudNativePG, Altinity) — из каталога datree:
 # в стандартном наборе kubeconform их нет.
@@ -130,6 +131,18 @@ KYVERNO               ?= kyverno
 KYVERNO_VERSION       := 1.19.1
 KYVERNO_CHART_VERSION := 3.9.1
 
+# OpenTofu и tflint — описания облачной инфраструктуры (R2.1.1,
+# deploy/tofu): готовые бинари выпусков (контрольные суммы — файлы
+# выпусков). Поставщики tofu init кладёт в общий кэш: aws весит сотни
+# мегабайт, и три каталога (модуль и два окружения) не должны качать его
+# трижды.
+TOFU              ?= tofu
+TOFU_VERSION      := 1.13.1
+TFLINT            ?= tflint
+TFLINT_VERSION    := 0.64.0
+TOFU_DIRS         := deploy/tofu/modules/cluster deploy/tofu/envs/prod deploy/tofu/envs/staging
+TOFU_PLUGIN_CACHE ?= $(HOME)/.cache/alveola/tofu-plugins
+
 # Клиентская часть (R0.9.1): pnpm той версии, что указана в поле
 # packageManager корневого package.json (corepack enable). Turborepo по
 # умолчанию отправляет обезличенную статистику запусков в Vercel; сборке
@@ -148,7 +161,7 @@ help: ## Показать список целей
 # --- Инструменты -------------------------------------------------------
 
 .PHONY: tools
-tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy tool-promtool tool-kyverno ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
+tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy tool-promtool tool-kyverno tool-tofu tool-tflint ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
 
 .PHONY: tool-trivy
 tool-trivy: ## Установить Trivy $(TRIVY_VERSION) официальным установщиком в GOPATH/bin
@@ -178,6 +191,30 @@ tool-kyverno: ## Установить Kyverno CLI $(KYVERNO_VERSION) из вып
 	(cd "$$tmp" && grep " $$name\$$" checksums.txt | shasum -a 256 -c -); \
 	tar -xzf "$$tmp/$$name" -C "$$tmp" kyverno; \
 	install -m 0755 "$$tmp/kyverno" "$$($(GO) env GOPATH)/bin/kyverno"
+
+.PHONY: tool-tofu
+tool-tofu: ## Установить OpenTofu $(TOFU_VERSION) из выпуска в GOPATH/bin (контрольная сумма — SHA256SUMS выпуска)
+	@set -e; os=$$($(GO) env GOOS); arch=$$($(GO) env GOARCH); \
+	name=tofu_$(TOFU_VERSION)_$${os}_$${arch}.tar.gz; \
+	base=https://github.com/opentofu/opentofu/releases/download/v$(TOFU_VERSION); \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -sSfL -o "$$tmp/$$name" "$$base/$$name"; \
+	curl -sSfL -o "$$tmp/SHA256SUMS" "$$base/tofu_$(TOFU_VERSION)_SHA256SUMS"; \
+	(cd "$$tmp" && grep " $$name\$$" SHA256SUMS | shasum -a 256 -c -); \
+	tar -xzf "$$tmp/$$name" -C "$$tmp" tofu; \
+	install -m 0755 "$$tmp/tofu" "$$($(GO) env GOPATH)/bin/tofu"
+
+.PHONY: tool-tflint
+tool-tflint: ## Установить tflint $(TFLINT_VERSION) из выпуска в GOPATH/bin (контрольная сумма — checksums.txt выпуска)
+	@set -e; os=$$($(GO) env GOOS); arch=$$($(GO) env GOARCH); \
+	name=tflint_$${os}_$${arch}.zip; \
+	base=https://github.com/terraform-linters/tflint/releases/download/v$(TFLINT_VERSION); \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -sSfL -o "$$tmp/$$name" "$$base/$$name"; \
+	curl -sSfL -o "$$tmp/checksums.txt" "$$base/checksums.txt"; \
+	(cd "$$tmp" && grep " $$name\$$" checksums.txt | shasum -a 256 -c -); \
+	unzip -q -o "$$tmp/$$name" tflint -d "$$tmp"; \
+	install -m 0755 "$$tmp/tflint" "$$($(GO) env GOPATH)/bin/tflint"
 
 # Инструменты собираются тем выпуском Go, что указан строкой toolchain в
 # go.mod (R1.8.1), а не тем, что установлен в системе: go install
@@ -305,7 +342,7 @@ gen-check: gen ## Сгенерированный код совпадает с к
 # --- Шаг 1. Lint -------------------------------------------------------
 
 .PHONY: lint
-lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts lint-dashboards lint-policy lint-localization ## Шаг 1: все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-tofu lint-alerts lint-dashboards lint-policy lint-localization ## Шаг 1: все статические проверки
 
 # Линтер в GOPATH/bin, оставшийся от прежней версии (обновление версии
 # в этом файле не переустанавливает его), даёт ложные typecheck: 2.13.2
@@ -381,6 +418,26 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 	kubectl kustomize deploy/staging | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	kubectl kustomize deploy/prod | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/staging/cluster-issuer.yaml
+	@# ArgoCD (R2.1.1): проект и приложение staging (подстановки @…@ —
+	@# строки, схеме они не мешают) и значения чарта argo-cd.
+	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/argocd/project.yaml deploy/argocd/staging/application.yaml
+
+# Описания облачной инфраструктуры (R2.1.1, deploy/tofu): формат, проверка
+# конфигурации, модульные тесты tofu test (поставщики — заглушки
+# mock_provider, облако не нужно) и tflint. Версии поставщиков — из
+# файлов блокировки (-lockfile=readonly: расхождение — ошибка, а не
+# тихое обновление).
+.PHONY: lint-tofu
+lint-tofu: ## OpenTofu: fmt, validate, tofu test модуля кластера и окружений, tflint (deploy/tofu)
+	$(TOFU) fmt -check -recursive deploy/tofu
+	@mkdir -p $(TOFU_PLUGIN_CACHE)
+	@set -e; for d in $(TOFU_DIRS); do \
+		echo "== $$d"; \
+		TF_PLUGIN_CACHE_DIR=$(TOFU_PLUGIN_CACHE) $(TOFU) -chdir=$$d init -backend=false -input=false -lockfile=readonly >/dev/null; \
+		$(TOFU) -chdir=$$d validate -no-color; \
+		$(TOFU) -chdir=$$d test -no-color; \
+		$(TFLINT) --chdir=$$d --config=$(CURDIR)/deploy/tofu/.tflint.hcl --no-color; \
+	done
 
 .PHONY: lint-alerts
 lint-alerts: ## Правила Prometheus: синтаксис и модульные тесты (promtool), сверка с реестром оповещений и плейбуками
@@ -595,7 +652,7 @@ restore-drill: ## Учебное восстановление staging: копи�
 	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Seed$$' -v ./test/e2e/
 	$(RESTORE) backup
 	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Marker$$' -v ./test/e2e/
-	DRILL_CONFIRM=$(HELM_NAMESPACE) $(RESTORE) destroy
+	DRILL_CONFIRM=data $(RESTORE) destroy
 	RESTORE_TARGET=backup $(RESTORE) restore
 	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Verify$$' -v ./test/e2e/
 	$(RESTORE) status
@@ -615,7 +672,7 @@ pitr-drill: ## Учебное восстановление staging на моме
 	$(RESTORE) archive-now
 	$(GO) test -count=1 -tags=e2e,restore -run '^TestPITRDrill_After$$' -v ./test/e2e/
 	$(RESTORE) archive-now
-	DRILL_CONFIRM=$(HELM_NAMESPACE) $(RESTORE) destroy
+	DRILL_CONFIRM=data $(RESTORE) destroy
 	RESTORE_TARGET=time RESTORE_TIME="$$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pitrTarget"])' $(RESTORE_STATE))" \
 		$(RESTORE) restore
 	$(GO) test -count=1 -tags=e2e,restore -run '^TestPITRDrill_Verify$$' -v ./test/e2e/
@@ -735,13 +792,10 @@ test-admission: ## Шаг 9: учебный кластер — неподпис�
 export HELM_DRIVER ?= configmap
 
 .PHONY: deploy-staging
-deploy-staging: ## Выкат чарта в staging: helm upgrade --install, образ $(IMAGE):$(IMAGE_TAG) (KUBECONFIG — кластер staging)
-	@# Миграции — хук pre-upgrade чарта; отказ хука или неготовность
-	@# подов откатывает выпуск к предыдущему (--rollback-on-failure).
-	$(HELM) upgrade --install alveola $(HELM_CHART) -n $(HELM_NAMESPACE) \
-		-f $(HELM_CHART)/values-staging.yaml \
-		--set image.repository=$(IMAGE) --set image.tag=$(IMAGE_TAG) \
-		--wait --rollback-on-failure --timeout 10m --history-max 10
+deploy-staging: ## Выкат в staging через ArgoCD: тег образа $(IMAGE):$(IMAGE_TAG) приложению alveola и ожидание синхронизации (KUBECONFIG — кластер staging)
+	@# С R2.1.1 выпуском staging владеет ArgoCD (deploy/argocd): миграции —
+	@# хук PreSync, отказ хука оставляет прежнюю версию.
+	IMAGE=$(IMAGE) IMAGE_TAG=$(IMAGE_TAG) scripts/argocd-deploy.sh
 
 # Пилотный prod (R0.10.5): синее-зелёное развёртывание scripts/blue-green.sh
 # с values-prod.yaml. Образ — тот, что прошёл staging: тег — SHA коммита,

@@ -1,8 +1,8 @@
 # Что может запустить конвейер (R1.8.1; NFR-SEC-8, M-62, остаточный риск
 # R0.0.4, раздел 4.1): учётная запись выката создаёт Deployment и Job
-# пространства имён alveola, а RBAC Kubernetes не различает, какие образы
-# и Secret в них указаны. Политика сужает это право до того, что
-# выкатывает чарт монолита:
+# пространства имён приложения (gateway, R2.1.1), а RBAC Kubernetes не
+# различает, какие образы и Secret в них указаны. Политика сужает это
+# право до того, что выкатывает чарт монолита:
 #   - образы — только из реестра платформы (их подпись проверяет
 #     alveola-verify-images: вместе политики дают «конвейер запускает
 #     только подписанные образы»);
@@ -124,3 +124,90 @@ spec:
         && variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged)
              || !c.securityContext.privileged)
       message: конвейер не запускает поды с привилегиями узла (hostPath, hostNetwork, hostPID, hostIPC, privileged)
+---
+# Приложение ArgoCD staging (R2.1.1, deploy/argocd/staging/application.yaml):
+# с переходом на ArgoCD поды выпуска создаёт контроллер ArgoCD, а не
+# конвейер, и политика выше к ним не относится. Конвейер меняет только
+# объект Application alveola (Role ci-deployer в argocd, ci-deployer.sh), и
+# эта политика сужает изменение до тега образа:
+#   - параметры чарта — только image.repository и image.tag; репозиторий —
+#     реестр платформы ${POLICY_IMAGE_PREFIX}/alveola (подпись его образов
+#     проверяет alveola-verify-images), тег — полный SHA коммита;
+#   - источник (репозиторий, путь, ветка, файлы значений), проект,
+#     назначение и политика синхронизации — те же, что были: конвейер не
+#     перенаправит приложение на другой репозиторий, ветку или
+#     пространство имён и не выключит самовосстановление;
+#   - без встроенных значений чарта (values, valuesObject,
+#     fileParameters), иных источников (sources, chart, plugin, kustomize,
+#     directory) и поля operation — иначе образ или ревизию можно было бы
+#     задать в обход параметров.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: alveola-ci-argocd
+  annotations:
+    policies.kyverno.io/title: Конвейер меняет в приложении ArgoCD только тег образа
+    policies.kyverno.io/description: >-
+      R2.1.1, NFR-SEC-8, M-62: изменение приложения ArgoCD учётной записью
+      конвейера — только параметры image.repository
+      (${POLICY_IMAGE_PREFIX}/alveola) и image.tag (SHA коммита).
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [UPDATE]
+        resources: [applications]
+  matchConditions:
+    - name: ci-identity
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:ci:ci-deployer'
+        || request.userInfo.username.matches('(^|[#:])repo:[^/:]+/[^/:]+:')
+  variables:
+    - name: source
+      expression: object.spec.source
+    - name: oldSource
+      expression: oldObject.spec.source
+    - name: params
+      expression: >-
+        has(variables.source.helm) && has(variables.source.helm.parameters)
+        ? variables.source.helm.parameters : []
+  # Создание и удаление приложений конвейеру не выдано (Role ci-deployer
+  # в argocd — get, watch, patch), поэтому правило — только об изменении.
+  validations:
+    - expression: >-
+        variables.params.all(p, p.name in ['image.repository', 'image.tag'])
+        && variables.params.all(p, p.name != 'image.repository'
+             || p.value == '${POLICY_IMAGE_PREFIX}/alveola')
+        && variables.params.all(p, p.name != 'image.tag'
+             || p.value.matches('^[0-9a-f]{40}$'))
+      message: >-
+        конвейер задаёт в приложении ArgoCD только образ реестра платформы
+        ${POLICY_IMAGE_PREFIX}/alveola с тегом — SHA коммита
+    - expression: >-
+        !has(object.spec.sources) && !has(variables.source.chart)
+        && !has(variables.source.plugin) && !has(variables.source.kustomize)
+        && !has(variables.source.directory)
+        && (!has(variables.source.helm) || (!has(variables.source.helm.values)
+             && !has(variables.source.helm.valuesObject)
+             && !has(variables.source.helm.fileParameters)))
+        && variables.source.repoURL == variables.oldSource.repoURL
+        && variables.source.path == variables.oldSource.path
+        && variables.source.targetRevision == variables.oldSource.targetRevision
+        && has(variables.source.helm) && has(variables.oldSource.helm)
+        && variables.source.helm.valueFiles == variables.oldSource.helm.valueFiles
+        && variables.source.helm.releaseName == variables.oldSource.helm.releaseName
+        && object.spec.project == oldObject.spec.project
+        && object.spec.destination == oldObject.spec.destination
+        && has(object.spec.syncPolicy) == has(oldObject.spec.syncPolicy)
+        && (!has(object.spec.syncPolicy) || object.spec.syncPolicy == oldObject.spec.syncPolicy)
+        && has(object.operation) == has(oldObject.operation)
+        && (!has(object.operation) || object.operation == oldObject.operation)
+      message: >-
+        конвейер меняет в приложении ArgoCD только параметры образа: источник,
+        проект, назначение, синхронизация и операции — как были

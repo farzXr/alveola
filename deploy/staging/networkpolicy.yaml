@@ -1,20 +1,34 @@
-# Сетевые политики хранилищ и брокера staging (12-deployment-plan.md,
-# раздел 1.1: по умолчанию в пространстве имён запрещено всё, разрешения
-# — явно). Политику подов приложения задаёт чарт (deploy/helm/alveola).
+# Сетевые политики хранилищ, брокера, Keycloak, Permify и step-ca
+# (12-deployment-plan.md, раздел 1.1: в каждом пространстве имён по
+# умолчанию запрещено всё, разрешения — явно). Политику подов приложения
+# задаёт чарт (deploy/helm/alveola, пространство имён gateway).
 #
-# Входящие в пространство имён — только перечисленные ниже. Исходящие
-# (R1.8.6, G2-52) — тоже: default-deny-egress запрещает их всем подам, а
-# политики allow-*-egress в конце файла открывают каждому компоненту его
-# зависимости (DNS, своя база, S3 копий, API Kubernetes). Ответы на
-# входящие соединения идут по установленным соединениям и политикой
-# исходящих не ограничиваются. Внешние адреса задаются только портом:
-# NetworkPolicy не знает имён (FQDN), а адреса Selectel и корпоративных
-# IdP не постоянны, — остаточный риск и сужение по именам — R2 (ОВ-7,
-# Istio ambient).
+# С R2.1.1 компоненты разнесены по пространствам имён (namespaces.yaml):
+# gateway — приложение; identity — Keycloak и Permify; devices — EMQX;
+# platform-services — step-ca; data — PostgreSQL, ClickHouse, Redis и
+# задания копий; notifications — SMTP-заглушка staging. Соседи из других
+# пространств имён задаются парой namespaceSelector + podSelector в одном
+# элементе списка (оба условия сразу), а не двумя элементами: два
+# элемента означали бы «любой под того пространства имён ИЛИ под с такой
+# меткой в своём». Пространство имён отбирается по неизменяемой метке
+# kubernetes.io/metadata.name.
+#
+# Исходящие (R1.8.6, G2-52) запрещены всем подам каждого пространства
+# имён (default-deny-egress), политики allow-*-egress открывают каждому
+# компоненту его зависимости. Ответы на входящие соединения идут по
+# установленным соединениям и политикой исходящих не ограничиваются.
+# Внешние адреса задаются только портом: NetworkPolicy не знает имён
+# (FQDN), — сужение по именам сервисной сеткой (R2.1.4).
+#
+# --- Запрет по умолчанию: все пространства имён платформы ---------------
+# (namespaces.yaml, кроме observability: его политики задаёт кластерный
+# стек наблюдаемости). Пустые до R2.5 пространства имён закрыты так же:
+# выделенный сервис начинает с запрета, а не с открытой сети.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-ingress
+  namespace: gateway
 spec:
   podSelector: {}
   policyTypes: ["Ingress"]
@@ -23,15 +37,619 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: default-deny-egress
+  namespace: gateway
 spec:
   podSelector: {}
   policyTypes: ["Egress"]
 ---
-# Приложение (serve и задача миграций) → хранилища, брокер, SMTP.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-alveola-to-postgres
+  name: default-deny-ingress
+  namespace: identity
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: identity
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: tenant
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: tenant
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: devices
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: devices
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: telemetry
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: telemetry
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: monitoring-rules
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: monitoring-rules
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: notifications
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: notifications
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: platform-admin
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: platform-admin
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: scheduler
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: scheduler
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: platform-services
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: platform-services
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: data
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+  namespace: data
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
+---
+# --- gateway ---------------------------------------------------------------
+# Задача миграций чарта (хук pre-install, pre-upgrade; в ArgoCD — PreSync):
+# DNS, PostgreSQL, Permify (схема), ClickHouse. Политика подов приложения
+# из чарта (templates/networkpolicy.yaml) — обычный ресурс выпуска: при
+# первой установке она создаётся после хуков, и без этого разрешения
+# задача миграций упиралась бы в запрет исходящих, не разрешив даже имя
+# базы (найдено на k3d в R1.8.6).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-migrate-egress
+  namespace: gateway
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alveola
+      app.kubernetes.io/component: migrate
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+      ports:
+        - port: 3476
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              clickhouse.altinity.com/chi: alveola
+      ports:
+        - port: 9000
+---
+# Решатель ACME HTTP-01 (cert-manager, ClusterIssuer letsencrypt): под
+# cm-acme-http-solver-* создаётся в пространстве имён Ingress (gateway —
+# api.<домен>, identity — auth.<домен>) и отвечает на
+# /.well-known/acme-challenge/ на порту 8089 — запрос Let's Encrypt
+# приходит через Traefik. Без этого правила запрет по умолчанию не
+# пускает Traefik к решателю, и сертификаты api и auth не выпускаются и
+# не продлеваются. Исходящих решателю не нужно.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-acme-http01-solver
+  namespace: gateway
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8089
+---
+# --- identity --------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-acme-http01-solver
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      acme.cert-manager.io/http01-solver: "true"
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8089
+---
+# Keycloak (R0.4.1): вход пользователей и выдача токенов — через
+# Ingress-контроллер; административный API (keycloak_admin.base_url,
+# R0.4.3) — от подов приложения напрямую.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8080
+    # Опрос метрик Keycloak (порт management, R1.7.3) — Prometheus
+    # кластерного стека.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 9000
+---
+# Движок авторизации (R1.3.1): HTTP API — поды приложения (serve —
+# проверки, задача миграций — схема отношений, публикаторы отношений —
+# запись, R1.3.2; у всех метка app.kubernetes.io/name: alveola). Порт gRPC
+# 3478 не открыт: клиент приложения ходит по HTTP. Запись только от
+# публикаторов (12-deployment-plan.md, раздел 1.1) — политика L7 сетки
+# (R2.1.4): NetworkPolicy пути HTTP не различает.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-to-permify
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: permify
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 3476
+---
+# Keycloak: DNS; своя база keycloak (data); корпоративные IdP организаций
+# (брокеринг, R1.8.3: метаданные, токены и ключи провайдера по HTTPS —
+# адрес задаёт организация, поэтому только порт 443). Письма областей — в
+# Mailpit (allow-keycloak-to-mailpit-egress, только staging) либо в
+# почтовый релей (prod, deploy/prod/networkpolicy.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-egress
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - ports:
+        - port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-to-mailpit-egress
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mailpit
+      ports:
+        - port: 1025
+---
+# Permify: DNS и своя база permify (data). Внешних зависимостей нет:
+# Permify без распределённого режима.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-permify-egress
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: permify
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+---
+# --- devices ---------------------------------------------------------------
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-emqx
+  namespace: devices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: emqx
+  policyTypes: ["Ingress"]
+  ingress:
+    # Слушатель сервисов — только подписчик конвейера приёма; HTTP API
+    # (порт панели 18083) — приложению: запрет идентификатора клиента и
+    # разрыв сессии при отзыве сертификата устройства (R1.1.5).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 1884
+        - port: 18083
+    # Слушатель устройств (mTLS, R1.1.4) — от балансировщика; источники
+    # ограничены на самом балансировщике (loadBalancerSourceRanges), здесь
+    # адрес клиента после балансировщика неизвестен заранее.
+    - ports:
+        - port: 8883
+    # Метрики брокера для сверки сохранности показаний (R0.6.4,
+    # AL-INGEST-LOSS): Prometheus читает /api/v5/prometheus/data_integration
+    # на порту панели.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 18083
+---
+# EMQX: DNS; служебный слушатель приложения (gateway, порт ops 9090) —
+# авторизационный hook (R0.6.1), вебхук присутствия (R1.2.5) и список
+# отзыва сертификатов устройств http://alveola:9090/pki/device.crl
+# (R1.1.5; имя alveola в devices — псевдоним сервиса приложения, emqx.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-emqx-egress
+  namespace: devices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: emqx
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 9090
+---
+# --- platform-services -----------------------------------------------------
+# Удостоверяющий центр устройств (R1.1.1): выпуск и отзыв — только
+# приложение (провизионер JWK). Устройства к центру не обращаются: их
+# запросы принимает точка входа device.<домен> приложения (R1.1.2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-to-step-ca
+  namespace: platform-services
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: step-ca
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 9000
+---
+# step-ca: DNS и своя база stepca (data). Внешних зависимостей нет: центр
+# не публикует ни OCSP, ни CRL наружу (список отзыва раздаёт приложение,
+# R1.1.5).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-step-ca-egress
+  namespace: platform-services
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: step-ca
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+---
+# --- notifications ---------------------------------------------------------
+# SMTP-заглушка staging: письма приложения и областей Keycloak. Исходящих
+# у неё нет.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mailpit
+  namespace: notifications
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mailpit
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - port: 1025
+---
+# --- data ------------------------------------------------------------------
+# PostgreSQL: приложение (serve, публикаторы, задача миграций — gateway),
+# Keycloak и Permify (identity), step-ca (platform-services) — каждый в
+# свою базу (вход ограничивают пользователи и правила pg_hba оператора).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postgres
+  namespace: data
 spec:
   podSelector:
     matchLabels:
@@ -39,25 +657,30 @@ spec:
   policyTypes: ["Ingress"]
   ingress:
     - from:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
-        # Реплики между собой (prod: instances: 2).
+        # Реплики между собой (prod: instances > 1).
         - podSelector:
             matchLabels:
               cnpg.io/cluster: alveola-pg
-        # Keycloak — своя база keycloak (R0.4.1).
-        - podSelector:
+        - namespaceSelector:
             matchLabels:
-              app.kubernetes.io/name: keycloak
-        # step-ca — своя база stepca (R1.1.1).
-        - podSelector:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: ["keycloak", "permify"]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-services
+          podSelector:
             matchLabels:
               app.kubernetes.io/name: step-ca
-        # Permify — своя база permify (R1.3.1).
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: permify
       ports:
         - port: 5432
     # Оператор CloudNativePG опрашивает менеджер экземпляра.
@@ -81,7 +704,8 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-alveola-to-clickhouse
+  name: allow-clickhouse
+  namespace: data
 spec:
   podSelector:
     matchLabels:
@@ -89,7 +713,10 @@ spec:
   policyTypes: ["Ingress"]
   ingress:
     - from:
-        - podSelector:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
       ports:
@@ -112,233 +739,39 @@ spec:
       ports:
         - port: 7171
 ---
+# Redis — сессии BFF, кэш, счётчики частоты: только приложение. Исходящих
+# у Redis нет.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-emqx
+  name: allow-redis
+  namespace: data
 spec:
   podSelector:
     matchLabels:
-      app.kubernetes.io/name: emqx
+      app.kubernetes.io/name: redis
   policyTypes: ["Ingress"]
   ingress:
-    # Слушатель сервисов — только подписчик конвейера приёма; HTTP API
-    # (порт панели 18083) — приложению: запрет идентификатора клиента и
-    # разрыв сессии при отзыве сертификата устройства (R1.1.5).
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: alveola
-      ports:
-        - port: 1884
-        - port: 18083
-    # Слушатель устройств (mTLS, R1.1.4) — от балансировщика; источники
-    # ограничены на самом балансировщике (loadBalancerSourceRanges), здесь
-    # адрес клиента после балансировщика неизвестен заранее.
-    - ports:
-        - port: 8883
-    # Метрики брокера для сверки сохранности показаний (R0.6.4,
-    # AL-INGEST-LOSS): Prometheus читает /api/v5/prometheus/data_integration
-    # на порту панели.
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: observability
-      ports:
-        - port: 18083
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-alveola-to-redis-mailpit
-spec:
-  podSelector:
-    matchExpressions:
-      - key: app.kubernetes.io/name
-        operator: In
-        values: ["redis", "mailpit"]
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
       ports:
         - port: 6379
-        - port: 1025
 ---
-# Keycloak (R0.4.1): вход пользователей и выдача токенов — через
-# Ingress-контроллер; административный API (keycloak_admin.base_url,
-# R0.4.3) — от подов приложения напрямую.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-keycloak
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: keycloak
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: alveola
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: traefik
-      ports:
-        - port: 8080
-    # Опрос метрик Keycloak (порт management, R1.7.3) — Prometheus
-    # кластерного стека.
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: observability
-      ports:
-        - port: 9000
----
-# Решатель ACME HTTP-01 (cert-manager, ClusterIssuer letsencrypt): под
-# cm-acme-http-solver-* создаётся в пространстве имён Ingress и отвечает
-# на /.well-known/acme-challenge/ на порту 8089 — запрос Let's Encrypt
-# приходит через Traefik. Без этого правила default-deny-ingress не
-# пускает Traefik к решателю, и сертификаты api и auth не выпускаются и
-# не продлеваются. Исходящих решателю не нужно.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-acme-http01-solver
-spec:
-  podSelector:
-    matchLabels:
-      acme.cert-manager.io/http01-solver: "true"
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: traefik
-      ports:
-        - port: 8089
----
-# Письма областей Keycloak (подтверждение адреса, восстановление
-# доступа) — в SMTP-заглушку staging.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-keycloak-to-mailpit
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: mailpit
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: keycloak
-      ports:
-        - port: 1025
----
-# Удостоверяющий центр устройств (R1.1.1): выпуск и отзыв — только
-# приложение (провизионер JWK). Устройства к центру не обращаются: их
-# запросы принимает точка входа device.<домен> приложения (R1.1.2).
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-alveola-to-step-ca
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: step-ca
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: alveola
-      ports:
-        - port: 9000
----
-# Движок авторизации (R1.3.1): HTTP API — поды приложения (serve —
-# проверки, задача миграций — схема отношений, публикаторы отношений —
-# запись, R1.3.2; у всех метка app.kubernetes.io/name: alveola). Порт gRPC
-# 3478 не открыт: клиент приложения ходит по HTTP.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-alveola-to-permify
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: permify
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: alveola
-      ports:
-        - port: 3476
----
-# --- Исходящие (R1.8.6, G2-52) -------------------------------------------
-# Redis и Mailpit наружу не ходят: исходящих разрешений у них нет.
-#
-# Задача миграций чарта (хук pre-install, pre-upgrade): DNS, PostgreSQL,
-# Permify (схема), ClickHouse. Политика подов приложения из чарта
-# (templates/networkpolicy.yaml) — обычный ресурс выпуска: при первой
-# установке Helm создаёт её после хуков, и без этого разрешения задача
-# миграций упиралась бы в запрет исходящих, не разрешив даже имя базы
-# (найдено на k3d в R1.8.6).
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-alveola-migrate-egress
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: alveola
-      app.kubernetes.io/component: migrate
-  policyTypes: ["Egress"]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
-    - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: alveola-pg
-      ports:
-        - port: 5432
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: permify
-      ports:
-        - port: 3476
-    - to:
-        - podSelector:
-            matchLabels:
-              clickhouse.altinity.com/chi: alveola
-      ports:
-        - port: 9000
----
-# PostgreSQL (CloudNativePG): DNS; реплики между собой (prod: instances:
-# 2) и задание присоединения реплики; API Kubernetes — менеджер экземпляра
-# читает Cluster и Secret и пишет статус (адрес API — вне подов, у k3s —
-# порт 6443 узла, у управляемых кластеров — 443); S3 копий и архива WAL
+# PostgreSQL (CloudNativePG): DNS; реплики между собой и задание
+# присоединения реплики; API Kubernetes — менеджер экземпляра читает
+# Cluster и Secret и пишет статус (адрес API — вне подов, у k3s — порт
+# 6443 узла, у управляемых кластеров — 443); S3 копий и архива WAL
 # (Barman Cloud Plugin, 443 — Selectel; R0.10.4, R1.8.2).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-postgres-egress
+  namespace: data
 spec:
   podSelector:
     matchLabels:
@@ -370,6 +803,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-clickhouse-egress
+  namespace: data
 spec:
   podSelector:
     matchLabels:
@@ -389,120 +823,6 @@ spec:
     - ports:
         - port: 443
 ---
-# EMQX: DNS; служебный слушатель приложения (порт ops 9090) —
-# авторизационный hook (R0.6.1), вебхук присутствия (R1.2.5) и список
-# отзыва сертификатов устройств http://alveola:9090/pki/device.crl
-# (R1.1.5).
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-emqx-egress
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: emqx
-  policyTypes: ["Egress"]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: alveola
-      ports:
-        - port: 9090
----
-# Keycloak: DNS; своя база keycloak; корпоративные IdP организаций
-# (брокеринг, R1.8.3: метаданные, токены и ключи провайдера по HTTPS —
-# адрес задаёт организация, поэтому только порт 443). Письма областей — в
-# Mailpit (allow-keycloak-to-mailpit-egress, только staging) либо в
-# почтовый релей (prod, deploy/prod/networkpolicy.yaml).
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-keycloak-egress
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: keycloak
-  policyTypes: ["Egress"]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
-    - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: alveola-pg
-      ports:
-        - port: 5432
-    - ports:
-        - port: 443
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-keycloak-to-mailpit-egress
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: keycloak
-  policyTypes: ["Egress"]
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/name: mailpit
-      ports:
-        - port: 1025
----
-# step-ca и Permify: DNS и своя база (stepca, permify). Внешних
-# зависимостей нет: step-ca не публикует ни OCSP, ни CRL наружу (список
-# отзыва раздаёт приложение, R1.1.5), Permify без распределённого режима.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: allow-step-ca-permify-egress
-spec:
-  podSelector:
-    matchExpressions:
-      - key: app.kubernetes.io/name
-        operator: In
-        values: ["step-ca", "permify"]
-  policyTypes: ["Egress"]
-  egress:
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: kube-system
-          podSelector:
-            matchLabels:
-              k8s-app: kube-dns
-      ports:
-        - {port: 53, protocol: UDP}
-        - {port: 53, protocol: TCP}
-    - to:
-        - podSelector:
-            matchLabels:
-              cnpg.io/cluster: alveola-pg
-      ports:
-        - port: 5432
----
 # Задания резервного копирования (backup.yaml, R0.10.4): суточная копия
 # ClickHouse — только REST API clickhouse-backup (7171); очистка версий —
 # только S3 (443).
@@ -510,6 +830,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-backup-clickhouse-egress
+  namespace: data
 spec:
   podSelector:
     matchLabels:
@@ -538,6 +859,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: allow-backup-prune-egress
+  namespace: data
 spec:
   podSelector:
     matchLabels:

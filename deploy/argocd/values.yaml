@@ -1,0 +1,67 @@
+# ArgoCD (R2.1.1; 12-deployment-plan.md, раздел 2: GitOps-развёртывание;
+# 11-cicd-and-environments.md, раздел 3.1: миграции — в фазе PreSync).
+# Чарт argo-cd (версия — ARGOCD_CHART_VERSION в deploy/staging/install.sh),
+# ставит администратор кластера сценарием install.sh вместе с операторами.
+#
+# Что синхронизирует ArgoCD: приложения проекта alveola (project.yaml) —
+# чарт монолита в gateway (staging: staging/application.yaml). Хранилища,
+# брокер, Keycloak и Secret по-прежнему применяет install.sh: в них
+# секреты и значения окружения, которые в Git не попадают (до OpenBao,
+# R2.1.4), и патчи хешей конфигурации. Проект запрещает приложениям
+# Secret и RBAC (project.yaml).
+#
+# Доступ к интерфейсу и API — только kubectl port-forward
+# (kubectl -n argocd port-forward svc/argocd-server 8080:80): наружу
+# сервер не публикуется, TLS не нужен, вход — учётная запись admin
+# (пароль — Secret argocd-initial-admin-secret, сменить при первом входе).
+global:
+  # Политики входящих для каждого компонента и запрет остальных
+  # входящих в пространстве имён argocd. Исходящие не ограничены:
+  # repo-server ходит в репозиторий (GitHub) по адресу, который задаёт
+  # администратор, — только порт сетевой политикой не сузить.
+  networkPolicy:
+    create: true
+    defaultDenyIngress: true
+  logging:
+    format: json
+
+configs:
+  params:
+    # TLS завершать некому: сервер доступен только через port-forward.
+    server.insecure: true
+  cm:
+    # Ни анонимного входа, ни выполнения команд в подах из интерфейса:
+    # exec в под приложения — привилегия администратора кластера.
+    users.anonymous.enabled: false
+    exec.enabled: false
+    admin.enabled: true
+    # Опрос репозитория — раз в 3 минуты: слияние в main доходит до
+    # staging и без вебхука GitHub (вебхук потребовал бы публиковать
+    # сервер наружу).
+    timeout.reconciliation: 180s
+
+# Вход через внешний IdP (Dex), уведомления и ApplicationSet не
+# используются.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+applicationSet:
+  replicas: 0
+
+controller:
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+repoServer:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
+server:
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+redis:
+  resources:
+    requests: {cpu: 20m, memory: 32Mi}
+    limits: {cpu: 200m, memory: 128Mi}

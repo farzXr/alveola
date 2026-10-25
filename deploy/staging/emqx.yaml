@@ -18,6 +18,7 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: emqx
+  namespace: devices
   labels:
     app.kubernetes.io/name: emqx
 spec:
@@ -56,15 +57,16 @@ spec:
               valueFrom:
                 secretKeyRef: {name: emqx, key: dashboard-password}
             # Авторизационный hook приложения (R0.6.1): служебный слушатель
-            # сервиса alveola (чарт deploy/helm/alveola, порт ops). Вход
+            # сервиса alveola (чарт deploy/helm/alveola, порт ops) в
+            # пространстве имён gateway (R2.1.1) — полным именем. Вход
             # брокера на этот порт разрешает NetworkPolicy чарта
             # (networkPolicy.brokerHookFrom).
             - name: EMQX_AUTHORIZATION__SOURCES__1__URL
-              value: http://alveola:9090/broker/authz
+              value: http://alveola.gateway.svc:9090/broker/authz
             # Вебхук присутствия (R1.2.5): тот же служебный слушатель,
             # POST /broker/presence; путь задан действием в emqx.conf.
             - name: EMQX_CONNECTORS__HTTP__ALVEOLA_PRESENCE__URL
-              value: http://alveola:9090
+              value: http://alveola.gateway.svc:9090
             # Сертификаты слушателя устройств (R1.1.4) — из каталогов томов,
             # а не файлами через subPath: файл subPath kubelet не обновляет,
             # и продлённый cert-manager сертификат (или новый набор доверия)
@@ -143,6 +145,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: emqx
+  namespace: devices
   labels:
     app.kubernetes.io/name: emqx
 spec:
@@ -158,6 +161,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: emqx-headless
+  namespace: devices
   labels:
     app.kubernetes.io/name: emqx
 spec:
@@ -177,6 +181,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: emqx-devices
+  namespace: devices
   labels:
     app.kubernetes.io/name: emqx
 spec:
@@ -185,3 +190,25 @@ spec:
     app.kubernetes.io/name: emqx
   ports:
     - {name: mqtts, port: 8883, targetPort: mqtts}
+---
+# Короткое имя alveola в пространстве имён брокера (R2.1.1). Адрес списка
+# отзыва зашит в каждый выпущенный сертификат устройства
+# (crlDistributionPoints, http://alveola:9090/pki/device.crl, R1.1.5) и
+# в расширение IDP самого списка (crl.idpURL в ca.json): брокер забирает
+# список по адресу из сертификата и сверяет его с IDP. С переносом
+# приложения в gateway короткое имя из devices не разрешалось бы, а смена
+# адреса развела бы CDP прежних сертификатов и IDP нового списка. Поэтому
+# адрес не меняется, а имя alveola здесь — псевдоним (CNAME) сервиса
+# приложения; сетевая политика брокера пускает его к подам приложения
+# (allow-emqx-egress).
+apiVersion: v1
+kind: Service
+metadata:
+  name: alveola
+  namespace: devices
+  labels:
+    app.kubernetes.io/name: emqx
+    app.kubernetes.io/component: crl-alias
+spec:
+  type: ExternalName
+  externalName: alveola.gateway.svc.cluster.local

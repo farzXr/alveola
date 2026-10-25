@@ -19,7 +19,15 @@
 # и политики допуска Kyverno (deploy/staging/install.sh, раздел 1а).
 #
 # Использование (административный kubeconfig, R0.0.4, шаг 4):
-#   KUBECONFIG=~/.kube/alveola-staging.yaml deploy/ci/ci-deployer.sh staging <owner>/<repo> alveola
+#   KUBECONFIG=~/.kube/alveola-staging.yaml deploy/ci/ci-deployer.sh staging <owner>/<repo> gateway
+#
+# С R2.1.1 приложение — в пространстве имён gateway (12-deployment-plan.md,
+# раздел 1.1). В staging выкатывает ArgoCD (deploy/argocd): конвейеру —
+# Role ci-deployer в argocd с правом менять только приложение alveola
+# (что именно в нём можно менять — политика допуска alveola-ci-argocd), и
+# Role ci-port-forward в пространствах имён соседей (CI_PORT_FORWARD_NAMESPACES):
+# задания E2E и нагрузки пробрасывают порты брокера, SMTP-заглушки,
+# PostgreSQL и step-ca, не получая прав на запись.
 #
 # Аргументы: <staging|prod> <owner/repo> <пространство имён> [<пространство имён> ...]
 #
@@ -35,6 +43,12 @@
 #                      ci:ci-deployer и её токен (переход)
 #   CI_POLICY_CHECK=0  не проверять политику допуска (только учебный
 #                      кластер без Kyverno)
+#   CI_PORT_FORWARD_NAMESPACES
+#                      пространства имён, где конвейеру staging разрешён
+#                      kubectl port-forward к сервисам (по умолчанию
+#                      «data devices notifications platform-services»;
+#                      в prod не создаётся)
+#   CI_ARGOCD_NAMESPACE пространство имён ArgoCD (argocd; только staging)
 #
 # Повторный запуск приводит права к этому описанию. В stdout — значения
 # переменных окружения GitHub (vars) для scripts/ci-kubeconfig.sh.
@@ -163,6 +177,97 @@ YAML
         log "$ns: выкат разрешён, Secret недоступны, чужой образ отвергнут политикой"
     fi
 done
+
+if [[ "$ENV_NAME" == "staging" ]]; then
+    # Проброс портов к соседям (R2.1.1): только чтение подов и сервисов и
+    # pods/portforward — без exec, Secret и записи.
+    for ns in ${CI_PORT_FORWARD_NAMESPACES-data devices notifications platform-services}; do
+        kubectl get namespace "$ns" >/dev/null
+        log "Role ci-port-forward в $ns"
+        kubectl apply -f - >&2 <<YAML
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-port-forward
+  namespace: ${ns}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/portforward]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-port-forward
+  namespace: ${ns}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ci-port-forward
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: "${CI_USER}"
+YAML
+        [[ "$(kubectl -n "$ns" auth can-i create pods/portforward --as="$CI_USER")" == "yes" ]] \
+            || { echo "$CI_USER не может пробрасывать порты в $ns" >&2; exit 1; }
+        [[ "$(kubectl -n "$ns" auth can-i create pods/exec --as="$CI_USER" || true)" == "no" ]] \
+            || { echo "$CI_USER выполняет команды в подах $ns" >&2; exit 1; }
+    done
+
+    # Приложение ArgoCD alveola (deploy/argocd/staging/application.yaml):
+    # чтение и изменение только его (resourceNames), без создания и
+    # удаления приложений и без Secret ArgoCD (учётные данные репозитория).
+    argocd_ns="${CI_ARGOCD_NAMESPACE:-argocd}"
+    kubectl get namespace "$argocd_ns" >/dev/null
+    log "Role ci-deployer в $argocd_ns (приложение alveola)"
+    kubectl apply -f - >&2 <<YAML
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-deployer
+  namespace: ${argocd_ns}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    resourceNames: [alveola]
+    verbs: [get, watch, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-deployer
+  namespace: ${argocd_ns}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ci-deployer
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: "${CI_USER}"
+YAML
+    [[ "$(kubectl -n "$argocd_ns" auth can-i patch applications.argoproj.io/alveola --as="$CI_USER")" == "yes" ]] \
+        || { echo "$CI_USER не может менять приложение alveola" >&2; exit 1; }
+    [[ "$(kubectl -n "$argocd_ns" auth can-i create applications.argoproj.io --as="$CI_USER" || true)" == "no" ]] \
+        || { echo "$CI_USER создаёт приложения ArgoCD" >&2; exit 1; }
+    [[ "$(kubectl -n "$argocd_ns" auth can-i get secrets --as="$CI_USER" || true)" == "no" ]] \
+        || { echo "$CI_USER читает Secret в $argocd_ns" >&2; exit 1; }
+    if [[ "${CI_POLICY_CHECK:-1}" == "1" ]] && kubectl -n "$argocd_ns" get application alveola >/dev/null 2>&1; then
+        if out="$(kubectl -n "$argocd_ns" patch application alveola --type merge --dry-run=server --as="$CI_USER" \
+                -p '{"spec":{"source":{"helm":{"parameters":[{"name":"image.repository","value":"docker.io/library/busybox"},{"name":"image.tag","value":"1.37"}]}}}}' 2>&1)"; then
+            echo "политика alveola-ci-argocd не отвергла чужой образ в приложении alveola от имени $CI_USER:" >&2
+            echo "$out" >&2
+            exit 1
+        fi
+        grep -q "alveola-ci-argocd" <<<"$out" \
+            || { echo "пробное изменение приложения отвергнуто не политикой допуска: $out" >&2; exit 1; }
+        log "$argocd_ns: приложение alveola меняется, чужой образ отвергнут политикой"
+    fi
+fi
 
 if [[ "${CI_KEEP_LEGACY:-}" != "1" ]]; then
     # Бессрочный токен R0.0.4 — удалить: после перехода он не нужен, а

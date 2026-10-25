@@ -19,6 +19,7 @@ apiVersion: clickhouse.altinity.com/v1
 kind: ClickHouseInstallation
 metadata:
   name: alveola
+  namespace: data
 spec:
   defaults:
     templates:

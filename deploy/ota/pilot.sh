@@ -40,7 +40,7 @@
 #
 # Переменные:
 #   ALVEOLA            команда запуска alveola в окружении
-#                      (kubectl -n alveola exec -i deploy/alveola -- /alveola;
+#                      (kubectl -n gateway exec -i deploy/alveola -- /alveola;
 #                      в prod — слот: deploy/alveola-blue или -green)
 #   RELEASE_DIR        каталог выпуска (R1.0.3, раздел 4.5): app-signed.bin,
 #                      digests.txt (дайджесты ключей 0 и 1 — выжжены в
@@ -61,7 +61,7 @@
 
 set -euo pipefail
 
-ALVEOLA="${ALVEOLA:-kubectl -n alveola exec -i deploy/alveola -- /alveola}"
+ALVEOLA="${ALVEOLA:-kubectl -n gateway exec -i deploy/alveola -- /alveola}"
 MAX_FAILURE_PERCENT="${MAX_FAILURE_PERCENT:-25}"
 WATCH_INTERVAL="${WATCH_INTERVAL:-30}"
 WATCH_TIMEOUT="${WATCH_TIMEOUT:-21600}"

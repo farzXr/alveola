@@ -45,7 +45,7 @@ ALV-0006,
 
 ```sh
 export KUBECONFIG=~/.kube/alveola-prod.yaml
-export ALVEOLA="kubectl -n alveola exec -i deploy/alveola-blue -- /alveola"
+export ALVEOLA="kubectl -n gateway exec -i deploy/alveola-blue -- /alveola"
 export RELEASE_DIR=~/alveola-releases/0.4.0 BATCH=~/alveola-batches/pilot-1.csv VERSION=0.4.0
 ```
 
@@ -91,7 +91,7 @@ export RELEASE_DIR=~/alveola-releases/0.4.0 BATCH=~/alveola-batches/pilot-1.csv 
 устройства, уже записавшие образ, сообщат итог.
 
 1. `deploy/ota/pilot.sh status` и журнал приложения:
-   `kubectl -n alveola logs deploy/alveola-blue | grep 'ota: отчёт'` —
+   `kubectl -n gateway logs deploy/alveola-blue | grep 'ota: отчёт'` —
    причина отказа каждого устройства:
 
    | Причина | Значит | Что делать |

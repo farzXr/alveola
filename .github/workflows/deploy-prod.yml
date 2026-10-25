@@ -94,9 +94,9 @@ jobs:
       - name: Образ staging — этого коммита; дайджест
         id: image
         run: |
-          image="$(kubectl -n alveola get deployment alveola -o jsonpath='{.spec.template.spec.containers[0].image}')"
+          image="$(kubectl -n gateway get deployment alveola -o jsonpath='{.spec.template.spec.containers[0].image}')"
           [[ "${image##*:}" == "$SHA" ]] || { echo "в staging $image, а не $SHA: нагрузка проверила бы другой образ"; exit 1; }
-          id="$(kubectl -n alveola get pods -l app.kubernetes.io/name=alveola,app.kubernetes.io/component=server \
+          id="$(kubectl -n gateway get pods -l app.kubernetes.io/name=alveola,app.kubernetes.io/component=server \
             -o jsonpath='{.items[0].status.containerStatuses[0].imageID}')"
           digest="${id##*@}"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "дайджест образа не прочитан: $id"; exit 1; }
@@ -157,11 +157,11 @@ jobs:
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
       - name: port-forward PostgreSQL, приложение, Mailpit, EMQX, step-ca
         run: |
-          kubectl -n alveola port-forward svc/alveola-pg-rw 15432:5432 >"$RUNNER_TEMP/pf-pg.log" 2>&1 &
-          kubectl -n alveola port-forward deploy/alveola 19090:9090 >"$RUNNER_TEMP/pf-app.log" 2>&1 &
-          kubectl -n alveola port-forward svc/mailpit 18025:8025 >"$RUNNER_TEMP/pf-mailpit.log" 2>&1 &
-          kubectl -n alveola port-forward svc/emqx 18883:8883 >"$RUNNER_TEMP/pf-emqx.log" 2>&1 &
-          kubectl -n alveola port-forward svc/step-ca 19443:9000 >"$RUNNER_TEMP/pf-step-ca.log" 2>&1 &
+          kubectl -n data port-forward svc/alveola-pg-rw 15432:5432 >"$RUNNER_TEMP/pf-pg.log" 2>&1 &
+          kubectl -n gateway port-forward deploy/alveola 19090:9090 >"$RUNNER_TEMP/pf-app.log" 2>&1 &
+          kubectl -n notifications port-forward svc/mailpit 18025:8025 >"$RUNNER_TEMP/pf-mailpit.log" 2>&1 &
+          kubectl -n devices port-forward svc/emqx 18883:8883 >"$RUNNER_TEMP/pf-emqx.log" 2>&1 &
+          kubectl -n platform-services port-forward svc/step-ca 19443:9000 >"$RUNNER_TEMP/pf-step-ca.log" 2>&1 &
           for port in 15432 19090 18025 18883 19443; do
             timeout 30 bash -c "until (exec 3<>/dev/tcp/127.0.0.1/$port) 2>/dev/null; do sleep 1; done"
           done
@@ -172,14 +172,14 @@ jobs:
       # ключей S3. Корни — ConfigMap device-pki (открытые данные).
       - name: Ключи подготовки стенда (синтетические данные staging)
         run: |
-          value() { kubectl -n alveola get secret load-staging -o "jsonpath={.data.$1}" | base64 -d; }
+          value() { kubectl -n gateway get secret load-staging -o "jsonpath={.data.$1}" | base64 -d; }
           dsn="$(value ALVEOLA_PG__DSN | sed -E 's#@[^/]+/#@127.0.0.1:15432/#')"
           hmac="$(value ALVEOLA_CRYPTO__HMAC_KEY)"
           for v in "$dsn" "$hmac"; do echo "::add-mask::$v"; done
           install -d -m 700 "$RUNNER_TEMP/pki"
           value 'provisioner\.key\.json' > "$RUNNER_TEMP/pki/provisioner.key.json"
-          kubectl -n alveola get configmap device-pki -o 'jsonpath={.data.device-root\.crt}' > "$RUNNER_TEMP/pki/device-root.crt"
-          kubectl -n alveola get configmap device-pki -o 'jsonpath={.data.server-root\.crt}' > "$RUNNER_TEMP/pki/server-root.crt"
+          kubectl -n gateway get configmap device-pki -o 'jsonpath={.data.device-root\.crt}' > "$RUNNER_TEMP/pki/device-root.crt"
+          kubectl -n gateway get configmap device-pki -o 'jsonpath={.data.server-root\.crt}' > "$RUNNER_TEMP/pki/server-root.crt"
           {
             echo "ALVEOLA_PG__DSN=$dsn"
             echo "ALVEOLA_CRYPTO__HMAC_KEY=$hmac"

@@ -5,9 +5,11 @@
 # же, что в staging, отличаются только имена. Один источник манифестов: исправление в staging доходит до
 # prod тем же коммитом, и staging проверяет то, что работает в prod.
 # Ставит администратор: deploy/prod/install.sh.
+#
+# Пространства имён — те же, что в staging (R2.1.1, deploy/staging/
+# namespaces.yaml): удаляющие патчи называют пространство имён объекта.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: alveola
 resources:
   - ../staging
   - networkpolicy.yaml
@@ -19,32 +21,28 @@ patches:
       kind: Deployment
       metadata:
         name: mailpit
+        namespace: notifications
   - patch: |-
       $patch: delete
       apiVersion: v1
       kind: Service
       metadata:
         name: mailpit
+        namespace: notifications
   - patch: |-
       $patch: delete
       apiVersion: networking.k8s.io/v1
       kind: NetworkPolicy
       metadata:
-        name: allow-keycloak-to-mailpit
+        name: allow-mailpit
+        namespace: notifications
   - patch: |-
       $patch: delete
       apiVersion: networking.k8s.io/v1
       kind: NetworkPolicy
       metadata:
         name: allow-keycloak-to-mailpit-egress
-  # Политика «приложение → Redis и Mailpit» заменена политикой только для
-  # Redis (networkpolicy.yaml).
-  - patch: |-
-      $patch: delete
-      apiVersion: networking.k8s.io/v1
-      kind: NetworkPolicy
-      metadata:
-        name: allow-alveola-to-redis-mailpit
+        namespace: identity
   # PostgreSQL: главный экземпляр и реплика на разных узлах (R0.0.4, шаг 1:
   # топология R0–R1 по 14-pricing-model.md, раздел 8.1); копия снимается с
   # реплики (ScheduledBackup, target prefer-standby).

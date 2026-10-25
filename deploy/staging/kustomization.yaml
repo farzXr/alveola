@@ -5,10 +5,15 @@
 # секреты, ConfigMap брокера и областей Keycloak), а не конвейер: у
 # учётной записи конвейера нет прав на CRD операторов (R0.0.4, шаг 7).
 # Приложение — чарт deploy/helm/alveola.
+#
+# Пространства имён (R2.1.1; 12-deployment-plan.md, раздел 1.1) —
+# namespaces.yaml; пространство имён каждого объекта указано в нём самом
+# (metadata.namespace), общего поля namespace здесь нет: kustomize
+# переписал бы им все объекты в одно.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
-namespace: alveola
 resources:
+  - namespaces.yaml
   - postgres.yaml
   - clickhouse.yaml
   - emqx.yaml
@@ -25,6 +30,7 @@ resources:
 # на него в заданиях: правка скрипта доходит до следующего запуска.
 configMapGenerator:
   - name: backup-scripts
+    namespace: data
     files:
       - backup/clickhouse-backup.sh
       - backup/prune.sh

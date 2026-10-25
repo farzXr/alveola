@@ -16,7 +16,7 @@
 #                       административного kubeconfig)
 #   KUBE_OIDC_AUDIENCE  Client ID OIDC-провайдера кластера (alveola-staging,
 #                       alveola-prod) — аудитория токена
-#   KUBE_NAMESPACE      пространство имён по умолчанию (alveola)
+#   KUBE_NAMESPACE      пространство имён по умолчанию (gateway, R2.1.1)
 # Значения выводит deploy/ci/ci-deployer.sh.
 
 set -euo pipefail
@@ -25,7 +25,7 @@ out="${1:?использование: $0 <путь kubeconfig>}"
 : "${KUBE_API_SERVER:?нет KUBE_API_SERVER (переменная окружения GitHub, deploy/ci/ci-deployer.sh)}"
 : "${KUBE_CA_DATA:?нет KUBE_CA_DATA (переменная окружения GitHub, deploy/ci/ci-deployer.sh)}"
 : "${KUBE_OIDC_AUDIENCE:?нет KUBE_OIDC_AUDIENCE (переменная окружения GitHub, deploy/ci/ci-deployer.sh)}"
-namespace="${KUBE_NAMESPACE:-alveola}"
+namespace="${KUBE_NAMESPACE:-gateway}"
 plugin="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ci-kube-token.sh"
 
 install -d -m 700 "$(dirname "$out")"

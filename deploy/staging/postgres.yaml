@@ -23,6 +23,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:
   name: alveola-pg
+  namespace: data
 spec:
   instances: 1
   # 17 — 13a-technology-stack.md, раздел 2.2 (как postgres:17-alpine в
@@ -177,6 +178,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
   name: keycloak
+  namespace: data
 spec:
   cluster:
     name: alveola-pg
@@ -192,6 +194,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
   name: stepca
+  namespace: data
 spec:
   cluster:
     name: alveola-pg
@@ -209,6 +212,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: Database
 metadata:
   name: permify
+  namespace: data
 spec:
   cluster:
     name: alveola-pg
@@ -227,6 +231,7 @@ apiVersion: postgresql.cnpg.io/v1
 kind: ScheduledBackup
 metadata:
   name: alveola-pg-daily
+  namespace: data
 spec:
   schedule: "0 0 0 * * *"
   immediate: true

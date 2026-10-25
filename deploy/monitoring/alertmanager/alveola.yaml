@@ -37,7 +37,7 @@ receivers:
       # Служебный слушатель приложения (порт ops 9090, сервис alveola —
       # в prod активный слот): доступ из пространства имён observability
       # открыт NetworkPolicy чарта (networkPolicy.metricsFrom).
-      - url: http://alveola.alveola.svc:9090/alertmanager/webhook
+      - url: http://alveola.gateway.svc:9090/alertmanager/webhook
         send_resolved: true
         http_config:
           authorization:

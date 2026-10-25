@@ -11,9 +11,11 @@ Traefik; селекторы — values: networkPolicy.*. Порт
 консоли поддержки (8001) не открыт ни одному поду: консоль открывается
 только через kubectl port-forward (R1.4.1), трафик которого входит в под
 через kubelet и сетевой политикой не ограничивается.
-Исходящие: DNS; поды своего пространства имён (PostgreSQL, ClickHouse,
-EMQX, Redis, SMTP-релей и Keycloak staging); внешние адреса — перечнем
-networkPolicy.extraEgress (почтовый релей, OTel Collector).
+Исходящие: DNS; поды своего пространства имён (flagd выпуска); зависимости
+в других пространствах имён (R2.1.1: data, identity, devices,
+platform-services) — networkPolicy.dependencies; прочее — перечнем
+networkPolicy.extraEgress окружения (почтовый релей или заглушка, Traefik,
+объектное хранилище, OTel Collector).
 */ -}}
 {{- if .Values.networkPolicy.enabled }}
 apiVersion: networking.k8s.io/v1
@@ -70,6 +72,9 @@ spec:
           protocol: TCP
     - to:
         - podSelector: {}
+    {{- with .Values.networkPolicy.dependencies }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
     {{- with .Values.networkPolicy.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

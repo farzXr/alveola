@@ -36,9 +36,9 @@
 создаёт `deploy/staging/install.sh` и больше не трогает:
 
 ```sh
-kubectl -n alveola get configmap flagd-flags -o jsonpath='{.data.flags\.json}' > flags.json
+kubectl -n gateway get configmap flagd-flags -o jsonpath='{.data.flags\.json}' > flags.json
 # правка перечня организаций признака corporate-sso
-kubectl -n alveola create configmap flagd-flags --from-file=flags.json=flags.json \
+kubectl -n gateway create configmap flagd-flags --from-file=flags.json=flags.json \
     --dry-run=client -o yaml | kubectl apply -f -
 ```
 

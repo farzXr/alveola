@@ -30,7 +30,7 @@
 #   destroy   учебное уничтожение: кластер alveola-pg и узел ClickHouse
 #             (RESTORE_SCOPE=postgres — только кластер) вместе с томами.
 #             Только BACKUP_ENV=staging (ConfigMap backup-config) и только
-#             с DRILL_CONFIRM=<пространство имён>
+#             с DRILL_CONFIRM=data (пространство имён хранилищ)
 #   restore   восстановление из копий: приложение останавливается, кластер
 #             PostgreSQL создаётся из бакета (bootstrap.recovery), узел
 #             ClickHouse — заново, данные — clickhouse-backup
@@ -46,7 +46,9 @@
 #             пропускаются с напоминанием
 #
 # Переменные:
-#   NAMESPACE       пространство имён (alveola)
+#   Пространства имён (R2.1.1; deploy/staging/namespaces.yaml): хранилища,
+#   копии и состояние учения — data, приложение — gateway, Keycloak —
+#   identity.
 #   MANIFESTS       каталог kustomize хранилищ окружения (deploy/staging;
 #                   prod — deploy/prod, R0.10.5): из него берутся описания
 #                   Cluster и ClickHouseInstallation
@@ -83,7 +85,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-NS="${NAMESPACE:-alveola}"
+NS_DATA=data
+NS_GATEWAY=gateway
+NS_IDENTITY=identity
 MANIFESTS="${MANIFESTS:-$ROOT/deploy/staging}"
 RESTORE_TARGET="${RESTORE_TARGET:-latest}"
 RESTORE_SCOPE="${RESTORE_SCOPE:-all}"
@@ -103,7 +107,9 @@ RPO_WAL=3600
 
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'restore.sh: %s\n' "$*" >&2; exit 1; }
-k() { kubectl -n "$NS" "$@"; }
+# k — хранилища и копии (data), kg — приложение (gateway).
+k() { kubectl -n "$NS_DATA" "$@"; }
+kg() { kubectl -n "$NS_GATEWAY" "$@"; }
 
 # epoch — секунды Unix из времени RFC 3339 (GNU date в Linux, BSD date в
 # macOS).
@@ -150,8 +156,8 @@ psql_primary() {
     k exec "$(primary)" -c postgres -- psql -X -v ON_ERROR_STOP=1 -tA -d postgres -c "$1"
 }
 
-fingerprint() { # секрет, ключ → первые 16 знаков SHA-256 значения
-    k get secret "$1" -o "jsonpath={.data.$2}" | base64 -d | openssl dgst -sha256 | awk '{ print substr($NF, 1, 16) }'
+fingerprint() { # секрет приложения, ключ → первые 16 знаков SHA-256 значения
+    kg get secret "$1" -o "jsonpath={.data.$2}" | base64 -d | openssl dgst -sha256 | awk '{ print substr($NF, 1, 16) }'
 }
 
 cmd_status() {
@@ -259,7 +265,7 @@ cmd_destroy() {
     local env
     env="$(k get configmap backup-config -o jsonpath='{.data.BACKUP_ENV}')"
     [[ "$env" == "staging" ]] || die "уничтожение — только учебное и только в staging (BACKUP_ENV=${env:-не задан})"
-    [[ "${DRILL_CONFIRM:-}" == "$NS" ]] || die "подтверждение: DRILL_CONFIRM=${NS}"
+    [[ "${DRILL_CONFIRM:-}" == "$NS_DATA" ]] || die "подтверждение: DRILL_CONFIRM=${NS_DATA}"
     state_set destroyedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     log "удаление кластера ${PG_CLUSTER} (тома удаляет оператор)"
     k delete "clusters.postgresql.cnpg.io/${PG_CLUSTER}" --wait=false
@@ -284,28 +290,56 @@ cmd_destroy() {
 # показаний и запросы не идут в пустые хранилища, а запуск после
 # восстановления — по решению оператора (13-runbook.md: проверка изоляции
 # до возобновления приёма, 12-deployment-plan.md, раздел 6).
+#
+# В staging выпуском владеет ArgoCD (R2.1.1, deploy/argocd): с включённым
+# selfHeal он вернул бы число реплик через секунды. Поэтому на время
+# восстановления автоматическая синхронизация приложения alveola
+# выключается, а прежняя настройка сохраняется в его аннотации и
+# возвращается в app_start.
+argocd_app() { kubectl -n argocd get application alveola >/dev/null 2>&1; }
+
 app_stop() {
-    local d replicas
-    for d in $(k get deployment -l "$APP_SELECTOR" -o name); do
-        replicas="$(k get "$d" -o jsonpath='{.spec.replicas}')"
-        k annotate "$d" --overwrite "alveola.ru/replicas-before-restore=${replicas}" >/dev/null
+    local d replicas automated
+    if argocd_app; then
+        automated="$(kubectl -n argocd get application alveola -o 'jsonpath={.spec.syncPolicy.automated}')"
+        if [[ -n "$automated" ]]; then
+            log "ArgoCD: автоматическая синхронизация alveola выключена на время восстановления"
+            kubectl -n argocd annotate application alveola --overwrite \
+                "alveola.ru/automated-before-restore=${automated}" >/dev/null
+            kubectl -n argocd patch application alveola --type json \
+                -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]' >/dev/null
+        fi
+    fi
+    for d in $(kg get deployment -l "$APP_SELECTOR" -o name); do
+        replicas="$(kg get "$d" -o jsonpath='{.spec.replicas}')"
+        kg annotate "$d" --overwrite "alveola.ru/replicas-before-restore=${replicas}" >/dev/null
         log "остановка ${d} (было реплик: ${replicas})"
-        k scale "$d" --replicas=0 >/dev/null
+        kg scale "$d" --replicas=0 >/dev/null
     done
 }
 
 app_start() {
-    local d replicas
-    for d in $(k get deployment -l "$APP_SELECTOR" -o name); do
-        replicas="$(k get "$d" -o jsonpath='{.metadata.annotations.alveola\.ru/replicas-before-restore}')"
+    local d replicas automated
+    for d in $(kg get deployment -l "$APP_SELECTOR" -o name); do
+        replicas="$(kg get "$d" -o jsonpath='{.metadata.annotations.alveola\.ru/replicas-before-restore}')"
         [[ -n "$replicas" ]] || continue
         log "запуск ${d}: реплик ${replicas}"
-        k scale "$d" --replicas="$replicas" >/dev/null
-        k annotate "$d" "alveola.ru/replicas-before-restore-" >/dev/null
+        kg scale "$d" --replicas="$replicas" >/dev/null
+        kg annotate "$d" "alveola.ru/replicas-before-restore-" >/dev/null
         if ((replicas > 0)); then
-            k rollout status "$d" --timeout=10m
+            kg rollout status "$d" --timeout=10m
         fi
     done
+    if argocd_app; then
+        automated="$(kubectl -n argocd get application alveola \
+            -o 'jsonpath={.metadata.annotations.alveola\.ru/automated-before-restore}')"
+        if [[ -n "$automated" ]]; then
+            log "ArgoCD: автоматическая синхронизация alveola возвращена"
+            kubectl -n argocd patch application alveola --type merge \
+                -p "{\"spec\":{\"syncPolicy\":{\"automated\":${automated}}}}" >/dev/null
+            kubectl -n argocd annotate application alveola "alveola.ru/automated-before-restore-" >/dev/null
+        fi
+    fi
 }
 
 restore_postgres() {
@@ -402,14 +436,14 @@ verify_isolation() {
 # приложения: первая операция на восстановленной базе (R1.5.4).
 replay_deletions() {
     local d
-    d="$(k get deployment -l "$APP_SELECTOR" -o name | head -1)"
+    d="$(kg get deployment -l "$APP_SELECTOR" -o name | head -1)"
     if [[ -z "$d" ]]; then
         log "приложение не установлено: повтор журнала уничтожений — сразу после helm upgrade --install, до открытия доступа:"
-        log "  kubectl -n ${NS} exec deploy/alveola -- /alveola data replay-deletions --operator ${RESTORE_OPERATOR}"
+        log "  kubectl -n ${NS_GATEWAY} exec deploy/alveola -- /alveola data replay-deletions --operator ${RESTORE_OPERATOR}"
         return 0
     fi
     log "повтор журнала уничтожений ключей организаций (оператор ${RESTORE_OPERATOR})"
-    k exec "$d" -- /alveola data replay-deletions --operator "$RESTORE_OPERATOR"
+    kg exec "$d" -- /alveola data replay-deletions --operator "$RESTORE_OPERATOR"
 }
 
 cmd_restore() {
@@ -425,10 +459,10 @@ cmd_restore() {
         log "ClickHouse не восстанавливается (RESTORE_SCOPE=postgres)"
     fi
     verify_isolation
-    if k get deployment/keycloak >/dev/null 2>&1; then
+    if kubectl -n "$NS_IDENTITY" get deployment/keycloak >/dev/null 2>&1; then
         log "перезапуск Keycloak: соединения с базой keycloak — к восстановленному кластеру"
-        k rollout restart deployment/keycloak >/dev/null
-        k rollout status deployment/keycloak --timeout=10m
+        kubectl -n "$NS_IDENTITY" rollout restart deployment/keycloak >/dev/null
+        kubectl -n "$NS_IDENTITY" rollout status deployment/keycloak --timeout=10m
     else
         log "Keycloak не установлен: перезапуск не нужен (install.sh поставит его на восстановленную базу)"
     fi

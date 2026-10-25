@@ -5,6 +5,6 @@ kind: Values
 metadata:
   name: values
 namespaceSelector:
-  - name: alveola
+  - name: gateway
     labels:
-      kubernetes.io/metadata.name: alveola
+      kubernetes.io/metadata.name: gateway

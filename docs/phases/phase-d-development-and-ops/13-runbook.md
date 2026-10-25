@@ -1,7 +1,7 @@
 # Эксплуатационные процедуры и реагирование на инциденты
 
 **Проект:** Alveola
-**Версия документа:** 1.10
+**Версия документа:** 1.11
 **Связанные документы:** `04-sla.md` (уровни критичности, показатели восстановления), `07-slo-catalog.md` (реестр оповещений), `09-reliability-model.md`, `12-deployment-plan.md`, `08-threat-model-and-data-protection.md`
 
 ---
@@ -282,7 +282,7 @@ RabbitMQ, OpenBao), и отложенных с причиной (перечни 
 `emqx_session_takenover` и `emqx_session_discarded`
 (`/api/v5/prometheus/stats`, задание опроса `emqx-stats`): второе
 подключение с идентификатором подключённого устройства. Устройства
-счётчики не различают — найти его: журнал брокера (`kubectl -n alveola
+счётчики не различают — найти его: журнал брокера (`kubectl -n devices
 logs statefulset/emqx | grep -E 'takenover|discarded'`, идентификатор
 клиента — `device_id`) и вебхук присутствия (`device.presence`: частые
 `connected`/`disconnected` одного устройства).
@@ -715,8 +715,8 @@ original_headers FROM platform.failed_messages WHERE consumer_group =
 
 **На R0–R1** — CloudNativePG (prod — два экземпляра, staging — один):
 `AL-PG-FAILOVER` — смена роли экземпляра (`changes(cnpg_pg_replication_in_recovery[10m])`).
-Состояние кластера — `kubectl -n alveola get cluster alveola-pg` и
-`kubectl -n alveola get pods -l cnpg.io/cluster=alveola-pg -L role`;
+Состояние кластера — `kubectl -n data get cluster alveola-pg` и
+`kubectl -n data get pods -l cnpg.io/cluster=alveola-pg -L role`;
 главный экземпляр — с меткой `role=primary`. Приложение обращается к
 сервису `alveola-pg-rw`, который оператор переводит на новый главный сам.
 
@@ -884,7 +884,7 @@ step-ca; норма — до 10 с, интервал получения), а к�
    `nextUpdate` (24 ч); после — брокер отклоняет все подключения
    устройств: восстановить центр (4.43) раньше.
 2. Принудительно обновить кэш брокера: API для этого у EMQX 5.8.6 нет —
-   перезапуск пода брокера (`kubectl -n alveola rollout restart
+   перезапуск пода брокера (`kubectl -n devices rollout restart
    statefulset/emqx`) очищает кэш, устройства переподключаются.
 3. **До обновления** — убедиться, что запреты подключения по
    идентификатору клиента для недавно отозванных сертификатов
@@ -966,7 +966,7 @@ FROM tenants.data_requests WHERE tenant_id = '<tenant_id>' AND kind = 'DELETION'
 причины заявка `FAILED` возобновляется с прерванного шага:
 
 ```bash
-kubectl exec deploy/alveola -- /alveola data retry --tenant <tenant_id> --request <request_id>
+kubectl -n gateway exec deploy/alveola -- /alveola data retry --tenant <tenant_id> --request <request_id>
 ```
 
 ### 4.35 Отказ записи в журнал
@@ -1132,7 +1132,7 @@ PostgreSQL с R1.8.2 — архив журнала предзаписи (RPO 1 �
    мастер-ключа адреса участников и каналов из копии не читаются, а
    новый ключ сделает их нечитаемыми навсегда.
 3. Если кластер СУБД ещё существует, но данные повреждены, — удалить его
-   (`kubectl delete cluster alveola-pg` / `chi alveola` с томами):
+   (`kubectl -n data delete cluster alveola-pg` / `chi alveola` с томами):
    восстановление выполняется только на пустое место.
 4. `RESTORE_OPERATOR=<id учётной записи оператора> RESTORE_TARGET=latest
    restore.sh restore` — приложение останавливается, PostgreSQL (вместе с
@@ -1173,7 +1173,7 @@ PostgreSQL с R1.8.2 — архив журнала предзаписи (RPO 1 �
    ошибкой: разобрать причину (копия с снятой защитой — злоумышленник
    или ошибочная миграция до копии) по плейбуку 4.5. Повтор проверки
    вручную — `ISOLATION_VERIFY_DSN=postgres://<владелец>:<пароль>@<адрес>/alveola?sslmode=require
-   make verify-isolation` (через `kubectl port-forward svc/alveola-pg-rw`).
+   make verify-isolation` (через `kubectl -n data port-forward svc/alveola-pg-rw`).
    Затем проверить вход и перечень участников организации пилота (адреса
    читаются); в `staging` — прогнать `make test-e2e`. Набор изоляции
    целиком (`make test-isolation`) поднимает собственные контейнеры и
@@ -1230,7 +1230,7 @@ M-55, R-15).
    `devices.device_certificates` (строки `REVOKED` с `revoked_at` позже
    момента копии) до возобновления приёма — иначе брокер примет их по
    новому списку отзыва. Команда (R1.1.5):
-   `kubectl -n alveola exec deploy/alveola -- /alveola device replay-revocations --since <момент копии, RFC 3339>`
+   `kubectl -n gateway exec deploy/alveola -- /alveola device replay-revocations --since <момент копии, RFC 3339>`
    — повторяет отзыв в центре (уже отозванный центр отклоняет, это не
    ошибка) и сохраняет новый список в `devices.device_crl`; точка
    публикации отдаёт его брокеру не позже чем через 10 с. Если реестр
@@ -1284,7 +1284,7 @@ PostgreSQL ждут архивации, а последний архивиров
    файлов в очереди, отказов архивации; код выхода 1 — RPO 1 ч уже
    нарушен.
 2. Причина — журнал сайдкара плагина:
-   `kubectl -n alveola logs <главный экземпляр> -c plugin-barman-cloud |
+   `kubectl -n data logs <главный экземпляр> -c plugin-barman-cloud |
    grep -iE 'error|fail'`. Частые: ключи S3 отозваны или истекли
    (секрет `backup-s3`), бакет недоступен или переполнен, адрес
    `endpointURL` объекта `ObjectStore alveola-backups` неверен, сайдкар
@@ -1372,3 +1372,4 @@ Post-mortem для Sev-1/Sev-2 публикуется не позднее 5 ра
 | 1.8 | 2026-10-06. R1.5.5: в плейбуке 4.34 — заявки субъекта на уничтожение и ожидание шага `copies` |
 | 1.9 | 2026-10-11. R1.7.3: таблица 3.1 — строки «по решению человека» для 4.2, 4.3, 4.6, 4.8 и проверка соответствия в обе стороны; варианты R0–R1 — источники и действия — в плейбуках 4.4 (`AL-NOTIF-CHANNEL` по исходам попыток доставки), 4.9, 4.10 (оповещение `AL-DLQ-RATE`, средства переигрывания нет), 4.12, 4.13, 4.14, 4.19, 4.22, 4.24–4.27, 4.29–4.32, 4.35, 4.39; страница состояния платформы (R1.7.2) в 4.4 и 4.5 |
 | 1.10 | 2026-10-25. R1.8.2: оповещение `AL-WAL-ARCHIVE` и плейбук 4.44 «Остановка архивации журнала предзаписи»; в плейбуке 4.42 — точка восстановления по архиву журнала (RPO 1 ч), восстановление на момент времени (`RESTORE_TARGET=time`, `RESTORE_SCOPE=postgres`), проверка защиты на уровне строк восстановленной базы `make verify-isolation` до запуска приложения (`restore.sh`), учение `make pitr-drill` |
+| 1.11 | 2026-10-25. R2.1.1: команды `kubectl` плейбуков — с пространством имён компонента по `12-deployment-plan.md`, раздел 1.1 (`gateway` — приложение, `data` — PostgreSQL и копии, `devices` — брокер) |

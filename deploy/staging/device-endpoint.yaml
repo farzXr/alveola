@@ -6,8 +6,15 @@
 # центра — Secret server-ca (install.sh из каталога процедуры PKI_DIR).
 # Продление — за 30 суток до истечения; приложение перечитывает файлы
 # сертификата без перезапуска.
+#
+# С R2.1.1 сертификаты выпускаются в двух пространствах имён — gateway
+# (точка входа устройств, процесс приложения) и devices (брокер), поэтому
+# центр — ClusterIssuer: Issuer видит Secret только своего пространства
+# имён. Secret server-ca ClusterIssuer читает из пространства имён
+# cert-manager (его --cluster-resource-namespace по умолчанию) — туда его
+# кладёт install.sh.
 apiVersion: cert-manager.io/v1
-kind: Issuer
+kind: ClusterIssuer
 metadata:
   name: server-ca
 spec:
@@ -18,11 +25,12 @@ apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: device-endpoint-tls
+  namespace: gateway
 spec:
   secretName: device-endpoint-tls
   issuerRef:
     name: server-ca
-    kind: Issuer
+    kind: ClusterIssuer
   commonName: device.staging.alveola.ru
   dnsNames: [device.staging.alveola.ru]
   duration: 2160h
@@ -40,11 +48,12 @@ apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: emqx-tls
+  namespace: devices
 spec:
   secretName: emqx-tls
   issuerRef:
     name: server-ca
-    kind: Issuer
+    kind: ClusterIssuer
   commonName: mqtt.staging.alveola.ru
   dnsNames: [mqtt.staging.alveola.ru]
   duration: 2160h

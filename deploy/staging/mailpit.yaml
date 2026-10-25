@@ -1,12 +1,15 @@
 # SMTP-заглушка staging: письма тестовых тревог не уходят наружу
 # (адреса в staging — синтетические, 11-cicd-and-environments.md,
 # раздел 4) и видны в веб-интерфейсе:
-#   kubectl -n alveola port-forward svc/mailpit 8025
+#   kubectl -n notifications port-forward svc/mailpit 8025
+# Пространство имён notifications (R2.1.1): заглушка заменяет почтовый
+# релей, через который письма отправляет контекст Notifications.
 # Образ — тот же, что в dev и тестах (00-conventions.md, раздел 3.3).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: mailpit
+  namespace: notifications
   labels:
     app.kubernetes.io/name: mailpit
 spec:
@@ -54,6 +57,7 @@ apiVersion: v1
 kind: Service
 metadata:
   name: mailpit
+  namespace: notifications
   labels:
     app.kubernetes.io/name: mailpit
 spec:
