@@ -8,9 +8,12 @@
 // подставляются только параметрами драйвера, у каждого запроса есть LIMIT
 // и предел времени выполнения.
 //
-// На R0–R1 ClickHouse — один узел, и запрос идёт в локальную таблицу
-// readings; с шардированием (R2.1.3) — в распределённую readings_dist
-// (10i/05, distributedTableRule).
+// Запросы — только к распределённым таблицам *_dist (06-data-contracts.md,
+// раздел 4.4, «Что читает каждый уровень»; 10i/05, distributedTableRule):
+// локальная таблица на шардированном кластере (R2.1.3) вернула бы данные
+// одного шарда — часть организаций. FINAL и агрегатные функции -Merge
+// распределённая таблица выполняет на шардах, данные организации лежат в
+// одном шарде (ключ шардирования — tenant_id).
 package chquery
 
 import (
@@ -77,7 +80,7 @@ FROM (
            max(observed_at) AS last_observed_at,
            argMax((site_id, room, co2_ppm, temperature_c, humidity_pct, aqi, aqi_dominant_metric,
                    aqi_formula_version), observed_at) AS last
-    FROM readings
+    FROM readings_dist
     WHERE tenant_id = @tenant_id AND buffered = 0%s
     GROUP BY device_id
 )

@@ -738,6 +738,59 @@ spec:
               app.kubernetes.io/component: clickhouse
       ports:
         - port: 7171
+    # Узлы кластера между собой (R2.1.3): распределённые запросы и вставки
+    # *_dist и ON CLUSTER — нативный протокол 9000, загрузка частей
+    # реплицируемых таблиц репликой — 9009 (interserver HTTP).
+    - from:
+        - podSelector:
+            matchLabels:
+              clickhouse.altinity.com/chi: alveola
+      ports:
+        - port: 9000
+        - port: 9009
+---
+# ClickHouse Keeper (R2.1.3): клиенты — узлы ClickHouse (2181), узлы Keeper
+# между собой — Raft (9444).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-clickhouse-keeper
+  namespace: data
+spec:
+  podSelector:
+    matchLabels:
+      clickhouse-keeper.altinity.com/chk: alveola
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              clickhouse.altinity.com/chi: alveola
+      ports:
+        - port: 2181
+    - from:
+        - podSelector:
+            matchLabels:
+              clickhouse-keeper.altinity.com/chk: alveola
+      ports:
+        - port: 9444
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              clickhouse-keeper.altinity.com/chk: alveola
+      ports:
+        - port: 9444
 ---
 # Redis — сессии BFF, кэш, счётчики частоты: только приложение. Исходящих
 # у Redis нет.
@@ -798,7 +851,8 @@ spec:
         - port: 443
         - port: 6443
 ---
-# ClickHouse: DNS; S3 копий — clickhouse-backup (R0.10.4), 443.
+# ClickHouse: DNS; S3 копий — clickhouse-backup (R0.10.4), 443; с R2.1.3 —
+# узлы кластера (9000, 9009) и Keeper (2181).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -822,6 +876,19 @@ spec:
         - {port: 53, protocol: TCP}
     - ports:
         - port: 443
+    - to:
+        - podSelector:
+            matchLabels:
+              clickhouse.altinity.com/chi: alveola
+      ports:
+        - port: 9000
+        - port: 9009
+    - to:
+        - podSelector:
+            matchLabels:
+              clickhouse-keeper.altinity.com/chk: alveola
+      ports:
+        - port: 2181
 ---
 # Задания резервного копирования (backup.yaml, R0.10.4): суточная копия
 # ClickHouse — только REST API clickhouse-backup (7171); очистка версий —

@@ -100,13 +100,20 @@ spec:
             {{- toYaml .Values.migrate.resources | nindent 12 }}
           securityContext:
             {{- include "alveola.containerSecurityContext" . | nindent 12 }}
+      # Миграции ClickHouse — на узле migrate.chAddr (R2.1.3: таблица версий
+      # goose — на первой реплике первого шарда), остальная конфигурация —
+      # общая; переменная ALVEOLA_CH__ADDR одна, без дубля.
+      {{- $chValues := deepCopy .Values }}
+      {{- with .Values.migrate.chAddr }}
+      {{- $_ := set $chValues.config.ch "addr" . }}
+      {{- end }}
       containers:
         - name: migrate-clickhouse
           image: {{ include "alveola.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["migrate", "clickhouse", "up"]
           env:
-            {{- include "alveola.configEnv" . | trim | nindent 12 }}
+            {{- include "alveola.configEnv" (dict "Values" $chValues) | trim | nindent 12 }}
           envFrom:
             - secretRef:
                 name: {{ .Values.secrets.migrate }}

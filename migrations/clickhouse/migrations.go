@@ -22,6 +22,12 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+// Cluster — кластер ClickHouse в ON CLUSTER и Distributed миграций с
+// R2.1.3: так он назван в ClickHouseInstallation
+// (deploy/staging/clickhouse.yaml), в dev и в тестах
+// (deploy/compose/clickhouse/cluster.xml).
+const Cluster = "alveola"
+
 // FS — файлы миграций.
 //
 //go:embed *.sql
@@ -42,6 +48,12 @@ const (
 // Одновременный запуск с двух реплик исключён тем, что миграции
 // выполняет одна задача Kubernetes до выката (R0.3.9); консультативных
 // блокировок, как у PostgreSQL, в ClickHouse нет.
+//
+// Таблица версий goose — нереплицируемая, на узле, к которому подключена
+// задача миграций: на кластере (R2.1.3) это всегда первый узел первого
+// шарда (chi-alveola-alveola-0-0), а не общий сервис. Там же лежали
+// таблицы R0–R1, которые переносит 0210301; DDL самих миграций
+// выполняется ON CLUSTER на всех узлах.
 func Run(ctx context.Context, opts *ch.Options, command string, out io.Writer) (err error) {
 	if err := createDatabase(ctx, opts); err != nil {
 		return err
@@ -93,15 +105,17 @@ func Run(ctx context.Context, opts *ch.Options, command string, out io.Writer) (
 	}
 }
 
-// createDatabase создаёт базу миграций, подключившись к служебной базе
-// default. Имя базы проверено валидатором конфигурации (ch_identifier) и
-// дополнительно заключено в обратные кавычки.
+// createDatabase создаёт базу миграций на всех узлах кластера (ON CLUSTER:
+// реплицируемые таблицы миграций создаются в ней на каждом узле),
+// подключившись к служебной базе default. Имя базы проверено валидатором
+// конфигурации (ch_identifier) и дополнительно заключено в обратные
+// кавычки.
 func createDatabase(ctx context.Context, opts *ch.Options) (err error) {
 	admin := *opts
 	admin.Auth.Database = "default"
 	db := ch.OpenDB(&admin)
 	defer func() { err = errors.Join(err, db.Close()) }()
-	if _, err := db.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS `"+opts.Auth.Database+"`"); err != nil {
+	if _, err := db.ExecContext(ctx, "CREATE DATABASE IF NOT EXISTS `"+opts.Auth.Database+"` ON CLUSTER "+Cluster); err != nil {
 		return fmt.Errorf("ClickHouse: база %s: %w", opts.Auth.Database, err)
 	}
 	return nil

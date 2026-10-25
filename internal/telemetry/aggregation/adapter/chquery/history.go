@@ -22,14 +22,14 @@ var _ history.Reader = (*Reader)(nil)
 // есть: это измерения, пришедшие с опозданием, а не текущее состояние.
 const rawQuery = `
 SELECT observed_at, co2_ppm, temperature_c, humidity_pct, aqi, toString(aqi_dominant_metric), aqi_formula_version
-FROM readings FINAL
+FROM readings_dist FINAL
 WHERE tenant_id = @tenant_id AND device_id = @device_id AND observed_at >= @from AND observed_at < @to
 ORDER BY observed_at
 LIMIT @limit`
 
 const countRawQuery = `
 SELECT count()
-FROM readings FINAL
+FROM readings_dist FINAL
 WHERE tenant_id = @tenant_id AND device_id = @device_id AND observed_at >= @from AND observed_at < @to`
 
 // aggregateQuery — агрегаты: состояния завершаются функциями -Merge,
@@ -60,8 +60,8 @@ LIMIT @limit`
 // aggregateSources — таблица, колонка интервала, начало интервала как
 // DateTime и начало окна, округлённое до интервала (10i/05, sourceTemplates).
 var aggregateSources = map[domain.Resolution]struct{ table, column, start, from string }{
-	domain.ResolutionHour: {"readings_hourly", "hour", "hour", "toStartOfHour(@from)"},
-	domain.ResolutionDay:  {"readings_daily", "day", "toDateTime(day, 'UTC')", "toDate(@from)"},
+	domain.ResolutionHour: {"readings_hourly_dist", "hour", "hour", "toStartOfHour(@from)"},
+	domain.ResolutionDay:  {"readings_daily_dist", "day", "toDateTime(day, 'UTC')", "toDate(@from)"},
 }
 
 func (r *Reader) context(ctx context.Context) context.Context {

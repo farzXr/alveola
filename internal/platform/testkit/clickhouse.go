@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -75,10 +76,18 @@ func startClickHouse() (*chServer, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
 
+	// Кластер alveola из одного узла с Keeper внутри сервера — тот же
+	// файл, что у dev (R2.1.3): миграции выполняют ON CLUSTER и создают
+	// реплицируемые и распределённые таблицы, как на кластере 2 × 2.
+	root, err := repoRoot()
+	if err != nil {
+		return nil, err
+	}
 	c, err := tcclickhouse.Run(ctx, ClickHouseImage,
 		tcclickhouse.WithUsername(chUser),
 		tcclickhouse.WithPassword(chPassword),
 		tcclickhouse.WithDatabase("alveola"),
+		tcclickhouse.WithConfigFile(filepath.Join(root, "deploy", "compose", "clickhouse", "cluster.xml")),
 	)
 	if c != nil {
 		registerStop(func(context.Context) error { return testcontainers.TerminateContainer(c) })

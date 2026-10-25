@@ -87,12 +87,19 @@ func TestSink_WritesReadingOnce(t *testing.T) {
 		dominant                   string
 		version, buffered          uint8
 	)
-	require.NoError(t, conn.QueryRow(t.Context(), `SELECT count() FROM readings`).Scan(&count))
+	require.NoError(t, conn.QueryRow(t.Context(), `SELECT count() FROM readings_dist`).Scan(&count))
 	assert.Equal(t, uint64(1), count, "повтор события отсечён токеном дедупликации")
+	// Повтор отсечён и в агрегатах (R2.1.3: deduplicate_blocks_in_dependent_materialized_views):
+	// до R2.1.3 представления складывали повторную вставку с состоянием.
+	var hourly, daily uint64
+	require.NoError(t, conn.QueryRow(t.Context(), `SELECT countMerge(samples) FROM readings_hourly_dist`).Scan(&hourly))
+	require.NoError(t, conn.QueryRow(t.Context(), `SELECT countMerge(samples) FROM readings_daily_dist`).Scan(&daily))
+	assert.Equal(t, uint64(1), hourly, "часовой агрегат — одно показание")
+	assert.Equal(t, uint64(1), daily, "суточный агрегат — одно показание")
 	require.NoError(t, conn.QueryRow(t.Context(), `
 		SELECT tenant_id, device_id, site_id, room, observed_at, measured_at, co2_ppm, temperature_c,
 		       humidity_pct, aqi, aqi_dominant_metric, aqi_formula_version, retention_days, buffered
-		FROM readings`).Scan(&tenant, &device, &siteID, &room, &observedAt, &measuredAt, &co2,
+		FROM readings_dist`).Scan(&tenant, &device, &siteID, &room, &observedAt, &measuredAt, &co2,
 		&temperature, &humidity, &aqi, &dominant, &version, &retention, &buffered))
 	assert.Equal(t, v.TenantID, tenant)
 	assert.Equal(t, v.DeviceID, device)

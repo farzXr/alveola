@@ -1,20 +1,89 @@
-# ClickHouse staging — оператор Altinity (ClickHouseInstallation): тот же
-# способ, что для кластера R2.1.3 (шарды и реплики — правкой layout). На
-# R0–R1 — один узел (13a-technology-stack.md, раздел 13). Сервис для
-# приложения — clickhouse-alveola:9000 (нативный протокол).
+# ClickHouse staging и prod — оператор Altinity: кластер alveola из 2
+# шардов × 2 реплики (R2.1.3; 12-deployment-plan.md, раздел 4; R2.0.4) и
+# ClickHouse Keeper из трёх узлов (ClickHouseKeeperInstallation ниже).
+# Сервис для приложения — clickhouse-alveola:9000 (нативный протокол, все
+# узлы кластера: запросы и вставки идут в распределённые таблицы *_dist);
+# задача миграций подключается к первому узлу первого шарда
+# (chi-alveola-alveola-0-0: таблица версий goose и таблицы R0–R1 — там,
+# migrations/clickhouse/0210301_telemetry_replicated.sql).
+#
+# Размещение: реплики одного шарда — в разных сегментах пула
+# (ShardAntiAffinity по topology.kubernetes.io/zone, значит, и на разных
+# узлах): отказ узла или сегмента оставляет у каждого шарда живую реплику;
+# все узлы кластера — равномерно по сегментам (topologySpreadConstraints).
+# Узлы Keeper — по одному на узел Kubernetes и равномерно по сегментам:
+# кворум 2 из 3 переживает отказ узла или сегмента. Одинаково в staging и
+# prod (deploy/prod отличается только размерами PostgreSQL).
+#
+# Межузловые запросы (*_dist, ON CLUSTER) — с общим секретом кластера
+# (secret: auto — оператор создаёт его сам): удалённый узел выполняет
+# запрос от имени начавшего его пользователя, паролей в remote_servers нет.
 #
 # Пользователь alveola, пароль — из Secret alveola-ch (install.sh): в
 # манифесте пароля нет. Базу telemetry создают миграции
-# (alveola migrate clickhouse up, R0.3.4).
+# (alveola migrate clickhouse up, R0.3.4) — ON CLUSTER на всех узлах.
 #
 # Резервное копирование (R0.10.4) — clickhouse-backup рядом с сервером в
 # том же поде (ему нужен том данных: копия — жёсткие ссылки на части
-# таблиц после ALTER TABLE FREEZE, выгружаемые в S3). Сам он ничего по
-# расписанию не делает: суточную копию заказывает задание
-# clickhouse-backup (backup.yaml) через его REST API, восстановление —
-# deploy/staging/restore.sh (kubectl exec … clickhouse-backup
-# restore_remote). Бакет, адрес S3 и шифрование — ConfigMap backup-config,
-# ключи — Secret backup-s3 (install.sh).
+# таблиц после ALTER TABLE FREEZE, выгружаемые в S3). Копия — по шардам:
+# задание clickhouse-backup (backup.yaml) заказывает её у первой реплики
+# каждого шарда через REST API, каталог в бакете — clickhouse/shard-{shard}
+# (макрос узла); восстановление — deploy/staging/restore.sh (схема — ON
+# CLUSTER с первого шарда, данные — по шардам; вторые реплики получают
+# данные репликацией). Бакет, адрес S3 и шифрование — ConfigMap
+# backup-config, ключи — Secret backup-s3 (install.sh).
+apiVersion: clickhouse-keeper.altinity.com/v1
+kind: ClickHouseKeeperInstallation
+metadata:
+  name: alveola
+  namespace: data
+spec:
+  defaults:
+    templates:
+      podTemplate: keeper
+      dataVolumeClaimTemplate: data
+  configuration:
+    clusters:
+      - name: keeper
+        layout:
+          replicasCount: 3
+  templates:
+    podTemplates:
+      - name: keeper
+        spec:
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      clickhouse-keeper.altinity.com/chk: alveola
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  clickhouse-keeper.altinity.com/chk: alveola
+          containers:
+            - name: clickhouse-keeper
+              # Та же LTS-ветка, что у сервера.
+              image: clickhouse/clickhouse-keeper:25.3
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 256Mi
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+    volumeClaimTemplates:
+      - name: data
+        spec:
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 5Gi
+---
 apiVersion: clickhouse.altinity.com/v1
 kind: ClickHouseInstallation
 metadata:
@@ -38,15 +107,32 @@ spec:
       alveola/networks/ip:
         - "::/0"
       alveola/profile: default
+    # Keeper — сервис узлов ClickHouseKeeperInstallation alveola.
+    zookeeper:
+      nodes:
+        - host: keeper-alveola.data.svc
+          port: 2181
     clusters:
       - name: alveola
+        secret:
+          auto: "true"
         layout:
-          shardsCount: 1
-          replicasCount: 1
+          shardsCount: 2
+          replicasCount: 2
   templates:
     podTemplates:
       - name: clickhouse
+        podDistribution:
+          - type: ShardAntiAffinity
+            topologyKey: topology.kubernetes.io/zone
         spec:
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  clickhouse.altinity.com/chi: alveola
           containers:
             - name: clickhouse
               # 25.3 LTS — как в dev и тестах (00-conventions.md, раздел 3.3).
@@ -85,7 +171,13 @@ spec:
                 # Копия до первой миграции (install.sh раньше выката
                 # приложения) — пустая, а не ошибка.
                 - {name: ALLOW_EMPTY_BACKUPS, value: "true"}
-                - {name: S3_PATH, value: clickhouse}
+                # Каталог шарда: копия снимается с первой реплики каждого
+                # шарда (backup.yaml), {shard} — макрос узла.
+                - {name: S3_PATH, value: "clickhouse/shard-{shard}"}
+                # Восстановление схемы — ON CLUSTER: реплицируемые и
+                # распределённые таблицы появляются на всех узлах, данные
+                # шарда — с его копии (restore.sh).
+                - {name: RESTORE_SCHEMA_ON_CLUSTER, value: alveola}
                 - {name: S3_COMPRESSION_FORMAT, value: zstd}
                 # Object Lock бакета prod требует контрольной суммы в каждом
                 # запросе записи (Content-MD5 или x-amz-checksum-*): без неё

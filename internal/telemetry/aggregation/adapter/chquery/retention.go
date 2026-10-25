@@ -3,6 +3,7 @@ package chquery
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/google/uuid"
@@ -16,7 +17,21 @@ var _ lifecycle.Store = (*Reader)(nil)
 // в каждом (06-data-contracts.md, раздел 4.4: «у агрегатов есть
 // собственный TTL»), и смена тарифа обязана дойти до всех трёх — иначе
 // агрегаты пережили бы показания или исчезли раньше них.
+//
+// Подсчёт строк — по распределённым таблицам (*_dist), мутации — по
+// локальным на всех узлах кластера (ON CLUSTER, R2.1.3): мутацию
+// распределённая таблица не принимает, а мутация локальной таблицы без
+// ON CLUSTER изменила бы один шард. Реплицируемую таблицу ClickHouse
+// мутирует одной репликой шарда, остальные получают мутацию репликацией.
 var retentionTables = []string{"readings", "readings_hourly", "readings_daily"}
+
+// onCluster — кластер мутаций: тот же, что в миграциях
+// (chmigrations.Cluster; пакет миграций адаптер не импортирует).
+const onCluster = " ON CLUSTER alveola"
+
+// ddlExecutionTime — предел запроса ON CLUSTER: умолчание ожидания
+// распределённого DDL ClickHouse (distributed_ddl_task_timeout, 180 с).
+const ddlExecutionTime = 3 * time.Minute
 
 // UpdateRetention — Cleaner решения Р-7 (06, раздел 4.4, «Смена тарифа
 // или переопределение срока»): ALTER TABLE … UPDATE retention_days = ?
@@ -42,6 +57,12 @@ func (r *Reader) UpdateRetention(ctx context.Context, tenantID uuid.UUID, days u
 	if tenantID == uuid.Nil {
 		return 0, false, fmt.Errorf("chquery: смена срока хранения без организации")
 	}
+	// Подсчёт — с пределом запросов дашборда, мутации ON CLUSTER — с
+	// пределом распределённого DDL: запрос ждёт, пока каждый узел возьмёт
+	// задание из очереди, а очередь узла выполняет задания по одному.
+	mutate := clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
+		"max_execution_time": int(ddlExecutionTime.Seconds()),
+	}))
 	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
 		"max_execution_time": int(maxExecutionTime.Seconds()),
 	}))
@@ -50,7 +71,7 @@ func (r *Reader) UpdateRetention(ctx context.Context, tenantID uuid.UUID, days u
 	for _, table := range retentionTables {
 		var n uint64
 		// Имя таблицы — из постоянного перечня, значения — параметрами.
-		if err := r.conn.QueryRow(ctx, "SELECT count() FROM "+table+" WHERE tenant_id = ? AND retention_days != ?",
+		if err := r.conn.QueryRow(ctx, "SELECT count() FROM "+table+"_dist WHERE tenant_id = ? AND retention_days != ?",
 			tenantID, days).Scan(&n); err != nil {
 			return 0, false, fmt.Errorf("chquery: строки %s со сроком хранения: %w", table, err)
 		}
@@ -63,13 +84,13 @@ func (r *Reader) UpdateRetention(ctx context.Context, tenantID uuid.UUID, days u
 		return 0, false, nil
 	}
 	for _, table := range retentionTables {
-		if err := r.conn.Exec(ctx, "ALTER TABLE "+table+" UPDATE retention_days = ? WHERE tenant_id = ? AND retention_days != ?",
+		if err := r.conn.Exec(mutate, "ALTER TABLE "+table+onCluster+" UPDATE retention_days = ? WHERE tenant_id = ? AND retention_days != ?",
 			days, tenantID, days); err != nil {
 			return 0, false, fmt.Errorf("chquery: срок хранения %s: %w", table, err)
 		}
 	}
 	for _, table := range retentionTables {
-		if err := r.conn.Exec(ctx, "ALTER TABLE "+table+" MATERIALIZE TTL"); err != nil {
+		if err := r.conn.Exec(mutate, "ALTER TABLE "+table+onCluster+" MATERIALIZE TTL"); err != nil {
 			return 0, false, fmt.Errorf("chquery: пересчёт времени жизни %s: %w", table, err)
 		}
 	}
@@ -82,7 +103,8 @@ func (r *Reader) UpdateRetention(ctx context.Context, tenantID uuid.UUID, days u
 // помечаются удалёнными сразу и не видны запросам, физически исчезают при
 // слиянии частей — срок исполнения заявки (30 дней) это вмещает с запасом.
 // Синхронное (lightweight_deletes_sync = 2): ответ — после пометки на
-// всех частях, и подсчёт после него даёт ноль. Повтор — без строк и без
+// всех частях, и подсчёт после него даёт ноль; ON CLUSTER ждёт выполнения
+// на всех узлах (distributed_ddl_task_timeout). Повтор — без строк и без
 // мутаций.
 func (r *Reader) PurgeTenant(ctx context.Context, tenantID uuid.UUID) (readings, hourly, daily int64, err error) {
 	if tenantID == uuid.Nil {
@@ -96,14 +118,14 @@ func (r *Reader) PurgeTenant(ctx context.Context, tenantID uuid.UUID) (readings,
 	for i, table := range retentionTables {
 		var n uint64
 		// Имя таблицы — из постоянного перечня, организация — параметром.
-		if err := r.conn.QueryRow(ctx, "SELECT count() FROM "+table+" WHERE tenant_id = ?", tenantID).Scan(&n); err != nil {
+		if err := r.conn.QueryRow(ctx, "SELECT count() FROM "+table+"_dist WHERE tenant_id = ?", tenantID).Scan(&n); err != nil {
 			return 0, 0, 0, fmt.Errorf("chquery: строки %s организации: %w", table, err)
 		}
 		counts[i] = int64(n) // #nosec G115 -- число строк одной организации далеко от предела int64
 		if n == 0 {
 			continue
 		}
-		if err := r.conn.Exec(ctx, "DELETE FROM "+table+" WHERE tenant_id = ?", tenantID); err != nil {
+		if err := r.conn.Exec(ctx, "DELETE FROM "+table+onCluster+" WHERE tenant_id = ?", tenantID); err != nil {
 			return 0, 0, 0, fmt.Errorf("chquery: удаление строк %s организации: %w", table, err)
 		}
 	}

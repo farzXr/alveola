@@ -3,11 +3,13 @@
 # Резервные копии и восстановление PostgreSQL и ClickHouse (R0.10.4;
 # 13-runbook.md, плейбук «Восстановление из резервной копии»): состояние
 # копий и точки восстановления, копия по требованию, восстановление
-# кластера CloudNativePG и узла ClickHouse из бакета копий, с R1.8.2 —
+# кластера CloudNativePG и кластера ClickHouse из бакета копий, с R1.8.2 —
 # PostgreSQL на момент времени по архиву журнала предзаписи (RPO ≤ 1 ч) и
 # проверка защиты на уровне строк восстановленной базы до запуска
-# приложения; для учебного восстановления — уничтожение хранилищ
-# staging. Выполняет администратор кластера с административным
+# приложения, с R2.1.3 — кластер ClickHouse из 2 шардов × 2 реплики с
+# Keeper (копия и восстановление по шардам) и повтор показаний после
+# копии (RPO ≤ 15 мин, 12-deployment-plan.md, раздел 4.1); для учебного
+# восстановления — уничтожение хранилищ staging. Выполняет администратор кластера с административным
 # kubeconfig (как install.sh): конвейеру доступ к копиям не выдаётся
 # (NFR-SEC-3).
 #
@@ -22,19 +24,24 @@
 #             архивируется дольше часа при непустой очереди — RPO 1 ч,
 #             R1.8.2), отпечатки мастер-ключа и ключа имитовставки для
 #             сверки с офлайн-копией
-#   backup    копия по требованию (то же, что суточная; RESTORE_SCOPE)
+#   backup    копия по требованию (то же, что суточная; RESTORE_SCOPE;
+#             clickhouse — только ClickHouse)
 #   archive-now
 #             закрыть текущий файл журнала предзаписи и дождаться его
 #             архивации (pg_switch_wal): всё зафиксированное до вызова — в
 #             бакете; учение восстановления на момент времени (R1.8.2)
-#   destroy   учебное уничтожение: кластер alveola-pg и узел ClickHouse
-#             (RESTORE_SCOPE=postgres — только кластер) вместе с томами.
+#   destroy   учебное уничтожение: кластер alveola-pg и кластер ClickHouse
+#             с Keeper (RESTORE_SCOPE=postgres — только PostgreSQL,
+#             clickhouse — только ClickHouse) вместе с томами.
 #             Только BACKUP_ENV=staging (ConfigMap backup-config) и только
 #             с DRILL_CONFIRM=data (пространство имён хранилищ)
 #   restore   восстановление из копий: приложение останавливается, кластер
-#             PostgreSQL создаётся из бакета (bootstrap.recovery), узел
-#             ClickHouse — заново, данные — clickhouse-backup
-#             restore_remote (RESTORE_SCOPE=all); затем проверка защиты на
+#             PostgreSQL создаётся из бакета (bootstrap.recovery), Keeper и
+#             кластер ClickHouse — заново, данные — clickhouse-backup
+#             restore_remote по шардам (схема ON CLUSTER — с первого шарда)
+#             и повтор показаний после копии из ingestion.outbox (alveola
+#             data replay-telemetry заданием из шаблона пода приложения, до
+#             его запуска; RESTORE_SCOPE=all или clickhouse); затем проверка защиты на
 #             уровне строк восстановленной базы (ISOLATION_CHECK, R1.8.2),
 #             перезапуск Keycloak, запуск приложения и повтор журнала
 #             уничтожений ключей организаций (alveola data
@@ -66,8 +73,12 @@
 #                   раньше последнего архивированного файла журнала
 #   RESTORE_SCOPE   all (по умолчанию) — оба хранилища; postgres — только
 #                   PostgreSQL (backup и restore): ClickHouse на момент
-#                   времени не восстанавливается — только суточной копией,
-#                   и при логической ошибке в PostgreSQL его не трогают
+#                   времени не восстанавливается — только суточной копией
+#                   с повтором показаний, и при логической ошибке в
+#                   PostgreSQL его не трогают; clickhouse — только
+#                   ClickHouse (R2.1.3: потеря кластера ClickHouse при
+#                   исправном PostgreSQL — копия и повтор показаний после
+#                   неё, 12-deployment-plan.md, раздел 4.1)
 #   ISOLATION_CHECK 1 (по умолчанию) — до запуска приложения проверить
 #                   защиту на уровне строк восстановленной базы запросами
 #                   шага 5 набора изоляции (make verify-isolation через
@@ -76,7 +87,16 @@
 #                   вручную)
 #   PG_BACKUP_ID    копия PostgreSQL (status.backupId объекта Backup) для
 #                   RESTORE_TARGET=backup; по умолчанию — последняя
-#   CH_BACKUP       имя копии ClickHouse; по умолчанию — последняя
+#   CH_BACKUP       имя копии ClickHouse; по умолчанию — последняя (копии
+#                   шардов одноимённы: задание clickhouse-backup)
+#   REPLAY_MARGIN   запас повтора показаний, с (по умолчанию 3600): повтор
+#                   — с момента копии (CreationDate clickhouse-backup,
+#                   ранний из шардов) минус запас. Копия снимается
+#                   несколько секунд или минут, и показание, подтверждённое
+#                   во время снятия, может в неё не попасть; лишний повтор
+#                   безвреден (вставки идемпотентны, агрегаты
+#                   пересчитываются)
+#   REPLAY_TIMEOUT  предел ожидания повтора показаний, с (по умолчанию 3600)
 #   RESTORE_OPERATOR  для restore — идентификатор учётной записи
 #                   оператора восстановления в области alveola-platform
 #                   (UUID): субъект повторного уничтожения ключей в журнале
@@ -91,10 +111,10 @@ NS_IDENTITY=identity
 MANIFESTS="${MANIFESTS:-$ROOT/deploy/staging}"
 RESTORE_TARGET="${RESTORE_TARGET:-latest}"
 RESTORE_SCOPE="${RESTORE_SCOPE:-all}"
-case "$RESTORE_SCOPE" in all|postgres) ;; *) echo "RESTORE_SCOPE: all или postgres" >&2; exit 2 ;; esac
+case "$RESTORE_SCOPE" in all|postgres|clickhouse) ;; *) echo "RESTORE_SCOPE: all, postgres или clickhouse" >&2; exit 2 ;; esac
 PG_CLUSTER="alveola-pg"
 CHI="alveola"
-CH_POD="chi-alveola-alveola-0-0-0"
+CHK="alveola"
 PLUGIN="barman-cloud.cloudnative-pg.io"
 STATE="restore-state"
 # Поды процесса serve чарта: Deployment alveola (staging) либо слоты
@@ -136,9 +156,30 @@ last_pg_backup() {
         awk -F'\t' '{ print $2 "\t" $3 "\t" $1 }'
 }
 
-# Перечень копий ClickHouse в бакете: строки «имя дата время …» по
-# возрастанию времени.
-ch_remote() { k exec "$CH_POD" -c clickhouse-backup -- clickhouse-backup list remote 2>/dev/null; }
+# ch_pod — под первой реплики шарда $1 кластера alveola (имена оператора
+# Altinity: chi-<CHI>-<кластер>-<шард>-<реплика>-0). Копия шарда
+# снимается и восстанавливается с неё.
+ch_pod() { echo "chi-${CHI}-alveola-$1-0-0"; }
+
+# ch_shards — номера шардов по описанию кластера окружения.
+ch_shards() {
+    local n
+    n="$(manifest ClickHouseInstallation | awk '$1 == "shardsCount:" { print $2; exit }')"
+    seq 0 $((${n:-1} - 1))
+}
+
+# Перечень копий ClickHouse шарда $1 (по умолчанию 0) в бакете: строки
+# «имя дата время …» по возрастанию времени.
+ch_remote() { k exec "$(ch_pod "${1:-0}")" -c clickhouse-backup -- clickhouse-backup list remote 2>/dev/null; }
+
+# ch_created — момент копии $2 шарда $1 (CreationDate, RFC 3339 UTC).
+ch_created() {
+    k exec "$(ch_pod "$1")" -c clickhouse-backup -- clickhouse-backup list remote --format json 2>/dev/null |
+        python3 -c 'import json, sys
+for b in json.load(sys.stdin):
+    if b["BackupName"] == sys.argv[1]:
+        print(b["CreationDate"])' "$2"
+}
 
 state_set() {
     k create configmap "$STATE" --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -192,8 +233,11 @@ cmd_status() {
     first="$(k get objectstores.barmancloud.cnpg.io alveola-backups \
         -o "jsonpath={.status.serverRecoveryWindow.${PG_CLUSTER}.firstRecoverabilityPoint}" 2>/dev/null || true)"
     echo "  окно восстановления на момент времени: с ${first:-неизвестно} по ${stopped}"
-    echo "ClickHouse, копии в бакете:"
-    ch_remote | sed 's/^/  /'
+    local s
+    for s in $(ch_shards); do
+        echo "ClickHouse, шард ${s}, копии в бакете:"
+        ch_remote "$s" | sed 's/^/  /'
+    done
     cron="$(k get cronjob clickhouse-backup -o jsonpath='{.status.lastSuccessfulTime}')"
     if [[ -z "$cron" ]]; then
         echo "  задание clickhouse-backup ещё ни разу не завершилось успешно"
@@ -217,7 +261,9 @@ cmd_backup() {
     ts="$(date -u +%Y%m%d%H%M%S)"
     pg="${PG_CLUSTER}-manual-${ts}"
     job="clickhouse-backup-manual-${ts}"
-    # Без ClickHouse (RESTORE_SCOPE=postgres) — только Backup PostgreSQL.
+    # Без ClickHouse (RESTORE_SCOPE=postgres) — только Backup PostgreSQL,
+    # без PostgreSQL (clickhouse) — только задание копии ClickHouse.
+    if [[ "$RESTORE_SCOPE" != "clickhouse" ]]; then
     log "PostgreSQL: Backup ${pg}"
     k apply -f - >/dev/null <<YAML
 apiVersion: postgresql.cnpg.io/v1
@@ -231,13 +277,16 @@ spec:
   pluginConfiguration:
     name: ${PLUGIN}
 YAML
-    if [[ "$RESTORE_SCOPE" == "all" ]]; then
+    fi
+    if [[ "$RESTORE_SCOPE" != "postgres" ]]; then
         log "ClickHouse: задание ${job} (из CronJob clickhouse-backup)"
         k create job --from=cronjob/clickhouse-backup "$job" >/dev/null
     fi
-    k wait "backups.postgresql.cnpg.io/${pg}" --for=jsonpath='{.status.phase}'=completed --timeout=30m >/dev/null
-    log "PostgreSQL: копия $(k get "backups.postgresql.cnpg.io/${pg}" -o jsonpath='{.status.backupId}') завершена $(k get "backups.postgresql.cnpg.io/${pg}" -o jsonpath='{.status.stoppedAt}')"
-    if [[ "$RESTORE_SCOPE" == "all" ]]; then
+    if [[ "$RESTORE_SCOPE" != "clickhouse" ]]; then
+        k wait "backups.postgresql.cnpg.io/${pg}" --for=jsonpath='{.status.phase}'=completed --timeout=30m >/dev/null
+        log "PostgreSQL: копия $(k get "backups.postgresql.cnpg.io/${pg}" -o jsonpath='{.status.backupId}') завершена $(k get "backups.postgresql.cnpg.io/${pg}" -o jsonpath='{.status.stoppedAt}')"
+    fi
+    if [[ "$RESTORE_SCOPE" != "postgres" ]]; then
         k wait "job/${job}" --for=condition=complete --timeout=60m >/dev/null
         k logs "job/${job}" | tail -1 >&2
     fi
@@ -267,6 +316,7 @@ cmd_destroy() {
     [[ "$env" == "staging" ]] || die "уничтожение — только учебное и только в staging (BACKUP_ENV=${env:-не задан})"
     [[ "${DRILL_CONFIRM:-}" == "$NS_DATA" ]] || die "подтверждение: DRILL_CONFIRM=${NS_DATA}"
     state_set destroyedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if [[ "$RESTORE_SCOPE" != "clickhouse" ]]; then
     log "удаление кластера ${PG_CLUSTER} (тома удаляет оператор)"
     k delete "clusters.postgresql.cnpg.io/${PG_CLUSTER}" --wait=false
     # Поды экземпляров — принудительно, как при потере узла: вместе с
@@ -276,10 +326,18 @@ cmd_destroy() {
     k delete pod -l "cnpg.io/cluster=${PG_CLUSTER}" --grace-period=0 --force 2>/dev/null || true
     k wait "clusters.postgresql.cnpg.io/${PG_CLUSTER}" --for=delete --timeout=5m 2>/dev/null || true
     k wait pvc -l "cnpg.io/cluster=${PG_CLUSTER}" --for=delete --timeout=5m 2>/dev/null || true
-    if [[ "$RESTORE_SCOPE" == "all" ]]; then
-        log "удаление узла ClickHouse ${CHI} и его томов"
+    else
+        log "PostgreSQL не уничтожается (RESTORE_SCOPE=clickhouse)"
+    fi
+    if [[ "$RESTORE_SCOPE" != "postgres" ]]; then
+        # Keeper — вместе с кластером: метаданные реплицируемых таблиц в нём
+        # без томов узлов указывали бы на несуществующие части, и
+        # восстановление схемы отказало бы («реплика уже существует»).
+        log "удаление кластера ClickHouse ${CHI} и Keeper ${CHK} вместе с томами"
         k delete "clickhouseinstallations.clickhouse.altinity.com/${CHI}" --wait=true
         k delete pvc -l "clickhouse.altinity.com/chi=${CHI}" --wait=true
+        k delete "clickhousekeeperinstallations.clickhouse-keeper.altinity.com/${CHK}" --wait=true
+        k delete pvc -l "clickhouse-keeper.altinity.com/chk=${CHK}" --wait=true
     else
         log "ClickHouse не уничтожается (RESTORE_SCOPE=postgres)"
     fi
@@ -311,8 +369,14 @@ app_stop() {
         fi
     fi
     for d in $(kg get deployment -l "$APP_SELECTOR" -o name); do
-        replicas="$(kg get "$d" -o jsonpath='{.spec.replicas}')"
-        kg annotate "$d" --overwrite "alveola.ru/replicas-before-restore=${replicas}" >/dev/null
+        # Прерванное восстановление (отказ шага после app_stop) оставило
+        # аннотацию с числом реплик до него, а Deployment — в нуле: повтор
+        # её не перезаписывает, иначе app_start вернул бы ноль.
+        replicas="$(kg get "$d" -o jsonpath='{.metadata.annotations.alveola\.ru/replicas-before-restore}')"
+        if [[ -z "$replicas" ]]; then
+            replicas="$(kg get "$d" -o jsonpath='{.spec.replicas}')"
+            kg annotate "$d" "alveola.ru/replicas-before-restore=${replicas}" >/dev/null
+        fi
         log "остановка ${d} (было реплик: ${replicas})"
         kg scale "$d" --replicas=0 >/dev/null
     done
@@ -391,22 +455,133 @@ restore_postgres() {
     k wait "clusters.postgresql.cnpg.io/${PG_CLUSTER}" --for=condition=Ready --timeout=60m
 }
 
-restore_clickhouse() {
-    local name status
-    log "ClickHouse: узел ${CHI} заново"
-    manifest ClickHouseInstallation | k apply -f -
-    for _ in $(seq 1 120); do
-        status="$(k get "clickhouseinstallations.clickhouse.altinity.com/${CHI}" -o jsonpath='{.status.status}' 2>/dev/null || true)"
-        [[ "$status" == "Completed" ]] && break
+# chi_wait — ожидание статуса Completed объекта оператора Altinity $1.
+chi_wait() {
+    local status=""
+    for _ in $(seq 1 180); do
+        status="$(k get "$1" -o jsonpath='{.status.status}' 2>/dev/null || true)"
+        [[ "$status" == "Completed" ]] && return 0
         sleep 5
     done
-    [[ "$status" == "Completed" ]] || die "ClickHouseInstallation ${CHI} не готов: ${status:-нет статуса}"
-    k wait "pod/${CH_POD}" --for=condition=Ready --timeout=10m
-    name="${CH_BACKUP:-$(ch_remote | tail -1 | awk '{ print $1 }')}"
+    die "${1} не готов: ${status:-нет статуса}"
+}
+
+# ch_hosts_wait — ожидание, пока каждый узел кластера видит в remote_servers
+# все узлы описания (шардов × реплик). Оператор Altinity дописывает узлы
+# в конфигурацию по мере их создания, а сервер перечитывает её через
+# секунды: готовность подов этого не гарантирует. Запрос ON CLUSTER,
+# выполненный раньше, достаётся только уже известным узлам — так
+# восстановление схемы (ON CLUSTER) оставляло вторые реплики без базы.
+ch_hosts_wait() {
+    local want n p ok
+    want=$(($(manifest ClickHouseInstallation | awk '$1 == "shardsCount:" { print $2; exit }') *
+        $(manifest ClickHouseInstallation | awk '$1 == "replicasCount:" { print $2; exit }')))
+    for _ in $(seq 1 120); do
+        ok=1
+        for p in $(k get pod -l "clickhouse.altinity.com/chi=${CHI}" -o name); do
+            n="$(k exec "${p#pod/}" -c clickhouse -- clickhouse-client -q \
+                "SELECT count() FROM system.clusters WHERE cluster = 'alveola'" 2>/dev/null || echo 0)"
+            ((n == want)) || { ok=0; break; }
+        done
+        ((ok)) && return 0
+        sleep 5
+    done
+    die "узлы кластера ClickHouse не видят всех ${want} узлов в remote_servers за 10 минут"
+}
+
+restore_clickhouse() {
+    local name s at earliest=""
+    log "ClickHouse: Keeper ${CHK} и кластер ${CHI} заново"
+    manifest ClickHouseKeeperInstallation | k apply -f -
+    chi_wait "clickhousekeeperinstallations.clickhouse-keeper.altinity.com/${CHK}"
+    manifest ClickHouseInstallation | k apply -f -
+    chi_wait "clickhouseinstallations.clickhouse.altinity.com/${CHI}"
+    k wait pod -l "clickhouse.altinity.com/chi=${CHI}" --for=condition=Ready --timeout=10m
+    ch_hosts_wait
+    name="${CH_BACKUP:-$(ch_remote 0 | tail -1 | awk '{ print $1 }')}"
     [[ -n "$name" ]] || die "в бакете нет копий ClickHouse"
-    log "ClickHouse: restore_remote ${name}"
-    k exec "$CH_POD" -c clickhouse-backup -- clickhouse-backup restore_remote "$name"
+    for s in $(ch_shards); do
+        at="$(ch_created "$s" "$name")"
+        [[ -n "$at" ]] || die "у шарда ${s} нет копии ${name}: копия неполна, восстановление по ней потеряло бы данные шарда"
+        [[ -z "$earliest" || "$at" < "$earliest" ]] && earliest="$at"
+    done
+    # Первый шард — схема ON CLUSTER на всех узлах (RESTORE_SCHEMA_ON_CLUSTER
+    # контейнера clickhouse-backup) и данные шарда; остальные — только
+    # данные (--data). Вторые реплики получают части репликацией.
+    for s in $(ch_shards); do
+        if ((s == 0)); then
+            log "ClickHouse: restore_remote ${name} — схема на кластере, данные шарда 0"
+            k exec "$(ch_pod 0)" -c clickhouse-backup -- clickhouse-backup restore_remote "$name"
+        else
+            log "ClickHouse: restore_remote --data ${name} — данные шарда ${s}"
+            k exec "$(ch_pod "$s")" -c clickhouse-backup -- clickhouse-backup restore_remote --data "$name"
+        fi
+    done
     state_set chBackup "$name"
+    state_set chBackupAt "$earliest"
+}
+
+# replay_telemetry — повтор показаний, записанных после копии ClickHouse
+# (R2.1.3; 12-deployment-plan.md, раздел 4.1; TC-RPO-01): alveola data
+# replay-telemetry повторяет из ingestion.outbox (7 суток) события,
+# запись которых приёмник ClickHouse подтвердил после копии, и
+# пересчитывает агрегаты затронутых месяцев. До запуска приложения —
+# заданием из шаблона пода его Deployment (тот же образ, конфигурация и
+# секреты, метки сетевых политик): при работающем приёме показание,
+# записанное между пересчётом агрегатов и заменой партиции, в агрегаты не
+# попало бы.
+replay_telemetry() {
+    local at margin from since d job state=""
+    at="$(state_get chBackupAt)"
+    [[ -n "$at" ]] || die "момент копии ClickHouse неизвестен (restore-state.chBackupAt)"
+    margin="${REPLAY_MARGIN:-3600}"
+    from=$(($(epoch "$at") - margin))
+    since="$(date -u -d "@${from}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$from" +%Y-%m-%dT%H:%M:%SZ)"
+    d="$(kg get deployment -l "$APP_SELECTOR" -o name | head -1)"
+    if [[ -z "$d" ]]; then
+        log "приложение не установлено: повтор показаний — после helm upgrade --install, до открытия доступа:"
+        log "  kubectl -n ${NS_GATEWAY} exec deploy/alveola -- /alveola data replay-telemetry --since ${since}"
+        return 0
+    fi
+    job="alveola-replay-telemetry-$(date -u +%Y%m%d%H%M%S)"
+    log "повтор показаний в ClickHouse с ${since} (копия ${at} минус ${margin} с): задание ${job} из шаблона ${d}"
+    # Задание, а не голый под: повторы — перезапуском контейнера в том же
+    # поде (как у задачи миграций чарта): соединения нового пода
+    # отвергаются, пока сетевой плагин не применил к его адресу
+    # разрешающую политику (на стенде — «connection refused» в первые
+    # секунды).
+    kg get "$d" -o json | python3 -c '
+import json, sys
+name, since = sys.argv[1], sys.argv[2]
+t = json.load(sys.stdin)["spec"]["template"]
+spec = t["spec"]
+# Метки выпуска — для сетевых политик (доступ к PostgreSQL и ClickHouse);
+# без component=server: сервисы приложения под не выбирают.
+labels = {k: v for k, v in t["metadata"].get("labels", {}).items()
+          if k in ("app.kubernetes.io/name", "app.kubernetes.io/instance")}
+labels["app.kubernetes.io/component"] = "replay-telemetry"
+c = next(c for c in spec["containers"] if c["name"] == "alveola")
+for k in ("livenessProbe", "readinessProbe", "startupProbe", "ports", "lifecycle"):
+    c.pop(k, None)
+c["args"] = ["data", "replay-telemetry", "--since", since]
+spec["containers"] = [c]
+spec["restartPolicy"] = "OnFailure"
+for k in ("topologySpreadConstraints", "affinity"):
+    spec.pop(k, None)
+print(json.dumps({"apiVersion": "batch/v1", "kind": "Job",
+                  "metadata": {"name": name, "labels": labels},
+                  "spec": {"backoffLimit": 3, "template": {"metadata": {"labels": labels}, "spec": spec}}}))
+' "$job" "$since" | kg apply -f - >/dev/null
+    for _ in $(seq 1 $((${REPLAY_TIMEOUT:-3600} / 5))); do
+        state="$(kg get job "$job" -o jsonpath='{.status.succeeded}/{.status.failed}' 2>/dev/null || true)"
+        [[ "$state" == 1/* ]] && { state=Complete; break; }
+        [[ "$(kg get job "$job" -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}' 2>/dev/null)" == "True" ]] && { state=Failed; break; }
+        sleep 5
+    done
+    kg logs "job/${job}" >&2 || true
+    kg delete job "$job" --cascade=foreground --wait=false >/dev/null
+    [[ "$state" == "Complete" ]] ||
+        die "повтор показаний не завершён (${state:-нет состояния}): приложение не запускается, повтор — снова (13-runbook.md, 4.42)"
 }
 
 # verify_isolation — шаг 5 набора изоляции по каталогу восстановленной
@@ -452,12 +627,18 @@ cmd_restore() {
         die "RESTORE_OPERATOR: идентификатор учётной записи оператора восстановления (UUID)"
     line="$(last_pg_backup)"
     app_stop
-    restore_postgres
-    if [[ "$RESTORE_SCOPE" == "all" ]]; then
+    if [[ "$RESTORE_SCOPE" != "clickhouse" ]]; then
+        restore_postgres
+    else
+        log "PostgreSQL не восстанавливается (RESTORE_SCOPE=clickhouse)"
+    fi
+    if [[ "$RESTORE_SCOPE" != "postgres" ]]; then
         restore_clickhouse
+        replay_telemetry
     else
         log "ClickHouse не восстанавливается (RESTORE_SCOPE=postgres)"
     fi
+    if [[ "$RESTORE_SCOPE" != "clickhouse" ]]; then
     verify_isolation
     if kubectl -n "$NS_IDENTITY" get deployment/keycloak >/dev/null 2>&1; then
         log "перезапуск Keycloak: соединения с базой keycloak — к восстановленному кластеру"
@@ -466,7 +647,10 @@ cmd_restore() {
     else
         log "Keycloak не установлен: перезапуск не нужен (install.sh поставит его на восстановленную базу)"
     fi
+    fi
     app_start
+    # И при восстановлении одного ClickHouse: копия, снятая до удаления
+    # организации, вернула её показания — сага удаления исполняется заново.
     replay_deletions
     destroyed="$(state_get destroyedAt)"
     if [[ "$RESTORE_TARGET" == "backup" && -n "$line" && -n "$destroyed" ]]; then

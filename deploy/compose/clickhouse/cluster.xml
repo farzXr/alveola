@@ -1,0 +1,60 @@
+<!--
+  Кластер alveola из одного узла с Keeper внутри сервера (R2.1.3): dev
+  (docker-compose.yml) и интеграционные тесты (testkit.ClickHouse) выполняют
+  те же миграции, что кластер 2 × 2 (ON CLUSTER alveola, реплицируемые
+  движки, распределённые таблицы *_dist). В staging и prod кластер и макросы
+  задаёт оператор Altinity (deploy/staging/clickhouse.yaml), Keeper — три
+  отдельных узла.
+
+  secret — межузловая аутентификация распределённых запросов: удалённый узел
+  выполняет запрос от имени пользователя, начавшего его, без пароля в
+  конфигурации (у оператора — secret: auto).
+-->
+<clickhouse>
+    <keeper_server>
+        <tcp_port>9181</tcp_port>
+        <server_id>1</server_id>
+        <log_storage_path>/var/lib/clickhouse/coordination/log</log_storage_path>
+        <snapshot_storage_path>/var/lib/clickhouse/coordination/snapshots</snapshot_storage_path>
+        <raft_configuration>
+            <server>
+                <id>1</id>
+                <hostname>localhost</hostname>
+                <port>9234</port>
+            </server>
+        </raft_configuration>
+    </keeper_server>
+    <zookeeper>
+        <node>
+            <host>localhost</host>
+            <port>9181</port>
+        </node>
+    </zookeeper>
+    <remote_servers>
+        <alveola>
+            <secret>alveola-single-node</secret>
+            <shard>
+                <internal_replication>true</internal_replication>
+                <replica>
+                    <host>localhost</host>
+                    <port>9000</port>
+                </replica>
+            </shard>
+        </alveola>
+    </remote_servers>
+    <!--
+      Очередь распределённого DDL (ON CLUSTER): задания выполняются пулом
+      из восьми потоков, а не по одному (умолчание pool_size = 1).
+      Интеграционные тесты параллельно мигрируют каждый свою базу в одном
+      сервере, и по одному их задания ждали бы друг друга десятки секунд.
+    -->
+    <distributed_ddl>
+        <path>/clickhouse/task_queue/ddl</path>
+        <pool_size>8</pool_size>
+    </distributed_ddl>
+    <macros>
+        <cluster>alveola</cluster>
+        <shard>0</shard>
+        <replica>single</replica>
+    </macros>
+</clickhouse>

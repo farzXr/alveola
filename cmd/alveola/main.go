@@ -12,7 +12,7 @@
 //	alveola webpush keys             пара ключей VAPID канала Web Push (R0.8.6)
 //	alveola firmware publish|releases|rollout …  обновление прошивки по воздуху (R1.2.1)
 //	alveola outbox-publisher tenant|device  публикатор отношений движка авторизации (R1.3.2)
-//	alveola data retry               возобновление прерванного удаления данных организации (R1.5.3)
+//	alveola data retry|replay-deletions|replay-telemetry  заявки на данные (R1.5.3, R1.5.4), повтор показаний в ClickHouse после восстановления (R2.1.3)
 //	alveola status show|incident …|maintenance …  сводка состояния платформы: инциденты и окна обслуживания (R1.7.2)
 //	alveola version                  напечатать версию сборки
 //

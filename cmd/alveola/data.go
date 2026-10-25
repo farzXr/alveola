@@ -6,32 +6,45 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
+	"maps"
+	"slices"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
 	adminport "alveola/internal/admin/port"
 	"alveola/internal/platform/apperr"
+	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/jobs"
+	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/objectstore"
 	"alveola/internal/platform/pg"
 	schedulerobjstore "alveola/internal/scheduler/adapter/objstore"
 	"alveola/internal/scheduler/app/datareq"
+	"alveola/internal/telemetry/aggregation/adapter/chquery"
+	"alveola/internal/telemetry/ingestion/adapter/chsink"
+	ingestionport "alveola/internal/telemetry/ingestion/port"
 	tenantport "alveola/internal/tenant/port"
 )
 
 // dataUsage — справка служебной подкоманды data.
 const dataUsage = `использование:
   alveola data retry --tenant <tenant_id> --request <request_id>
-  alveola data replay-deletions --operator <operator_id>`
+  alveola data replay-deletions --operator <operator_id>
+  alveola data replay-telemetry --since <RFC 3339> [--workers <n>]`
 
 // dataCmd — служебные операции над заявками на данные организации:
 // возобновление прерванного удаления (R1.5.3; 13-runbook.md, 4.34 —
 // после устранения причины отказа шага) и повтор журнала уничтожений
 // ключей после восстановления резервной копии (R1.5.4; 4.42,
-// deploy/staging/restore.sh). В кластере — kubectl exec в под
-// приложения.
+// deploy/staging/restore.sh), повтор показаний в ClickHouse после его
+// восстановления из копии (R2.1.3). В кластере — kubectl exec в под
+// приложения либо задание из шаблона его пода (restore.sh).
 func dataCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(dataUsage)
@@ -45,6 +58,8 @@ func dataCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		return dataRetry(ctx, cfg, args[1:], stdout)
 	case "replay-deletions":
 		return dataReplayDeletions(ctx, cfg, args[1:], stdout)
+	case "replay-telemetry":
+		return dataReplayTelemetry(ctx, cfg, args[1:], stdout)
 	default:
 		return fmt.Errorf("data: неизвестная операция %q\n%s", args[0], dataUsage)
 	}
@@ -185,5 +200,92 @@ func dataReplayDeletions(ctx context.Context, cfg config.Config, args []string, 
 		}
 	}
 	_, err = fmt.Fprintf(stdout, "replayed: %d\n", len(entries))
+	return err
+}
+
+// dataReplayTelemetry — вторая половина восстановления ClickHouse
+// (12-deployment-plan.md, раздел 4.1; TC-RPO-01): копия, снятая в момент
+// --since (начало суточной копии clickhouse-backup), не содержит
+// показаний, записанных после неё. Они остаются в исходящей таблице
+// ingestion.outbox 7 суток — столько же, сколько в Kafka на R2, — и
+// повторяются в ClickHouse тем же приёмником (chsink): каждое событие,
+// запись которого приёмник подтвердил не раньше --since
+// (msgbus/inproc.Replay). Повтор показания, бывшего в копии, readings
+// схлопывает (ReplacingMergeTree), но агрегаты складывают его с учтённым,
+// поэтому затем часовые и суточные агрегаты месяцев повторённых показаний
+// пересчитываются из показаний заменой партиции
+// (chquery.RebuildAggregates).
+//
+// Только при остановленном приёме (restore.sh выполняет повтор до запуска
+// приложения): показание, записанное приёмником между пересчётом и
+// заменой партиции, в агрегаты не попало бы. Повтор безопасен — вставки
+// идемпотентны, пересчёт замещает партиции целиком.
+func dataReplayTelemetry(ctx context.Context, cfg config.Config, args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("data replay-telemetry", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	sinceArg := fs.String("since", "", "момент копии ClickHouse")
+	workers := fs.Int("workers", 8, "параллельных вставок")
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w\n%s", err, dataUsage)
+	}
+	since, err := time.Parse(time.RFC3339, *sinceArg)
+	if err != nil {
+		return fmt.Errorf("data replay-telemetry: --since — момент RFC 3339 с поясом (2026-10-26T03:15:00Z)\n%s", dataUsage)
+	}
+	if *workers <= 0 {
+		return fmt.Errorf("data replay-telemetry: --workers — положительное число\n%s", dataUsage)
+	}
+	pool, closePool, err := pg.New(ctx, cfg.PG)
+	if err != nil {
+		return err
+	}
+	defer closePool()
+	conn, closeCH, err := ch.New(ctx, cfg.CH)
+	if err != nil {
+		return err
+	}
+	defer closeCH()
+	sink, err := chsink.New(conn, clock.System{}, nil)
+	if err != nil {
+		return err
+	}
+	var (
+		mu     sync.Mutex
+		months = map[int]struct{}{}
+	)
+	stats, err := inproc.Replay(ctx, pool, ingestionOutbox, chsink.Consumer, since, *workers,
+		func(ctx context.Context, e msgbus.Event) error {
+			v, err := msgbus.Decode[ingestionport.TelemetryValidated](e)
+			if err != nil {
+				return err
+			}
+			if err := sink.Handle(ctx, e); err != nil {
+				return err
+			}
+			at := v.ObservedAt.UTC()
+			mu.Lock()
+			months[at.Year()*100+int(at.Month())] = struct{}{}
+			mu.Unlock()
+			return nil
+		})
+	if _, perr := fmt.Fprintf(stdout, "delivered: %d\nreplayed: %d\nmissing: %d\n",
+		stats.Delivered, stats.Replayed, stats.Missing); perr != nil && err == nil {
+		err = perr
+	}
+	if err != nil {
+		return err
+	}
+	if stats.Missing > 0 {
+		// Событий уже нет в исходящей таблице (очистка через 7 суток):
+		// копия старше срока хранения, повтор неполон — это нарушение
+		// RPO, а не штатный исход.
+		slog.Warn("data replay-telemetry: часть событий удалена из ingestion.outbox по сроку хранения",
+			"missing", stats.Missing)
+	}
+	list := slices.Sorted(maps.Keys(months))
+	if err := chquery.New(conn).RebuildAggregates(ctx, list); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "rebuilt_months: %v\n", list)
 	return err
 }

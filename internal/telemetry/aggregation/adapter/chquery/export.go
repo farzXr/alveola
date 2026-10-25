@@ -28,7 +28,7 @@ const exportExecutionTime = 30 * time.Minute
 const exportQuery = `
 SELECT device_id, site_id, observed_at, measured_at, co2_ppm, temperature_c, humidity_pct, aqi,
        toString(aqi_dominant_metric), aqi_formula_version, buffered
-FROM readings FINAL
+FROM readings_dist FINAL
 WHERE tenant_id = @tenant_id%s
 ORDER BY tenant_id, device_id, observed_at`
 

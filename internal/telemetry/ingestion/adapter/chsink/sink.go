@@ -78,9 +78,12 @@ func (s *Sink) Subscription() msgbus.Subscription {
 	return msgbus.Subscription{Topic: port.TopicTelemetryValidated, Consumer: Consumer, Handler: s.Handle}
 }
 
-// insertReading — вставка одной строки. Колонки — в порядке таблицы
-// (migrations/clickhouse/0030401_telemetry_readings.sql).
-const insertReading = `INSERT INTO readings (tenant_id, device_id, site_id, room, observed_at, measured_at,
+// insertReading — вставка одной строки в распределённую таблицу (R2.1.3):
+// строка уходит в шард своей организации (ключ шардирования — tenant_id),
+// и повтор того же события попадает в тот же шард — дедупликация и
+// схлопывание ReplacingMergeTree действуют в пределах шарда. Колонки — в
+// порядке таблицы (migrations/clickhouse/0030401_telemetry_readings.sql).
+const insertReading = `INSERT INTO readings_dist (tenant_id, device_id, site_id, room, observed_at, measured_at,
 	co2_ppm, temperature_c, humidity_pct, aqi, aqi_dominant_metric, aqi_formula_version, retention_days, buffered)`
 
 // Handle записывает показание события e.
@@ -113,8 +116,18 @@ func (s *Sink) Handle(ctx context.Context, e msgbus.Event) error {
 		return msgbus.Defect(msgbus.FailureSchemaInvalid, err)
 	}
 
+	// distributed_foreground_insert — вставка возвращается после записи в
+	// шард, а не после постановки в очередь распределённой таблицы на
+	// узле, принявшем запрос: доставка подтверждается шине только после
+	// записи. deduplicate_blocks_in_dependent_materialized_views — повтор,
+	// отсечённый токеном в readings, отсекается и в агрегатах: без неё
+	// представления складывали повторную вставку с состоянием, и samples
+	// часа удваивался (06-data-contracts.md, раздел 4.4). Действует на
+	// реплицируемых таблицах агрегатов (с R2.1.3).
 	ctx = clickhouse.Context(ctx, clickhouse.WithSettings(clickhouse.Settings{
-		"insert_deduplication_token": e.ID.String(),
+		"insert_deduplication_token":                         e.ID.String(),
+		"distributed_foreground_insert":                      1,
+		"deduplicate_blocks_in_dependent_materialized_views": 1,
 	}))
 	batch, err := s.conn.PrepareBatch(ctx, insertReading)
 	if err != nil {

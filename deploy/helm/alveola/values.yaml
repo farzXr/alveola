@@ -87,6 +87,13 @@ flagd:
       memory: 128Mi
 
 migrate:
+  # Узел ClickHouse задачи миграций (R2.1.3): первая реплика первого шарда
+  # кластера alveola — там нереплицируемая таблица версий goose
+  # (migrations/clickhouse/migrations.go). Общий сервис config.ch.addr
+  # распределяет подключения по всем узлам, и goose на узле без таблицы
+  # версий применял бы миграции заново. Пусто — config.ch.addr (один узел,
+  # dev).
+  chAddr: chi-alveola-alveola-0-0.data.svc:9000
   resources:
     requests:
       cpu: 100m

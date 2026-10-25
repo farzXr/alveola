@@ -808,13 +808,35 @@ if kubectl -n "$NS_NOTIFICATIONS" get deployment mailpit >/dev/null 2>&1; then
 fi
 kubectl -n "$NS_IDENTITY" rollout status deployment/keycloak --timeout=600s
 kubectl -n "$NS_PLATFORM" rollout status deployment/step-ca --timeout=300s
-for _ in $(seq 1 60); do
-    status="$(kubectl -n "$NS_DATA" get chi alveola -o jsonpath='{.status.status}' 2>/dev/null || true)"
-    [[ "$status" == "Completed" ]] && break
+# ClickHouse (R2.1.3): Keeper из трёх узлов и кластер 2 шарда × 2 реплики;
+# узлы кластера стартуют после кворума Keeper (реплицируемым таблицам
+# миграций он нужен с первой минуты).
+for kind in chk chi; do
+    for _ in $(seq 1 120); do
+        status="$(kubectl -n "$NS_DATA" get "$kind" alveola -o jsonpath='{.status.status}' 2>/dev/null || true)"
+        [[ "$status" == "Completed" ]] && break
+        sleep 5
+    done
+    [[ "$status" == "Completed" ]] || { echo "${kind} alveola не готов: ${status:-нет статуса}" >&2; exit 1; }
+done
+kubectl -n "$NS_DATA" wait pod -l clickhouse-keeper.altinity.com/chk=alveola --for=condition=Ready --timeout=300s
+kubectl -n "$NS_DATA" wait pod -l clickhouse.altinity.com/chi=alveola --for=condition=Ready --timeout=600s
+# Каждый узел видит в remote_servers все узлы кластера: оператор дописывает
+# их по мере создания, сервер перечитывает конфигурацию через секунды, а
+# миграции ON CLUSTER (задача выката) достаются только известным узлам.
+ch_pods="$(kubectl -n "$NS_DATA" get pod -l clickhouse.altinity.com/chi=alveola -o name)"
+ch_want="$(wc -l <<<"$ch_pods" | tr -d ' ')"
+for _ in $(seq 1 120); do
+    ch_ok=1
+    for p in $ch_pods; do
+        n="$(kubectl -n "$NS_DATA" exec "${p#pod/}" -c clickhouse -- clickhouse-client -q \
+            "SELECT count() FROM system.clusters WHERE cluster = 'alveola'" 2>/dev/null || echo 0)"
+        [[ "$n" == "$ch_want" ]] || { ch_ok=0; break; }
+    done
+    ((ch_ok)) && break
     sleep 5
 done
-[[ "$status" == "Completed" ]] || { echo "ClickHouseInstallation alveola не готов: ${status:-нет статуса}" >&2; exit 1; }
-kubectl -n "$NS_DATA" rollout status statefulset/chi-alveola-alveola-0-0 --timeout=300s
+((ch_ok)) || { echo "узлы ClickHouse не видят всех ${ch_want} узлов кластера" >&2; exit 1; }
 if [[ "$BACKUP_ENV" == "staging" ]]; then
     log "готово: хранилища и Keycloak staging работают; приложение — ArgoCD alveola (make deploy-staging задаёт тег образа)"
 else

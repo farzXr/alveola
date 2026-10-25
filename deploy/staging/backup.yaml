@@ -10,23 +10,14 @@
 # исключённых участников (session.Manager.EndUser) и ответы на запросы,
 # которых после восстановления баз уже нет.
 #
-# Сервис REST API clickhouse-backup (контейнер в поде ClickHouse): к нему
-# обращается задание ниже; сетевой доступ — networkpolicy.yaml.
-apiVersion: v1
-kind: Service
-metadata:
-  name: clickhouse-backup
-  namespace: data
-  labels:
-    app.kubernetes.io/name: clickhouse-backup
-spec:
-  selector:
-    clickhouse.altinity.com/chi: alveola
-  ports:
-    - {name: backup-api, port: 7171, targetPort: 7171}
----
 # Суточная копия ClickHouse — через 15 минут после копии PostgreSQL
 # (00:00 UTC, postgres.yaml), чтобы копии не делили узлы и канал к S3.
+# Копия — по шардам (R2.1.3): задание заказывает её у clickhouse-backup
+# первой реплики каждого шарда (контейнер в поде ClickHouse, REST API на
+# 7171) по адресу пода — общий сервис распределял бы запросы по всем
+# узлам, и копия шарда снималась бы со случайной реплики, а у второго
+# шарда не снималась бы вовсе. Вторая реплика шарда хранит те же данные;
+# сетевой доступ — networkpolicy.yaml.
 # Состояние задания (status.lastSuccessfulTime) — источник AL-BACKUP-AGE
 # для ClickHouse (deploy/monitoring/prometheus/backup.rules.yaml).
 apiVersion: batch/v1
@@ -70,7 +61,10 @@ spec:
               image: curlimages/curl:8.11.1
               command: ["sh", "/scripts/clickhouse-backup.sh"]
               env:
-                - {name: CH_BACKUP_URL, value: "http://clickhouse-backup:7171"}
+                # Первая реплика каждого шарда — сервисы узлов, которые
+                # создаёт оператор Altinity (chi-<CHI>-<кластер>-<шард>-<реплика>).
+                - name: CH_BACKUP_URLS
+                  value: "http://chi-alveola-alveola-0-0:7171 http://chi-alveola-alveola-1-0:7171"
               resources:
                 requests: {cpu: 10m, memory: 16Mi}
                 limits: {cpu: 100m, memory: 64Mi}
