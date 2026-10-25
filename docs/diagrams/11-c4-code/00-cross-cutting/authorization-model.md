@@ -282,13 +282,15 @@ Device Identity, а межсхемная запись запрещена. Поэ
 | Tenant Outbox Publisher | `tenants.OUTBOX` | `organization`, `site` | `tenant-outbox-publisher` |
 | Device Outbox Publisher | `devices.OUTBOX` | `device` | `device-outbox-publisher` |
 
-Оба — отдельные Deployment со своими ServiceAccount; каждому разрешена
-запись **только своих** типов сущностей. Ограничение выражается не
-NetworkPolicy (она не различает ни методы gRPC, ни компоненты внутри
-пода), а политикой уровня L7 в mesh по методу `/base.v1.Data/Write` в
-паре с проверкой типа сущности на стороне движка; при отказе от mesh —
-раздельными реквизитами доступа к движку (`13a-technology-stack.md`,
-раздел 3.2).
+Оба — отдельные Deployment со своими ServiceAccount. Запись в движок
+ограничивается не NetworkPolicy (она не различает ни операции, ни
+компоненты внутри пода) и не ключами (Permify принимает любой ключ из
+перечня), а `AuthorizationPolicy` Istio на waypoint по путям HTTP API
+`/v1/tenants/{*}/data/write` и `/v1/tenants/{*}/data/delete`: их вызывают только
+публикаторы и Scheduler (сага удаления данных организации); схему
+пишет только задача миграций (`13a-technology-stack.md`, раздел 3.2;
+ОВ-7). Тело запроса mesh не разбирает, поэтому то, что каждый
+публикатор пишет **только свои** типы сущностей, обеспечивает его код.
 
 Отвергнутая альтернатива: Tenant Management потребляет событие
 `device.binding.changed` и пишет отношения устройств сам. Тогда поток
