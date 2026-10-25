@@ -11,22 +11,15 @@
 //   - getDevicesStatus — состояние подключения всех устройств одним
 //     запросом, в том числе тех, у которых показаний ещё нет.
 // Запросы идут параллельно и объединяются в одну строку на устройство.
-import { unwrap, type Schema } from '@alveola/api-client';
+//
+// Объединение ответов в строки (mergeDashboard) — в @alveola/domain: тем же
+// кодом строит дашборд мобильное приложение (R2.7.2).
+import { unwrap } from '@alveola/api-client';
+import { mergeDashboard, type DashboardRow, type Device } from '@alveola/domain';
 import { useQuery } from '@tanstack/react-query';
 import { api } from './api.ts';
 
-export type Device = Schema<'Device'>;
-export type LatestReading = Schema<'LatestReading'>;
-export type DeviceStatus = Schema<'DeviceStatus'>;
-
-export interface DashboardRow {
-  device: Device;
-  /** Подпись строки: помещение, если задано, иначе серийный номер. */
-  name: string;
-  /** Последнее показание; undefined — показаний ещё не было. */
-  reading: LatestReading | undefined;
-  connectivity: DeviceStatus;
-}
+export type { DashboardRow, Device, DeviceStatus, LatestReading } from '@alveola/domain';
 
 /**
  * Период автообновления. Устройство по умолчанию передаёт показание раз
@@ -60,23 +53,6 @@ export async function listAllDevices(orgId: string): Promise<Device[]> {
     if (next === undefined || next === cursor) return devices;
     cursor = next;
   }
-}
-
-/** Строки дашборда из трёх ответов; порядок — по подписи устройства. */
-export function mergeDashboard(devices: Device[], readings: LatestReading[], statuses: DeviceStatus[]): DashboardRow[] {
-  const readingOf = new Map(readings.map((r) => [r.deviceId, r]));
-  const statusOf = new Map(statuses.map((s) => [s.deviceId, s]));
-  const rows = devices.map((device): DashboardRow => {
-    const reading = readingOf.get(device.deviceId);
-    const name = device.room ?? reading?.room ?? device.serialNumber;
-    // Состояние — из пакетного запроса состояний; если устройства там нет
-    // (привязано между запросами), — из показания; если нет и его,
-    // «нет сведений», а не «не в сети».
-    const connectivity = statusOf.get(device.deviceId) ??
-      reading?.connectivity ?? { deviceId: device.deviceId, status: 'unknown' as const };
-    return { device, name, reading, connectivity };
-  });
-  return rows.sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }));
 }
 
 async function fetchDashboard(orgId: string): Promise<DashboardRow[]> {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"html"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"syscall"
@@ -187,4 +188,50 @@ func TestServe_US101_Registration(t *testing.T) {
 	latest := b.Get(t, base+"/api/v1/organizations/"+orgID+"/telemetry/latest")
 	assert.Equal(t, http.StatusOK, latest.StatusCode, latest.Body)
 	assert.JSONEq(t, `{"items":[]}`, latest.Body)
+
+	// 7. Мобильное приложение (R2.7.2): тот же пользователь входит
+	// публичным клиентом alveola-mobile — код с PKCE на адрес схемы
+	// приложения, обмен без секрета. Токен доступа в заголовке
+	// Authorization проходит проверку сервера (адресат alveola-bff —
+	// преобразователь клиента, организация — tenant_id): /me и показания
+	// читаются без куки и CSRF; токен обновления меняется без секрета.
+	// Запрос авторизации без PKCE Keycloak отвергает.
+	app := testkit.NewBrowser(t)
+	verifier, challenge := testkit.PKCE()
+	appLogin := app.Get(t, kc.AuthorizeURL(testkit.KeycloakClientRealm, mobileClient, mobileRedirect, challenge,
+		url.Values{"scope": {"openid profile email"}}))
+	appBack := app.Login(t, kc, appLogin, testkit.Credentials{Email: email, Password: password})
+	require.True(t, strings.HasPrefix(appBack.Location(), mobileRedirect+"?"), "возврат в приложение: %s", appBack.Location())
+	appTokens := kc.Exchange(t, testkit.KeycloakClientRealm, mobileClient, "", appBack, mobileRedirect, verifier)
+	access, _ := appTokens["access_token"].(string)   //nolint:errcheck // пустой токен уронит запрос ниже
+	refresh, _ := appTokens["refresh_token"].(string) //nolint:errcheck // то же
+	appMe := bearerGet(t, base+"/api/v1/me", access)
+	require.Equal(t, http.StatusOK, appMe.StatusCode, appMe.Body)
+	assert.Contains(t, appMe.Body, `"organizationId":"`+orgID+`"`)
+	appLatest := bearerGet(t, base+"/api/v1/organizations/"+orgID+"/telemetry/latest", access)
+	assert.Equal(t, http.StatusOK, appLatest.StatusCode, appLatest.Body)
+	renewed := kc.Token(t, testkit.KeycloakClientRealm, url.Values{
+		"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {mobileClient},
+	})
+	access, _ = renewed["access_token"].(string) //nolint:errcheck // пустой токен уронит запрос ниже
+	assert.Equal(t, http.StatusOK, bearerGet(t, base+"/api/v1/me", access).StatusCode)
+	noPKCE := app.Get(t, kc.AuthorizeURL(testkit.KeycloakClientRealm, mobileClient, mobileRedirect, "",
+		url.Values{"code_challenge_method": {""}}))
+	assert.Contains(t, noPKCE.Location(), "error=invalid_request", "без PKCE — отказ")
+}
+
+// Публичный клиент мобильного приложения и его адрес возврата
+// (deploy/keycloak/alveola-realm.json, apps/mobile/src/auth/oidc.ts).
+const (
+	mobileClient   = "alveola-mobile"
+	mobileRedirect = "ru.alveola.mobile:/oauth2redirect"
+)
+
+// bearerGet — запрос мобильного приложения: токен в заголовке, без куки.
+func bearerGet(t *testing.T, rawURL, token string) testkit.Page {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, http.NoBody)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+token)
+	return testkit.NewBrowser(t).Do(t, req)
 }

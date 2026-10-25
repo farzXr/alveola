@@ -1,0 +1,56 @@
+// Профиль: кто вошёл, в какой организации, и выход. Изменения
+// организации, участников, правил и каналов — в веб-клиенте: приложение
+// покрывает функции дежурного (13a, раздел 9.3).
+import { Linking, ScrollView, StyleSheet, Text } from 'react-native';
+import { Button } from '../components.tsx';
+import type { CurrentUser } from '../data.ts';
+import { useServices } from '../services.tsx';
+import { colors, space } from '../theme.ts';
+import { PRIVACY_URL } from './LoginScreen.tsx';
+
+const ROLES: Record<NonNullable<CurrentUser['orgRole']>, string> = {
+  owner: 'Владелец',
+  admin: 'Администратор',
+  operator: 'Оператор',
+  viewer: 'Наблюдатель',
+};
+
+export function ProfileScreen({ user }: { user: CurrentUser }) {
+  const { auth } = useServices();
+  return (
+    <ScrollView contentContainerStyle={styles.root}>
+      <Text style={styles.name}>{user.displayName ?? user.email}</Text>
+      <Text style={styles.line}>{user.email}</Text>
+      {user.organizationName !== undefined && <Text style={styles.line}>Организация: {user.organizationName}</Text>}
+      {user.orgRole !== undefined && <Text style={styles.line}>Роль: {ROLES[user.orgRole]}</Text>}
+      {(user.siteGrants ?? []).map((g) => (
+        <Text key={g.siteId} style={styles.line}>
+          Площадка {g.siteName ?? g.siteId}
+        </Text>
+      ))}
+      <Button
+        title="Выйти"
+        variant="secondary"
+        onPress={() => {
+          void auth.logout();
+        }}
+      />
+      <Text
+        accessibilityRole="link"
+        onPress={() => {
+          void Linking.openURL(PRIVACY_URL);
+        }}
+        style={styles.link}
+      >
+        Политика обработки персональных данных
+      </Text>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { padding: space.lg },
+  name: { fontSize: 20, fontWeight: '600', color: colors.text, marginBottom: space.sm },
+  line: { fontSize: 15, color: colors.text, marginBottom: space.xs },
+  link: { color: colors.primary, marginTop: space.xl },
+});

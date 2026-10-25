@@ -13,6 +13,7 @@
 //     версий не сливаются в одну линию. Агрегаты группируются по версии,
 //     поэтому на границе у часа (суток) две точки — по одной на версию.
 import { ApiError, unwrap, type Schema } from '@alveola/api-client';
+import { METRICS, type Metric } from '@alveola/domain';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from './api.ts';
 
@@ -22,15 +23,12 @@ export type RawPoint = Schema<'RawPoint'>;
 export type AggregatePoint = Schema<'AggregatePoint'>;
 type HistoryRangeProblem = Schema<'HistoryRangeProblem'>;
 
-/** Показатель графика — имя поля в RawPoint и AggregatePoint. */
-export type Metric = 'co2Ppm' | 'temperatureC' | 'humidityPct' | 'aqi';
-
-export const METRICS: Record<Metric, { label: string; unit: string; digits: number }> = {
-  co2Ppm: { label: 'CO₂', unit: 'ppm', digits: 0 },
-  temperatureC: { label: 'Температура', unit: '°C', digits: 1 },
-  humidityPct: { label: 'Влажность', unit: '%', digits: 0 },
-  aqi: { label: 'Индекс', unit: '', digits: 0 },
-};
+/**
+ * Показатель графика — имя поля в RawPoint и AggregatePoint; подписи,
+ * единицы и точность — общие с мобильным приложением (@alveola/domain,
+ * R2.7.2).
+ */
+export { METRICS, type Metric };
 
 export const RESOLUTIONS: Record<Resolution, string> = {
   raw: 'Показания',

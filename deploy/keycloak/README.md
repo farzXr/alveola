@@ -44,7 +44,14 @@ realm на всех клиентов, с брокерингом корпорат
 - клиенты: `alveola-bff` — конфиденциальный, поток кода с PKCE (S256),
   адреса возврата `<источник>/api/v1/auth/callback` и
   `<источник>/api/v1/auth/login` (переход после подтверждения адреса),
-  прямой выдачи по паролю нет; `alveola-admin` — сервисная учётная
+  прямой выдачи по паролю нет; `alveola-mobile` (R2.7.2) — публичный
+  клиент мобильного приложения (RFC 8252): поток кода с PKCE (S256) в
+  системном браузере, без секрета, единственный адрес возврата и выхода
+  — схема приложения `ru.alveola.mobile:/oauth2redirect`, прямой выдачи
+  по паролю нет; те же преобразователи `tenant_id` и `identity_provider`,
+  что у `alveola-bff`, и адресат `alveola-bff` в токене доступа — сервер
+  проверяет `aud` по `oidc.client_id`, и токен приложения принимается
+  тем же проверяющим, что токен сессии BFF; `alveola-admin` — сервисная учётная
   запись административного API с ролями `manage-users` и `view-users`
   области (10g/04: не `realm-admin` — им можно ослабить политику
   паролей), с R1.8.3 — и `manage-identity-providers`,
@@ -129,7 +136,9 @@ prod область меняется частичным импортом в ад
 записи `alveola-admin` — «Clients → alveola-admin → Service account
 roles», преобразователь `identity_provider` клиента `alveola-bff` —
 «Clients → alveola-bff → Client scopes → dedicated → Add mapper → By
-configuration → User Session Note») — расхождение файла и области
+configuration → User Session Note»; R2.7.2: клиент `alveola-mobile` —
+частичным импортом с выбором «Clients», политика «Skip» для
+существующих) — расхождение файла и области
 обнаруживает экспорт (`kc.sh export --realm <имя>`) и сравнение.
 
 Для R1.8.6 (тема входа и сроки журналов) в уже развёрнутой области —

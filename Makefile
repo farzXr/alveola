@@ -812,8 +812,27 @@ web-build: web-install ## Сборка веб-клиента → apps/web/dist
 web-dev: web-install ## Dev-сервер веб-клиента на :5173, /api проксируется на :8000 (make run)
 	$(PNPM) run dev
 
+# Мобильное приложение (R2.7.2): apps/mobile на Expo; jest и tsc идут в
+# web-test и web-lint (turbo). mobile-export — пакет JavaScript для Android
+# (Metro и Hermes): ловит то, чего не видят tsc и jest (разрешение модулей
+# под react-native, байт-код Hermes), Android SDK не нужен — поэтому
+# входит в clients. mobile-android — APK локально: нативный проект
+# порождает expo prebuild, собирает Gradle (нужны ANDROID_HOME и JAVA_HOME
+# с JDK 17); облачная сборка EAS не используется. EXPO_NO_TELEMETRY —
+# сборка не отправляет сведения в Expo.
+MOBILE_GRADLE_TASK ?= assembleRelease
+
+.PHONY: mobile-export
+mobile-export: web-install ## Пакет JS приложения для Android → apps/mobile/dist (expo export)
+	EXPO_NO_TELEMETRY=1 $(PNPM) --filter @alveola/mobile run export
+
+.PHONY: mobile-android
+mobile-android: web-install ## APK приложения: expo prebuild и gradlew $(MOBILE_GRADLE_TASK) (ANDROID_HOME, JAVA_HOME 17)
+	EXPO_NO_TELEMETRY=1 $(PNPM) --filter @alveola/mobile run prebuild
+	cd apps/mobile/android && ./gradlew --no-daemon $(MOBILE_GRADLE_TASK)
+
 .PHONY: clients
-clients: gen-ts web-lint web-test web-build ## Шаг 13: типы клиента из спецификации, проверка типов, тесты, сборка
+clients: gen-ts web-lint web-test web-build mobile-export ## Шаг 13: типы клиента из спецификации, проверка типов, тесты, сборка веб-клиента и пакета приложения
 
 # --- Журнал изменений и сообщения коммитов (R0.1.7) ----------------------
 

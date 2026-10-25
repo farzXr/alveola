@@ -1,0 +1,7 @@
+# Нативные проекты — вывод expo prebuild (CNG): источник истины —
+# app.config.ts и плагины в plugins/, каталоги пересоздаются при сборке.
+/android/
+/ios/
+# Вывод expo export.
+/dist/
+/.expo/

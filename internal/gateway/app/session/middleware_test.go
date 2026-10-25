@@ -13,6 +13,7 @@ import (
 
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/app/session"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authn"
 )
 
@@ -54,6 +55,39 @@ func TestMiddleware(t *testing.T) {
 		h.ServeHTTP(rec, r)
 		assert.Equal(t, http.StatusNoContent, rec.Code)
 		assert.Equal(t, before+1, bearerCalls, "кука при токене не читается")
+	})
+	t.Run("токен федерированного входа — допуск федерации на каждом запросе", func(t *testing.T) {
+		d := newDeps(t)
+		tenant := uuid.New()
+		fed := principal(user, tenant)
+		fed.IdpAlias = "corp"
+		withPrincipal := func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				next.ServeHTTP(w, r.WithContext(authn.WithPrincipal(r.Context(), fed)))
+			})
+		}
+		d.fed.EXPECT().Admit(mock.Anything, "corp", mock.MatchedBy(func(p *authn.Principal) bool {
+			return p.TenantID == tenant
+		})).Return(nil).Once()
+		d.fed.EXPECT().Admit(mock.Anything, "corp", mock.Anything).Return(apperr.New(apperr.Forbidden, "корпоративный вход выключен")).Once()
+		h := session.Middleware(d.m, cookies, origins, withPrincipal, pw)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusNoContent)
+		}))
+		for _, want := range []int{http.StatusNoContent, http.StatusForbidden} {
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+			r.Header.Set("Authorization", "Bearer x")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			assert.Equal(t, want, rec.Code)
+		}
+
+		// Без менеджера (вход через BFF выключен) допуска федерации нет.
+		h = session.Middleware(nil, cookies, origins, withPrincipal, pw)(reached(t))
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/x", http.NoBody)
+		r.Header.Set("Authorization", "Bearer x")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		assert.Equal(t, http.StatusForbidden, rec.Code)
 	})
 	t.Run("кука сессии и CSRF", func(t *testing.T) {
 		d := newDeps(t)

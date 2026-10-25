@@ -1,0 +1,40 @@
+{
+  "name": "@alveola/mobile",
+  "private": true,
+  "description": "Мобильное приложение Alveola на Expo / React Native (R2.7.2)",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "android": "expo run:android",
+    "typecheck": "tsc --noEmit",
+    "test": "TZ=UTC jest",
+    "export": "expo export --platform android --output-dir dist",
+    "prebuild": "expo prebuild --platform android --no-install --clean",
+    "icons": "node scripts/icons.mjs"
+  },
+  "dependencies": {
+    "@alveola/api-client": "workspace:*",
+    "@alveola/domain": "workspace:*",
+    "@tanstack/react-query": "catalog:",
+    "expo": "catalog:",
+    "expo-auth-session": "catalog:",
+    "expo-constants": "catalog:",
+    "expo-crypto": "catalog:",
+    "expo-secure-store": "catalog:",
+    "expo-status-bar": "catalog:",
+    "expo-web-browser": "catalog:",
+    "react": "catalog:",
+    "react-native": "catalog:",
+    "react-native-safe-area-context": "catalog:"
+  },
+  "devDependencies": {
+    "@react-native/jest-preset": "catalog:",
+    "@testing-library/react-native": "catalog:",
+    "@types/jest": "catalog:",
+    "@types/react": "catalog:",
+    "jest": "catalog:",
+    "jest-expo": "catalog:",
+    "test-renderer": "catalog:",
+    "typescript": "catalog:"
+  }
+}
