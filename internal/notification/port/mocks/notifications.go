@@ -193,6 +193,63 @@ func (_c *Notifications_GetNotificationLog_Call) RunAndReturn(run func(context.C
 	return _c
 }
 
+// GetPushPolicy provides a mock function with given fields: ctx, req
+func (_m *Notifications) GetPushPolicy(ctx context.Context, req port.GetPushPolicyRequest) (port.GetPushPolicyResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetPushPolicy")
+	}
+
+	var r0 port.GetPushPolicyResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetPushPolicyRequest) (port.GetPushPolicyResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetPushPolicyRequest) port.GetPushPolicyResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetPushPolicyResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetPushPolicyRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Notifications_GetPushPolicy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetPushPolicy'
+type Notifications_GetPushPolicy_Call struct {
+	*mock.Call
+}
+
+// GetPushPolicy is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetPushPolicyRequest
+func (_e *Notifications_Expecter) GetPushPolicy(ctx interface{}, req interface{}) *Notifications_GetPushPolicy_Call {
+	return &Notifications_GetPushPolicy_Call{Call: _e.mock.On("GetPushPolicy", ctx, req)}
+}
+
+func (_c *Notifications_GetPushPolicy_Call) Run(run func(ctx context.Context, req port.GetPushPolicyRequest)) *Notifications_GetPushPolicy_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetPushPolicyRequest))
+	})
+	return _c
+}
+
+func (_c *Notifications_GetPushPolicy_Call) Return(_a0 port.GetPushPolicyResponse, _a1 error) *Notifications_GetPushPolicy_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Notifications_GetPushPolicy_Call) RunAndReturn(run func(context.Context, port.GetPushPolicyRequest) (port.GetPushPolicyResponse, error)) *Notifications_GetPushPolicy_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // ListContactChannels provides a mock function with given fields: ctx, req
 func (_m *Notifications) ListContactChannels(ctx context.Context, req port.ListContactChannelsRequest) (port.ListContactChannelsResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -474,6 +531,63 @@ func (_c *Notifications_SetChannelPreferences_Call) Return(_a0 port.SetChannelPr
 }
 
 func (_c *Notifications_SetChannelPreferences_Call) RunAndReturn(run func(context.Context, port.SetChannelPreferencesRequest) (port.SetChannelPreferencesResponse, error)) *Notifications_SetChannelPreferences_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// SetPushPolicy provides a mock function with given fields: ctx, req
+func (_m *Notifications) SetPushPolicy(ctx context.Context, req port.SetPushPolicyRequest) (port.SetPushPolicyResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for SetPushPolicy")
+	}
+
+	var r0 port.SetPushPolicyResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.SetPushPolicyRequest) (port.SetPushPolicyResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.SetPushPolicyRequest) port.SetPushPolicyResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.SetPushPolicyResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.SetPushPolicyRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Notifications_SetPushPolicy_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'SetPushPolicy'
+type Notifications_SetPushPolicy_Call struct {
+	*mock.Call
+}
+
+// SetPushPolicy is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.SetPushPolicyRequest
+func (_e *Notifications_Expecter) SetPushPolicy(ctx interface{}, req interface{}) *Notifications_SetPushPolicy_Call {
+	return &Notifications_SetPushPolicy_Call{Call: _e.mock.On("SetPushPolicy", ctx, req)}
+}
+
+func (_c *Notifications_SetPushPolicy_Call) Run(run func(ctx context.Context, req port.SetPushPolicyRequest)) *Notifications_SetPushPolicy_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.SetPushPolicyRequest))
+	})
+	return _c
+}
+
+func (_c *Notifications_SetPushPolicy_Call) Return(_a0 port.SetPushPolicyResponse, _a1 error) *Notifications_SetPushPolicy_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Notifications_SetPushPolicy_Call) RunAndReturn(run func(context.Context, port.SetPushPolicyRequest) (port.SetPushPolicyResponse, error)) *Notifications_SetPushPolicy_Call {
 	_c.Call.Return(run)
 	return _c
 }

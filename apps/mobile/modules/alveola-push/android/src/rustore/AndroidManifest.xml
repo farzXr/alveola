@@ -1,0 +1,17 @@
+<!-- Сборка с RuStore Push (свойство Gradle alveola.rustore=true): служба
+     сообщений RuStore. Идентификатор проекта (meta-data
+     ru.rustore.sdk.pushclient.project_id) дописывает в манифест
+     приложения плагин plugins/withRuStorePush.js — автоинициализация SDK. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+  <application>
+    <service
+      android:name="ru.alveola.push.AlveolaRuStoreMessagingService"
+      android:exported="true"
+      tools:ignore="ExportedService">
+      <intent-filter>
+        <action android:name="ru.rustore.sdk.pushclient.MESSAGING_EVENT" />
+      </intent-filter>
+    </service>
+  </application>
+</manifest>

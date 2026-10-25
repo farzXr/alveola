@@ -155,6 +155,11 @@ func (c Config) crossRules() []string {
 	if w.Subject != "" && !strings.HasPrefix(w.Subject, "mailto:") && !strings.HasPrefix(w.Subject, "https://") {
 		problems = append(problems, "webpush.subject: ожидается mailto: или https:")
 	}
+	// Половина учётных данных RuStore Push — не выключенный провайдер, а
+	// отказ первой доставки (R2.7.3).
+	if r := c.RuStorePush; (r.ProjectID == "") != (r.ServiceToken.Reveal() == "") {
+		problems = append(problems, "rustore_push: project_id и service_token задаются вместе")
+	}
 	// Движок авторизации без ключа вне dev — Permify без аутентификации:
 	// любой под пространства имён мог бы и проверять, и писать отношения.
 	if c.Authz.Engine == "permify" && c.App.Env != "dev" && c.Permify.Token.Reveal() == "" {

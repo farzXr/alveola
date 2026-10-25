@@ -83,6 +83,10 @@ func notificationDelivery(d notificationport.NotificationDelivery) api.Notificat
 		r := suppressionReason[d.SuppressionReason]
 		out.SuppressionReason = &r
 	}
+	if d.PushProvider != "" {
+		p := api.NotificationDeliveryPushProvider(strings.ToLower(string(d.PushProvider)))
+		out.PushProvider = &p
+	}
 	if d.FailureReason != "" {
 		r := d.FailureReason
 		out.FailureReason = &r

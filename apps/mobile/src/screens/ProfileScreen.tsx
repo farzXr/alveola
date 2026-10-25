@@ -1,9 +1,12 @@
-// Профиль: кто вошёл, в какой организации, и выход. Изменения
-// организации, участников, правил и каналов — в веб-клиенте: приложение
-// покрывает функции дежурного (13a, раздел 9.3).
+// Профиль: кто вошёл, в какой организации, push-уведомления этого
+// телефона (R2.7.3) и выход. Изменения организации, участников, правил и
+// прочих каналов — в веб-клиенте: приложение покрывает функции дежурного
+// (13a, раздел 9.3).
 import { Linking, ScrollView, StyleSheet, Text } from 'react-native';
 import { Button } from '../components.tsx';
 import type { CurrentUser } from '../data.ts';
+import { PushSection } from '../push/PushSection.tsx';
+import { disablePush, loadDevice, saveDevice } from '../push/registration.ts';
 import { useServices } from '../services.tsx';
 import { colors, space } from '../theme.ts';
 import { PRIVACY_URL } from './LoginScreen.tsx';
@@ -15,8 +18,18 @@ const ROLES: Record<NonNullable<CurrentUser['orgRole']>, string> = {
   viewer: 'Наблюдатель',
 };
 
-export function ProfileScreen({ user }: { user: CurrentUser }) {
-  const { auth } = useServices();
+export function ProfileScreen({ user, orgId }: { user: CurrentUser; orgId: string }) {
+  const { api, auth, push } = useServices();
+  // Выход отключает push этого телефона: следующий вошедший не должен
+  // получать оповещения прежнего пользователя. Без связи канал остаётся
+  // на сервере — запись телефона стирается в любом случае.
+  const logout = async () => {
+    const device = await loadDevice(push.storage, orgId);
+    if (device !== undefined) {
+      await disablePush(api, push.storage, device).catch(() => saveDevice(push.storage, undefined));
+    }
+    await auth.logout();
+  };
   return (
     <ScrollView contentContainerStyle={styles.root}>
       <Text style={styles.name}>{user.displayName ?? user.email}</Text>
@@ -28,11 +41,12 @@ export function ProfileScreen({ user }: { user: CurrentUser }) {
           Площадка {g.siteName ?? g.siteId}
         </Text>
       ))}
+      <PushSection orgId={orgId} isOwner={user.orgRole === 'owner'} />
       <Button
         title="Выйти"
         variant="secondary"
         onPress={() => {
-          void auth.logout();
+          void logout();
         }}
       />
       <Text

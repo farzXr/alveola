@@ -11,7 +11,16 @@
 //   ALVEOLA_OIDC_CLIENT_ID — публичный клиент приложения, alveola-mobile
 //                            (deploy/keycloak/alveola-realm.json);
 //   ALVEOLA_VERSION_CODE   — versionCode Android, целое, растёт с каждой
-//                            выкладкой в магазин (R2.7.4).
+//                            выкладкой в магазин (R2.7.4);
+//   ALVEOLA_RUSTORE_PROJECT_ID — проект RuStore Push (R2.7.3): задан —
+//                            сборка с SDK RuStore (plugins/withRuStorePush.js),
+//                            пусто — без него, только FCM;
+//   ALVEOLA_GOOGLE_SERVICES_FILE — путь к google-services.json проекта
+//                            Firebase (R2.7.3, FCM); пусто — FCM в сборке
+//                            не настроен, токен FCM не выдаётся.
+//                            Оба значения — идентификаторы проектов, не
+//                            секреты, но файл Firebase в репозиторий не
+//                            кладётся: он свой у каждого окружения.
 //
 // Стенд dev (make up, make run) с эмулятора или телефона по USB:
 // `adb reverse tcp:8000 tcp:8000` и `adb reverse tcp:8180 tcp:8180`, затем
@@ -70,15 +79,24 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // ключу Keystore устройства и на другом устройстве всё равно не
     // расшифруется, а прочие данные восстанавливать незачем.
     allowBackup: false,
-    // Только то, что нужно: сеть. Разрешение на уведомления добавляет
-    // задача push (R2.7.3).
-    permissions: ['android.permission.INTERNET'],
+    // FCM (R2.7.3): файл проекта Firebase из переменной сборки.
+    ...(env.ALVEOLA_GOOGLE_SERVICES_FILE ? { googleServicesFile: env.ALVEOLA_GOOGLE_SERVICES_FILE } : {}),
+    // Только то, что нужно: сеть и показ уведомлений (Android 13+,
+    // запрашивается при включении push, R2.7.3).
+    permissions: ['android.permission.INTERNET', 'android.permission.POST_NOTIFICATIONS'],
     blockedPermissions: ['android.permission.READ_EXTERNAL_STORAGE', 'android.permission.WRITE_EXTERNAL_STORAGE'],
   },
   // iOS не собирается до положительного ответа Apple Developer Program
   // (ОВ-5, R1.0.4): поддерживаемый режим для iOS — PWA.
   platforms: ['android'],
-  plugins: ['expo-secure-store', 'expo-web-browser'],
+  plugins: [
+    'expo-secure-store',
+    'expo-web-browser',
+    // Уведомления (R2.7.3): канал Android по умолчанию — alerts, тот же,
+    // что задаёт сервер в сообщениях FCM и RuStore (adapter/push).
+    ['expo-notifications', { defaultChannel: 'alerts', color: '#1c7ed6' }],
+    ['./plugins/withRuStorePush.js', { projectId: env.ALVEOLA_RUSTORE_PROJECT_ID }],
+  ],
   extra: {
     apiBaseUrl: env.ALVEOLA_API_URL ?? 'https://api.alveola.ru/api/v1',
     oidcIssuer: env.ALVEOLA_OIDC_ISSUER ?? 'https://auth.alveola.ru/realms/alveola',

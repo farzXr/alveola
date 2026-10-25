@@ -74,6 +74,11 @@ export type Action =
    */
   | 'configureSso'
   /**
+   * getPushPolicy, updatePushPolicy — organization.manage_billing: push
+   * в организации включает и выключает только владелец (EN-R2.7c, R2.7.3).
+   */
+  | 'configurePush'
+  /**
    * listActivityLog — organization.manage_billing: журнал действий в
    * организации видит только владелец (SA/10, US-705; R2.7.1).
    */
@@ -98,6 +103,8 @@ const ORG_ALLOWED: Record<Action, readonly OrgRole[]> = {
   viewSubscription: ['owner'],
   // Настройка федерации — только владелец (SA/10-role-policy.md; R1.8.3).
   configureSso: ['owner'],
+  // Выключатель push организации — только владелец (EN-R2.7c; R2.7.3).
+  configurePush: ['owner'],
   // Журнал действий в организации — только владелец (SA/10; R2.7.1).
   viewActivityLog: ['owner'],
 };

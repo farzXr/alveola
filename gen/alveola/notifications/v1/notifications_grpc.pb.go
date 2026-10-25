@@ -27,6 +27,8 @@ const (
 	NotificationsService_VerifyContactChannel_FullMethodName   = "/alveola.notifications.v1.NotificationsService/VerifyContactChannel"
 	NotificationsService_ListContactChannels_FullMethodName    = "/alveola.notifications.v1.NotificationsService/ListContactChannels"
 	NotificationsService_RemoveContactChannel_FullMethodName   = "/alveola.notifications.v1.NotificationsService/RemoveContactChannel"
+	NotificationsService_GetPushPolicy_FullMethodName          = "/alveola.notifications.v1.NotificationsService/GetPushPolicy"
+	NotificationsService_SetPushPolicy_FullMethodName          = "/alveola.notifications.v1.NotificationsService/SetPushPolicy"
 	NotificationsService_PurgeTenantData_FullMethodName        = "/alveola.notifications.v1.NotificationsService/PurgeTenantData"
 	NotificationsService_PurgeUserData_FullMethodName          = "/alveola.notifications.v1.NotificationsService/PurgeUserData"
 )
@@ -56,6 +58,13 @@ type NotificationsServiceClient interface {
 	VerifyContactChannel(ctx context.Context, in *VerifyContactChannelRequest, opts ...grpc.CallOption) (*VerifyContactChannelResponse, error)
 	ListContactChannels(ctx context.Context, in *ListContactChannelsRequest, opts ...grpc.CallOption) (*ListContactChannelsResponse, error)
 	RemoveContactChannel(ctx context.Context, in *RemoveContactChannelRequest, opts ...grpc.CallOption) (*RemoveContactChannelResponse, error)
+	// Настройка push организации (EN-R2.7c, R2.7.3;
+	// 08-threat-model-and-data-protection.md, раздел 5.7, мера 3):
+	// владелец включает push, приняв предупреждение об обязанностях
+	// оператора, и может выключить — тогда push-каналы участников
+	// отзываются. Право (только Owner) проверяет Gateway.
+	GetPushPolicy(ctx context.Context, in *GetPushPolicyRequest, opts ...grpc.CallOption) (*GetPushPolicyResponse, error)
+	SetPushPolicy(ctx context.Context, in *SetPushPolicyRequest, opts ...grpc.CallOption) (*SetPushPolicyResponse, error)
 	// Удаление данных организации (FR-47, R1.5.3): журнал доставки,
 	// контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
 	// планировщик (шаг саги).
@@ -154,6 +163,26 @@ func (c *notificationsServiceClient) RemoveContactChannel(ctx context.Context, i
 	return out, nil
 }
 
+func (c *notificationsServiceClient) GetPushPolicy(ctx context.Context, in *GetPushPolicyRequest, opts ...grpc.CallOption) (*GetPushPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPushPolicyResponse)
+	err := c.cc.Invoke(ctx, NotificationsService_GetPushPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *notificationsServiceClient) SetPushPolicy(ctx context.Context, in *SetPushPolicyRequest, opts ...grpc.CallOption) (*SetPushPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetPushPolicyResponse)
+	err := c.cc.Invoke(ctx, NotificationsService_SetPushPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *notificationsServiceClient) PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PurgeTenantDataResponse)
@@ -199,6 +228,13 @@ type NotificationsServiceServer interface {
 	VerifyContactChannel(context.Context, *VerifyContactChannelRequest) (*VerifyContactChannelResponse, error)
 	ListContactChannels(context.Context, *ListContactChannelsRequest) (*ListContactChannelsResponse, error)
 	RemoveContactChannel(context.Context, *RemoveContactChannelRequest) (*RemoveContactChannelResponse, error)
+	// Настройка push организации (EN-R2.7c, R2.7.3;
+	// 08-threat-model-and-data-protection.md, раздел 5.7, мера 3):
+	// владелец включает push, приняв предупреждение об обязанностях
+	// оператора, и может выключить — тогда push-каналы участников
+	// отзываются. Право (только Owner) проверяет Gateway.
+	GetPushPolicy(context.Context, *GetPushPolicyRequest) (*GetPushPolicyResponse, error)
+	SetPushPolicy(context.Context, *SetPushPolicyRequest) (*SetPushPolicyResponse, error)
 	// Удаление данных организации (FR-47, R1.5.3): журнал доставки,
 	// контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
 	// планировщик (шаг саги).
@@ -240,6 +276,12 @@ func (UnimplementedNotificationsServiceServer) ListContactChannels(context.Conte
 }
 func (UnimplementedNotificationsServiceServer) RemoveContactChannel(context.Context, *RemoveContactChannelRequest) (*RemoveContactChannelResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RemoveContactChannel not implemented")
+}
+func (UnimplementedNotificationsServiceServer) GetPushPolicy(context.Context, *GetPushPolicyRequest) (*GetPushPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPushPolicy not implemented")
+}
+func (UnimplementedNotificationsServiceServer) SetPushPolicy(context.Context, *SetPushPolicyRequest) (*SetPushPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetPushPolicy not implemented")
 }
 func (UnimplementedNotificationsServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
@@ -412,6 +454,42 @@ func _NotificationsService_RemoveContactChannel_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NotificationsService_GetPushPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPushPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NotificationsServiceServer).GetPushPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NotificationsService_GetPushPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NotificationsServiceServer).GetPushPolicy(ctx, req.(*GetPushPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _NotificationsService_SetPushPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetPushPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NotificationsServiceServer).SetPushPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NotificationsService_SetPushPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NotificationsServiceServer).SetPushPolicy(ctx, req.(*SetPushPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NotificationsService_PurgeTenantData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PurgeTenantDataRequest)
 	if err := dec(in); err != nil {
@@ -486,6 +564,14 @@ var NotificationsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RemoveContactChannel",
 			Handler:    _NotificationsService_RemoveContactChannel_Handler,
+		},
+		{
+			MethodName: "GetPushPolicy",
+			Handler:    _NotificationsService_GetPushPolicy_Handler,
+		},
+		{
+			MethodName: "SetPushPolicy",
+			Handler:    _NotificationsService_SetPushPolicy_Handler,
 		},
 		{
 			MethodName: "PurgeTenantData",

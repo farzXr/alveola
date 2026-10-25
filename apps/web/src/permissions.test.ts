@@ -24,6 +24,7 @@ const ALL: Action[] = [
   'manageOwnChannels',
   'viewSubscription',
   'configureSso',
+  'configurePush',
   'viewActivityLog',
 ];
 

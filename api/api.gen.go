@@ -985,6 +985,36 @@ func (e NotificationDeliveryChannel) Valid() bool {
 	}
 }
 
+// Defines values for NotificationDeliveryPushProvider.
+const (
+	NotificationDeliveryPushProviderApns        NotificationDeliveryPushProvider = "apns"
+	NotificationDeliveryPushProviderFcm         NotificationDeliveryPushProvider = "fcm"
+	NotificationDeliveryPushProviderHms         NotificationDeliveryPushProvider = "hms"
+	NotificationDeliveryPushProviderLessThannil NotificationDeliveryPushProvider = "<nil>"
+	NotificationDeliveryPushProviderRustore     NotificationDeliveryPushProvider = "rustore"
+	NotificationDeliveryPushProviderWebpush     NotificationDeliveryPushProvider = "webpush"
+)
+
+// Valid indicates whether the value is a known member of the NotificationDeliveryPushProvider enum.
+func (e NotificationDeliveryPushProvider) Valid() bool {
+	switch e {
+	case NotificationDeliveryPushProviderApns:
+		return true
+	case NotificationDeliveryPushProviderFcm:
+		return true
+	case NotificationDeliveryPushProviderHms:
+		return true
+	case NotificationDeliveryPushProviderLessThannil:
+		return true
+	case NotificationDeliveryPushProviderRustore:
+		return true
+	case NotificationDeliveryPushProviderWebpush:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NotificationDeliveryStatus.
 const (
 	NotificationDeliveryStatusDelivered  NotificationDeliveryStatus = "delivered"
@@ -1243,6 +1273,33 @@ func (e ProblemType) Valid() bool {
 	case ProblemTypeHttpsapiAlveolaRuproblemsunauthorized:
 		return true
 	case ProblemTypeHttpsapiAlveolaRuproblemsvalidationFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PushConfigProviders.
+const (
+	PushConfigProvidersApns    PushConfigProviders = "apns"
+	PushConfigProvidersFcm     PushConfigProviders = "fcm"
+	PushConfigProvidersHms     PushConfigProviders = "hms"
+	PushConfigProvidersRustore PushConfigProviders = "rustore"
+	PushConfigProvidersWebpush PushConfigProviders = "webpush"
+)
+
+// Valid indicates whether the value is a known member of the PushConfigProviders enum.
+func (e PushConfigProviders) Valid() bool {
+	switch e {
+	case PushConfigProvidersApns:
+		return true
+	case PushConfigProvidersFcm:
+		return true
+	case PushConfigProvidersHms:
+		return true
+	case PushConfigProvidersRustore:
+		return true
+	case PushConfigProvidersWebpush:
 		return true
 	default:
 		return false
@@ -2481,7 +2538,7 @@ type ContactChannel struct {
 	// Examples: +7 *** *** 12 34
 	MaskedAddress string `json:"maskedAddress"`
 
-	// PushProvider Провайдер доставки push (FR-27a); заполняется только при channel = push. При наличии нескольких подтверждённых токенов приоритет отдаётся провайдеру без трансграничной передачи (webpush, rustore), трансграничный используется как резервный — требование NFR-COMPL-2, реализованное как поведение системы.
+	// PushProvider Провайдер доставки push (FR-27a); заполняется только при channel = push. Оповещение уходит по одному подтверждённому push-каналу пользователя — первому в порядке rustore (без трансграничной передачи), webpush (содержимое зашифровано ключом браузера), apns, fcm, hms; при отказе провайдера — по следующему (NFR-COMPL-2, реализованное как поведение системы; 10d/05). Прежняя редакция относила webpush к каналам без трансграничной передачи — неверно (08-threat-model…, раздел 5.7).
 	PushProvider       *ContactChannelPushProvider      `json:"pushProvider,omitempty"`
 	VerificationStatus ContactChannelVerificationStatus `json:"verificationStatus"`
 	VerifiedAt         *time.Time                       `json:"verifiedAt,omitempty"`
@@ -2490,7 +2547,7 @@ type ContactChannel struct {
 // ContactChannelChannel defines model for ContactChannel.Channel.
 type ContactChannelChannel string
 
-// ContactChannelPushProvider Провайдер доставки push (FR-27a); заполняется только при channel = push. При наличии нескольких подтверждённых токенов приоритет отдаётся провайдеру без трансграничной передачи (webpush, rustore), трансграничный используется как резервный — требование NFR-COMPL-2, реализованное как поведение системы.
+// ContactChannelPushProvider Провайдер доставки push (FR-27a); заполняется только при channel = push. Оповещение уходит по одному подтверждённому push-каналу пользователя — первому в порядке rustore (без трансграничной передачи), webpush (содержимое зашифровано ключом браузера), apns, fcm, hms; при отказе провайдера — по следующему (NFR-COMPL-2, реализованное как поведение системы; 10d/05). Прежняя редакция относила webpush к каналам без трансграничной передачи — неверно (08-threat-model…, раздел 5.7).
 type ContactChannelPushProvider string
 
 // ContactChannelVerificationStatus defines model for ContactChannel.VerificationStatus.
@@ -2940,9 +2997,12 @@ type NotificationDelivery struct {
 	Id            openapi_types.UUID          `json:"id"`
 
 	// MaskedAddress Examples: a***@example.com
-	MaskedAddress string     `json:"maskedAddress"`
-	RepeatIndex   *int       `json:"repeatIndex,omitempty"`
-	SentAt        *time.Time `json:"sentAt,omitempty"`
+	MaskedAddress string `json:"maskedAddress"`
+
+	// PushProvider Провайдер push на момент постановки записи (R2.7.3): после окончательного отказа провайдера доставка переключается на следующий push-канал адресата, и журнал показывает обе записи. null — канал не push либо запись до R2.7.3 (тогда провайдер был один — webpush).
+	PushProvider *NotificationDeliveryPushProvider `json:"pushProvider,omitempty"`
+	RepeatIndex  *int                              `json:"repeatIndex,omitempty"`
+	SentAt       *time.Time                        `json:"sentAt,omitempty"`
 
 	// SiteId Площадка тревоги — снимок; нужна для фильтрации журнала по площадке
 	SiteId *openapi_types.UUID        `json:"siteId,omitempty"`
@@ -2957,6 +3017,9 @@ type NotificationDelivery struct {
 
 // NotificationDeliveryChannel defines model for NotificationDelivery.Channel.
 type NotificationDeliveryChannel string
+
+// NotificationDeliveryPushProvider Провайдер push на момент постановки записи (R2.7.3): после окончательного отказа провайдера доставка переключается на следующий push-канал адресата, и журнал показывает обе записи. null — канал не push либо запись до R2.7.3 (тогда провайдер был один — webpush).
+type NotificationDeliveryPushProvider string
 
 // NotificationDeliveryStatus defines model for NotificationDelivery.Status.
 type NotificationDeliveryStatus string
@@ -3082,10 +3145,41 @@ type PushConfig struct {
 		Text    string `json:"text"`
 		Version string `json:"version"`
 	} `json:"crossBorderNotice"`
-	WebPush *struct {
+
+	// OrganizationEnabled Владелец организации разрешил push (getPushPolicy.enabled); false — createContactChannel с channel = push отвечает 409.
+	OrganizationEnabled bool `json:"organizationEnabled"`
+
+	// Providers Провайдеры push, подключённые на сервере (R2.7.3).
+	Providers []PushConfigProviders `json:"providers"`
+	WebPush   *struct {
 		// VapidPublicKey Публичный ключ P-256 сервера приложения — несжатая точка (65 байт) в base64url без дополнения.
 		VapidPublicKey string `json:"vapidPublicKey"`
 	} `json:"webPush"`
+}
+
+// PushConfigProviders defines model for PushConfig.Providers.
+type PushConfigProviders string
+
+// PushPolicy Настройка push организации (EN-R2.7c, R2.7.3; 08-threat-model…, раздел 5.7, мера 3).
+type PushPolicy struct {
+	// AcceptedNoticeVersion Версия предупреждения, принятая при последнем включении.
+	AcceptedNoticeVersion *string    `json:"acceptedNoticeVersion,omitempty"`
+	ChangedAt             *time.Time `json:"changedAt,omitempty"`
+
+	// ChangedBy Владелец, изменивший настройку последним.
+	ChangedBy *openapi_types.UUID `json:"changedBy,omitempty"`
+
+	// Decided Владелец включал или выключал push. false — не решал: enabled = true, только если в организации уже есть подтверждённые push-каналы (подписки, оформленные до появления настройки).
+	Decided bool `json:"decided"`
+
+	// Enabled Участники могут подключать push.
+	Enabled bool `json:"enabled"`
+
+	// OwnerNotice Действующий текст предупреждения владельцу: обязанности оператора персональных данных при трансграничной передаче (ст. 12 152-ФЗ). Новая версия текста не выключает push.
+	OwnerNotice struct {
+		Text    string `json:"text"`
+		Version string `json:"version"`
+	} `json:"ownerNotice"`
 }
 
 // QuotaProblem Ответ 429. Для type quota-exceeded поле quota называет исчерпанный предел тарифа и его значение (FR-11a; US-214: «с указанием исчерпанного предела и его значения»): клиент показывает его, не разбирая текст detail. Для rate-limited поля quota нет.
@@ -3954,7 +4048,7 @@ type CreateContactChannelJSONBody struct {
 	// ConsentVersion Версия предупреждения о трансграничной передаче, показанного пользователю и принятого им (crossBorderNotice.version из getPushConfig). Обязательна при channel = push (NFR-COMPL-3, US-903; AddContactChannelRequest.consent_version): без неё — 422 с указателем /consentVersion.
 	ConsentVersion *string `json:"consentVersion,omitempty"`
 
-	// PushProvider Обязателен при channel = push (FR-27a). Для sms должен отсутствовать. Выводить провайдера из формата токена нельзя — это неявно и ненадёжно.
+	// PushProvider Обязателен при channel = push (FR-27a). Для sms должен отсутствовать. Выводить провайдера из формата токена нельзя — это неявно и ненадёжно. Приложение для Android регистрирует rustore, если на устройстве доступен RuStore Push, иначе fcm (R2.7.3).
 	PushProvider *CreateContactChannelJSONBodyPushProvider `json:"pushProvider,omitempty"`
 }
 
@@ -4005,6 +4099,20 @@ type UpdateNotificationPreferencesParams struct {
 	// IfMatch Значение ETag, полученное при чтении ресурса
 	IfMatch IfMatch `json:"If-Match"`
 
+	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// UpdatePushPolicyJSONBody defines parameters for UpdatePushPolicy.
+type UpdatePushPolicyJSONBody struct {
+	Enabled bool `json:"enabled"`
+
+	// OwnerNoticeVersion Обязательна при enabled = true.
+	OwnerNoticeVersion *string `json:"ownerNoticeVersion,omitempty"`
+}
+
+// UpdatePushPolicyParams defines parameters for UpdatePushPolicy.
+type UpdatePushPolicyParams struct {
 	// IdempotencyKey Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа.
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
@@ -4297,6 +4405,9 @@ type VerifyContactChannelJSONRequestBody VerifyContactChannelJSONBody
 
 // UpdateNotificationPreferencesJSONRequestBody defines body for UpdateNotificationPreferences for application/json ContentType.
 type UpdateNotificationPreferencesJSONRequestBody = NotificationPreferences
+
+// UpdatePushPolicyJSONRequestBody defines body for UpdatePushPolicy for application/json ContentType.
+type UpdatePushPolicyJSONRequestBody UpdatePushPolicyJSONBody
 
 // CreateRuleJSONRequestBody defines body for CreateRule for application/json ContentType.
 type CreateRuleJSONRequestBody = ThresholdRuleRequest
@@ -4861,6 +4972,12 @@ type ServerInterface interface {
 	// GetPushConfig Параметры подписки на push и предупреждение о трансграничной передаче (US-903)
 	// (GET /organizations/{orgId}/notifications/push-config)
 	GetPushConfig(w http.ResponseWriter, r *http.Request, orgId OrgId)
+	// GetPushPolicy Настройка push организации и предупреждение владельцу (EN-R2.7c)
+	// (GET /organizations/{orgId}/notifications/push-policy)
+	GetPushPolicy(w http.ResponseWriter, r *http.Request, orgId OrgId)
+	// UpdatePushPolicy Включить или выключить push в организации (EN-R2.7c)
+	// (PUT /organizations/{orgId}/notifications/push-policy)
+	UpdatePushPolicy(w http.ResponseWriter, r *http.Request, orgId OrgId, params UpdatePushPolicyParams)
 	// ListRules Список пороговых правил (FR-52)
 	// (GET /organizations/{orgId}/rules)
 	ListRules(w http.ResponseWriter, r *http.Request, orgId OrgId, params ListRulesParams)
@@ -7804,6 +7921,86 @@ func (siw *ServerInterfaceWrapper) GetPushConfig(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetPushPolicy operation middleware
+func (siw *ServerInterfaceWrapper) GetPushPolicy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgId" -------------
+	var orgId OrgId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgId", r.PathValue("orgId"), &orgId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetPushPolicy(w, r, orgId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdatePushPolicy operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePushPolicy(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgId" -------------
+	var orgId OrgId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgId", r.PathValue("orgId"), &orgId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdatePushPolicyParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: "uuid"})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdatePushPolicy(w, r, orgId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRules operation middleware
 func (siw *ServerInterfaceWrapper) ListRules(w http.ResponseWriter, r *http.Request) {
 
@@ -9724,6 +9921,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{orgId}/notifications/preferences", wrapper.GetNotificationPreferences)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{orgId}/notifications/preferences", wrapper.UpdateNotificationPreferences)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{orgId}/notifications/push-config", wrapper.GetPushConfig)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{orgId}/notifications/push-policy", wrapper.GetPushPolicy)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/organizations/{orgId}/notifications/push-policy", wrapper.UpdatePushPolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/organizations/{orgId}/rules", wrapper.ListRules)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/organizations/{orgId}/rules", wrapper.CreateRule)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/organizations/{orgId}/rules/{ruleId}", wrapper.DeleteRule)
@@ -17206,6 +17405,290 @@ func (response GetPushConfig503ApplicationProblemPlusJSONResponse) VisitGetPushC
 	return err
 }
 
+type GetPushPolicyRequestObject struct {
+	OrgId OrgId `json:"orgId"`
+}
+
+type GetPushPolicyResponseObject interface {
+	VisitGetPushPolicyResponse(w http.ResponseWriter) error
+}
+
+type GetPushPolicy200JSONResponse PushPolicy
+
+func (response GetPushPolicy200JSONResponse) VisitGetPushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushPolicy401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushPolicy401ApplicationProblemPlusJSONResponse) VisitGetPushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushPolicy403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushPolicy403ApplicationProblemPlusJSONResponse) VisitGetPushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushPolicy404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushPolicy404ApplicationProblemPlusJSONResponse) VisitGetPushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushPolicy429ApplicationProblemPlusJSONResponse struct {
+	TooManyRequestsApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushPolicy429ApplicationProblemPlusJSONResponse) VisitGetPushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRateLimitLimit != nil {
+		w.Header().Set("X-RateLimit-Limit", fmt.Sprint(*response.Headers.XRateLimitLimit))
+	}
+	if response.Headers.XRateLimitRemaining != nil {
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(*response.Headers.XRateLimitRemaining))
+	}
+	if response.Headers.XRateLimitReset != nil {
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprint(*response.Headers.XRateLimitReset))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetPushPolicy503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response GetPushPolicy503ApplicationProblemPlusJSONResponse) VisitGetPushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicyRequestObject struct {
+	OrgId  OrgId `json:"orgId"`
+	Params UpdatePushPolicyParams
+	Body   *UpdatePushPolicyJSONRequestBody
+}
+
+type UpdatePushPolicyResponseObject interface {
+	VisitUpdatePushPolicyResponse(w http.ResponseWriter) error
+}
+
+type UpdatePushPolicy200JSONResponse PushPolicy
+
+func (response UpdatePushPolicy200JSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicy400ApplicationProblemPlusJSONResponse struct {
+	BadRequestApplicationProblemPlusJSONResponse
+}
+
+func (response UpdatePushPolicy400ApplicationProblemPlusJSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicy401ApplicationProblemPlusJSONResponse struct {
+	UnauthorizedApplicationProblemPlusJSONResponse
+}
+
+func (response UpdatePushPolicy401ApplicationProblemPlusJSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicy403ApplicationProblemPlusJSONResponse struct {
+	ForbiddenApplicationProblemPlusJSONResponse
+}
+
+func (response UpdatePushPolicy403ApplicationProblemPlusJSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicy404ApplicationProblemPlusJSONResponse struct {
+	NotFoundApplicationProblemPlusJSONResponse
+}
+
+func (response UpdatePushPolicy404ApplicationProblemPlusJSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicy409ApplicationProblemPlusJSONResponse struct {
+	IdempotencyConflictApplicationProblemPlusJSONResponse
+}
+
+func (response UpdatePushPolicy409ApplicationProblemPlusJSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicy422ApplicationProblemPlusJSONResponse struct {
+	ValidationProblemApplicationProblemPlusJSONResponse
+}
+
+func (response UpdatePushPolicy422ApplicationProblemPlusJSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(422)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicy429ApplicationProblemPlusJSONResponse struct {
+	TooManyRequestsApplicationProblemPlusJSONResponse
+}
+
+func (response UpdatePushPolicy429ApplicationProblemPlusJSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	if response.Headers.XRateLimitLimit != nil {
+		w.Header().Set("X-RateLimit-Limit", fmt.Sprint(*response.Headers.XRateLimitLimit))
+	}
+	if response.Headers.XRateLimitRemaining != nil {
+		w.Header().Set("X-RateLimit-Remaining", fmt.Sprint(*response.Headers.XRateLimitRemaining))
+	}
+	if response.Headers.XRateLimitReset != nil {
+		w.Header().Set("X-RateLimit-Reset", fmt.Sprint(*response.Headers.XRateLimitReset))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePushPolicy503ApplicationProblemPlusJSONResponse struct {
+	ServiceUnavailableApplicationProblemPlusJSONResponse
+}
+
+func (response UpdatePushPolicy503ApplicationProblemPlusJSONResponse) VisitUpdatePushPolicyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(503)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListRulesRequestObject struct {
 	OrgId  OrgId `json:"orgId"`
 	Params ListRulesParams
@@ -22017,6 +22500,12 @@ type StrictServerInterface interface {
 	// GetPushConfig Параметры подписки на push и предупреждение о трансграничной передаче (US-903)
 	// (GET /organizations/{orgId}/notifications/push-config)
 	GetPushConfig(ctx context.Context, request GetPushConfigRequestObject) (GetPushConfigResponseObject, error)
+	// GetPushPolicy Настройка push организации и предупреждение владельцу (EN-R2.7c)
+	// (GET /organizations/{orgId}/notifications/push-policy)
+	GetPushPolicy(ctx context.Context, request GetPushPolicyRequestObject) (GetPushPolicyResponseObject, error)
+	// UpdatePushPolicy Включить или выключить push в организации (EN-R2.7c)
+	// (PUT /organizations/{orgId}/notifications/push-policy)
+	UpdatePushPolicy(ctx context.Context, request UpdatePushPolicyRequestObject) (UpdatePushPolicyResponseObject, error)
 	// ListRules Список пороговых правил (FR-52)
 	// (GET /organizations/{orgId}/rules)
 	ListRules(ctx context.Context, request ListRulesRequestObject) (ListRulesResponseObject, error)
@@ -23719,6 +24208,66 @@ func (sh *strictHandler) GetPushConfig(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetPushConfigResponseObject); ok {
 		if err := validResponse.VisitGetPushConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetPushPolicy operation middleware
+func (sh *strictHandler) GetPushPolicy(w http.ResponseWriter, r *http.Request, orgId OrgId) {
+	var request GetPushPolicyRequestObject
+
+	request.OrgId = orgId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetPushPolicy(ctx, request.(GetPushPolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetPushPolicy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetPushPolicyResponseObject); ok {
+		if err := validResponse.VisitGetPushPolicyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdatePushPolicy operation middleware
+func (sh *strictHandler) UpdatePushPolicy(w http.ResponseWriter, r *http.Request, orgId OrgId, params UpdatePushPolicyParams) {
+	var request UpdatePushPolicyRequestObject
+
+	request.OrgId = orgId
+	request.Params = params
+
+	var body UpdatePushPolicyJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdatePushPolicy(ctx, request.(UpdatePushPolicyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdatePushPolicy")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdatePushPolicyResponseObject); ok {
+		if err := validResponse.VisitUpdatePushPolicyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

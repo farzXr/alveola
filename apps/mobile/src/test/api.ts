@@ -20,6 +20,10 @@ export function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+export function noContent(status = 204): Response {
+  return new Response(null, { status });
+}
+
 export function problem(status: number, slug: string, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}): Response {
   const body: Problem & Record<string, unknown> = {
     type: `https://api.alveola.ru/problems/${slug}` as ProblemType,

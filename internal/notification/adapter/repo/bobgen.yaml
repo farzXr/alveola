@@ -1,5 +1,5 @@
 # Модели Bob схемы notifications (модуль notification) — make gen-db (R0.3.6;
-# контактные каналы — R0.8.1).
+# контактные каналы — R0.8.1; настройка push организации — R2.7.3).
 # Строка подключения передаётся переменной PSQL_DSN из scripts/gen-db.sh.
 # Пояснения к параметрам — internal/platform/testkit/bobgen.yaml.
 
@@ -36,6 +36,11 @@ aliases:
     up_plural: ContactChannels
     down_singular: contactChannel
     down_plural: contactChannels
+  notifications.push_policies:
+    up_singular: PushPolicy
+    up_plural: PushPolicies
+    down_singular: pushPolicy
+    down_plural: pushPolicies
 
 type_system: database/sql
 

@@ -285,6 +285,16 @@ func (Unimplemented) GetPushConfig(context.Context, api.GetPushConfigRequestObje
 	return nil, notImplemented("GetPushConfig")
 }
 
+// GetPushPolicy — операция ещё не реализована (GET /organizations/{orgId}/notifications/push-policy).
+func (Unimplemented) GetPushPolicy(context.Context, api.GetPushPolicyRequestObject) (api.GetPushPolicyResponseObject, error) {
+	return nil, notImplemented("GetPushPolicy")
+}
+
+// UpdatePushPolicy — операция ещё не реализована (PUT /organizations/{orgId}/notifications/push-policy).
+func (Unimplemented) UpdatePushPolicy(context.Context, api.UpdatePushPolicyRequestObject) (api.UpdatePushPolicyResponseObject, error) {
+	return nil, notImplemented("UpdatePushPolicy")
+}
+
 // ListRules — операция ещё не реализована (GET /organizations/{orgId}/rules).
 func (Unimplemented) ListRules(context.Context, api.ListRulesRequestObject) (api.ListRulesResponseObject, error) {
 	return nil, notImplemented("ListRules")

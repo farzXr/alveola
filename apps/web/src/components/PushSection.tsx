@@ -9,9 +9,14 @@
 // должна знать, что туда уходит (псевдонимный идентификатор подписки и
 // зашифрованное сообщение без персональных данных). Версия принятого
 // текста уходит на сервер вместе с подпиской (consentVersion).
+//
+// Push в организации включает владелец (EN-R2.7c, R2.7.3): пока
+// organizationEnabled = false, кнопки включения нет — сервер отклонил бы
+// подписку (409); владельцу — ссылка на настройку организации.
 import { Alert, Badge, Button, Group, Loader, Modal, Paper, Stack, Text, Title } from '@mantine/core';
 import { useMutationState } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import type { ContactChannel } from '../channels.ts';
 import { errorMessage } from '../errors.ts';
 import {
@@ -26,6 +31,8 @@ import {
   verifyMutationKey,
   type PushConfig,
 } from '../pwa/push.ts';
+import { useCan } from '../permissions.ts';
+import { PATHS } from '../paths.ts';
 import { ErrorAlert } from './ErrorAlert.tsx';
 
 interface ConsentDialogProps {
@@ -77,6 +84,7 @@ export function PushSection({ orgId, channels }: { orgId: string; channels: read
   const enable = useEnablePush(orgId);
   const disable = useDisablePush(orgId);
   const [consent, setConsent] = useState(false);
+  const canConfigurePush = useCan('configurePush');
   // Итог последнего подтверждения кодом из сообщения воркера
   // (messages.ts запускает его на любом экране).
   const verifications = useMutationState({ filters: { mutationKey: verifyMutationKey(orgId) }, select: (m) => m.state });
@@ -122,7 +130,7 @@ export function PushSection({ orgId, channels }: { orgId: string; channels: read
       </Frame>
     );
   }
-  const { webPush, crossBorderNotice } = config.data;
+  const { webPush, crossBorderNotice, organizationEnabled } = config.data;
   if (webPush === null) {
     return (
       <Frame>
@@ -159,7 +167,16 @@ export function PushSection({ orgId, channels }: { orgId: string; channels: read
 
   return (
     <Frame>
-      {!active && (
+      {!active && !organizationEnabled && (
+        <Text size="sm" c="dimmed">
+          Push-уведомления в организации не включены: их включает владелец организации. Оповещения приходят на
+          электронную почту.{' '}
+          {canConfigurePush && (
+            <Link to={PATHS.organization}>Включить в настройках организации</Link>
+          )}
+        </Text>
+      )}
+      {!active && organizationEnabled && (
         <>
           <Text size="sm">
             Оповещения о тревогах будут приходить и в этот браузер (на телефоне — в установленное приложение), даже

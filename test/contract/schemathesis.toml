@@ -441,6 +441,21 @@ parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 include-operation-id = "getPushConfig"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 
+# Настройка push организации (R2.7.3, EN-R2.7c): getPushPolicy,
+# updatePushPolicy — организация из токена теста (владелец, право
+# organization.manage_billing); порт Notifications — мок (чтение — push
+# включён, изменение — значение запроса). Idempotency-Key обязателен.
+# Отказ без версии предупреждения владельцу (422), отзыв push-каналов при
+# выключении и 409 добавления канала до включения проверяют
+# интеграционные тесты модуля notification и процесса serve (US-606).
+[[operations]]
+include-operation-id = "getPushPolicy"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "updatePushPolicy"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
 # Консоль поддержки (R1.4.1): отдельный проход против слушателя консоли
 # (contract_test.go, supportOperations) с токеном сотрудника со вторым
 # фактором. supportListOrganizations — перечень из мока порта организаций

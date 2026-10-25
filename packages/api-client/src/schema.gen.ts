@@ -570,7 +570,10 @@ export interface paths {
         /** Контактные каналы пользователя — телефоны и push-токены (FR-28a) */
         get: operations["listContactChannels"];
         put?: never;
-        /** Добавить контактный канал; требует подтверждения владения (FR-28a) */
+        /**
+         * Добавить контактный канал; требует подтверждения владения (FR-28a)
+         * @description Канал push — подписка браузера (webpush) либо токен устройства мобильного приложения (rustore, fcm, apns; R2.7.3): это и есть регистрация токена устройства. Код подтверждения приходит по самому каналу — сообщением push с данными type = channel_verification, channelId и code; клиент вызывает verifyContactChannel. Push добавляется, только если владелец организации разрешил его (getPushPolicy.enabled) — иначе 409 с пояснением; провайдер, не подключённый на сервере (getPushConfig.providers), — 422.
+         */
         post: operations["createContactChannel"];
         delete?: never;
         options?: never;
@@ -604,10 +607,34 @@ export interface paths {
         };
         /**
          * Параметры подписки на push и предупреждение о трансграничной передаче (US-903)
-         * @description Публичный ключ сервера приложения Web Push (VAPID, RFC 8292) — applicationServerKey для PushManager.subscribe — и текст предупреждения о трансграничной передаче с версией: клиент показывает его до подписки, а версию принятого текста передаёт при добавлении канала (createContactChannel, consentVersion; NFR-COMPL-3). webPush = null — канал push на сервере выключен. Как и операции своих каналов, доступна любому участнику организации — с ролью организации или хотя бы одной площадки.
+         * @description Публичный ключ сервера приложения Web Push (VAPID, RFC 8292) — applicationServerKey для PushManager.subscribe — и текст предупреждения о трансграничной передаче с версией: клиент показывает его до подписки, а версию принятого текста передаёт при добавлении канала (createContactChannel, consentVersion; NFR-COMPL-3). webPush = null — Web Push на сервере выключен. providers — провайдеры push, подключённые на сервере (R2.7.3): приложение регистрирует токен только подключённого; organizationEnabled — разрешил ли push владелец организации (getPushPolicy): false — клиент подписку не предлагает. Как и операции своих каналов, доступна любому участнику организации — с ролью организации или хотя бы одной площадки.
          */
         get: operations["getPushConfig"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/organizations/{orgId}/notifications/push-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Настройка push организации и предупреждение владельцу (EN-R2.7c)
+         * @description Разрешено ли участникам подключать push и действующий текст предупреждения владельцу об обязанностях оператора персональных данных при трансграничной передаче (08-threat-model…, раздел 5.7, мера 3; R2.7.3). decided = false — владелец ещё не решал: push разрешён, только если в организации уже есть подтверждённые push-каналы; канал, ожидающий подтверждения, первую подписку не открывает. Право — organization.manage_billing (только Owner): решение о трансграничной передаче принимает оператор. Участникам признак разрешения отдаёт getPushConfig.
+         */
+        get: operations["getPushPolicy"];
+        /**
+         * Включить или выключить push в организации (EN-R2.7c)
+         * @description Включение — только с версией принятого предупреждения владельцу (ownerNotice.version из getPushPolicy), иначе 422 с указателем /ownerNoticeVersion. Выключение в той же транзакции отзывает все push-каналы участников организации (подписки браузеров и токены устройств) и запрещает новые; оповещения продолжают приходить гарантированным каналом — электронной почтой. Повтор того же значения ничего не меняет.
+         */
+        put: operations["updatePushPolicy"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2055,6 +2082,11 @@ export interface components {
             userId: string | null;
             /** @enum {string} */
             channel: "email" | "push" | "sms";
+            /**
+             * @description Провайдер push на момент постановки записи (R2.7.3): после окончательного отказа провайдера доставка переключается на следующий push-канал адресата, и журнал показывает обе записи. null — канал не push либо запись до R2.7.3 (тогда провайдер был один — webpush).
+             * @enum {string|null}
+             */
+            pushProvider?: "apns" | "fcm" | "rustore" | "hms" | "webpush" | null;
             /** @example a***@example.com */
             maskedAddress: string;
             /** @enum {string} */
@@ -2105,7 +2137,7 @@ export interface components {
             /** @enum {string} */
             channel: "email" | "push" | "sms";
             /**
-             * @description Провайдер доставки push (FR-27a); заполняется только при channel = push. При наличии нескольких подтверждённых токенов приоритет отдаётся провайдеру без трансграничной передачи (webpush, rustore), трансграничный используется как резервный — требование NFR-COMPL-2, реализованное как поведение системы.
+             * @description Провайдер доставки push (FR-27a); заполняется только при channel = push. Оповещение уходит по одному подтверждённому push-каналу пользователя — первому в порядке rustore (без трансграничной передачи), webpush (содержимое зашифровано ключом браузера), apns, fcm, hms; при отказе провайдера — по следующему (NFR-COMPL-2, реализованное как поведение системы; 10d/05). Прежняя редакция относила webpush к каналам без трансграничной передачи — неверно (08-threat-model…, раздел 5.7).
              * @enum {string|null}
              */
             pushProvider?: "apns" | "fcm" | "rustore" | "hms" | "webpush" | null;
@@ -2124,11 +2156,36 @@ export interface components {
             verifiedAt?: string | null;
         };
         PushConfig: {
+            /** @description Провайдеры push, подключённые на сервере (R2.7.3). */
+            providers: ("apns" | "fcm" | "rustore" | "hms" | "webpush")[];
+            /** @description Владелец организации разрешил push (getPushPolicy.enabled); false — createContactChannel с channel = push отвечает 409. */
+            organizationEnabled: boolean;
             webPush: {
                 /** @description Публичный ключ P-256 сервера приложения — несжатая точка (65 байт) в base64url без дополнения. */
                 vapidPublicKey: string;
             } | null;
             crossBorderNotice: {
+                version: string;
+                text: string;
+            };
+        };
+        /** @description Настройка push организации (EN-R2.7c, R2.7.3; 08-threat-model…, раздел 5.7, мера 3). */
+        PushPolicy: {
+            /** @description Участники могут подключать push. */
+            enabled: boolean;
+            /** @description Владелец включал или выключал push. false — не решал: enabled = true, только если в организации уже есть подтверждённые push-каналы (подписки, оформленные до появления настройки). */
+            decided: boolean;
+            /** @description Версия предупреждения, принятая при последнем включении. */
+            acceptedNoticeVersion?: string | null;
+            /** Format: date-time */
+            changedAt?: string | null;
+            /**
+             * Format: uuid
+             * @description Владелец, изменивший настройку последним.
+             */
+            changedBy?: string | null;
+            /** @description Действующий текст предупреждения владельцу: обязанности оператора персональных данных при трансграничной передаче (ст. 12 152-ФЗ). Новая версия текста не выключает push. */
+            ownerNotice: {
                 version: string;
                 text: string;
             };
@@ -4165,7 +4222,7 @@ export interface operations {
                     /** @description Номер в формате E.164 для sms, токен устройства для push; для pushProvider = webpush — подписка браузера (PushSubscription.toJSON()) строкой JSON: endpoint и keys (p256dh, auth). */
                     address: string;
                     /**
-                     * @description Обязателен при channel = push (FR-27a). Для sms должен отсутствовать. Выводить провайдера из формата токена нельзя — это неявно и ненадёжно.
+                     * @description Обязателен при channel = push (FR-27a). Для sms должен отсутствовать. Выводить провайдера из формата токена нельзя — это неявно и ненадёжно. Приложение для Android регистрирует rustore, если на устройстве доступен RuStore Push, иначе fcm (R2.7.3).
                      * @enum {string}
                      */
                     pushProvider?: "apns" | "fcm" | "rustore" | "webpush";
@@ -4260,6 +4317,76 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    getPushPolicy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Gateway сверяет это значение с tenant_id из токена; несовпадение даёт 404, чтобы не подтверждать существование чужой организации (FR-51). */
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushPolicy"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+            503: components["responses"]["ServiceUnavailable"];
+        };
+    };
+    updatePushPolicy: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Обязателен для всех POST, создающих ресурс, и для операций смены состояния (05-api-contracts-overview.md, раздел 2.9). Повторный запрос с тем же ключом возвращает исходный результат и не создаёт дубликат. Ключ хранится 24 часа. */
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description Gateway сверяет это значение с tenant_id из токена; несовпадение даёт 404, чтобы не подтверждать существование чужой организации (FR-51). */
+                orgId: components["parameters"]["OrgId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    enabled: boolean;
+                    /** @description Обязательна при enabled = true. */
+                    ownerNoticeVersion?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Настройка сохранена */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushPolicy"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["IdempotencyConflict"];
+            422: components["responses"]["ValidationProblem"];
             429: components["responses"]["TooManyRequests"];
             503: components["responses"]["ServiceUnavailable"];
         };

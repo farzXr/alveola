@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -194,4 +195,35 @@ func channelOf(r *models.ContactChannel) domain.ContactChannel {
 		VerifiedAt:        r.VerifiedAt.V.UTC(),
 		RevokedAt:         r.RevokedAt.V.UTC(),
 	}
+}
+
+// AnyVerified — есть ли в организации контекста подтверждённый канал вида
+// channel (R2.7.3: push разрешён без настройки владельца, если подписки
+// уже оформлены; неподтверждённый канал подпиской ещё не стал).
+func (Channels) AnyVerified(ctx context.Context, tx pgx.Tx, channel domain.Channel) (bool, error) {
+	var found bool
+	err := tx.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM notifications.contact_channels
+		               WHERE tenant_id = `+tenantFromContext+` AND channel = $1 AND verification_status = 'VERIFIED')`,
+		string(channel)).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("notifications.contact_channels: чтение: %w", err)
+	}
+	return found, nil
+}
+
+// RevokeAllOfKind отзывает все действующие каналы вида channel в
+// организации контекста в момент at — так же, как ContactChannel.Revoke:
+// шифротекст адреса стирается (R2.7.3: выключение push организации).
+// Возвращает число отозванных.
+func (Channels) RevokeAllOfKind(ctx context.Context, tx pgx.Tx, channel domain.Channel, at time.Time) (int, error) {
+	tag, err := tx.Exec(ctx, `
+		UPDATE notifications.contact_channels
+		SET verification_status = 'REVOKED', revoked_at = $2, address_ciphertext = ''::bytea
+		WHERE tenant_id = `+tenantFromContext+` AND channel = $1 AND verification_status <> 'REVOKED'`,
+		string(channel), at.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("notifications.contact_channels: отзыв: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
 }

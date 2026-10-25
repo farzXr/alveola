@@ -157,8 +157,10 @@ func TestContactChannels_ForeignOrganization(t *testing.T) {
 
 // US-903, NFR-COMPL-3 (Gateway): параметры push — предупреждение о
 // трансграничной передаче с версией; ключа VAPID нет (канал push на
-// сервере выключен) — webPush null. Версия принятого предупреждения из
-// тела добавления push-подписки передаётся модулю.
+// сервере выключен) — webPush null и пустой перечень провайдеров;
+// разрешение владельца организации — из настройки push модуля (R2.7.3).
+// Версия принятого предупреждения из тела добавления push-подписки
+// передаётся модулю.
 func TestPushConfigAndConsent(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
@@ -166,17 +168,24 @@ func TestPushConfigAndConsent(t *testing.T) {
 	tenant, user := uuid.New(), uuid.New()
 	token := e.idp.Token(t, user, tenant)
 	org := "/api/v1/organizations/" + tenant.String() + "/notifications"
+	e.notifications.EXPECT().GetPushPolicy(mock.Anything, notificationport.GetPushPolicyRequest{TenantID: tenant}).
+		Return(notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{Enabled: true}}, nil).Once()
 
 	status, _, body := e.get(t, org+"/push-config", token)
 	require.Equal(t, http.StatusOK, status, string(body))
 	var cfg struct {
-		WebPush           *map[string]string `json:"webPush"`
-		CrossBorderNotice struct{ Version, Text string }
+		WebPush             *map[string]string `json:"webPush"`
+		CrossBorderNotice   struct{ Version, Text string }
+		Providers           []string `json:"providers"`
+		OrganizationEnabled bool     `json:"organizationEnabled"`
 	}
 	require.NoError(t, json.Unmarshal(body, &cfg))
 	assert.Nil(t, cfg.WebPush, "ключа VAPID нет — канал push выключен")
+	assert.Empty(t, cfg.Providers, "провайдеров нет")
+	assert.True(t, cfg.OrganizationEnabled)
 	assert.Equal(t, notificationport.CrossBorderNoticeVersion, cfg.CrossBorderNotice.Version)
 	assert.Contains(t, cfg.CrossBorderNotice.Text, "Роскомнадзор")
+	assert.Contains(t, cfg.CrossBorderNotice.Text, "RuStore Push")
 
 	id := uuid.New()
 	e.notifications.EXPECT().AddContactChannel(mock.Anything, notificationport.AddContactChannelRequest{
@@ -210,6 +219,8 @@ func TestContactChannels_SiteRoleOnly(t *testing.T) {
 	e.roles.EXPECT().Roles(mock.Anything, tenant, noRoles).Return(authz.Roles{}, nil).Maybe()
 	e.notifications.EXPECT().ListContactChannels(mock.Anything, notificationport.ListContactChannelsRequest{
 		TenantID: tenant, UserID: user}).Return(notificationport.ListContactChannelsResponse{}, nil).Once()
+	e.notifications.EXPECT().GetPushPolicy(mock.Anything, notificationport.GetPushPolicyRequest{TenantID: tenant}).
+		Return(notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{Enabled: true}}, nil).Once()
 	e.notifications.EXPECT().AddContactChannel(mock.Anything, notificationport.AddContactChannelRequest{
 		TenantID: tenant, UserID: user, Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush,
 		Address: "{}", ConsentVersion: notificationport.CrossBorderNoticeVersion,

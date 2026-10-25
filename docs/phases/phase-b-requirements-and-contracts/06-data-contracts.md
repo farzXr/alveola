@@ -1079,6 +1079,7 @@ erDiagram
     ALERTS ||..o{ NOTIFICATION_DELIVERIES : "ref: доставляется"
     USERS ||..o{ CONTACT_CHANNELS : "ref: владеет"
     USERS ||..|| NOTIFICATION_PREFERENCES : "ref: настраивает"
+    TENANTS ||..o| PUSH_POLICIES : "ref: выключатель push"
     CONTACT_CHANNELS ||--o{ NOTIFICATION_DELIVERIES : "адресат"
 
     TENANTS {
@@ -1267,6 +1268,13 @@ erDiagram
         string critical_channel_during_dnd
         timestamp updated_at
     }
+    PUSH_POLICIES {
+        uuid tenant_id PK
+        bool enabled
+        string owner_notice_version
+        uuid changed_by_user_id
+        timestamp changed_at
+    }
     NOTIFICATION_DELIVERIES {
         uuid delivery_id PK
         uuid tenant_id
@@ -1280,6 +1288,7 @@ erDiagram
         string address_masked
         string provider_message_id
         string failure_reason
+        string push_provider
         int attempt
         int repeat_index
         timestamp sent_at
@@ -1732,6 +1741,32 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 логическое поле по умолчанию `false`, поэтому обещанное «по умолчанию
 `true`» невыразимо в контракте вовсе.
 
+**`NOTIFICATION_DELIVERIES.push_provider` — снимок провайдера (R2.7.3,
+FR-27a).** У записи канала `PUSH` — провайдер канала в момент отправки
+(`RUSTORE | WEBPUSH | APNS | FCM | HMS`, те же значения, что
+`CONTACT_CHANNELS.push_provider`); у `EMAIL` и `SMS` — `NULL` (проверка
+`push_provider IS NULL OR channel = 'PUSH'`). Без снимка журнал доставки
+не показал бы, каким провайдером ушло оповещение после переключения на
+резервный (10d/05, `fallbackRule`): канал к моменту чтения журнала может
+быть отозван. `NULL` у записи `PUSH` — запись до R2.7.3 (колонка
+добавлена расширяющей миграцией без заполнения: под `FORCE ROW LEVEL
+SECURITY` владелец таблицы строк не видит, и заполнение в миграции
+незаметно пропустило бы все строки).
+
+**`notifications.PUSH_POLICIES` — выключатель push организации (R2.7.3;
+EN-R2.7c, 08-threat-model-and-data-protection.md, раздел 5.7, мера 3).**
+Ключ — `tenant_id`, строка одна на организацию; `enabled`,
+`owner_notice_version` (версия принятого владельцем предупреждения об
+обязанностях оператора при трансграничной передаче; обязательна при
+`enabled`, ограничение `CHECK`, и сохраняется при выключении),
+`changed_by_user_id`, `changed_at`. Строки нет: push разрешён, если в
+организации уже есть подтверждённый push-канал (подписки до R2.7.3 не
+отключаются молча), иначе первая подписка отклоняется (409) до решения
+владельца. Выключение отзывает все push-каналы организации (шифротекст
+токена стирается). Добавление push-канала и смена настройки сериализуются
+рекомендательной блокировкой транзакции по организации. RLS по
+`tenant_id`; удаляется вместе с данными организации (И-13).
+
 **`profiles.SSO_CONFIGS` — настройки федерации корпоративного провайдера
 идентификации организации (R1.8.3; FR-3; identity.proto, `SsoConfig`).**
 Ключ — `tenant_id`, строка одна на организацию (провайдер организации в
@@ -1770,7 +1805,7 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 | `tenants` | TENANTS, USERS, INVITATIONS, SUBSCRIPTIONS, DATA_REQUESTS, SITES, USER_SITE_ROLES, OUTBOX, таблицы river (периодическое задание истечения пробного периода) | Tenant Management |
 | `devices` | DEVICES, DEVICE_CLAIMS, DEVICE_CERTIFICATES, DEVICE_CRL, FIRMWARE_RELEASES, FIRMWARE_ROLLOUTS, FIRMWARE_ROLLOUT_DEVICES, DEVICE_FIRMWARE, **OUTBOX** | Device Identity (модуль Provisioning пишет только DEVICE_CERTIFICATES и DEVICE_CRL — последний список отзыва, который приложение отдаёт брокеру, R1.1.5, — и таблицы обновления прошивки по воздуху FIRMWARE_*, DEVICE_FIRMWARE, R1.2.1: выпуски с версией и secure_version из образа, выкаты по явной группе и доле парка, состояние обновления каждого устройства; сами образы — в объектном хранилище). Коды привязки DEVICE_CLAIMS пишет Device Identity: погашение кода входит в транзакцию привязки, перевыпуск — в транзакцию отвязки (10f/08), а транзакция через границу модулей невыразима |
 | `rules` | RULES, ALERTS, RULE_EVAL_STATE, **OUTBOX**, таблицы river | Monitoring & Rules |
-| `notifications` | CONTACT_CHANNELS, NOTIFICATION_PREFERENCES, NOTIFICATION_DELIVERIES, ALERT_PROGRESS, таблицы river (R0–R1) | Notifications |
+| `notifications` | CONTACT_CHANNELS, NOTIFICATION_PREFERENCES, PUSH_POLICIES, NOTIFICATION_DELIVERIES, ALERT_PROGRESS, таблицы river (R0–R1) | Notifications |
 | `audit` | AUDIT_LOG (административный, append-only, NFR-AUD-1), ACTIVITY_LOG (действия пользователей и автоматики); PLATFORM_INCIDENTS и MAINTENANCE_WINDOWS — сводка состояния платформы (FR-36, R1.7.2; раздел 4.1.2) | Platform Admin & Audit |
 | `scheduler` | Таблицы river, SCHEDULER_RUNS | Scheduler |
 | `ingestion` | OUTBOX (R0–R1: публикация `telemetry.validated`; сами показания хранятся в ClickHouse, раздел 4.4) | Telemetry Ingestion |

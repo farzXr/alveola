@@ -143,7 +143,12 @@ describe('доступ по ролям (R1.3.12)', () => {
           nextCursor: null,
         }),
       [`GET ${notifications}/push-config`]: () =>
-        json(200, { webPush: { vapidPublicKey: VAPID_KEY }, crossBorderNotice: { version: '2026-10-01', text: 'Предупреждение' } }),
+        json(200, {
+          providers: ['webpush'],
+          organizationEnabled: true,
+          webPush: { vapidPublicKey: VAPID_KEY },
+          crossBorderNotice: { version: '2026-10-01', text: 'Предупреждение' },
+        }),
     });
     renderAt('/');
 

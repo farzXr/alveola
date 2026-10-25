@@ -3,10 +3,25 @@
 import type { ApiClient } from '@alveola/api-client';
 import { createContext, useContext, useSyncExternalStore, type ReactNode } from 'react';
 import type { AuthManager, SessionState } from './auth/manager.ts';
+import type { SecureStorage } from './auth/oidc.ts';
+import type { PushTransport } from './push/transport.ts';
+
+/**
+ * Push телефона (R2.7.3): транспорты в порядке резидентности (RuStore
+ * Push, FCM), хранилище записи «канал этого телефона», разрешение на
+ * уведомления и подготовка канала уведомлений Android.
+ */
+export interface PushService {
+  transports: readonly PushTransport[];
+  storage: SecureStorage;
+  requestPermission: () => Promise<boolean>;
+  prepare: () => Promise<void>;
+}
 
 export interface Services {
   api: ApiClient;
   auth: AuthManager;
+  push: PushService;
 }
 
 const ServicesContext = createContext<Services | undefined>(undefined);

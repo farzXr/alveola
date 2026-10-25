@@ -83,6 +83,9 @@ type env struct {
 	tenant  uuid.UUID
 	members []tenantport.MembershipInfo
 	mu      sync.Mutex
+	// port — порт участников (мок над members); clk — часы сервиса.
+	port *tenantmocks.Tenant
+	clk  clock.Clock
 }
 
 func newEnv(t *testing.T) *env {
@@ -96,7 +99,7 @@ func newEnv(t *testing.T) *env {
 	mac, err := crypto.NewMAC(testkit.TestHMACKey)
 	require.NoError(t, err)
 	clk := clock.System{}
-	e := &env{pool: pool, q: &queue{}, mail: &mailbox{}, tenant: uuid.New()}
+	e := &env{pool: pool, q: &queue{}, mail: &mailbox{}, tenant: uuid.New(), clk: clk}
 	e.ch = channels.New(channels.Deps{Pool: pool, Repo: repo.NewChannels(), Keys: keys, MAC: mac, Clock: clk})
 	members := tenantmocks.NewTenant(t)
 	members.EXPECT().ListMembers(mock.Anything, mock.Anything).RunAndReturn(
@@ -105,6 +108,7 @@ func newEnv(t *testing.T) *env {
 			defer e.mu.Unlock()
 			return tenantport.ListMembersResponse{Members: append([]tenantport.MembershipInfo(nil), e.members...)}, nil
 		}).Maybe()
+	e.port = members
 	e.svc = delivery.New(delivery.Deps{Pool: pool, Deliveries: repo.New(), Queue: e.q,
 		Recipients: selector(t, members, e.ch), Addresses: e.ch,
 		Senders: map[domain.Channel]delivery.Sender{domain.ChannelEmail: e.mail}, Clock: clk,

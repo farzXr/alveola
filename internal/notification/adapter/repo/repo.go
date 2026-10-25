@@ -62,15 +62,15 @@ func (Deliveries) ForDispatch(ctx context.Context, tx pgx.Tx, key domain.Dispatc
 
 // Record вставляет запись либо обновляет изменяемые колонки записи с тем
 // же delivery_id. Неизменяемые колонки (организация, тревога, адресат,
-// канал, номер повтора) при обновлении не трогаются: запись журнала
-// описывает одну доставку от начала до конца.
+// канал и снимок провайдера push, номер повтора) при обновлении не
+// трогаются: запись журнала описывает одну доставку от начала до конца.
 func (Deliveries) Record(ctx context.Context, tx pgx.Tx, d domain.Delivery) error {
 	_, err := tx.Exec(ctx, `
 		INSERT INTO notifications.notification_deliveries (
 			delivery_id, tenant_id, site_id, alert_id, user_id, channel_id, channel, status,
 			suppression_reason, address_masked, provider_message_id, failure_reason, attempt,
-			repeat_index, sent_at, delivered_at)
-		VALUES ($1, `+tenantFromContext+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+			repeat_index, sent_at, delivered_at, push_provider)
+		VALUES ($1, `+tenantFromContext+`, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		ON CONFLICT (delivery_id) DO UPDATE SET
 			status = EXCLUDED.status,
 			suppression_reason = EXCLUDED.suppression_reason,
@@ -82,7 +82,7 @@ func (Deliveries) Record(ctx context.Context, tx pgx.Tx, d domain.Delivery) erro
 		d.ID, nullUUID(d.SiteID), nullUUID(d.AlertID), nullUUID(d.UserID), nullUUID(d.ChannelID),
 		string(d.Channel), string(d.Status), nullString(string(d.SuppressionReason)), d.AddressMasked,
 		nullString(d.ProviderMessageID), nullString(d.FailureReason), d.Attempt, d.RepeatIndex,
-		nullTime(d.SentAt), nullTime(d.DeliveredAt))
+		nullTime(d.SentAt), nullTime(d.DeliveredAt), nullString(string(d.PushProvider)))
 	if err != nil {
 		return fmt.Errorf("notifications.notification_deliveries: запись: %w", err)
 	}
@@ -203,6 +203,7 @@ func fromModel(r *models.NotificationDelivery) domain.Delivery {
 		UserID:            r.UserID.V,
 		ChannelID:         r.ChannelID.V,
 		Channel:           domain.Channel(r.Channel),
+		PushProvider:      domain.PushProvider(r.PushProvider.V),
 		Status:            domain.Status(r.Status),
 		SuppressionReason: domain.SuppressionReason(r.SuppressionReason.V),
 		AddressMasked:     r.AddressMasked,
@@ -234,7 +235,7 @@ func nullTime(t time.Time) sql.Null[time.Time] {
 func (Deliveries) PurgeTenant(ctx context.Context, tx pgx.Tx) (deliveries, channels int64, err error) {
 	const where = ` WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`
 	for _, table := range []string{"notifications.notification_deliveries", "notifications.alert_progress",
-		"notifications.contact_channels", "notifications.notification_preferences"} {
+		"notifications.contact_channels", "notifications.notification_preferences", "notifications.push_policies"} {
 		tag, err := tx.Exec(ctx, `DELETE FROM `+table+where)
 		if err != nil {
 			return 0, 0, fmt.Errorf("%s: удаление строк организации: %w", table, err)

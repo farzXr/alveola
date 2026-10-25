@@ -8,10 +8,12 @@
 // (organization.manage_billing): остальным раздел не показывается и
 // запрос не отправляется. До подключения оплаты (R3) подписка только
 // читается: изменить тариф из интерфейса нельзя. Вход через корпоративный
-// SSO (R1.8.3) настраивает тоже только владелец (SsoSection).
+// SSO (R1.8.3) и push-уведомления организации (EN-R2.7c, R2.7.3)
+// настраивает тоже только владелец (SsoSection, PushPolicySection).
 import { Alert, Badge, Center, Group, Loader, Paper, Progress, SimpleGrid, Stack, Text, Title } from '@mantine/core';
 import type { ReactNode } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
+import { PushPolicySection } from '../components/PushPolicySection.tsx';
 import { SsoSection } from '../components/SsoSection.tsx';
 import { formatDateTime } from '../format.ts';
 import { useCan } from '../permissions.ts';
@@ -152,12 +154,14 @@ export function OrganizationPage() {
   const orgId = useOrganizationId();
   const canViewSubscription = useCan('viewSubscription');
   const canConfigureSso = useCan('configureSso');
+  const canConfigurePush = useCan('configurePush');
   return (
     <Stack>
       <Title order={2}>Организация</Title>
       <UsageSection orgId={orgId} />
       {canViewSubscription && <SubscriptionSection orgId={orgId} />}
       {canConfigureSso && <SsoSection orgId={orgId} />}
+      {canConfigurePush && <PushPolicySection orgId={orgId} />}
     </Stack>
   );
 }

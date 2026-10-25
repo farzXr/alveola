@@ -24,6 +24,13 @@
 // Адресаты (R0.8.3) — активные участники организации, канал — адрес
 // учётной записи (app/recipients); адрес расшифровывается в момент
 // отправки (channels.Manager.Address).
+//
+// Push (R2.7.3; 10d/05, fallbackRule): оповещение ставится по одному
+// push-каналу адресата — первому в порядке резидентности провайдеров;
+// окончательный отказ по нему (провайдер отверг токен, попытки исчерпаны,
+// канал отозван к моменту отправки) ставит новую запись журнала и
+// задание на следующий подтверждённый push-канал того же адресата
+// (Deliver, fallback). Отказ одного провайдера — не отказ канала push.
 package delivery
 
 import (
@@ -39,6 +46,7 @@ import (
 
 	"alveola/internal/notification/app/recipients"
 	"alveola/internal/notification/domain"
+	"alveola/internal/notification/domain/push"
 	"alveola/internal/platform/authz"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/jobs"
@@ -78,6 +86,10 @@ type Task struct {
 	// To — адрес получателя.
 	To    string
 	Alert domain.AlertRef
+	// PushProvider — провайдер push канала записи (R2.7.3): по нему
+	// диспетчер push выбирает адаптер (10d/10, Dispatcher); у остальных
+	// каналов пуст.
+	PushProvider domain.PushProvider
 }
 
 // Receipt — квитанция релея (провайдера) о принятом сообщении.
@@ -102,8 +114,9 @@ type SendError struct {
 	// становится окончательной, задание не повторяется.
 	Permanent bool
 	// ChannelGone — адрес больше не существует (push-подписка отменена
-	// браузером: 404/410 службы push, R0.8.6): канал отзывается, чтобы
-	// следующие оповещения на него не ставились.
+	// браузером: 404/410 службы push, R0.8.6; токен приложения
+	// недействителен по ответу RuStore Push или FCM, R2.7.3): канал
+	// отзывается, чтобы следующие оповещения на него не ставились.
 	ChannelGone bool
 	Err         error
 }
@@ -232,6 +245,9 @@ type Addresses interface {
 	Address(ctx context.Context, tenantID, channelID uuid.UUID) (domain.ContactChannel, string, error)
 	// RevokeGone отзывает канал, адреса которого больше нет (R0.8.6).
 	RevokeGone(ctx context.Context, tenantID, channelID uuid.UUID) error
+	// VerifiedChannels — подтверждённые каналы пользователя вида channel:
+	// резерв доставки push (R2.7.3).
+	VerifiedChannels(ctx context.Context, tenantID, userID uuid.UUID, channel domain.Channel) ([]domain.ContactChannel, error)
 }
 
 // Access — доступ получателя к устройству тревоги в момент отправки
@@ -248,7 +264,8 @@ type Deps struct {
 	Recipients Recipients
 	Addresses  Addresses
 	// Senders — адаптеры каналов (10d/07: «один интерфейс на email, SMS и
-	// push»): EMAIL — email-адаптер; push — R0.8.6.
+	// push»): EMAIL — email-адаптер; PUSH — диспетчер провайдеров push
+	// (R0.8.6 — Web Push, R2.7.3 — RuStore Push и FCM).
 	Senders map[domain.Channel]Sender
 	// Access — проверка области действия получателя перед отправкой
 	// (FR-58, R1.3.9); nil — без проверки.
@@ -407,6 +424,10 @@ type Result struct {
 	// провайдеру (адрес не расшифрован, канал не поддерживается) — не
 	// отказ канала.
 	ProviderFailed bool
+	// FallbackTo — провайдер push, на которого переключена доставка после
+	// окончательного отказа этой записи (R2.7.3); пусто — переключения
+	// не было.
+	FallbackTo domain.PushProvider
 }
 
 // Причины отказа без персональных данных (failure_reason журнала).
@@ -487,7 +508,7 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 			break
 		}
 		var receipt Receipt
-		receipt, sendErr = sender.Send(ctx, Task{DeliveryID: d.ID, To: address, Alert: alert})
+		receipt, sendErr = sender.Send(ctx, Task{DeliveryID: d.ID, To: address, Alert: alert, PushProvider: c.PushProvider})
 		if sendErr == nil {
 			d.Sent(s.d.Clock.Now(), receipt.ProviderMessageID)
 		}
@@ -509,7 +530,18 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 		}
 		d.AttemptFailed(reason, permanent || last)
 	}
+	// Резерв push (R2.7.3) — кандидаты читаются до транзакции отметки:
+	// каналы читает менеджер каналов своей транзакцией. Отказ чтения
+	// резерва не меняет итога попытки.
+	var reserve []domain.ContactChannel
+	if needsFallback(d) {
+		var err error
+		if reserve, err = s.d.Addresses.VerifiedChannels(ctx, args.TenantID, d.UserID, domain.ChannelPush); err != nil {
+			s.d.Logger.WarnContext(ctx, "резерв доставки push не прочитан", "delivery_id", d.ID, "error", err)
+		}
+	}
 	cancelled := false
+	var fallbackTo domain.PushProvider
 	if err := s.d.Pool.InTenantTx(ctx, args.TenantID, func(tx pgx.Tx) error {
 		// Доставку отменили, пока шла попытка (тревога подтверждена,
 		// R0.8.4): неудавшаяся попытка отмену не затирает и не повторяется;
@@ -522,7 +554,11 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 			cancelled = true
 			return nil
 		}
-		return s.d.Deliveries.Record(ctx, tx, d)
+		if err := s.d.Deliveries.Record(ctx, tx, d); err != nil {
+			return err
+		}
+		fallbackTo, err = s.fallback(ctx, tx, args, d, reserve)
+		return err
 	}); err != nil {
 		return Result{}, errors.Join(sendErr, fmt.Errorf("notification: отметка доставки: %w", err))
 	}
@@ -533,21 +569,91 @@ func (s *Service) Deliver(ctx context.Context, args Args, attempt, maxAttempts i
 
 	attrs := []any{"alert_id", alert.AlertID, "delivery_id", d.ID, "repeat_index", alert.RepeatIndex,
 		"attempt", attempt, "max_attempts", maxAttempts, "channel", string(d.Channel)}
+	if d.PushProvider != "" {
+		attrs = append(attrs, "push_provider", string(d.PushProvider))
+	}
+	if fallbackTo != "" {
+		s.d.Logger.InfoContext(ctx, "доставка push переключена на резервного провайдера",
+			append(attrs, "fallback_provider", string(fallbackTo))...)
+	}
 	switch {
 	case d.Status == domain.StatusSuppressed:
 		s.d.Logger.InfoContext(ctx, "оповещение о тревоге подавлено",
 			append(attrs, "suppression_reason", string(d.SuppressionReason))...)
-		return Result{}, nil
+		return Result{FallbackTo: fallbackTo}, nil
 	case sendErr == nil:
 		s.d.Logger.InfoContext(ctx, "оповещение о тревоге отправлено", attrs...)
 		return Result{Sent: true, Channel: d.Channel, Alert: alert, SentAt: d.SentAt}, nil
 	case permanent || last:
 		s.d.Logger.ErrorContext(ctx, "оповещение о тревоге не доставлено: отказ окончательный или попытки исчерпаны",
 			append(attrs, "reason", d.FailureReason)...)
-		return Result{Channel: d.Channel, ProviderFailed: providerFailed}, nil
+		return Result{Channel: d.Channel, ProviderFailed: providerFailed, FallbackTo: fallbackTo}, nil
 	default:
 		return Result{Channel: d.Channel, ProviderFailed: providerFailed}, fmt.Errorf("notification: отправка оповещения: %w", sendErr)
 	}
+}
+
+// needsFallback — запись d закончилась без доставки по причине канала, и
+// доставку стоит переключить на следующий push-канал адресата (10d/05,
+// fallbackRule): окончательный отказ провайдера (токен недействителен,
+// попытки исчерпаны) либо канал к моменту отправки отозван или не
+// подтверждён. Подавление по правилу (окно тишины, отмена тревоги, вне
+// области действия) — не отказ: резерв не ставится.
+func needsFallback(d domain.Delivery) bool {
+	if d.Channel != domain.ChannelPush || d.UserID == uuid.Nil {
+		return false
+	}
+	switch d.Status {
+	case domain.StatusFailed:
+		return true
+	case domain.StatusSuppressed:
+		return d.SuppressionReason == domain.SuppressedChannelRevoked ||
+			d.SuppressionReason == domain.SuppressedChannelNotVerified
+	case domain.StatusQueued, domain.StatusSent, domain.StatusDelivered:
+		return false
+	default:
+		return false
+	}
+}
+
+// fallback ставит в транзакции отметки tx запись журнала и задание на
+// резервный push-канал адресата записи d (R2.7.3; TC-FR27a-01): первый из
+// reserve в порядке резидентности, по которому этому оповещению (тревога
+// и номер повтора) у адресата ещё не было записи. Возвращает провайдера
+// резерва; пусто — резерва нет либо он уже поставлен (повтор задания).
+func (s *Service) fallback(ctx context.Context, tx pgx.Tx, args Args, d domain.Delivery,
+	reserve []domain.ContactChannel) (domain.PushProvider, error) {
+	if !needsFallback(d) || len(reserve) == 0 {
+		return "", nil
+	}
+	alert := args.Ref()
+	existing, err := s.d.Deliveries.ForDispatch(ctx, tx, alert.Key())
+	if err != nil {
+		return "", err
+	}
+	tried := map[uuid.UUID]bool{d.ChannelID: true}
+	for _, e := range existing {
+		if e.UserID == d.UserID {
+			tried[e.ChannelID] = true
+		}
+	}
+	next, ok := push.Fallback(reserve, tried)
+	if !ok {
+		return "", nil
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return "", fmt.Errorf("notification: идентификатор доставки: %w", err)
+	}
+	if err := s.d.Deliveries.Record(ctx, tx, domain.NewAlertDelivery(id, alert, d.UserID, next)); err != nil {
+		return "", err
+	}
+	opts := Placement(alert.Severity)
+	if err := s.d.Queue.Enqueue(ctx, tx, Args{DeliveryID: id, TenantID: args.TenantID, AlertID: args.AlertID,
+		Alert: args.Alert}, &opts); err != nil {
+		return "", err
+	}
+	return next.PushProvider, nil
 }
 
 // inScope — получатель userID по-прежнему видит устройство тревоги a

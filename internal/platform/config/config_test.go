@@ -183,6 +183,8 @@ func TestLoad_FailFast(t *testing.T) {
 		{"ключ VAPID без закрытого и контакта", []string{"ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY=BIYS"}, true, "webpush: vapid_public_key, vapid_private_key и subject задаются вместе"},
 		{"контакт VAPID не mailto/https", []string{"ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY=a", "ALVEOLA_WEBPUSH__VAPID_PRIVATE_KEY=b",
 			"ALVEOLA_WEBPUSH__SUBJECT=ops@alveola.ru"}, true, "webpush.subject: ожидается mailto: или https:"},
+		{"проект RuStore Push без сервисного токена", []string{"ALVEOLA_RUSTORE_PUSH__PROJECT_ID=p"}, true, "rustore_push: project_id и service_token задаются вместе"},
+		{"адрес API FCM не URL", []string{"ALVEOLA_FCM__BASE_URL=fcm"}, true, "fcm.base_url: ожидается абсолютный URL"},
 		{"точка входа устройств без сертификата", []string{"ALVEOLA_PROVISIONING__ADDR=:8443"}, true, "provisioning.cert_file: обязательное значение, если задано Addr"},
 		{"точка входа устройств без наборов доверия", []string{"ALVEOLA_PROVISIONING__ADDR=:8443", "ALVEOLA_PROVISIONING__CERT_FILE=c",
 			"ALVEOLA_PROVISIONING__KEY_FILE=k"}, true, "provisioning.factory_ca_file: обязательное значение, если задано Addr"},

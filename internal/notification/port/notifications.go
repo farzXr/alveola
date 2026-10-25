@@ -25,9 +25,10 @@ type Notifications interface {
 	// сам; канал без подключённого провайдера (SMS до R3, push без ключей
 	// VAPID) — apperr.Invalid с пояснением; push без принятого
 	// предупреждения о трансграничной передаче — apperr.Invalid с
-	// указателем /consentVersion; неверный адрес —
-	// apperr.Invalid с указателем /address. Тот же адрес уже есть у
-	// пользователя — ответ с этим каналом (повтор безопасен), у
+	// указателем /consentVersion; push в организации не разрешён
+	// владельцем (GetPushPolicy, R2.7.3) — apperr.Conflict с пояснением;
+	// неверный адрес — apperr.Invalid с указателем /address. Тот же адрес
+	// уже есть у пользователя — ответ с этим каналом (повтор безопасен), у
 	// неподтверждённого код отправляется заново.
 	AddContactChannel(ctx context.Context, req AddContactChannelRequest) (AddContactChannelResponse, error)
 	// VerifyContactChannel подтверждает канал кодом из сообщения (FR-28a).
@@ -63,6 +64,21 @@ type Notifications interface {
 	// критических в окне тишины и версия ETag. Не настраивал — значения
 	// по умолчанию (все каналы, окна нет, критические — почтой).
 	GetChannelPreferences(ctx context.Context, req GetChannelPreferencesRequest) (GetChannelPreferencesResponse, error)
+	// GetPushPolicy — настройка push организации (EN-R2.7c, R2.7.3; 08,
+	// раздел 5.7, мера 3): разрешено ли участникам подключать push,
+	// решал ли это владелец, и действующий текст предупреждения
+	// владельцу. Владелец не решал — push разрешён, только если в
+	// организации уже есть действующие push-каналы (подписки до
+	// появления выключателя).
+	GetPushPolicy(ctx context.Context, req GetPushPolicyRequest) (GetPushPolicyResponse, error)
+	// SetPushPolicy включает либо выключает push в организации (только
+	// владелец — право проверяет Gateway). Включение — только с версией
+	// предупреждения владельцу OwnerPushNoticeVersion, иначе
+	// apperr.Invalid с указателем /ownerNoticeVersion. Выключение
+	// отзывает все push-каналы организации в той же транзакции
+	// (удаление подписок, мера 3) и возвращает их число. Повтор того же
+	// значения безопасен.
+	SetPushPolicy(ctx context.Context, req SetPushPolicyRequest) (SetPushPolicyResponse, error)
 	// SetChannelPreferences изменяет поля предпочтений из UpdateMask.
 	// Версия не совпала с IfMatch — apperr.PreconditionFailed; канал вне
 	// перечня, время окна не «ЧЧ:ММ», неизвестный часовой пояс, окно
@@ -291,6 +307,9 @@ type NotificationDelivery struct {
 	MaskedAddress     string
 	Status            DeliveryStatus
 	SuppressionReason SuppressionReason
+	// PushProvider — снимок провайдера push записи (R2.7.3); пусто — не
+	// push либо запись до R2.7.3.
+	PushProvider      PushProvider
 	ProviderMessageID string
 	FailureReason     string
 	Attempt           int32
@@ -304,6 +323,54 @@ type NotificationDelivery struct {
 type GetNotificationLogResponse struct {
 	Deliveries []NotificationDelivery
 	Page       PageResponse
+}
+
+// PushPolicy — alveola.notifications.v1.PushPolicy (R2.7.3, EN-R2.7c).
+type PushPolicy struct {
+	TenantID uuid.UUID
+	// Enabled — участники могут подключать push (с учётом правила «не
+	// решал»).
+	Enabled bool
+	// Decided — владелец включал либо выключал push; false — настройки
+	// нет.
+	Decided bool
+	// AcceptedNoticeVersion — версия предупреждения владельцу, принятая
+	// при последнем включении; пусто — не принималась.
+	AcceptedNoticeVersion string
+	// ChangedBy, ChangedAt — кто и когда изменил настройку; нулевые —
+	// не менялась.
+	ChangedBy uuid.UUID
+	ChangedAt time.Time
+}
+
+// GetPushPolicyRequest — alveola.notifications.v1.GetPushPolicyRequest.
+type GetPushPolicyRequest struct {
+	TenantID uuid.UUID
+}
+
+// GetPushPolicyResponse — alveola.notifications.v1.GetPushPolicyResponse.
+type GetPushPolicyResponse struct {
+	Policy PushPolicy
+}
+
+// SetPushPolicyRequest — alveola.notifications.v1.SetPushPolicyRequest.
+// Поле idempotency_key не перенесено: повтор отсекает Gateway, а
+// повторное значение ничего не меняет.
+type SetPushPolicyRequest struct {
+	TenantID uuid.UUID
+	// UserID — владелец, меняющий настройку.
+	UserID  uuid.UUID
+	Enabled bool
+	// OwnerNoticeVersion — версия принятого предупреждения владельцу;
+	// обязательна при включении.
+	OwnerNoticeVersion string
+}
+
+// SetPushPolicyResponse — alveola.notifications.v1.SetPushPolicyResponse.
+type SetPushPolicyResponse struct {
+	Policy PushPolicy
+	// RevokedChannels — отозвано push-каналов при выключении.
+	RevokedChannels int32
 }
 
 // PurgeTenantDataRequest — alveola.notifications.v1.PurgeTenantDataRequest (R1.5.3).

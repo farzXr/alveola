@@ -70,6 +70,25 @@ type Repo interface {
 	// Save сохраняет изменяемые поля канала: состояние подтверждения,
 	// моменты подтверждения и отзыва, шифротекст.
 	Save(ctx context.Context, tx pgx.Tx, c domain.ContactChannel) error
+	// AnyVerified — есть ли в организации подтверждённый канал вида channel
+	// (R2.7.3).
+	AnyVerified(ctx context.Context, tx pgx.Tx, channel domain.Channel) (bool, error)
+	// RevokeAllOfKind отзывает все действующие каналы вида channel в
+	// организации в момент at и возвращает их число (R2.7.3).
+	RevokeAllOfKind(ctx context.Context, tx pgx.Tx, channel domain.Channel, at time.Time) (int, error)
+}
+
+// Policies — настройка push организации (notifications.push_policies;
+// реализация — internal/notification/adapter/repo; R2.7.3, EN-R2.7c).
+// Методы работают в транзакции вызывающего с контекстом организации.
+type Policies interface {
+	// Get — настройка организации; found = false — владелец не решал.
+	Get(ctx context.Context, tx pgx.Tx) (domain.PushPolicy, bool, error)
+	// Upsert записывает настройку.
+	Upsert(ctx context.Context, tx pgx.Tx, p domain.PushPolicy) error
+	// Lock сериализует изменение настройки (shared = false) и добавление
+	// push-канала (shared = true) в организации до конца транзакции.
+	Lock(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, shared bool) error
 }
 
 // Keys — шифрование ключом организации (*crypto.TenantKeys). Методы
@@ -177,6 +196,10 @@ type Deps struct {
 	// Preferences — удаление предпочтений оповещений вместе с каналами
 	// пользователя (R1.6.4); nil — предпочтений нет.
 	Preferences PreferenceEraser
+	// Policies — настройка push организации (R2.7.3, EN-R2.7c); nil —
+	// выключателя нет и push разрешён всегда (наборы тестов модуля, не
+	// проверяющие выключатель). Сборка serve задаёт его всегда.
+	Policies Policies
 }
 
 // PreferenceEraser — удаление предпочтений оповещений пользователя в
@@ -221,6 +244,16 @@ func (m *Manager) AddContactChannel(ctx context.Context, req port.AddContactChan
 		return port.AddContactChannelResponse{}, apperr.InvalidInput(apperr.Violation{Pointer: "/consentVersion",
 			Detail: "Чтобы включить push, примите предупреждение о трансграничной передаче (версия " +
 				port.CrossBorderNoticeVersion + ").", Code: "consent-required"})
+	}
+	// Выключатель организации (R2.7.3, EN-R2.7c): проверка до разбора
+	// адреса — понятный отказ раньше ошибки формата. Повторная проверка
+	// — в транзакции вставки, под блокировкой настройки.
+	if req.Channel == domain.ChannelPush {
+		if err := m.d.Pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) error {
+			return m.pushAllowed(ctx, tx)
+		}); err != nil {
+			return port.AddContactChannelResponse{}, err
+		}
 	}
 	normalized, err := p.Normalize(req.Address)
 	if err != nil {
@@ -642,9 +675,23 @@ func (m *Manager) findActive(ctx context.Context, tenantID, userID uuid.UUID, ch
 }
 
 // insert сохраняет новый канал; одновременное добавление того же адреса
-// возвращает канал, сохранённый первым.
+// возвращает канал, сохранённый первым. Push-канал вставляется под
+// разделяемой блокировкой настройки push организации после повторной
+// проверки (R2.7.3): выключение, идущее одновременно, либо дождётся
+// вставки и отзовёт и этот канал, либо закончится раньше, и вставка
+// получит отказ.
 func (m *Manager) insert(ctx context.Context, c domain.ContactChannel) (domain.ContactChannel, error) {
-	err := m.d.Pool.InTenantTx(ctx, c.TenantID, func(tx pgx.Tx) error { return m.d.Repo.Insert(ctx, tx, c) })
+	err := m.d.Pool.InTenantTx(ctx, c.TenantID, func(tx pgx.Tx) error {
+		if c.Channel == domain.ChannelPush && m.d.Policies != nil {
+			if err := m.d.Policies.Lock(ctx, tx, c.TenantID, true); err != nil {
+				return err
+			}
+			if err := m.pushAllowed(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return m.d.Repo.Insert(ctx, tx, c)
+	})
 	if errors.Is(err, domain.ErrChannelExists) {
 		existing, found, err := m.findActive(ctx, c.TenantID, c.UserID, c.Channel, c.AddressMAC)
 		if err == nil && !found {

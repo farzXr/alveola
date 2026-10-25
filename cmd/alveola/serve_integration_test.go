@@ -266,15 +266,15 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	// (R0.8.3): отбору нужны порт модуля tenant и контактные каналы.
 	email, err := newEmail(cfg, newClock())
 	require.NoError(t, err)
-	webPush, err := newWebPush(cfg)
+	push, err := newPushProviders(cfg)
 	require.NoError(t, err)
-	contacts, err := newContactChannels(cfg, pool, keys, rdb, newRateLimiter(rdb, newClock()), newTenants(tenants), webPush,
+	contacts, err := newContactChannels(cfg, pool, keys, rdb, newRateLimiter(rdb, newClock()), newTenants(tenants), push,
 		newClock())
 	require.NoError(t, err)
 	// Отбор адресатов по области действия (R1.3.9) — встроенная
 	// реализация порта авторизации.
 	az := authz.NewEmbedded(tenants.RoleSource(), authz.Locators{Site: tenants.SiteLocator()})
-	_, err = newNotifications(pool, bus, notificationJobs, email, webPush, contacts, newNotificationPreferences(pool, newClock()),
+	_, err = newNotifications(pool, bus, notificationJobs, email, push, contacts, newNotificationPreferences(pool, newClock()),
 		newTenants(tenants), az, newClock(), tel)
 	require.NoError(t, err)
 	admin, err := newAdmin(pool, keys, newTenants(tenants), newClock(), tel)

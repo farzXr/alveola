@@ -8,9 +8,10 @@ import { createMobileApi } from '../api.ts';
 import { Root } from '../App.tsx';
 import { AuthManager } from '../auth/manager.ts';
 import { OidcClient, REFRESH_TOKEN_KEY, type AuthBackend } from '../auth/oidc.ts';
-import { ServicesProvider } from '../services.tsx';
+import { ServicesProvider, type PushService } from '../services.tsx';
 import { TEST_BASE_URL, mockFetch, type Handler } from './api.ts';
 import { fakeBackend, memoryStorage } from './auth.ts';
+import { fakePushService } from './push.ts';
 
 export const USER = {
   userId: 'u1',
@@ -30,6 +31,8 @@ export interface RenderOptions {
   /** Сохранённый сеанс: приложение входит без экрана входа. */
   signedIn?: boolean;
   backend?: AuthBackend;
+  /** Push телефона (R2.7.3); по умолчанию — RuStore и FCM доступны. */
+  push?: PushService;
 }
 
 export async function renderApp(routes: Record<string, Handler>, o: RenderOptions = {}) {
@@ -39,6 +42,7 @@ export async function renderApp(routes: Record<string, Handler>, o: RenderOption
   const oidc = new OidcClient({ issuer: 'https://kc.test/realms/alveola', clientId: 'alveola-mobile', backend, storage, now: () => 1_000_000 });
   const auth = new AuthManager(oidc);
   const server = mockFetch(routes);
+  const push = o.push ?? fakePushService();
   const api = createMobileApi({ baseUrl: TEST_BASE_URL, auth, fetch: server.fetch, newIdempotencyKey: () => 'idem-1' });
   // gcTime: Infinity — без таймеров сборки кэша, которые держали бы jest
   // после теста; кэш очищается после каждого теста (clients ниже).
@@ -49,11 +53,11 @@ export async function renderApp(routes: Record<string, Handler>, o: RenderOption
   const view = await render(
     <SafeAreaProvider initialMetrics={{ frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 0, left: 0, right: 0, bottom: 0 } }}>
       <QueryClientProvider client={queryClient}>
-        <ServicesProvider services={{ api, auth }}>
+        <ServicesProvider services={{ api, auth, push }}>
           <Root />
         </ServicesProvider>
       </QueryClientProvider>
     </SafeAreaProvider>,
   );
-  return { ...view, server, backend, storage, auth };
+  return { ...view, server, backend, storage, auth, push };
 }

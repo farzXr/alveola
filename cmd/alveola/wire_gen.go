@@ -122,7 +122,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	webPush, err := newWebPush(cfg)
+	pushProviders, err := newPushProviders(cfg)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -149,7 +149,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	tenant := newTenants(service2)
-	manager, err := newContactChannels(cfg, pool, tenantKeys, universalClient, limiter, tenant, webPush, clock)
+	manager, err := newContactChannels(cfg, pool, tenantKeys, universalClient, limiter, tenant, pushProviders, clock)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -167,7 +167,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, webPush, manager, preferencesService, tenant, authorizer, clock, telemetry)
+	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, pushProviders, manager, preferencesService, tenant, authorizer, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -358,7 +358,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	binder := newBinder(tenant, clock, logger)
 	exportLinks := newExportLinks(cfg, exportBucket)
 	platformHealth := newPlatformHealth(cfg, pool, clock)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth, activityLog)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth, activityLog, pushProviders)
 	if err != nil {
 		cleanup4()
 		cleanup3()

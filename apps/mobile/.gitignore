@@ -5,3 +5,5 @@
 # Вывод expo export.
 /dist/
 /.expo/
+# Вывод Gradle локальных модулей Expo (modules/alveola-push, R2.7.3).
+/modules/*/android/build/

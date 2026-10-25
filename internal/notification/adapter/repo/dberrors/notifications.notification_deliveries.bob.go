@@ -25,6 +25,20 @@ var NotificationDeliveryErrors = &notificationDeliveryErrors{
 		s:       "notification_deliveries_channel_check",
 	},
 
+	ErrCheckNotificationDeliveriesPushProviderChannelCheck: &CheckConstraintError{
+		schema:  "notifications",
+		table:   "notification_deliveries",
+		columns: []string{"push_provider", "channel"},
+		s:       "notification_deliveries_push_provider_channel_check",
+	},
+
+	ErrCheckNotificationDeliveriesPushProviderCheck: &CheckConstraintError{
+		schema:  "notifications",
+		table:   "notification_deliveries",
+		columns: []string{"push_provider"},
+		s:       "notification_deliveries_push_provider_check",
+	},
+
 	ErrCheckNotificationDeliveriesRepeatIndexCheck: &CheckConstraintError{
 		schema:  "notifications",
 		table:   "notification_deliveries",
@@ -67,6 +81,10 @@ type notificationDeliveryErrors struct {
 	ErrCheckNotificationDeliveriesAttemptCheck *CheckConstraintError
 
 	ErrCheckNotificationDeliveriesChannelCheck *CheckConstraintError
+
+	ErrCheckNotificationDeliveriesPushProviderChannelCheck *CheckConstraintError
+
+	ErrCheckNotificationDeliveriesPushProviderCheck *CheckConstraintError
 
 	ErrCheckNotificationDeliveriesRepeatIndexCheck *CheckConstraintError
 

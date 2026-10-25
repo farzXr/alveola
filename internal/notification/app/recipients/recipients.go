@@ -26,7 +26,9 @@
 // участников модуля tenant, а не хранится здесь (10d/02, Recipient:
 // «Email берётся из профиля IdP»). Плюс подтверждённые push-подписки
 // (R0.8.6). С R1.6.4 из них выбираются каналы по предпочтениям адресата
-// и окну «Не беспокоить» (10d/03; route).
+// и окну «Не беспокоить» (10d/03; route). С R2.7.3 push — один канал из
+// подтверждённых, первый в порядке резидентности провайдеров
+// (domain/push, 10d/05): остальные — резерв доставки при отказе.
 package recipients
 
 import (
@@ -42,6 +44,7 @@ import (
 
 	"alveola/internal/notification/domain"
 	"alveola/internal/notification/domain/prefs"
+	"alveola/internal/notification/domain/push"
 	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/authz"
 	"alveola/internal/platform/clock"
@@ -174,7 +177,7 @@ func (s *Selector) Select(ctx context.Context, a domain.AlertRef) ([]Recipient, 
 		if err != nil {
 			return nil, err
 		}
-		push, err := s.channels.VerifiedChannels(ctx, a.TenantID, m.UserID, domain.ChannelPush)
+		pushes, err := s.channels.VerifiedChannels(ctx, a.TenantID, m.UserID, domain.ChannelPush)
 		if err != nil {
 			return nil, err
 		}
@@ -182,7 +185,7 @@ func (s *Selector) Select(ctx context.Context, a domain.AlertRef) ([]Recipient, 
 		if !ok {
 			p = prefs.Default()
 		}
-		r := route(p, a.Severity, now, email, push)
+		r := route(p, a.Severity, now, email, pushes)
 		r.UserID = m.UserID
 		if len(r.Channels) > 0 || len(r.Suppressed) > 0 {
 			out = append(out, r)
@@ -192,8 +195,9 @@ func (s *Selector) Select(ctx context.Context, a domain.AlertRef) ([]Recipient, 
 }
 
 // route — каналы адресата по решению prefs.Decide (10d/03, 10d/04):
-// контакты включённых видов (почта — адрес учётной записи, push — каждая
-// подтверждённая подписка; SMS на R1 нет); в окне тишины некритическое —
+// контакты включённых видов (почта — адрес учётной записи, push — один
+// подтверждённый канал по порядку резидентности провайдеров, push.Select,
+// R2.7.3; SMS на R1 нет); в окне тишины некритическое —
 // подавлено по тем же каналам (запись журнала с причиной), критическое —
 // одним выбранным видом. Критическое оповещение, которому по
 // предпочтениям не нашлось ни одного контакта (выбранный вид без
@@ -202,7 +206,7 @@ func (s *Selector) Select(ctx context.Context, a domain.AlertRef) ([]Recipient, 
 // критическое нельзя (FR-30a). Некритическое без каналов не доставляется
 // и записи не получает: пользователь сам выключил эти каналы (FR-28).
 func route(p prefs.Preferences, sev domain.Severity, at time.Time, email domain.ContactChannel,
-	push []domain.ContactChannel) Recipient {
+	pushes []domain.ContactChannel) Recipient {
 	d := prefs.Decide(p, sev, at)
 	var chosen []domain.ContactChannel
 	for _, c := range d.Channels {
@@ -210,7 +214,9 @@ func route(p prefs.Preferences, sev domain.Severity, at time.Time, email domain.
 		case domain.ChannelEmail:
 			chosen = append(chosen, email)
 		case domain.ChannelPush:
-			chosen = append(chosen, push...)
+			if pc, ok := push.Select(pushes); ok {
+				chosen = append(chosen, pc)
+			}
 		case domain.ChannelSMS:
 		}
 	}

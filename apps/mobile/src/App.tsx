@@ -18,6 +18,8 @@ import { AlertsScreen } from './screens/AlertsScreen.tsx';
 import { DashboardScreen } from './screens/DashboardScreen.tsx';
 import { DeviceScreen } from './screens/DeviceScreen.tsx';
 import { LoginScreen } from './screens/LoginScreen.tsx';
+import { PushListener } from './push/PushListener.tsx';
+import { fcmTransport, prepareNotifications, requestNotificationPermission, ruStoreTransport } from './push/transport.ts';
 import { ProfileScreen } from './screens/ProfileScreen.tsx';
 import { ServicesProvider, useServices, useSession, type Services } from './services.tsx';
 import { colors, space } from './theme.ts';
@@ -32,7 +34,17 @@ export function createServices(): Services {
     storage: secureStorage,
   });
   const auth = new AuthManager(oidc);
-  return { auth, api: createMobileApi({ baseUrl: config.apiBaseUrl, auth }) };
+  return {
+    auth,
+    api: createMobileApi({ baseUrl: config.apiBaseUrl, auth }),
+    push: {
+      // Порядок — резидентность (10d/05): RuStore Push раньше FCM.
+      transports: [ruStoreTransport(), fcmTransport()],
+      storage: secureStorage,
+      requestPermission: requestNotificationPermission,
+      prepare: prepareNotifications,
+    },
+  };
 }
 
 export function createQueryClient(): QueryClient {
@@ -125,12 +137,13 @@ function Main({ user, orgId }: { user: CurrentUser; orgId: string }) {
   } else if (nav.tab === 'alerts') {
     screen = <AlertsScreen orgId={orgId} />;
   } else if (nav.tab === 'profile') {
-    screen = <ProfileScreen user={user} />;
+    screen = <ProfileScreen user={user} orgId={orgId} />;
   } else {
     screen = <DashboardScreen orgId={orgId} />;
   }
   return (
     <View style={styles.root}>
+      <PushListener orgId={orgId} />
       {route !== undefined && (
         <Pressable accessibilityRole="button" onPress={() => nav.back()} style={styles.back}>
           <Text style={styles.backText}>‹ Назад</Text>

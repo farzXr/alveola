@@ -32,6 +32,23 @@ export const ALERT = {
 };
 
 /** Сервер организации из одного устройства с одной активной тревогой. */
+export const PUSH_NOTICE = 'Push-уведомления доставляются через RuStore Push, Firebase Cloud Messaging…';
+
+export const PUSH_CONFIG = {
+  providers: ['rustore', 'webpush', 'fcm'],
+  organizationEnabled: true,
+  webPush: null,
+  crossBorderNotice: { version: '2026-10-push-2', text: PUSH_NOTICE },
+};
+
+export const EMAIL_CHANNEL = {
+  id: 'ch-email',
+  channel: 'email',
+  pushProvider: null,
+  maskedAddress: 'o***@example.ru',
+  verificationStatus: 'verified',
+};
+
 export function orgRoutes(extra: Record<string, Handler> = {}): Record<string, Handler> {
   return {
     'GET /me': () => json(200, USER),
@@ -40,6 +57,9 @@ export function orgRoutes(extra: Record<string, Handler> = {}): Record<string, H
     'GET /organizations/org1/devices/status': () => json(200, { items: [{ deviceId: 'd1', status: 'online' }] }),
     'GET /organizations/org1/alerts': () => json(200, { items: [ALERT] }),
     'GET /organizations/org1/alerts/a1': () => json(200, ALERT),
+    // Push телефона (R2.7.3): включён владельцем, RuStore и FCM подключены.
+    'GET /organizations/org1/notifications/push-config': () => json(200, PUSH_CONFIG),
+    'GET /organizations/org1/notifications/channels': () => json(200, { items: [EMAIL_CHANNEL], nextCursor: null }),
     ...extra,
   };
 }

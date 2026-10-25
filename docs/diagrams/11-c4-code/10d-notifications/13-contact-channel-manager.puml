@@ -26,6 +26,33 @@ package "internal/notification/app/channels" #E8F5E9 {
         +Verify(ctx, CallContext, ChannelID, code string) (ContactChannel, error)
         +Revoke(ctx, CallContext, ChannelID) error
         +List(ctx, CallContext, UserID) ([]ContactChannel, error)
+        +GetPushPolicy(ctx, tenant) (PushPolicy, error)
+        +SetPushPolicy(ctx, tenant, owner, enabled,
+                       noticeVersion) (PushPolicy, revoked, error)
+    }
+
+    class pushPolicyRule <<rule>> {
+        --
+        Выключатель push организации
+        (R2.7.3, EN-R2.7c; таблица
+        notifications.push_policies)
+        --
+        Строки нет и push-каналов нет —
+        добавление PUSH: 409 до решения
+        владельца; строки нет, а канал
+        есть — разрешено (подписки до
+        R2.7.3). Выключено — 409.
+        Включение — только с версией
+        предупреждения владельцу (422
+        /ownerNoticeVersion без неё).
+        Выключение отзывает все
+        push-каналы организации.
+        --
+        Добавление канала берёт
+        разделяемую рекомендательную
+        блокировку организации и
+        перепроверяет настройку; смена
+        настройки — исключительную
     }
 
     class AddInput <<struct>> {
@@ -177,6 +204,7 @@ ContactChannel --> VerificationStatus
 ContactChannel ..> macNotHashRule
 ContactChannel ..> addressKeyRule
 Manager ..> ownershipRule
+Manager ..> pushPolicyRule
 
 note right of ContactChannel
   Адрес хранится целиком — иначе

@@ -26,7 +26,7 @@
 openapi: 3.1.0
 info:
   title: Alveola Public API
-  version: "1.3.39"
+  version: "1.3.40"
   description: >
     Публичный API платформы Alveola. Транспорт — только REST
     (решение Р-1); GraphQL исключён из объёма.
@@ -1577,6 +1577,16 @@ paths:
       x-required-permission: self
       tags: [notifications]
       summary: Добавить контактный канал; требует подтверждения владения (FR-28a)
+      description: >
+        Канал push — подписка браузера (webpush) либо токен устройства
+        мобильного приложения (rustore, fcm, apns; R2.7.3): это и есть
+        регистрация токена устройства. Код подтверждения приходит по
+        самому каналу — сообщением push с данными type =
+        channel_verification, channelId и code; клиент вызывает
+        verifyContactChannel. Push добавляется, только если владелец
+        организации разрешил его (getPushPolicy.enabled) — иначе 409 с
+        пояснением; провайдер, не подключённый на сервере
+        (getPushConfig.providers), — 422.
       parameters:
         - $ref: '#/components/parameters/OrgId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -1603,6 +1613,8 @@ paths:
                     Обязателен при channel = push (FR-27a). Для sms
                     должен отсутствовать. Выводить провайдера из
                     формата токена нельзя — это неявно и ненадёжно.
+                    Приложение для Android регистрирует rustore, если на
+                    устройстве доступен RuStore Push, иначе fcm (R2.7.3).
                 consentVersion:
                   type: string
                   description: >
@@ -1678,7 +1690,11 @@ paths:
         предупреждения о трансграничной передаче с версией: клиент
         показывает его до подписки, а версию принятого текста передаёт
         при добавлении канала (createContactChannel, consentVersion;
-        NFR-COMPL-3). webPush = null — канал push на сервере выключен.
+        NFR-COMPL-3). webPush = null — Web Push на сервере выключен.
+        providers — провайдеры push, подключённые на сервере (R2.7.3):
+        приложение регистрирует токен только подключённого;
+        organizationEnabled — разрешил ли push владелец организации
+        (getPushPolicy): false — клиент подписку не предлагает.
         Как и операции своих каналов, доступна любому участнику
         организации — с ролью организации или хотя бы одной площадки.
       parameters:
@@ -1692,6 +1708,77 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /organizations/{orgId}/notifications/push-policy:
+    get:
+      operationId: getPushPolicy
+      x-required-permission: organization.manage_billing
+      tags: [notifications]
+      summary: Настройка push организации и предупреждение владельцу (EN-R2.7c)
+      description: >
+        Разрешено ли участникам подключать push и действующий текст
+        предупреждения владельцу об обязанностях оператора персональных
+        данных при трансграничной передаче (08-threat-model…, раздел 5.7,
+        мера 3; R2.7.3). decided = false — владелец ещё не решал: push
+        разрешён, только если в организации уже есть подтверждённые
+        push-каналы; канал, ожидающий подтверждения, первую подписку не
+        открывает. Право — organization.manage_billing (только Owner):
+        решение о трансграничной передаче принимает оператор. Участникам
+        признак разрешения отдаёт getPushConfig.
+      parameters:
+        - $ref: '#/components/parameters/OrgId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PushPolicy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    put:
+      operationId: updatePushPolicy
+      x-required-permission: organization.manage_billing
+      tags: [notifications]
+      summary: Включить или выключить push в организации (EN-R2.7c)
+      description: >
+        Включение — только с версией принятого предупреждения владельцу
+        (ownerNotice.version из getPushPolicy), иначе 422 с указателем
+        /ownerNoticeVersion. Выключение в той же транзакции отзывает все
+        push-каналы участников организации (подписки браузеров и токены
+        устройств) и запрещает новые; оповещения продолжают приходить
+        гарантированным каналом — электронной почтой. Повтор того же
+        значения ничего не меняет.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/OrgId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+                ownerNoticeVersion:
+                  type: string
+                  description: Обязательна при enabled = true.
+      responses:
+        '200':
+          description: Настройка сохранена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PushPolicy' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/IdempotencyConflict' }
+        '422': { $ref: '#/components/responses/ValidationProblem' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /organizations/{orgId}/subscription:
@@ -4654,6 +4741,15 @@ components:
             и пользователем ещё не является: приглашённый (письмо-приглашение,
             FR-7); у записей до R0.8.3 — адрес из конфигурации скелета.
         channel: { type: string, enum: [email, push, sms] }
+        pushProvider:
+          type: [string, 'null']
+          enum: [apns, fcm, rustore, hms, webpush, null]
+          description: >
+            Провайдер push на момент постановки записи (R2.7.3): после
+            окончательного отказа провайдера доставка переключается на
+            следующий push-канал адресата, и журнал показывает обе записи.
+            null — канал не push либо запись до R2.7.3 (тогда провайдер
+            был один — webpush).
         maskedAddress: { type: string, examples: ["a***@example.com"] }
         status: { type: string, enum: [queued, sent, delivered, failed, suppressed] }
         suppressionReason:
@@ -4739,11 +4835,13 @@ components:
           enum: [apns, fcm, rustore, hms, webpush, null]
           description: >
             Провайдер доставки push (FR-27a); заполняется только при
-            channel = push. При наличии нескольких подтверждённых
-            токенов приоритет отдаётся провайдеру без трансграничной
-            передачи (webpush, rustore), трансграничный используется
-            как резервный — требование NFR-COMPL-2, реализованное как
-            поведение системы.
+            channel = push. Оповещение уходит по одному подтверждённому
+            push-каналу пользователя — первому в порядке rustore (без
+            трансграничной передачи), webpush (содержимое зашифровано
+            ключом браузера), apns, fcm, hms; при отказе провайдера — по
+            следующему (NFR-COMPL-2, реализованное как поведение системы;
+            10d/05). Прежняя редакция относила webpush к каналам без
+            трансграничной передачи — неверно (08-threat-model…, раздел 5.7).
         maskedAddress:
           type: string
           description: >
@@ -4766,8 +4864,17 @@ components:
 
     PushConfig:
       type: object
-      required: [webPush, crossBorderNotice]
+      required: [webPush, crossBorderNotice, providers, organizationEnabled]
       properties:
+        providers:
+          type: array
+          description: Провайдеры push, подключённые на сервере (R2.7.3).
+          items: { type: string, enum: [apns, fcm, rustore, hms, webpush] }
+        organizationEnabled:
+          type: boolean
+          description: >
+            Владелец организации разрешил push (getPushPolicy.enabled);
+            false — createContactChannel с channel = push отвечает 409.
         webPush:
           type: [object, 'null']
           required: [vapidPublicKey]
@@ -4780,6 +4887,41 @@ components:
         crossBorderNotice:
           type: object
           required: [version, text]
+          properties:
+            version: { type: string }
+            text: { type: string }
+
+    PushPolicy:
+      type: object
+      required: [enabled, decided, ownerNotice]
+      description: >
+        Настройка push организации (EN-R2.7c, R2.7.3;
+        08-threat-model…, раздел 5.7, мера 3).
+      properties:
+        enabled:
+          type: boolean
+          description: Участники могут подключать push.
+        decided:
+          type: boolean
+          description: >
+            Владелец включал или выключал push. false — не решал: enabled
+            = true, только если в организации уже есть подтверждённые
+            push-каналы (подписки, оформленные до появления настройки).
+        acceptedNoticeVersion:
+          type: [string, 'null']
+          description: Версия предупреждения, принятая при последнем включении.
+        changedAt: { type: [string, 'null'], format: date-time }
+        changedBy:
+          type: [string, 'null']
+          format: uuid
+          description: Владелец, изменивший настройку последним.
+        ownerNotice:
+          type: object
+          required: [version, text]
+          description: >
+            Действующий текст предупреждения владельцу: обязанности
+            оператора персональных данных при трансграничной передаче
+            (ст. 12 152-ФЗ). Новая версия текста не выключает push.
           properties:
             version: { type: string }
             text: { type: string }
@@ -5467,3 +5609,18 @@ components:
 #       описания actorId, actorDisplayName, reasonCode. Новая схема
 #       ActivityAction; plan.changed, data_deletion.requested и
 #       retention.cleanup — зарезервированы (описание схемы).
+#
+# v1.3.40 Push мобильного приложения и выключатель push организации
+#       (R2.7.3), 2026-10-25:
+#       getPushPolicy, updatePushPolicy — новые операции, право
+#       organization.manage_billing (только Owner): настройка push
+#       организации и предупреждение владельцу до первой подписки
+#       (EN-R2.7c; 08-threat-model…, раздел 5.7, мера 3), выключение
+#       отзывает push-каналы организации; новая схема PushPolicy;
+#       PushConfig — providers (подключённые провайдеры) и
+#       organizationEnabled (обязательные); NotificationDelivery.pushProvider
+#       — снимок провайдера (G2-36); createContactChannel — описание
+#       регистрации токена устройства, 409 при выключенном push,
+#       выбор rustore или fcm приложением; описание
+#       ContactChannel.pushProvider исправлено (webpush — с
+#       трансграничной передачей, порядок выбора и переключение).

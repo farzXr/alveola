@@ -94,7 +94,8 @@ type Tenants struct {
 // организации audit.activity_log (R2.7.1), ключ организации platform.tenant_keys и
 // контактный канал владельца notifications.contact_channels (R0.8.1) и
 // его предпочтения оповещений notifications.notification_preferences
-// (R1.6.4), настройки федерации profiles.sso_configs (R1.8.3), номер события тревоги notifications.alert_progress (R0.8.4), строки
+// (R1.6.4), настройка push организации notifications.push_policies
+// (R2.7.3), настройки федерации profiles.sso_configs (R1.8.3), номер события тревоги notifications.alert_progress (R0.8.4), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -372,6 +373,14 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		INSERT INTO notifications.notification_preferences (tenant_id, user_id, enabled_channels, dnd_from, dnd_to,
 		                                                    dnd_timezone, critical_channel_during_dnd, updated_at)
 		VALUES ($1, $2, '["EMAIL"]', '22:00', '07:00', 'Europe/Moscow', 'EMAIL', now())`, tenant.ID, ownerID); err != nil {
+		return err
+	}
+
+	// Настройка push организации (R2.7.3, EN-R2.7c): владелец включил
+	// push, приняв предупреждение версии notification/port.OwnerPushNoticeVersion.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO notifications.push_policies (tenant_id, enabled, owner_notice_version, changed_by_user_id, changed_at)
+		VALUES ($1, true, '2026-10-owner-push-1', $2, now())`, tenant.ID, ownerID); err != nil {
 		return err
 	}
 

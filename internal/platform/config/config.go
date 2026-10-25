@@ -49,6 +49,12 @@ type Config struct {
 	KeycloakAdmin KeycloakAdmin `koanf:"keycloak_admin"`
 	// WebPush — канал Web Push (R0.8.6).
 	WebPush WebPush `koanf:"webpush"`
+	// RuStorePush — канал push приложения Android через RuStore Push
+	// (R2.7.3).
+	RuStorePush RuStorePush `koanf:"rustore_push"`
+	// FCM — канал push приложения Android через Firebase Cloud Messaging
+	// (R2.7.3).
+	FCM FCM `koanf:"fcm"`
 	// Bus — внутрипроцессная шина событий (R0.2.9; размер пула
 	// обработчиков — R0.10.3).
 	Bus Bus `koanf:"bus"`
@@ -304,6 +310,43 @@ type WebPush struct {
 	// Subject — контакт оператора сервера приложения для службы push
 	// (утверждение sub JWT VAPID): mailto: или https:.
 	Subject string `koanf:"subject"`
+}
+
+// RuStorePush — отправка push приложению Android через RuStore Push
+// (R2.7.3; FR-27a, US-606; C4 L4 10d/10-push-adapters.puml): провайдер
+// в юрисдикции РФ, приоритет 0 (08-threat-model…, раздел 5.7). API —
+// POST {base_url}/v1/projects/{project_id}/messages:send с сервисным
+// токеном проекта в заголовке Authorization
+// (https://www.rustore.ru/help/sdk/push-notifications/send-push-notifications).
+// project_id и service_token задаются вместе; оба пусты — провайдер
+// выключен: токен RuStore добавить нельзя.
+type RuStorePush struct {
+	// ProjectID — идентификатор проекта push в консоли RuStore
+	// («Push-уведомления → Проекты»); тот же идентификатор знает
+	// приложение (app.config.ts, ALVEOLA_RUSTORE_PROJECT_ID).
+	ProjectID string `koanf:"project_id"`
+	// ServiceToken — сервисный токен проекта.
+	ServiceToken Secret `koanf:"service_token"`
+	// BaseURL — адрес API (https://vkpns.rustore.ru); в тестах — поддельный
+	// сервер.
+	BaseURL string `koanf:"base_url" validate:"required,url"`
+}
+
+// FCM — отправка push приложению Android через Firebase Cloud Messaging
+// HTTP v1 (R2.7.3; FR-27a): резервный провайдер для устройств без
+// RuStore, трансграничная передача (08-threat-model…, раздел 5.7). API —
+// POST {base_url}/v1/projects/{project_id}/messages:send с токеном OAuth
+// 2.0 сервисного аккаунта Firebase (область firebase.messaging; JWT
+// RS256, RFC 7523), https://firebase.google.com/docs/cloud-messaging/send/v1-api.
+// Пусто — провайдер выключен.
+type FCM struct {
+	// ServiceAccount — ключ сервисного аккаунта Firebase: JSON целиком
+	// (project_id, client_email, private_key, private_key_id, token_uri),
+	// как его выдаёт консоль Google Cloud. Проверяется при запуске serve.
+	ServiceAccount Secret `koanf:"service_account"`
+	// BaseURL — адрес API (https://fcm.googleapis.com); в тестах —
+	// поддельный сервер. Адрес выдачи токена OAuth — token_uri ключа.
+	BaseURL string `koanf:"base_url" validate:"required,url"`
 }
 
 // Bus — внутрипроцессная шина событий R0–R1 (outbox и очередь river,
@@ -596,6 +639,8 @@ func defaults() map[string]any {
 		"smtp.addr":                "localhost:1025",
 		"smtp.from":                "noreply@alveola.local",
 		"smtp.tls":                 "none",
+		"rustore_push.base_url":    "https://vkpns.rustore.ru",
+		"fcm.base_url":             "https://fcm.googleapis.com",
 		"redis.addr":               "localhost:6379",
 		"redis.db":                 0,
 		"session.cookie_name":      "__Host-sid",

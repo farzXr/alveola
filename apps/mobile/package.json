@@ -20,6 +20,7 @@
     "expo-auth-session": "catalog:",
     "expo-constants": "catalog:",
     "expo-crypto": "catalog:",
+    "expo-notifications": "catalog:",
     "expo-secure-store": "catalog:",
     "expo-status-bar": "catalog:",
     "expo-web-browser": "catalog:",

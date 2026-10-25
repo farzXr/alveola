@@ -2,6 +2,7 @@ package httpin
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"alveola/api"
@@ -135,13 +136,21 @@ func (s *Server) RemoveContactChannel(ctx context.Context, req api.RemoveContact
 // трансграничной передаче с версией (US-903, NFR-COMPL-3;
 // x-required-permission self: параметры нужны для подписки любому
 // участнику, в том числе с ролями только на площадках, R1.3.8). Ключа
-// нет — webPush null: канал push на сервере выключен, клиент кнопку
-// подписки не показывает.
+// нет — webPush null: Web Push на сервере выключен, клиент кнопку
+// подписки браузера не показывает. С R2.7.3 — подключённые провайдеры
+// (приложение регистрирует токен только подключённого) и разрешение
+// владельца организации (organizationEnabled): без него клиент подписку
+// не предлагает, а добавление канала отвечает 409.
 func (s *Server) GetPushConfig(ctx context.Context, _ api.GetPushConfigRequestObject) (api.GetPushConfigResponseObject, error) {
-	if _, err := s.member(ctx); err != nil {
+	tc, err := s.member(ctx)
+	if err != nil {
 		return nil, err
 	}
-	var out api.PushConfig
+	policy, err := s.notifications.GetPushPolicy(ctx, notificationport.GetPushPolicyRequest{TenantID: tc.TenantID})
+	if err != nil {
+		return nil, err
+	}
+	out := api.PushConfig{OrganizationEnabled: policy.Policy.Enabled, Providers: s.providers()}
 	out.CrossBorderNotice.Version = notificationport.CrossBorderNoticeVersion
 	out.CrossBorderNotice.Text = notificationport.CrossBorderNoticeText
 	if s.webPushKey != "" {
@@ -150,6 +159,24 @@ func (s *Server) GetPushConfig(ctx context.Context, _ api.GetPushConfigRequestOb
 		}{VapidPublicKey: s.webPushKey}
 	}
 	return api.GetPushConfig200JSONResponse(out), nil
+}
+
+// providers — подключённые провайдеры push в типах контракта, в порядке
+// резидентности (domain/push): клиенту безразличен, но ответ стабилен.
+// Перечень не задан — только Web Push, если задан его ключ.
+func (s *Server) providers() []api.PushConfigProviders {
+	list := s.pushProviders
+	if list == nil && s.webPushKey != "" {
+		list = []notificationport.PushProvider{notificationport.PushWebPush}
+	}
+	out := make([]api.PushConfigProviders, 0, len(list))
+	for _, p := range []notificationport.PushProvider{notificationport.PushRuStore, notificationport.PushWebPush,
+		notificationport.PushAPNS, notificationport.PushFCM, notificationport.PushHMS} {
+		if slices.Contains(list, p) {
+			out = append(out, api.PushConfigProviders(strings.ToLower(string(p))))
+		}
+	}
+	return out
 }
 
 // contactChannel — канал в типах контракта. Полного адреса нет: только

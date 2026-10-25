@@ -75,6 +75,8 @@ var rateClasses = map[string]rl.Class{
 	"GET /organizations/{orgId}/notifications/preferences":                  rl.ClassNormal, // getNotificationPreferences
 	"PUT /organizations/{orgId}/notifications/preferences":                  rl.ClassNormal, // updateNotificationPreferences
 	"GET /organizations/{orgId}/notifications/push-config":                  rl.ClassNormal, // getPushConfig
+	"GET /organizations/{orgId}/notifications/push-policy":                  rl.ClassNormal, // getPushPolicy
+	"PUT /organizations/{orgId}/notifications/push-policy":                  rl.ClassNormal, // updatePushPolicy
 	"GET /organizations/{orgId}/rules":                                      rl.ClassNormal, // listRules
 	"POST /organizations/{orgId}/rules":                                     rl.ClassNormal, // createRule
 	"DELETE /organizations/{orgId}/rules/{ruleId}":                          rl.ClassNormal, // deleteRule

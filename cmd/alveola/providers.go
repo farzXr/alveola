@@ -572,14 +572,15 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
 	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
 	links httpin.ExportLinks, prov Provisioning, health adminport.PlatformHealth,
-	activity adminport.ActivityLog) (PublicServer, error) {
+	activity adminport.ActivityLog, push *PushProviders) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
 		Provisioning: prov.Port, Notifications: notifications, WebPushPublicKey: cfg.WebPush.VAPIDPublicKey,
-		Authz: authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links, Identity: identity,
+		PushProviders: push.List(),
+		Authz:         authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links, Identity: identity,
 		Activity: activity,
 	})
 	public := bff.Public()
@@ -1060,11 +1061,13 @@ func newNotificationJobs(pool *pg.Pool, logger *slog.Logger) (*NotificationJobs,
 // обратный запрос не кэширует). Каналы адресата — по его предпочтениям и
 // окну «Не беспокоить» (R1.6.4).
 func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sender *notificationemail.Adapter,
-	wp *notificationpush.WebPush, ch *notificationchannels.Manager, prefs *notificationpreferences.Service,
+	push *PushProviders, ch *notificationchannels.Manager, prefs *notificationpreferences.Service,
 	tenants tenantport.Tenant, az authz.Authorizer, clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
 	senders := map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender}
-	if wp != nil {
-		senders[notificationdomain.ChannelPush] = wp // R0.8.6: подтверждённые push-подписки
+	if d := push.Dispatcher(); d != nil {
+		// R0.8.6 — подписки браузеров, R2.7.3 — токены приложения: один
+		// отправитель канала, адаптер — по провайдеру записи.
+		senders[notificationdomain.ChannelPush] = d
 	}
 	lookup, ok := az.(authz.SubjectLookup)
 	if !ok {
@@ -1119,24 +1122,21 @@ func newTenantKeys(cfg config.Config, pool *pg.Pool) (*crypto.TenantKeys, error)
 // адреса — шифротекстом ключом организации, поиск дубликатов — по
 // имитовставке с ключом crypto.hmac_key, коды подтверждения — в Redis,
 // попытки — ограничителем частоты. Адрес учётной записи участника — из
-// порта модуля tenant. Провайдер канала, добавляемого пользователем,
-// — Web Push (R0.8.6), если заданы ключи VAPID.
+// порта модуля tenant. Провайдеры канала, добавляемого пользователем, —
+// подключённые провайдеры push (PushProviders: Web Push — R0.8.6,
+// RuStore Push и FCM — R2.7.3); добавление push — по настройке push
+// организации (R2.7.3, EN-R2.7c).
 func newContactChannels(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKeys, rdb redis.UniversalClient,
-	limiter *ratelimit.Limiter, tenants tenantport.Tenant, wp *notificationpush.WebPush,
+	limiter *ratelimit.Limiter, tenants tenantport.Tenant, push *PushProviders,
 	clk clock.Clock) (*notificationchannels.Manager, error) {
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
 	if err != nil {
 		return nil, err
 	}
-	providers := map[notificationchannels.ProviderKey]notificationchannels.Provider{}
-	if wp != nil {
-		providers[notificationchannels.ProviderKey{Channel: notificationdomain.ChannelPush,
-			Push: notificationdomain.PushWebPush}] = wp
-	}
 	return notificationchannels.New(notificationchannels.Deps{
 		Pool: pool, Repo: notificationrepo.NewChannels(), Keys: keys, MAC: mac,
-		Codes: notificationcache.NewCodes(rdb), Attempts: limiter, Members: tenants, Providers: providers, Clock: clk,
-		Preferences: notificationrepo.NewPreferences(),
+		Codes: notificationcache.NewCodes(rdb), Attempts: limiter, Members: tenants, Providers: push.ChannelProviders(),
+		Clock: clk, Preferences: notificationrepo.NewPreferences(), Policies: notificationrepo.NewPolicies(),
 	}), nil
 }
 
@@ -1147,16 +1147,97 @@ func newNotificationPreferences(pool *pg.Pool, clk clock.Clock) *notificationpre
 	return notificationpreferences.New(pool, notificationrepo.NewPreferences(), notificationrepo.NewChannels(), clk)
 }
 
-// newWebPush — провайдер Web Push модуля Notifications (R0.8.6): канал
-// push веб-клиента и PWA. Ключи VAPID не заданы — канал выключен (nil):
-// push-подписку добавить нельзя, оповещения идут почтой. Пара ключей
-// проверяется здесь, при запуске.
-func newWebPush(cfg config.Config) (*notificationpush.WebPush, error) {
+// PushProviders — подключённые провайдеры push модуля Notifications:
+// Web Push (R0.8.6) — канал веб-клиента и PWA; RuStore Push и FCM
+// (R2.7.3) — каналы приложения для Android. Выключенный конфигурацией
+// провайдер — nil: канал с ним добавить нельзя, оповещения идут
+// остальными каналами.
+type PushProviders struct {
+	WebPush *notificationpush.WebPush
+	RuStore *notificationpush.RuStore
+	FCM     *notificationpush.FCM
+}
+
+// newPushProviders — провайдеры по разделам webpush, rustore_push и fcm.
+// Ключи проверяются здесь, при запуске: пара VAPID, поля ключа
+// сервисного аккаунта FCM.
+func newPushProviders(cfg config.Config) (*PushProviders, error) {
+	var p PushProviders
 	wp, err := notificationpush.New(cfg.WebPush, notificationpush.Config{})
-	if errors.Is(err, notificationpush.ErrNotConfigured) {
-		return nil, nil
+	switch {
+	case err == nil:
+		p.WebPush = wp
+	case !errors.Is(err, notificationpush.ErrNotConfigured):
+		return nil, err
 	}
-	return wp, err
+	rs, err := notificationpush.NewRuStore(cfg.RuStorePush, nil)
+	switch {
+	case err == nil:
+		p.RuStore = rs
+	case !errors.Is(err, notificationpush.ErrRuStoreNotConfigured):
+		return nil, err
+	}
+	fcm, err := notificationpush.NewFCM(cfg.FCM, nil)
+	switch {
+	case err == nil:
+		p.FCM = fcm
+	case !errors.Is(err, notificationpush.ErrFCMNotConfigured):
+		return nil, err
+	}
+	return &p, nil
+}
+
+// senders — подключённые провайдеры как отправители.
+func (p *PushProviders) senders() map[notificationdomain.PushProvider]notificationdelivery.Sender {
+	out := map[notificationdomain.PushProvider]notificationdelivery.Sender{}
+	if p.WebPush != nil {
+		out[notificationdomain.PushWebPush] = p.WebPush
+	}
+	if p.RuStore != nil {
+		out[notificationdomain.PushRuStore] = p.RuStore
+	}
+	if p.FCM != nil {
+		out[notificationdomain.PushFCM] = p.FCM
+	}
+	return out
+}
+
+// Dispatcher — отправитель канала push (10d/10); nil — ни одного
+// провайдера: канал push выключен.
+func (p *PushProviders) Dispatcher() *notificationpush.Dispatcher {
+	s := p.senders()
+	if len(s) == 0 {
+		return nil
+	}
+	return notificationpush.NewDispatcher(s)
+}
+
+// ChannelProviders — способы доставки канала push для менеджера
+// каналов: проверка адреса, маска, код подтверждения.
+func (p *PushProviders) ChannelProviders() map[notificationchannels.ProviderKey]notificationchannels.Provider {
+	out := map[notificationchannels.ProviderKey]notificationchannels.Provider{}
+	key := func(pp notificationdomain.PushProvider) notificationchannels.ProviderKey {
+		return notificationchannels.ProviderKey{Channel: notificationdomain.ChannelPush, Push: pp}
+	}
+	if p.WebPush != nil {
+		out[key(notificationdomain.PushWebPush)] = p.WebPush
+	}
+	if p.RuStore != nil {
+		out[key(notificationdomain.PushRuStore)] = p.RuStore
+	}
+	if p.FCM != nil {
+		out[key(notificationdomain.PushFCM)] = p.FCM
+	}
+	return out
+}
+
+// List — подключённые провайдеры (getPushConfig.providers).
+func (p *PushProviders) List() []notificationport.PushProvider {
+	out := []notificationport.PushProvider{}
+	for pp := range p.senders() {
+		out = append(out, pp)
+	}
+	return out
 }
 
 // newNotificationPort — входящий порт модуля Notifications для Gateway:

@@ -189,7 +189,8 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		aggregationhistory.New(reader, tenants, clk), aggregationlifecycle.New(reader, reader))
 	notifications := notificationapp.New(channels.New(channels.Deps{Pool: e.pool, Repo: notificationrepo.NewChannels(),
 		Keys: keys, MAC: mac, Codes: notificationcache.NewCodes(rdb), Attempts: limiter,
-		Members: tenants, Clock: clk, Preferences: notificationrepo.NewPreferences()}), deliverylog.New(e.pool, notificationrepo.New()),
+		Members: tenants, Clock: clk, Preferences: notificationrepo.NewPreferences(), Policies: notificationrepo.NewPolicies()}),
+		deliverylog.New(e.pool, notificationrepo.New()),
 		preferences.New(e.pool, notificationrepo.NewPreferences(), notificationrepo.NewChannels(), clk))
 
 	var decider authz.Authorizer

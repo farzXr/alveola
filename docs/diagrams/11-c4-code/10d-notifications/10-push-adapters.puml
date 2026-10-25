@@ -8,19 +8,27 @@ title Level 4 — Push Adapters (Notifications)
 package "internal/notification/adapter/push" #E8F5E9 {
 
     class Dispatcher <<struct>> {
-        -byProvider : map[PushProvider]Provider
-        -sel : *push.Selector
+        -senders : map[PushProvider]delivery.Sender
         --
-        +Send(ctx, DeliveryTask) (Receipt, error)
+        +Send(ctx, delivery.Task) (Receipt, error)
+        +Providers() []PushProvider
         --
         Реализует delivery.Sender.
         Выбирает адаптер по
-        task.PushProvider
+        task.PushProvider (пусто — Web Push,
+        записи до R2.7.3); провайдер не
+        подключён — постоянный отказ
     }
 
-    interface Provider <<port>> {
-        +Push(ctx, Target, Payload) (string, error)
-        +Kind() PushProvider
+    interface Sender <<port app/delivery>> {
+        +Send(ctx, delivery.Task) (Receipt, error)
+    }
+
+    interface ChannelProvider <<port app/channels>> {
+        +Normalize(address) (string, error)
+        +DedupKey(normalized) string
+        +Mask(normalized) string
+        +SendCode(ctx, ContactChannel, code) error
     }
 
     class WebPushProvider <<struct>> {
@@ -52,12 +60,15 @@ package "internal/notification/adapter/push" #E8F5E9 {
         передачей.
     }
 
-    class RuStoreProvider <<struct>> {
-        -key : Secret
+    class RuStore <<struct>> {
+        -endpoint : string
+        -token : Secret
         --
-        Android, юрисдикция РФ.
-        Приоритетный канал при наличии
-        токена
+        POST {base_url}/v1/projects/{id}/
+        messages:send, Bearer — сервисный
+        токен проекта. Android, юрисдикция
+        РФ. Приоритетный канал при наличии
+        токена (R2.7.3)
     }
 
     class APNSProvider <<struct>> {
@@ -74,20 +85,31 @@ package "internal/notification/adapter/push" #E8F5E9 {
         считался внутренним
     }
 
-    class FCMProvider <<struct>> {
-        -creds : Secret
+    class FCM <<struct>> {
+        -endpoint : string
+        -tokens : oauth2.TokenSource
         --
-        Android с сервисами Google.
-        РЕЗЕРВНЫЙ: применяется, когда
-        токена RuStore нет
+        FCM HTTP v1, токен OAuth 2.0
+        сервисного аккаунта (JWT RS256,
+        RFC 7523, область
+        firebase.messaging). Android с
+        сервисами Google. РЕЗЕРВНЫЙ:
+        применяется, когда токена RuStore
+        нет или он удалён у провайдера.
+        Критическая тревога и код —
+        приоритет Android HIGH
     }
 
     class tokenLifecycle <<rule>> {
         --
         Ответ провайдера «токен
-        недействителен» (410 / Unregistered)
+        недействителен» (Web Push 404/410,
+        RuStore 404 NOT_FOUND, FCM
+        UNREGISTERED / SENDER_ID_MISMATCH)
           → отозвать ContactChannel,
-            НЕ повторять
+            НЕ повторять; резерв — 05
+        429 и 5xx — повтор (11); прочие 4xx
+          — постоянный отказ без отзыва
         --
         Повтор на мёртвый токен —
         гарантированный отказ. Накопление
@@ -97,9 +119,14 @@ package "internal/notification/adapter/push" #E8F5E9 {
 
     class payloadLimit <<rule>> {
         --
-        Тело: нейтральный текст + alert_id.
+        Тело: нейтральный текст + alert_id,
+        repeat_index (данные — строки).
         БЕЗ показаний, названия площадки
-        и персональных данных
+        и персональных данных.
+        Код подтверждения — сообщение
+        только с данными (type
+        channel_verification), без
+        уведомления в шторке
         --
         Для APNs и FCM тело покидает РФ.
         Содержательные данные приложение
@@ -108,18 +135,26 @@ package "internal/notification/adapter/push" #E8F5E9 {
     }
 }
 
-Dispatcher --> Provider
-WebPushProvider ..|> Provider
-RuStoreProvider ..|> Provider
-APNSProvider ..|> Provider
-FCMProvider ..|> Provider
+Dispatcher ..|> Sender
+Dispatcher --> Sender : по провайдеру
+WebPushProvider ..|> Sender
+WebPushProvider ..|> ChannelProvider
+RuStore ..|> Sender
+RuStore ..|> ChannelProvider
+FCM ..|> Sender
+FCM ..|> ChannelProvider
+APNSProvider ..|> Sender
 Dispatcher ..> tokenLifecycle
 Dispatcher ..> payloadLimit
 
 note right of Dispatcher
-  Четыре реализации одного интерфейса —
-  это и есть «мультипровайдерный канал»
-  из FR-27a.
+  Реализации одних интерфейсов —
+  delivery.Sender (отправка) и
+  channels.ChannelProvider (адрес и
+  код) — это и есть «мультипровайдерный
+  канал» из FR-27a. APNs — после
+  членства в Apple Developer Program
+  (ОВ-5; до него iOS — PWA и Web Push).
 
   Добавление провайдера не меняет
   контракт Notifications: ни .proto,

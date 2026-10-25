@@ -83,6 +83,8 @@ var orgOperations = []operation{
 	{"VerifyContactChannel", http.MethodPost, "/notifications/channels/{channelId}/verify", `{"code":"123456"}`},
 	{"RemoveContactChannel", http.MethodDelete, "/notifications/channels/{channelId}", ""},
 	{"GetPushConfig", http.MethodGet, "/notifications/push-config", ""},
+	{"GetPushPolicy", http.MethodGet, "/notifications/push-policy", ""},
+	{"UpdatePushPolicy", http.MethodPut, "/notifications/push-policy", `{"enabled":false}`},
 	{"GetNotificationPreferences", http.MethodGet, "/notifications/preferences", ""},
 	{"UpdateNotificationPreferences", http.MethodPut, "/notifications/preferences", `{"channels":["email"],"criticalChannelDuringDnd":"email"}`},
 	{"GetSsoConfig", http.MethodGet, "/sso", ""},

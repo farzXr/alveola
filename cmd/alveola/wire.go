@@ -42,7 +42,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newNotifications,
 		newNotificationSystem,
 		newTenantKeys,
-		newWebPush,
+		newPushProviders,
 		newContactChannels,
 		newNotificationPreferences,
 		newNotificationPort,

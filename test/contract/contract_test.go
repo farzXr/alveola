@@ -93,7 +93,8 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"createRule", "listRules", "getRule", "updateRule", "deleteRule", "getAlert", "listAlerts", "acknowledgeAlert",
 	"resolveAlert", "revokeDeviceCertificateByReason",
 	"listContactChannels", "createContactChannel", "verifyContactChannel", "removeContactChannel",
-	"listNotificationDeliveries", "getPushConfig", "getNotificationPreferences", "updateNotificationPreferences",
+	"listNotificationDeliveries", "getPushConfig", "getPushPolicy", "updatePushPolicy", "getNotificationPreferences",
+	"updateNotificationPreferences",
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
 	"listSiteRoles", "grantSiteRole", "revokeSiteRole",
 	"listDataRequests", "createDataRequest", "getDataRequest", "exportOwnData", "deleteOwnProfile", "getOwnDataRequest",
@@ -636,6 +637,23 @@ func TestSchemathesis(t *testing.T) {
 			}
 			return notificationport.SetChannelPreferencesResponse{Preferences: p}, nil
 		}).Maybe()
+	// Настройка push организации (R2.7.3, EN-R2.7c): чтение — push
+	// включён владельцем с принятой версией предупреждения; изменение
+	// возвращает значение запроса. Отказ без версии предупреждения (422),
+	// отзыв каналов при выключении и 409 добавления канала проверяют
+	// интеграционные тесты модуля и процесса serve.
+	notifications.EXPECT().GetPushPolicy(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.GetPushPolicyRequest) (notificationport.GetPushPolicyResponse, error) {
+			return notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{TenantID: req.TenantID,
+				Enabled: true, Decided: true, AcceptedNoticeVersion: notificationport.OwnerPushNoticeVersion,
+				ChangedBy: uuid.New(), ChangedAt: channelAt}}, nil
+		}).Maybe()
+	notifications.EXPECT().SetPushPolicy(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req notificationport.SetPushPolicyRequest) (notificationport.SetPushPolicyResponse, error) {
+			return notificationport.SetPushPolicyResponse{Policy: notificationport.PushPolicy{TenantID: req.TenantID,
+				Enabled: req.Enabled, Decided: true, AcceptedNoticeVersion: notificationport.OwnerPushNoticeVersion,
+				ChangedBy: req.UserID, ChangedAt: channelAt}}, nil
+		}).Maybe()
 	// Журнал доставки (R0.8.5): отправленное письмо о тревоге, подавленное
 	// напоминание и приглашение (адресат — не пользователь) на одной
 	// странице.
@@ -649,6 +667,9 @@ func TestSchemathesis(t *testing.T) {
 					MaskedAddress: "o***@example.test", Status: "SUPPRESSED", SuppressionReason: "ALERT_ACKNOWLEDGED", RepeatIndex: 1},
 				{DeliveryID: uuid.New(), Channel: notificationport.ChannelEmail, MaskedAddress: "g***@example.test",
 					Status: "FAILED", FailureReason: "SMTP 550", Attempt: 1},
+				{DeliveryID: uuid.New(), AlertID: alert, UserID: uuid.New(), Channel: notificationport.ChannelPush,
+					PushProvider: notificationport.PushRuStore, MaskedAddress: "RuStore …0001", Status: "SENT", Attempt: 1,
+					SentAt: channelAt},
 			}}
 			if req.Page.Cursor == "" {
 				resp.Page.NextCursor = uuid.NewString()
@@ -788,8 +809,11 @@ func TestSchemathesis(t *testing.T) {
 		Provisioning: provisioning, Notifications: notifications,
 		// Публичный ключ VAPID (R0.8.6): getPushConfig отдаёт его клиенту.
 		WebPushPublicKey: "BIYSftUzj-gIs4oh75VMgXczX-HqmBqa01CSDeN8_2bU3HV02hC1QNhxSQWmH42nNTcmqeYB1cGDmoQl_dqsk-8",
-		Authz:            authz.NewEmbedded(roles, authz.Locators{Device: located, Site: sitesLocated}),
-		Sessions:         sessions, Confirmer: binder, Identity: identity, Activity: activity,
+		// Провайдеры push (R2.7.3): RuStore Push, Web Push и FCM.
+		PushProviders: []notificationport.PushProvider{notificationport.PushRuStore, notificationport.PushWebPush,
+			notificationport.PushFCM},
+		Authz:    authz.NewEmbedded(roles, authz.Locators{Device: located, Site: sitesLocated}),
+		Sessions: sessions, Confirmer: binder, Identity: identity, Activity: activity,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
 		Tenant:      binder.Middleware(pw),

@@ -113,6 +113,12 @@ package "internal/notification/adapter/repo" #E8F5E9 {
         идемпотентности доставки — пара
         (alert_id, repeat_index), 10d/01
         DispatchKey; 06, раздел 4.1.1
+        --
+        push_provider — снимок провайдера
+        записи PUSH (R2.7.3): журнал
+        показывает, каким провайдером ушло
+        оповещение после резерва (05);
+        NULL у PUSH — запись до R2.7.3
     }
 }
 

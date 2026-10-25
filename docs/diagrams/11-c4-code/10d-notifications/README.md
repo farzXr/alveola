@@ -9,15 +9,15 @@
 | 02 | [02-recipient-selector.puml](02-recipient-selector.puml) | Recipient Selector | `app/recipients` |
 | 03 | [03-preference-dnd-evaluator.puml](03-preference-dnd-evaluator.puml) | Preference & DND Evaluator | `domain/prefs`; чтение и изменение предпочтений — `app/preferences`, выбор каналов адресата — `app/recipients` (R1.6.4) |
 | 04 | [04-channel-router.puml](04-channel-router.puml) | Channel Router | `app/routing` |
-| 05 | [05-push-provider-selector.puml](05-push-provider-selector.puml) | Push Provider Selector | `domain/push` |
+| 05 | [05-push-provider-selector.puml](05-push-provider-selector.puml) | Push Provider Selector | `domain/push`; один push-канал адресату — `app/recipients`, резерв при отказе провайдера — `app/delivery` (R2.7.3) |
 | 06 | [06-priority-enqueuer.puml](06-priority-enqueuer.puml) | Task Enqueuer (две очереди по срочности) | `adapter/amqp` |
 | 07 | [07-delivery-workers.puml](07-delivery-workers.puml) | Delivery Workers | `app/delivery` |
 | 08 | [08-email-adapter.puml](08-email-adapter.puml) | Email Adapter | `adapter/email` |
 | 09 | [09-sms-adapter.puml](09-sms-adapter.puml) | SMS Adapter | `adapter/sms` |
-| 10 | [10-push-adapters.puml](10-push-adapters.puml) | Push Adapters | `adapter/push` |
+| 10 | [10-push-adapters.puml](10-push-adapters.puml) | Push Adapters | `adapter/push`: Web Push (R0.8.6), RuStore Push и FCM HTTP v1, `Dispatcher` по провайдеру (R2.7.3) |
 | 11 | [11-retry-dlx-handler.puml](11-retry-dlx-handler.puml) | Retry Handler (лестница очередей 1/5/15 с) | `app/retry` |
 | 12 | [12-delivery-log-writer.puml](12-delivery-log-writer.puml) | Delivery Log Writer | `adapter/repo` |
-| 13 | [13-contact-channel-manager.puml](13-contact-channel-manager.puml) | Contact Channel Manager | `app/channels` |
+| 13 | [13-contact-channel-manager.puml](13-contact-channel-manager.puml) | Contact Channel Manager | `app/channels`; выключатель push организации — `app/channels/policy.go` (R2.7.3) |
 | 14 | [14-grpc-api.puml](14-grpc-api.puml) | gRPC API | `adapter/grpcin` |
 
 ## Путь оповещения

@@ -79,7 +79,10 @@ func (p *fakeProvider) last(id uuid.UUID) string {
 }
 
 type env struct {
-	m        *channels.Manager
+	m *channels.Manager
+	// pm — тот же менеджер с настройкой push организации (R2.7.3) и
+	// провайдером RuStore Push.
+	pm       *channels.Manager
 	pool     *pg.Pool
 	db       testkit.PostgresDB
 	keys     *crypto.TenantKeys
@@ -113,11 +116,18 @@ func newEnv(t *testing.T) *env {
 			}}, nil
 		}).Maybe()
 	clk := clock.System{}
-	e.m = channels.New(channels.Deps{
+	deps := channels.Deps{
 		Pool: pool, Repo: repo.NewChannels(), Keys: keys, MAC: mac, Codes: cache.NewCodes(rdb),
 		Attempts: ratelimit.New(rdb, clk), Members: e.members, Clock: clk,
 		Providers: map[channels.ProviderKey]channels.Provider{{Channel: domain.ChannelPush, Push: domain.PushWebPush}: e.push},
-	})
+	}
+	e.m = channels.New(deps)
+	deps.Policies = repo.NewPolicies()
+	deps.Providers = map[channels.ProviderKey]channels.Provider{
+		{Channel: domain.ChannelPush, Push: domain.PushWebPush}: e.push,
+		{Channel: domain.ChannelPush, Push: domain.PushRuStore}: e.push,
+	}
+	e.pm = channels.New(deps)
 	admin, err := pgx.Connect(t.Context(), db.AdminDSN)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })

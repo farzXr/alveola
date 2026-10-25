@@ -1,0 +1,47 @@
+// Локальный модуль Expo «AlveolaPush» (R2.7.3): RuStore Push.
+//
+// Переключатель — свойство Gradle alveola.rustore (gradle.properties
+// приложения; его пишет плагин plugins/withRuStorePush.js, когда при
+// сборке задан ALVEOLA_RUSTORE_PROJECT_ID). true — исходники
+// src/rustore с SDK ru.rustore.sdk:pushclient и службой сообщений; иначе
+// — заглушка src/stub: RuStore Push недоступен, приложение пользуется FCM.
+// Так сборка без проекта RuStore не тянет SDK и не регистрирует службу.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'ru.alveola'
+version = '1.0.0'
+
+def rustore = (findProperty('alveola.rustore') ?: 'false').toString() == 'true'
+
+android {
+  namespace "ru.alveola.push"
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  sourceSets {
+    main {
+      java.srcDirs += rustore ? 'src/rustore/java' : 'src/stub/java'
+      if (rustore) {
+        manifest.srcFile 'src/rustore/AndroidManifest.xml'
+      }
+    }
+  }
+}
+
+repositories {
+  if (rustore) {
+    // Репозиторий SDK RuStore
+    // (https://www.rustore.ru/help/sdk/push-notifications/kotlin-java/7-5-0).
+    maven { url 'https://nexus-external.rustore.ru/repository/maven-rustore-exposed/' }
+  }
+}
+
+dependencies {
+  if (rustore) {
+    implementation 'ru.rustore.sdk:pushclient:7.5.0'
+  }
+}

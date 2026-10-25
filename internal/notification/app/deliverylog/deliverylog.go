@@ -97,7 +97,7 @@ func (s *Service) GetNotificationLog(ctx context.Context, req port.GetNotificati
 			DeliveryID: d.ID, TenantID: d.TenantID, AlertID: d.AlertID, SiteID: d.SiteID, UserID: d.UserID,
 			Channel: d.Channel, MaskedAddress: d.AddressMasked, Status: d.Status, SuppressionReason: d.SuppressionReason,
 			ProviderMessageID: d.ProviderMessageID, FailureReason: d.FailureReason, Attempt: d.Attempt,
-			RepeatIndex: d.RepeatIndex, SentAt: d.SentAt, DeliveredAt: d.DeliveredAt,
+			RepeatIndex: d.RepeatIndex, SentAt: d.SentAt, DeliveredAt: d.DeliveredAt, PushProvider: d.PushProvider,
 		})
 	}
 	return out, nil

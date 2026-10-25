@@ -53,6 +53,14 @@ service NotificationsService {
   rpc ListContactChannels(ListContactChannelsRequest) returns (ListContactChannelsResponse);
   rpc RemoveContactChannel(RemoveContactChannelRequest) returns (RemoveContactChannelResponse);
 
+  // Настройка push организации (EN-R2.7c, R2.7.3;
+  // 08-threat-model-and-data-protection.md, раздел 5.7, мера 3):
+  // владелец включает push, приняв предупреждение об обязанностях
+  // оператора, и может выключить — тогда push-каналы участников
+  // отзываются. Право (только Owner) проверяет Gateway.
+  rpc GetPushPolicy(GetPushPolicyRequest) returns (GetPushPolicyResponse);
+  rpc SetPushPolicy(SetPushPolicyRequest) returns (SetPushPolicyResponse);
+
   // Удаление данных организации (FR-47, R1.5.3): журнал доставки,
   // контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
   // планировщик (шаг саги).
@@ -194,6 +202,10 @@ message NotificationDelivery {
   // Причина подавления у status = DELIVERY_STATUS_SUPPRESSED: журнал
   // обязан показывать, почему оповещение не ушло (US-608).
   SuppressionReason suppression_reason = 15;
+  // Провайдер push на момент постановки записи (R2.7.3, сверка R0.10.6
+  // G2-36): при отказе провайдера доставка переключается на следующий
+  // push-канал адресата. UNSPECIFIED — не push либо запись до R2.7.3.
+  alveola.common.v1.PushProvider push_provider = 16;
 }
 
 message GetNotificationLogRequest {
@@ -457,6 +469,45 @@ message SendSystemNotificationResponse {
   string delivery_id = 1;
   // true, если запрос с таким request_id уже был обработан.
   bool duplicate = 2;
+}
+
+// ---- Настройка push организации (R2.7.3) ----
+
+message PushPolicy {
+  string tenant_id = 1;
+  // Участники могут подключать push.
+  bool enabled = 2;
+  // Владелец включал или выключал push; false — не решал, и enabled =
+  // true, только если в организации уже есть действующие push-каналы.
+  bool decided = 3;
+  // Версия предупреждения владельцу, принятая при последнем включении.
+  string accepted_notice_version = 4;
+  string changed_by_user_id = 5;
+  google.protobuf.Timestamp changed_at = 6;
+}
+
+message GetPushPolicyRequest {
+  string tenant_id = 1;
+}
+
+message GetPushPolicyResponse {
+  PushPolicy policy = 1;
+}
+
+message SetPushPolicyRequest {
+  string tenant_id = 1;
+  // Владелец, меняющий настройку.
+  string user_id = 2;
+  bool enabled = 3;
+  // Версия принятого предупреждения владельцу; обязательна при enabled.
+  string owner_notice_version = 4;
+  string idempotency_key = 5;
+}
+
+message SetPushPolicyResponse {
+  PushPolicy policy = 1;
+  // Отозвано push-каналов при выключении.
+  int32 revoked_channels = 2;
 }
 
 // ---- Удаление данных организации (R1.5.3) ----

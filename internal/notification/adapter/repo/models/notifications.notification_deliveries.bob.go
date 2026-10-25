@@ -41,6 +41,7 @@ type NotificationDelivery struct {
 	RepeatIndex       int32               `db:"repeat_index" `
 	SentAt            sql.Null[time.Time] `db:"sent_at" `
 	DeliveredAt       sql.Null[time.Time] `db:"delivered_at" `
+	PushProvider      sql.Null[string]    `db:"push_provider" `
 
 	R notificationDeliveryR `db:"-" `
 }
@@ -71,7 +72,7 @@ type notificationDeliveryRLoaded struct {
 
 func buildNotificationDeliveryColumns(tableName string) notificationDeliveryColumns {
 	columnsExpr := expr.NewColumnsExpr(
-		"delivery_id", "tenant_id", "site_id", "alert_id", "user_id", "channel_id", "channel", "status", "suppression_reason", "address_masked", "provider_message_id", "failure_reason", "attempt", "repeat_index", "sent_at", "delivered_at",
+		"delivery_id", "tenant_id", "site_id", "alert_id", "user_id", "channel_id", "channel", "status", "suppression_reason", "address_masked", "provider_message_id", "failure_reason", "attempt", "repeat_index", "sent_at", "delivered_at", "push_provider",
 	)
 
 	if tableName != "" {
@@ -97,6 +98,7 @@ func buildNotificationDeliveryColumns(tableName string) notificationDeliveryColu
 		RepeatIndex:       buildNotificationDeliveryColumn(tableName, "repeat_index"),
 		SentAt:            buildNotificationDeliveryColumn(tableName, "sent_at"),
 		DeliveredAt:       buildNotificationDeliveryColumn(tableName, "delivered_at"),
+		PushProvider:      buildNotificationDeliveryColumn(tableName, "push_provider"),
 	}
 }
 
@@ -119,6 +121,7 @@ type notificationDeliveryColumns struct {
 	RepeatIndex       notificationDeliveryColumn
 	SentAt            notificationDeliveryColumn
 	DeliveredAt       notificationDeliveryColumn
+	PushProvider      notificationDeliveryColumn
 }
 
 // Alias returns the current table alias for the columns set.
@@ -180,10 +183,11 @@ type NotificationDeliverySetter struct {
 	RepeatIndex       *int32               `db:"repeat_index" `
 	SentAt            *sql.Null[time.Time] `db:"sent_at" `
 	DeliveredAt       *sql.Null[time.Time] `db:"delivered_at" `
+	PushProvider      *sql.Null[string]    `db:"push_provider" `
 }
 
 func (s NotificationDeliverySetter) SetColumns() []string {
-	vals := make([]string, 0, 16)
+	vals := make([]string, 0, 17)
 	if s.DeliveryID != nil {
 		vals = append(vals, "delivery_id")
 	}
@@ -231,6 +235,9 @@ func (s NotificationDeliverySetter) SetColumns() []string {
 	}
 	if s.DeliveredAt != nil {
 		vals = append(vals, "delivered_at")
+	}
+	if s.PushProvider != nil {
+		vals = append(vals, "push_provider")
 	}
 	return vals
 }
@@ -370,6 +377,15 @@ func (s NotificationDeliverySetter) Overwrite(t *NotificationDelivery) {
 				return *new(sql.Null[time.Time])
 			}
 			v := s.DeliveredAt
+			return *v
+		}()
+	}
+	if s.PushProvider != nil {
+		t.PushProvider = func() sql.Null[string] {
+			if s.PushProvider == nil {
+				return *new(sql.Null[string])
+			}
+			v := s.PushProvider
 			return *v
 		}()
 	}
@@ -550,6 +566,17 @@ func (s *NotificationDeliverySetter) Apply(q *dialect.InsertQuery) {
 				v := s.DeliveredAt
 				return *v
 			}()).WriteSQL(ctx, w, d, start)
+		}), bob.ExpressionFunc(func(ctx context.Context, w io.StringWriter, d bob.Dialect, start int) ([]any, error) {
+			if s.PushProvider == nil {
+				return psql.Raw("DEFAULT").WriteSQL(ctx, w, d, start)
+			}
+			return psql.Arg(func() sql.Null[string] {
+				if s.PushProvider == nil {
+					return *new(sql.Null[string])
+				}
+				v := s.PushProvider
+				return *v
+			}()).WriteSQL(ctx, w, d, start)
 		}))
 }
 
@@ -558,7 +585,7 @@ func (s NotificationDeliverySetter) UpdateMod() bob.Mod[*dialect.UpdateQuery] {
 }
 
 func (s NotificationDeliverySetter) Expressions(prefix ...string) []bob.Expression {
-	exprs := make([]bob.Expression, 0, 16)
+	exprs := make([]bob.Expression, 0, 17)
 
 	if s.DeliveryID != nil {
 		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
@@ -672,6 +699,13 @@ func (s NotificationDeliverySetter) Expressions(prefix ...string) []bob.Expressi
 		}})
 	}
 
+	if s.PushProvider != nil {
+		exprs = append(exprs, expr.Join{Sep: " = ", Exprs: []bob.Expression{
+			psql.Quote(append(prefix, "push_provider")...),
+			psql.Arg(s.PushProvider),
+		}})
+	}
+
 	return exprs
 }
 
@@ -682,7 +716,7 @@ func notificationDeliveryScanMapper(ctx context.Context, cols []string) (scan.Be
 		idx int
 		dst func(o *NotificationDelivery) any
 	}
-	targets := make([]target, 0, 16)
+	targets := make([]target, 0, 17)
 	for i, col := range cols {
 		switch col {
 		case "delivery_id":
@@ -717,6 +751,8 @@ func notificationDeliveryScanMapper(ctx context.Context, cols []string) (scan.Be
 			targets = append(targets, target{i, func(o *NotificationDelivery) any { return &o.SentAt }})
 		case "delivered_at":
 			targets = append(targets, target{i, func(o *NotificationDelivery) any { return &o.DeliveredAt }})
+		case "push_provider":
+			targets = append(targets, target{i, func(o *NotificationDelivery) any { return &o.PushProvider }})
 		}
 	}
 
@@ -1093,6 +1129,7 @@ type notificationDeliveryWhere[Q psql.Filterable] struct {
 	RepeatIndex       psql.WhereMod[Q, int32]
 	SentAt            psql.WhereNullMod[Q, time.Time]
 	DeliveredAt       psql.WhereNullMod[Q, time.Time]
+	PushProvider      psql.WhereNullMod[Q, string]
 	R                 notificationDeliveryWhereR[Q]
 }
 
@@ -1119,6 +1156,7 @@ func buildNotificationDeliveryWhere[Q psql.Filterable](cols notificationDelivery
 		RepeatIndex:       psql.Where[Q, int32](cols.RepeatIndex.Expression),
 		SentAt:            psql.WhereNull[Q, time.Time](cols.SentAt.Expression),
 		DeliveredAt:       psql.WhereNull[Q, time.Time](cols.DeliveredAt.Expression),
+		PushProvider:      psql.WhereNull[Q, string](cols.PushProvider.Expression),
 		R:                 notificationDeliveryWhereR[Q]{cols: cols},
 	}
 }

@@ -208,7 +208,12 @@ type Delivery struct {
 	// из контактных каналов (системное уведомление, записи скелета).
 	ChannelID uuid.UUID
 	Channel   Channel
-	Status    Status
+	// PushProvider — снимок провайдера push канала на момент постановки
+	// записи (R2.7.3, G2-36): канал позже бывает отозван, а журнал
+	// показывает, через кого ушло оповещение. Пусто — не push либо запись
+	// до R2.7.3.
+	PushProvider PushProvider
+	Status       Status
 	// SuppressionReason — причина подавления при StatusSuppressed.
 	SuppressionReason SuppressionReason
 	// AddressMasked — адрес по маске (MaskEmail): адрес целиком в журнал
@@ -226,8 +231,8 @@ type Delivery struct {
 
 // NewAlertDelivery — новая запись журнала: оповещение о тревоге a
 // пользователю userID по его контактному каналу c, ещё не отправленное.
-// Маска адреса — из канала: журнал не требует расшифровки (06, раздел
-// 4.1).
+// Маска адреса и провайдер push — из канала: журнал не требует
+// расшифровки (06, раздел 4.1).
 func NewAlertDelivery(id uuid.UUID, a AlertRef, userID uuid.UUID, c ContactChannel) Delivery {
 	return Delivery{
 		ID:            id,
@@ -237,6 +242,7 @@ func NewAlertDelivery(id uuid.UUID, a AlertRef, userID uuid.UUID, c ContactChann
 		UserID:        userID,
 		ChannelID:     c.ID,
 		Channel:       c.Channel,
+		PushProvider:  c.PushProvider,
 		Status:        StatusQueued,
 		AddressMasked: c.MaskedAddress,
 		RepeatIndex:   a.RepeatIndex,

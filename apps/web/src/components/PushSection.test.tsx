@@ -45,7 +45,13 @@ function pushApi(channels: Schema<'ContactChannel'>[] = [email], webPush: Schema
   return mockApi({
     'GET /me': () => json(200, member('viewer')),
     [`GET ${CHANNELS}`]: () => json(200, { items: channels, nextCursor: null }),
-    [`GET ${PUSH_CONFIG}`]: () => json(200, { webPush, crossBorderNotice: { version: '2026-10-01', text: NOTICE } }),
+    [`GET ${PUSH_CONFIG}`]: () =>
+      json(200, {
+        providers: webPush === null ? [] : ['webpush'],
+        organizationEnabled: true,
+        webPush,
+        crossBorderNotice: { version: '2026-10-01', text: NOTICE },
+      }),
   });
 }
 
@@ -151,6 +157,24 @@ describe('PushSection — push-уведомления в этом браузер
 
     expect(await screen.findByText(/Push-уведомления на сервере не настроены/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Включить уведомления' })).not.toBeInTheDocument();
+  });
+
+  it('push в организации не включён владельцем (EN-R2.7c) — кнопки нет, участнику без ссылки на настройку', async () => {
+    fakePush();
+    const api = pushApi();
+    api.on(`GET ${PUSH_CONFIG}`, () =>
+      json(200, {
+        providers: ['webpush'],
+        organizationEnabled: false,
+        webPush: { vapidPublicKey: VAPID_KEY },
+        crossBorderNotice: { version: '2026-10-01', text: NOTICE },
+      }),
+    );
+    renderAt('/settings/notifications');
+
+    expect(await screen.findByText(/Push-уведомления в организации не включены/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Включить уведомления' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Включить в настройках организации' })).not.toBeInTheDocument();
   });
 
   it('воркер не зарегистрирован (dev-сервер) — пояснение', async () => {

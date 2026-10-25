@@ -21,16 +21,19 @@ func Where[Q psql.Filterable]() struct {
 	ContactChannels                      contactChannelWhere[Q]
 	NotificationDeliveries               notificationDeliveryWhere[Q]
 	NotificationsNotificationPreferences notificationsNotificationPreferenceWhere[Q]
+	PushPolicies                         pushPolicyWhere[Q]
 } {
 	return struct {
 		AlertProgresses                      alertProgressWhere[Q]
 		ContactChannels                      contactChannelWhere[Q]
 		NotificationDeliveries               notificationDeliveryWhere[Q]
 		NotificationsNotificationPreferences notificationsNotificationPreferenceWhere[Q]
+		PushPolicies                         pushPolicyWhere[Q]
 	}{
 		AlertProgresses:                      buildAlertProgressWhere[Q](AlertProgresses.Columns),
 		ContactChannels:                      buildContactChannelWhere[Q](ContactChannels.Columns),
 		NotificationDeliveries:               buildNotificationDeliveryWhere[Q](NotificationDeliveries.Columns),
 		NotificationsNotificationPreferences: buildNotificationsNotificationPreferenceWhere[Q](NotificationsNotificationPreferences.Columns),
+		PushPolicies:                         buildPushPolicyWhere[Q](PushPolicies.Columns),
 	}
 }

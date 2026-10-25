@@ -15,34 +15,35 @@ title Level 4 — Push Provider Selector (Notifications)
 
 package "internal/notification/domain/push" #E8F5E9 {
 
-    class Selector <<struct>> {
+    class push <<package functions>> {
         --
-        +Select(channels []ContactChannel) []Target
-        +Fallback(failed Target,
-                  channels []ContactChannel) *Target
-    }
-
-    class Target <<value object>> {
-        +ChannelID : ChannelID
-        +Provider : PushProvider
-        +Token : Secret
+        +Rank(p PushProvider) int
+        +Order(channels []ContactChannel) []ContactChannel
+        +Select(channels []ContactChannel) (ContactChannel, bool)
+        +Fallback(channels []ContactChannel,
+                  tried map[uuid.UUID]bool) (ContactChannel, bool)
+        --
+        Реализация R2.7.3: чистые функции
+        над ContactChannel домена, без
+        отдельного Target — адрес канала
+        расшифровывает исполнитель доставки
+        (07) в момент отправки
     }
 
     enum PushProvider <<enum>> {
-        ProviderUnknown
-        ProviderRuStore
-        ProviderWebPush
-        ProviderAPNS
-        ProviderFCM
+        RUSTORE
+        WEBPUSH
+        APNS
+        FCM
+        HMS
         --
-        Порядок объявления = порядок
-        приоритета.
-        --
-        Первое значение — «не определён»:
-        провайдер, добавленный позже, не
-        должен разбираться старым
-        потребителем как самый
-        приоритетный
+        Значение — строка (domain.PushProvider,
+        CONTACT_CHANNELS.push_provider), а не
+        порядок объявления: приоритет задаёт
+        Rank, неизвестное значение — ранг 5,
+        после всех известных: провайдер,
+        добавленный позже, не разбирается
+        старым кодом как самый приоритетный
     }
 
     class residency <<table>> {
@@ -53,6 +54,7 @@ package "internal/notification/domain/push" #E8F5E9 {
                                     приоритет 1
         APNS     вне РФ             приоритет 2
         FCM      вне РФ             приоритет 3
+        HMS      вне РФ             приоритет 4
         --
         Сортировка по приоритету —
         исполнение NFR-COMPL-2
@@ -114,8 +116,13 @@ package "internal/notification/domain/push" #E8F5E9 {
         --
         1. отобрать подтверждённые каналы
            с channel = PUSH
-        2. отсортировать по residency
+        2. отсортировать по residency;
+           внутри провайдера — позже
+           подтверждённый первым, затем
+           по идентификатору
         3. вернуть ПЕРВЫЙ доступный
+           (app/recipients: один push-канал
+           адресату)
         --
         Не все сразу: дублирование
         оповещения на четыре устройства
@@ -126,7 +133,18 @@ package "internal/notification/domain/push" #E8F5E9 {
     class fallbackRule <<algorithm>> {
         --
         При отказе выбранного провайдера —
-        следующий по приоритету
+        следующий по приоритету, по
+        которому этому оповещению ещё
+        ничего не ставилось (tried — каналы
+        записей журнала той же пары
+        alert_id, repeat_index)
+        --
+        Отказ = запись FAILED либо
+        SUPPRESSED с CHANNEL_REVOKED /
+        CHANNEL_NOT_VERIFIED (токен удалён
+        у провайдера); исполнитель (07)
+        ставит новую запись и задание в той
+        же транзакции
         --
         Отказ ОДНОГО провайдера ≠ отказ
         канала push. Это зафиксировано
@@ -135,13 +153,12 @@ package "internal/notification/domain/push" #E8F5E9 {
     }
 }
 
-Selector ..> Target : возвращает
-Target --> PushProvider
-Selector ..> residency
-Selector ..> selectionRule
-Selector ..> fallbackRule
+push --> PushProvider
+push ..> residency
+push ..> selectionRule
+push ..> fallbackRule
 
-note right of Selector
+note right of push
   Провайдер берётся из ПОЛЯ
   ContactChannel.PushProvider,
   а не выводится из формата токена.
@@ -152,7 +169,7 @@ note right of Selector
   проверяется компилятором.
 end note
 
-Selector ..> webPushCorrection
+push ..> webPushCorrection
 
 note bottom of residency
   Приоритет провайдера в юрисдикции РФ —
