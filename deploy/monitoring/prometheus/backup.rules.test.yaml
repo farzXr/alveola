@@ -1,7 +1,9 @@
 # Модульные тесты правил (promtool test rules, make lint-alerts):
 # AL-BACKUP-AGE срабатывает, когда суточной копии PostgreSQL или
 # ClickHouse нет больше суток (с часом на выполнение копии) или время
-# копии не наблюдается, и только тогда.
+# копии не наблюдается, и только тогда; AL-WAL-ARCHIVE (R1.8.2) — когда
+# файлы журнала предзаписи ждут архивации, а последний архивирован больше
+# 30 минут назад, когда архивации не было ни разу или метрики нет.
 rule_files:
   - backup.rules.yaml
 
@@ -73,3 +75,101 @@ tests:
                 Время последней копии clickhouse
                 не наблюдается: метрики нет.
               runbook: 13-runbook.md, 4.36 «Провал резервного копирования»
+
+  # Архив журнала в норме: последний файл — 2 минуты назад, очередь пуста.
+  # Ряды AL-BACKUP-AGE — тоже в норме, чтобы его тест не мешал.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="alveola",pod="alveola-pg-1"}'
+        values: '120x120'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="alveola",pod="alveola-pg-1",value="ready"}'
+        values: '0x120'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: AL-WAL-ARCHIVE
+        exp_alerts: []
+
+  # Архивация остановилась (например, отказ хранилища копий): возраст
+  # последнего файла растёт на 60 с в минуту, файлы копятся в очереди. Через
+  # 30 минут возраст превышает порог, ещё через 5 — оповещение.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="alveola",pod="alveola-pg-1"}'
+        values: '0+60x60'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="alveola",pod="alveola-pg-1",value="ready"}'
+        values: '0+1x60'
+    alert_rule_test:
+      - eval_time: 32m
+        alertname: AL-WAL-ARCHIVE
+        exp_alerts: []
+      - eval_time: 37m
+        alertname: AL-WAL-ARCHIVE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: alveola
+            exp_annotations:
+              summary: 'Архив журнала предзаписи PostgreSQL отстаёт: RPO 1 ч под угрозой'
+              description: >-
+                Последний файл журнала предзаписи архивирован 37m 0s назад, а закрытые файлы ждут архивации:
+                через час после записи данные не восстановимы на момент
+                времени (RPO R1 — 1 ч).
+              runbook: 13-runbook.md, 4.44 «Остановка архивации журнала предзаписи»
+
+  # База простаивает: новых файлов нет, возраст последнего растёт, очередь
+  # пуста — данных под угрозой нет, оповещения нет.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="alveola",pod="alveola-pg-1"}'
+        values: '0+60x180'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="alveola",pod="alveola-pg-1",value="ready"}'
+        values: '0x180'
+    alert_rule_test:
+      - eval_time: 3h
+        alertname: AL-WAL-ARCHIVE
+        exp_alerts: []
+
+  # Метрики архиватора нет (менеджер экземпляра не опрашивается) —
+  # оповещение через 5 минут.
+  - interval: 1m
+    input_series:
+      - series: 'barman_cloud_cloudnative_pg_io_last_available_backup_timestamp{namespace="alveola",pod="alveola-pg-1"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AL-WAL-ARCHIVE
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: AL-WAL-ARCHIVE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: 'Архив журнала предзаписи PostgreSQL отстаёт: RPO 1 ч под угрозой'
+              description: >-
+                Свежесть
+                архива журнала предзаписи не наблюдается: метрики нет.
+              runbook: 13-runbook.md, 4.44 «Остановка архивации журнала предзаписи»
+
+  # Кластер работает, а архиватор не архивировал ни одного файла
+  # (pg_stat_archiver.last_archived_time пуст → -1): архив не настроен или
+  # отказывает с самого начала.
+  - interval: 1m
+    input_series:
+      - series: 'cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="alveola",pod="alveola-pg-1"}'
+        values: '-1x20'
+      - series: 'cnpg_collector_pg_wal_archive_status{namespace="alveola",pod="alveola-pg-1",value="ready"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AL-WAL-ARCHIVE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: alveola
+            exp_annotations:
+              summary: 'Архив журнала предзаписи PostgreSQL отстаёт: RPO 1 ч под угрозой'
+              description: >-
+                PostgreSQL ещё не архивировал ни одного
+                файла журнала предзаписи.
+              runbook: 13-runbook.md, 4.44 «Остановка архивации журнала предзаписи»

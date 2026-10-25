@@ -1,4 +1,5 @@
-# Правила Prometheus резервного копирования (R0.10.4).
+# Правила Prometheus резервного копирования (R0.10.4) и архива журнала
+# предзаписи PostgreSQL (R1.8.2).
 #
 # AL-BACKUP-AGE — возраст последней успешной копии PostgreSQL и ClickHouse
 # (07-slo-catalog.md, раздел 17: SLO ≤ 24 ч у каждого хранилища; реестр —
@@ -58,3 +59,50 @@ groups:
             {{ $labels.storage }} — {{ $value | humanizeDuration }} назад
             (RPO R0 — 24 ч).{{ end }}
           runbook: 13-runbook.md, 4.36 «Провал резервного копирования»
+
+      # AL-WAL-ARCHIVE (R1.8.2) — архив журнала предзаписи PostgreSQL
+      # отстаёт: RPO R1 — 1 час (16-roadmap-backlog.md, раздел 2.1;
+      # 07-slo-catalog.md, раздел 17.1: свежесть архива, SLO ≤ 300 с;
+      # плейбук — 13-runbook.md, 4.44). Источник — менеджер экземпляра
+      # CloudNativePG (порт 9187): cnpg_pg_stat_archiver_seconds_since_last_archival
+      # (pg_stat_archiver; -1 — ни одного файла) и
+      # cnpg_collector_pg_wal_archive_status{value="ready"} — файлы,
+      # закрытые, но ещё не архивированные. Возраст последнего файла сам по
+      # себе — не потеря: без записей новых файлов нет; данные под угрозой,
+      # когда файлы ждут архивации. archive_timeout 5 мин (postgres.yaml)
+      # закрывает файл не реже раза в 5 минут при любой записи, поэтому в
+      # норме возраст — минуты. Порог — половина RPO (30 мин) и 5 минут
+      # подтверждения: остаётся 25 минут, чтобы устранить причину до
+      # нарушения RPO. Отсутствие метрики — тоже оповещение. Максимум по
+      # экземплярам: в prod реплика журнал не архивирует (возраст -1,
+      # очередь пуста), значение даёт главный экземпляр.
+      - record: alveola:wal_archive_age_seconds:max
+        expr: max by (namespace) (cnpg_pg_stat_archiver_seconds_since_last_archival)
+
+      - alert: AL-WAL-ARCHIVE
+        expr: |
+          (
+            alveola:wal_archive_age_seconds:max > 1800
+            and on (namespace)
+            max by (namespace) (cnpg_collector_pg_wal_archive_status{value="ready"}) > 0
+          )
+          or
+          alveola:wal_archive_age_seconds:max < 0
+          or
+          absent(cnpg_pg_stat_archiver_seconds_since_last_archival)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Архив журнала предзаписи PostgreSQL отстаёт: RPO 1 ч под угрозой'
+          # absent() даёт 1, «ни одного файла» — -1: по значению и
+          # различаются случаи.
+          description: >-
+            {{ if lt $value 0.0 }}PostgreSQL ещё не архивировал ни одного
+            файла журнала предзаписи.{{ else if lt $value 2.0 }}Свежесть
+            архива журнала предзаписи не наблюдается: метрики нет.{{ else
+            }}Последний файл журнала предзаписи архивирован {{ $value |
+            humanizeDuration }} назад, а закрытые файлы ждут архивации:
+            через час после записи данные не восстановимы на момент
+            времени (RPO R1 — 1 ч).{{ end }}
+          runbook: 13-runbook.md, 4.44 «Остановка архивации журнала предзаписи»

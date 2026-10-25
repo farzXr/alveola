@@ -57,7 +57,20 @@ func (tt tenantTable) ident() string { return pgx.Identifier{tt.schema, tt.name}
 // tenant_id: новая таблица попадает в проверки без правки набора.
 func (e *env) tenantTables(t *testing.T) []tenantTable {
 	t.Helper()
-	rows, err := e.admin.Query(t.Context(), `
+	return catalogTenantTables(t, e.admin)
+}
+
+// catalogQuerier — соединение, по которому читается каталог: база теста
+// (суперпользователь) либо развёрнутая база (verify_test.go, R1.8.2).
+type catalogQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// catalogTenantTables — таблицы с колонкой tenant_id и признаки защиты по
+// каталогу PostgreSQL. Каталог (pg_class, pg_policy) читает любая роль.
+func catalogTenantTables(t *testing.T, q catalogQuerier) []tenantTable {
+	t.Helper()
+	rows, err := q.Query(t.Context(), `
 		SELECT n.nspname, c.relname, c.relrowsecurity, c.relforcerowsecurity,
 		       EXISTS (SELECT 1 FROM pg_policy p
 		               WHERE p.polrelid = c.oid

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,20 @@ import (
 //     месте, а записанное после неё отсутствует; новое показание
 //     принимается — конвейер работает на восстановленных хранилищах.
 //
+// Учебное восстановление на момент времени (R1.8.2, make pitr-drill) —
+// после того же TestRestoreDrill_Seed и копии:
+//
+//  1. TestPITRDrill_Before — правило «до момента»; момент восстановления
+//     — сразу после его фиксации, архив журнала закрывается
+//     (restore.sh archive-now);
+//  2. TestPITRDrill_After — правило «после момента», журнал снова
+//     закрывается: в архиве есть транзакции позже момента, иначе
+//     восстановление не узнало бы, где остановиться;
+//  3. TestPITRDrill_Verify — после RESTORE_TARGET=time: правило «до» на
+//     месте, «после» — нет (PostgreSQL восстановлен на момент между ними,
+//     а не на момент копии и не на конец архива), вход, расшифровка адреса
+//     и приём работают.
+//
 // Состояние между шагами — файл E2E_RESTORE_STATE (dist/restore/state.json).
 // Тег restore: make test-e2e эти тесты не запускает.
 
@@ -64,6 +79,12 @@ type drillState struct {
 	// правило, созданное после копии.
 	MarkerFrom   time.Time `json:"markerFrom"`
 	MarkerRuleID string    `json:"markerRuleId"`
+	// PITRBeforeRuleID, PITRTarget, PITRAfterRuleID — учение на момент
+	// времени (R1.8.2): правило до момента, сам момент (RFC 3339, UTC) и
+	// правило после него.
+	PITRBeforeRuleID string    `json:"pitrBeforeRuleId,omitempty"`
+	PITRTarget       time.Time `json:"pitrTarget,omitzero"`
+	PITRAfterRuleID  string    `json:"pitrAfterRuleId,omitempty"`
 }
 
 func statePath() string {
@@ -284,6 +305,86 @@ func TestRestoreDrill_Verify(t *testing.T) {
 
 	// Конвейер работает на восстановленных хранилищах: устройство
 	// разрешается из PostgreSQL, показание пишется в ClickHouse.
+	resumed := time.Now().Add(-time.Second)
+	publish(t, cfg, s, 1)
+	require.Eventually(t, func() bool { return len(rawPoints(t, owner, s, resumed)) == 1 },
+		cfg.Wait, time.Second, "новое показание после восстановления")
+}
+
+// createRule — правило устройства учения с порогом value; возвращает его
+// идентификатор.
+func createRule(t *testing.T, c client, s drillState, value int) string {
+	t.Helper()
+	var rule struct {
+		ID string `json:"id"`
+	}
+	c.json(t, http.MethodPost, "/api/v1/organizations/"+s.OrgID+"/rules",
+		`{"scope":"device","deviceId":"`+s.DeviceID+`","metric":"co2Ppm","operator":"gt","value":`+strconv.Itoa(value)+`,"forDurationSec":0}`,
+		http.StatusCreated, &rule)
+	return rule.ID
+}
+
+func TestPITRDrill_Before(t *testing.T) {
+	cfg := loadConfig(t)
+	s := loadState(t)
+	owner := login(t, cfg, s)
+
+	s.PITRBeforeRuleID = createRule(t, owner, s, 1111)
+	// Момент — после ответа 201 (транзакция зафиксирована) с запасом на
+	// расхождение часов стенда и узла PostgreSQL; секундная точность.
+	time.Sleep(2 * time.Second)
+	s.PITRTarget = time.Now().UTC().Truncate(time.Second)
+	time.Sleep(2 * time.Second)
+	saveState(t, s)
+	t.Logf("до момента: правило %s; момент восстановления %s", s.PITRBeforeRuleID, s.PITRTarget.Format(time.RFC3339))
+}
+
+func TestPITRDrill_After(t *testing.T) {
+	cfg := loadConfig(t)
+	s := loadState(t)
+	require.False(t, s.PITRTarget.IsZero(), "сначала TestPITRDrill_Before")
+	owner := login(t, cfg, s)
+
+	s.PITRAfterRuleID = createRule(t, owner, s, 2222)
+	saveState(t, s)
+	t.Logf("после момента: правило %s", s.PITRAfterRuleID)
+}
+
+func TestPITRDrill_Verify(t *testing.T) {
+	cfg := loadConfig(t)
+	s := loadState(t)
+
+	require.Eventually(t, func() bool {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, cfg.BaseURL+"/api/v1/me", nil)
+		if err != nil {
+			return false
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer func() { assert.NoError(t, resp.Body.Close()) }()
+		return resp.StatusCode == http.StatusUnauthorized
+	}, cfg.Wait, time.Second, "API отвечает после восстановления")
+
+	owner := login(t, cfg, s)
+	var members struct {
+		Items []struct {
+			Email string `json:"email"`
+		} `json:"items"`
+	}
+	owner.json(t, http.MethodGet, "/api/v1/organizations/"+s.OrgID+"/members", "", http.StatusOK, &members)
+	require.Len(t, members.Items, 1)
+	assert.Equal(t, s.Email, members.Items[0].Email, "адрес участника расшифрован (FR-28c)")
+
+	// Точка восстановления — между правилами: «до» на месте, «после» нет.
+	p := owner.do(t, http.MethodGet, "/api/v1/organizations/"+s.OrgID+"/rules", "")
+	require.Equal(t, http.StatusOK, p.StatusCode, p.Body)
+	assert.Contains(t, p.Body, s.PITRBeforeRuleID, "правило до момента восстановления на месте")
+	assert.NotContains(t, p.Body, s.PITRAfterRuleID, "правила после момента восстановления нет")
+
+	// Показания до копии (ClickHouse — из суточной копии) и приём новых.
+	assert.GreaterOrEqual(t, len(rawPoints(t, owner, s, s.SeededFrom)), s.Seeded, "показания до копии на месте")
 	resumed := time.Now().Add(-time.Second)
 	publish(t, cfg, s, 1)
 	require.Eventually(t, func() bool { return len(rawPoints(t, owner, s, resumed)) == 1 },

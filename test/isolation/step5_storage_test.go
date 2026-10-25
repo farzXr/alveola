@@ -79,7 +79,15 @@ func TestStep5_TenantSeesNoForeignRows(t *testing.T) {
 func TestStep5_EveryTenantTableIsProtected(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
-	for _, tt := range e.tenantTables(t) {
+	assertTablesProtected(t, e.tenantTables(t))
+}
+
+// assertTablesProtected — условие защиты шага 5 по каталогу: у каждой
+// таблицы с tenant_id, кроме исключений rlsExempt, ENABLE и FORCE ROW
+// LEVEL SECURITY и политика для alveola_app.
+func assertTablesProtected(t *testing.T, tables []tenantTable) {
+	t.Helper()
+	for _, tt := range tables {
 		if rlsExempt[tt.String()] {
 			continue
 		}
@@ -95,11 +103,18 @@ func TestStep5_EveryTenantTableIsProtected(t *testing.T) {
 func TestStep5_NoRoleBypassesRLS(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 1)
-	rows, err := e.admin.Query(t.Context(), `
+	assert.Empty(t, bypassRoles(t, e.admin), "роли с BYPASSRLS")
+}
+
+// bypassRoles — роли с BYPASSRLS, кроме суперпользователей и
+// предопределённых pg_* (каталог pg_roles читает любая роль).
+func bypassRoles(t *testing.T, q catalogQuerier) []string {
+	t.Helper()
+	rows, err := q.Query(t.Context(), `
 		SELECT rolname FROM pg_roles
 		WHERE rolbypassrls AND NOT rolsuper AND rolname NOT LIKE 'pg\_%'`)
 	require.NoError(t, err)
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	assert.Empty(t, names, "роли с BYPASSRLS")
+	return names
 }

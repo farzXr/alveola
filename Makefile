@@ -563,6 +563,37 @@ restore-drill: ## Учебное восстановление staging: копи�
 	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Verify$$' -v ./test/e2e/
 	$(RESTORE) status
 
+# Учебное восстановление на момент времени (R1.8.2, RPO ≤ 1 ч): правило
+# до момента, момент, правило после, архив журнала закрывается после
+# каждого; затем уничтожение и восстановление PostgreSQL на момент
+# (ClickHouse — суточной копией) — правило «до» на месте, «после» нет.
+# Момент берётся из файла состояния учения (E2E_RESTORE_STATE).
+RESTORE_STATE ?= $(or $(E2E_RESTORE_STATE),$(DIST_DIR)/restore/state.json)
+
+.PHONY: pitr-drill
+pitr-drill: ## Учебное восстановление staging на момент времени: копия → правило до момента → архив журнала → правило после → уничтожение → восстановление на момент → проверка (KUBECONFIG, E2E_*, RESTORE_OPERATOR)
+	$(GO) test -count=1 -tags=e2e,restore -run '^TestRestoreDrill_Seed$$' -v ./test/e2e/
+	$(RESTORE) backup
+	$(GO) test -count=1 -tags=e2e,restore -run '^TestPITRDrill_Before$$' -v ./test/e2e/
+	$(RESTORE) archive-now
+	$(GO) test -count=1 -tags=e2e,restore -run '^TestPITRDrill_After$$' -v ./test/e2e/
+	$(RESTORE) archive-now
+	DRILL_CONFIRM=$(HELM_NAMESPACE) $(RESTORE) destroy
+	RESTORE_TARGET=time RESTORE_TIME="$$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pitrTarget"])' $(RESTORE_STATE))" \
+		$(RESTORE) restore
+	$(GO) test -count=1 -tags=e2e,restore -run '^TestPITRDrill_Verify$$' -v ./test/e2e/
+	$(RESTORE) status
+
+# Проверка защиты на уровне строк развёрнутой базы (R1.8.2; сверка R0.10.6,
+# G6-29): запросы шага 5 набора изоляции к каталогу по DSN — после
+# восстановления, до запуска приложения (restore.sh вызывает её сам).
+# DSN — только из окружения: пароль не попадает в командную строку make
+# и журнал.
+.PHONY: verify-isolation
+verify-isolation: ## Шаг 5 набора изоляции по каталогу развёрнутой базы: RLS, FORCE, политики alveola_app, BYPASSRLS (ISOLATION_VERIFY_DSN)
+	@test -n "$$ISOLATION_VERIFY_DSN" || { echo "ISOLATION_VERIFY_DSN: DSN проверяемой базы (postgres://…/alveola?sslmode=require)" >&2; exit 2; }
+	$(GO) test -count=1 -tags=isolation -run '^TestVerify_' -v ./test/isolation/
+
 # --- Шаг 4. Contract tests ---------------------------------------------
 
 .PHONY: contracts-check
