@@ -302,7 +302,7 @@ gen-check: gen ## Сгенерированный код совпадает с к
 # --- Шаг 1. Lint -------------------------------------------------------
 
 .PHONY: lint
-lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts lint-dashboards lint-policy ## Шаг 1: все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts lint-dashboards lint-policy lint-localization ## Шаг 1: все статические проверки
 
 .PHONY: lint-go
 lint-go: ## golangci-lint, включая depguard (границы модулей)
@@ -384,6 +384,22 @@ lint-policy: ## Политики допуска Kyverno: порождение и
 		python3 deploy/policy/render.py > $(DIST_DIR)/policy/policies.yaml
 	cp -R deploy/policy/tests $(DIST_DIR)/policy/
 	$(KYVERNO) test $(DIST_DIR)/policy --remove-color --require-tests
+
+# Локализация ПДн (R1.8.4, NFR-COMPL-1; 152-ФЗ, ч. 5 ст. 18): адреса,
+# по которым окружения передают данные, — внутри кластера или в доменах в
+# РФ. Манифесты отрисовываются так же, как в lint-helm.
+.PHONY: lint-localization
+lint-localization: ## Адреса в манифестах staging и prod — внутри кластера или в РФ (152-ФЗ, ч. 5 ст. 18), самопроверка скрипта
+	python3 scripts/check-localization.py --self-test
+	@rm -rf $(DIST_DIR)/localization && mkdir -p $(DIST_DIR)/localization
+	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-staging.yaml \
+		--set image.tag=lint > $(DIST_DIR)/localization/helm-staging.yaml
+	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-prod.yaml \
+		--set image.tag=lint --set rollout.slots.green.enabled=true \
+		--set rollout.slots.green.digest=sha256:$$(printf '0%.0s' $$(seq 64)) > $(DIST_DIR)/localization/helm-prod.yaml
+	kubectl kustomize deploy/staging > $(DIST_DIR)/localization/kustomize-staging.yaml
+	kubectl kustomize deploy/prod > $(DIST_DIR)/localization/kustomize-prod.yaml
+	python3 scripts/check-localization.py $(DIST_DIR)/localization/*.yaml
 
 # --- Шаг 2. Secrets ----------------------------------------------------
 
