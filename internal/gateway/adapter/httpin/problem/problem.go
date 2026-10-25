@@ -110,6 +110,8 @@ var templates = map[apperr.Kind]template{
 		"Ресурс изменён другим запросом: перечитайте его и повторите изменение."},
 	apperr.PreconditionRequired: {"precondition-required", "Требуется версия ресурса",
 		"Изменение требует заголовка If-Match со значением ETag последнего чтения ресурса."},
+	apperr.PlanFeatureUnavailable: {"plan-feature-unavailable", "Функция недоступна",
+		"Функция недоступна на тарифе организации или ещё не включена для неё."},
 }
 
 // siteNotEmpty — тип конфликта с перечнем удерживающих ресурсов (схема

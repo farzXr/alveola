@@ -263,6 +263,14 @@ func (s *Service) AcceptInvitation(ctx context.Context, req port.AcceptInvitatio
 	if err != nil {
 		return port.AcceptInvitationResponse{}, acceptError(err)
 	}
+	// Учётная запись, уже привязанная к организации (вход через
+	// корпоративного провайдера, R1.8.3), принимает только приглашение
+	// своей организации: tenant_id её токена выставляет Keycloak по
+	// псевдониму провайдера при каждом входе, и участие в другой
+	// организации было бы невыразимо в токене.
+	if req.AccountTenantID != uuid.Nil && req.AccountTenantID != tenantID {
+		return port.AcceptInvitationResponse{}, acceptError(domain.ErrUserHasTenant)
+	}
 	now := s.clock.Now()
 	// Адрес учётной записи — шифротекстом участника и имитовставкой: ею же
 	// сверяется адрес приглашения (FR-28c — открытого адреса приглашения в

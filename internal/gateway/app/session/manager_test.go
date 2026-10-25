@@ -29,6 +29,7 @@ type deps struct {
 	store    *mocks.Store
 	oidc     *mocks.OIDC
 	verifier *mocks.Verifier
+	fed      *mocks.Federation
 	clock    *clock.Fake
 	m        *session.Manager
 }
@@ -36,10 +37,11 @@ type deps struct {
 func newDeps(t *testing.T) deps {
 	t.Helper()
 	d := deps{
-		store: mocks.NewStore(t), oidc: mocks.NewOIDC(t), verifier: mocks.NewVerifier(t),
+		store: mocks.NewStore(t), oidc: mocks.NewOIDC(t), verifier: mocks.NewVerifier(t), fed: mocks.NewFederation(t),
 		clock: clock.NewFake(time.Date(2026, 10, 3, 9, 0, 0, 0, time.UTC)),
 	}
-	d.m = session.NewManager(d.store, d.oidc, d.verifier, d.clock, 8*time.Hour, slog.New(slog.DiscardHandler))
+	d.m = session.NewManager(d.store, d.oidc, d.verifier, d.clock, 8*time.Hour, slog.New(slog.DiscardHandler),
+		session.WithFederation(d.fed))
 	return d
 }
 
@@ -48,6 +50,7 @@ func newDeps(t *testing.T) deps {
 func TestBeginLogin_StoresAuthRequest(t *testing.T) {
 	t.Parallel()
 	d := newDeps(t)
+	d.fed.EXPECT().Admit(mock.Anything, "corp", (*authn.Principal)(nil)).Return(nil).Once()
 	var saved session.AuthRequest
 	d.store.EXPECT().SaveAuthRequest(mock.Anything, mock.Anything, 10*time.Minute).
 		RunAndReturn(func(_ context.Context, r session.AuthRequest, _ time.Duration) error {
@@ -80,6 +83,101 @@ func TestBeginLogin_RejectsForeignReturnTo(t *testing.T) {
 		_, err := d.m.BeginLogin(t.Context(), rt, "")
 		assert.True(t, apperr.Is(err, apperr.BadRequest), rt)
 	}
+}
+
+// Вход через корпоративного провайдера (R1.8.3): idpAlias проверяется до
+// перенаправления — отказ не сохраняет запрос авторизации и не строит
+// адрес; без допуска федерации (WithFederation) такой вход не допускается
+// вовсе.
+func TestBeginLogin_Federation(t *testing.T) {
+	t.Parallel()
+	d := newDeps(t)
+	d.fed.EXPECT().Admit(mock.Anything, "sso-x", (*authn.Principal)(nil)).
+		Return(apperr.Wrap(apperr.Forbidden, errors.New("признак выключен"))).Once()
+	_, err := d.m.BeginLogin(t.Context(), "/", "sso-x")
+	assert.True(t, apperr.Is(err, apperr.Forbidden))
+
+	m := session.NewManager(d.store, d.oidc, d.verifier, d.clock, time.Hour, slog.New(slog.DiscardHandler))
+	_, err = m.BeginLogin(t.Context(), "/", "sso-x")
+	assert.True(t, apperr.Is(err, apperr.Forbidden), "без допуска федерации вход через провайдера не допускается")
+}
+
+// Возврат после входа через провайдера (R1.8.3): допуск — по утверждению
+// identity_provider токена (провайдера мог выбрать и сам пользователь на
+// странице Keycloak), с организацией и адресом субъекта. Отказ — без
+// сессии, сессия Keycloak завершается; отказ проверяющей службы — 503.
+func TestCompleteLogin_Federation(t *testing.T) {
+	t.Parallel()
+	user, tenant := uuid.New(), uuid.New()
+	fed := principal(user, tenant)
+	fed.IdpAlias, fed.Email = "sso-"+tenant.String(), "ivan@corp.example"
+	for name, tc := range map[string]struct {
+		admit error
+		want  apperr.Kind
+	}{
+		"допущен":           {nil, apperr.Internal},
+		"не допущен":        {apperr.Wrap(apperr.Forbidden, errors.New("домен")), apperr.Forbidden},
+		"служба недоступна": {apperr.Wrap(apperr.Unavailable, errors.New("flagd")), apperr.Unavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := newDeps(t)
+			d.store.EXPECT().TakeAuthRequest(mock.Anything, "st").Return(session.AuthRequest{State: "st", ReturnTo: "/"}, nil).Once()
+			tok := tokens("f", d.clock.Now().Add(5*time.Minute))
+			d.oidc.EXPECT().Exchange(mock.Anything, "code", mock.Anything, mock.Anything).Return(tok, nil).Once()
+			d.verifier.EXPECT().Verify(mock.Anything, "access-f").Return(fed, nil).Once()
+			d.fed.EXPECT().Admit(mock.Anything, fed.IdpAlias, mock.MatchedBy(func(p *authn.Principal) bool {
+				return p != nil && p.TenantID == tenant && p.Email == fed.Email
+			})).Return(tc.admit).Once()
+			if tc.admit == nil {
+				d.store.EXPECT().Save(mock.Anything, mock.Anything, 8*time.Hour).Return(nil).Once()
+			} else {
+				d.oidc.EXPECT().Logout(mock.Anything, config.Secret("refresh-f")).Return(nil).Once()
+			}
+			_, p, _, err := d.m.CompleteLogin(t.Context(), "code", "st")
+			if tc.admit == nil {
+				require.NoError(t, err)
+				assert.Equal(t, fed.IdpAlias, p.IdpAlias)
+				return
+			}
+			assert.True(t, apperr.Is(err, tc.want), "%v", err)
+		})
+	}
+}
+
+// Обновление токенов федерированной сессии перепроверяет допуск
+// (R1.8.3): выключенный признак завершает сессию (401, сессия удалена,
+// выход в Keycloak), недоступность проверки — 503 без удаления.
+func TestRefresh_Federation(t *testing.T) {
+	t.Parallel()
+	user, tenant := uuid.New(), uuid.New()
+	fed := principal(user, tenant)
+	fed.IdpAlias = "sso-" + tenant.String()
+	t.Run("допуск отозван", func(t *testing.T) {
+		t.Parallel()
+		d := newDeps(t)
+		s := session.Session{ID: "sid", UserID: user, TenantID: tenant, Tokens: tokens("1", d.clock.Now())}
+		fresh := tokens("2", d.clock.Now().Add(5*time.Minute))
+		d.oidc.EXPECT().Refresh(mock.Anything, config.Secret("refresh-1")).Return(fresh, nil).Once()
+		d.verifier.EXPECT().Verify(mock.Anything, "access-2").Return(fed, nil).Once()
+		d.fed.EXPECT().Admit(mock.Anything, fed.IdpAlias, mock.Anything).
+			Return(apperr.Wrap(apperr.Forbidden, errors.New("признак выключен"))).Once()
+		d.store.EXPECT().Delete(mock.Anything, "sid").Return(nil).Once()
+		d.oidc.EXPECT().Logout(mock.Anything, config.Secret("refresh-2")).Return(nil).Once()
+		_, _, err := d.m.Refresh(t.Context(), s)
+		assert.True(t, apperr.Is(err, apperr.Unauthenticated))
+	})
+	t.Run("проверка недоступна", func(t *testing.T) {
+		t.Parallel()
+		d := newDeps(t)
+		s := session.Session{ID: "sid", UserID: user, TenantID: tenant, Tokens: tokens("1", d.clock.Now())}
+		d.oidc.EXPECT().Refresh(mock.Anything, config.Secret("refresh-1")).Return(tokens("2", d.clock.Now().Add(time.Minute)), nil).Once()
+		d.verifier.EXPECT().Verify(mock.Anything, "access-2").Return(fed, nil).Once()
+		d.fed.EXPECT().Admit(mock.Anything, fed.IdpAlias, mock.Anything).
+			Return(apperr.Wrap(apperr.Unavailable, errors.New("flagd"))).Once()
+		_, _, err := d.m.Refresh(t.Context(), s)
+		assert.True(t, apperr.Is(err, apperr.Unavailable))
+	})
 }
 
 func principal(user, tenant uuid.UUID) authn.Principal {

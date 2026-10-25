@@ -47,6 +47,32 @@ func TestVerify_ClientRealmToken(t *testing.T) {
 	assert.Equal(t, []string{"pwd"}, p.AMR)
 	assert.True(t, p.AuthTime.Equal(testNow.Add(-time.Minute)))
 	assert.True(t, p.ExpiresAt.Equal(testNow.Add(5*time.Minute)))
+	assert.Empty(t, p.IdpAlias, "вход через управляемую область")
+}
+
+// Вход через корпоративного провайдера (R1.8.3): псевдоним — из
+// утверждения identity_provider токена области клиентов; у сотрудника
+// платформы федерации нет, утверждение не читается.
+func TestVerify_FederatedLogin(t *testing.T) {
+	t.Parallel()
+	idp := newFakeIdP(t)
+	k := newRSASigner(t, "k1")
+	pk := newECSigner(t, "p1")
+	idp.publish(clientRealm, k)
+	idp.publish(platformRealm, pk)
+	a := newAuth(t, idp, clock.NewFake(testNow))
+	c := idp.clientClaims(testNow, uuid.New(), uuid.New())
+	c["identity_provider"] = "sso-1"
+	p, err := a.Verify(t.Context(), k.sign(t, c))
+	require.NoError(t, err)
+	assert.Equal(t, "sso-1", p.IdpAlias)
+
+	p, err = a.Verify(t.Context(), pk.sign(t, map[string]any{
+		"iss": idp.issuer(platformRealm), "sub": uuid.New().String(), "aud": platformID,
+		"exp": testNow.Add(time.Minute).Unix(), "identity_provider": "sso-1",
+	}))
+	require.NoError(t, err)
+	assert.Empty(t, p.IdpAlias)
 }
 
 // aud — строка: тоже допустимо по стандарту.

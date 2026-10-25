@@ -1657,6 +1657,21 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 логическое поле по умолчанию `false`, поэтому обещанное «по умолчанию
 `true`» невыразимо в контракте вовсе.
 
+**`profiles.SSO_CONFIGS` — настройки федерации корпоративного провайдера
+идентификации организации (R1.8.3; FR-3; identity.proto, `SsoConfig`).**
+Ключ — `tenant_id`, строка одна на организацию (провайдер организации в
+управляемом realm один, псевдоним `idp_alias` = `sso-<tenant_id>`,
+ограничение `CHECK`); `protocol` (`OIDC`, `SAML`), `metadata_url`,
+`client_id` (только у OIDC), `allowed_email_domains text[]` (1–20, нижний
+регистр), `enabled`, `status` (`PENDING_VERIFICATION`, `ACTIVE`, `ERROR`;
+строки нет — `NOT_CONFIGURED`), `last_error` (только у `ERROR`),
+`verified_at` (первый допущенный вход), `created_at`, `updated_at`.
+**Секрета клиента OIDC в таблице нет**: он нужен только Keycloak и
+хранится только в нём. RLS по `tenant_id`; поиска строки поперёк
+организаций нет — организацию при входе даёт псевдоним провайдера.
+Удаляется сагой удаления данных организации (`alveola_data_eraser`,
+И-13) вместе с провайдером в Keycloak.
+
 **`audit.PLATFORM_INCIDENTS` и `audit.MAINTENANCE_WINDOWS`** (R1.7.2) —
 инциденты и окна планового обслуживания платформы, из которых строится
 сводка состояния (`GetPlatformStatus`, FR-36): состояние, фактическая
@@ -1676,7 +1691,7 @@ Notifications (порт SeqGuard, 10d/01): строка на тревогу.
 
 | Схема | Таблицы | Сервис-владелец (единственный, кто пишет) |
 |---|---|---|
-| `profiles` | PROFILES (`idp_subject_id`, адрес шифротекстом `email_ciphertext`, отображаемое имя, признак подтверждения адреса) | Identity & Access |
+| `profiles` | PROFILES (`idp_subject_id`, адрес шифротекстом `email_ciphertext`, отображаемое имя, признак подтверждения адреса), SSO_CONFIGS (настройки федерации корпоративного провайдера, R1.8.3) | Identity & Access |
 | `tenants` | TENANTS, USERS, INVITATIONS, SUBSCRIPTIONS, DATA_REQUESTS, SITES, USER_SITE_ROLES, OUTBOX, таблицы river (периодическое задание истечения пробного периода) | Tenant Management |
 | `devices` | DEVICES, DEVICE_CLAIMS, DEVICE_CERTIFICATES, DEVICE_CRL, FIRMWARE_RELEASES, FIRMWARE_ROLLOUTS, FIRMWARE_ROLLOUT_DEVICES, DEVICE_FIRMWARE, **OUTBOX** | Device Identity (модуль Provisioning пишет только DEVICE_CERTIFICATES и DEVICE_CRL — последний список отзыва, который приложение отдаёт брокеру, R1.1.5, — и таблицы обновления прошивки по воздуху FIRMWARE_*, DEVICE_FIRMWARE, R1.2.1: выпуски с версией и secure_version из образа, выкаты по явной группе и доле парка, состояние обновления каждого устройства; сами образы — в объектном хранилище). Коды привязки DEVICE_CLAIMS пишет Device Identity: погашение кода входит в транзакцию привязки, перевыпуск — в транзакцию отвязки (10f/08), а транзакция через границу модулей невыразима |
 | `rules` | RULES, ALERTS, RULE_EVAL_STATE, **OUTBOX**, таблицы river | Monitoring & Rules |

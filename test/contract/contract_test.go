@@ -97,7 +97,7 @@ var operations = []string{"getLatestReadings", "getCurrentUser", "completeLogin"
 	"listSites", "createSite", "getSite", "updateSite", "deleteSite", "assignDeviceToSite", "detachDeviceFromSite",
 	"listSiteRoles", "grantSiteRole", "revokeSiteRole",
 	"listDataRequests", "createDataRequest", "getDataRequest", "exportOwnData", "deleteOwnProfile", "getOwnDataRequest",
-	"getPlatformStatus"}
+	"getPlatformStatus", "getSsoConfig", "updateSsoConfig"}
 
 // supportOperations — реализованные операции консоли поддержки (R1.4):
 // Schemathesis проверяет их отдельным проходом против слушателя консоли
@@ -706,6 +706,26 @@ func TestSchemathesis(t *testing.T) {
 	identity.EXPECT().RequestPasswordReset(mock.Anything, mock.Anything).
 		Return(identityport.RequestPasswordResetResponse{}, nil).Maybe()
 	public := bff.Public()
+	// Федерация корпоративного провайдера (R1.8.3): чтение — ненастроенная
+	// федерация, изменение возвращает настройки запроса в
+	// pendingVerification с новой версией. Тариф, признак, отказы Keycloak и
+	// If-Match проверяют интеграционные тесты модуля identity.
+	identity.EXPECT().GetSsoConfig(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req identityport.GetSsoConfigRequest) (identityport.GetSsoConfigResponse, error) {
+			alias := "sso-" + req.TenantID.String()
+			return identityport.GetSsoConfigResponse{Config: identityport.SsoConfig{
+				AllowedEmailDomains: []string{}, IdpAlias: alias, LoginURL: "http://localhost:8000/login?sso=" + alias,
+				Status: identityport.SsoNotConfigured, ETag: `"0123456789abcdef01234567"`,
+			}}, nil
+		}).Maybe()
+	identity.EXPECT().UpdateSsoConfig(mock.Anything, mock.Anything).RunAndReturn(
+		func(_ context.Context, req identityport.UpdateSsoConfigRequest) (identityport.UpdateSsoConfigResponse, error) {
+			c := req.Config
+			c.IdpAlias = "sso-" + req.TenantID.String()
+			c.LoginURL = "http://localhost:8000/login?sso=" + c.IdpAlias
+			c.Status, c.ETag = identityport.SsoPendingVerification, `"fedcba9876543210fedcba98"`
+			return identityport.UpdateSsoConfigResponse{Config: c}, nil
+		}).Maybe()
 	for pattern, h := range httpin.NewRecovery(identity, pw, nil, logger).Public() {
 		public[pattern] = h
 	}
@@ -747,7 +767,7 @@ func TestSchemathesis(t *testing.T) {
 		// Публичный ключ VAPID (R0.8.6): getPushConfig отдаёт его клиенту.
 		WebPushPublicKey: "BIYSftUzj-gIs4oh75VMgXczX-HqmBqa01CSDeN8_2bU3HV02hC1QNhxSQWmH42nNTcmqeYB1cGDmoQl_dqsk-8",
 		Authz:            authz.NewEmbedded(roles, authz.Locators{Device: located, Site: sitesLocated}),
-		Sessions:         sessions, Confirmer: binder,
+		Sessions:         sessions, Confirmer: binder, Identity: identity,
 	}), pw, logger, httpin.Options{
 		Auth:        session.Middleware(sessions, cookies, []string{base}, authn.Middleware(a, pw, authn.RealmClient), pw),
 		Tenant:      binder.Middleware(pw),

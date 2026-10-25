@@ -148,7 +148,7 @@ Device Identity — за принадлежность устройства ор�
 | Авторизация | Permify | 1.x | Apache 2.0 | Скоуп прав ниже уровня организации (раздел 6.2) |
 | PKI устройств | smallstep/step-ca | 0.28.x | Apache 2.0 | FR-17c: выпуск, ротация, отзыв сертификатов |
 | Секреты | OpenBao | 2.x | MPL 2.0 | Раздел 11.4 |
-| Feature flags | OpenFeature + flagd | flagd 0.11.x | Apache 2.0 | Включение по организации (`11-cicd`, раздел 1) |
+| Feature flags | OpenFeature + flagd | flagd 0.11.x (реализация — 0.16, раздел 11.2) | Apache 2.0 | Включение по организации (`11-cicd`, раздел 1) |
 | Метрики | Prometheus + Grafana | Prometheus 3.x, Grafana 11.x | Apache 2.0 / AGPL 3.0 | Зафиксировано в SA |
 | Трассировка | OTel Collector → Grafana Tempo | Tempo 2.6.x | Apache 2.0 | О-6, корреляция exemplar → трейс → лог |
 | Логи | OTel Collector → Grafana Loki | Loki 3.x | AGPL 3.0 | Единый UI с метриками и трейсами |
@@ -1270,6 +1270,21 @@ step-ca — открытая реализация с программным ин
 
 OpenFeature — вендор-нейтральная спецификация, flagd — поставщик для
 самостоятельного размещения.
+
+**Реализация (R1.8.3).** flagd 0.16 (`ghcr.io/open-feature/flagd`;
+ветка 0.11 таблицы раздела 2 устарела к началу работ) — отдельный
+процесс: сервис `flagd` в `deploy/compose`, Deployment чарта
+(`templates/flagd.yaml`), правила — файл `deploy/flagd/flags.json`
+(ConfigMap `flagd-flags` в кластере, flagd перечитывает его сам).
+Приложение — клиент OpenFeature Go SDK с поставщиком **OFREP**
+(OpenFeature Remote Evaluation Protocol, HTTP, порт 8016), а не
+поставщиком flagd по gRPC: правила вычисляет flagd в обоих случаях, а
+gRPC-поставщик тянет ядро flagd, connect-go, zap и порождённые модули buf
+ради режима оценки в процессе, который не нужен (признак спрашивается
+при входе, а не на каждый запрос). Контекст оценки — `targetingKey` и
+`tenantId` организации; признака нет — выключен, отказ службы — 503 там,
+где признак решает исход (`internal/platform/flags`). Первый признак —
+`corporate-sso` (вход через корпоративный провайдер организации, FR-3).
 
 ### 11.3 Ограничение частоты запросов — точка применения
 

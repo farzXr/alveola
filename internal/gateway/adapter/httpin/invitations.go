@@ -113,11 +113,17 @@ func (s *Server) AcceptInvitation(ctx context.Context, req api.AcceptInvitationR
 	if !ok {
 		return nil, apperr.Wrap(apperr.Unauthenticated, errNoPrincipal)
 	}
-	if p.TenantID != uuid.Nil {
+	// Учётная запись входа через корпоративного провайдера (R1.8.3)
+	// привязана к его организации с первого входа (утверждение tenant_id
+	// выставляет Keycloak по псевдониму провайдера), но участником она
+	// становится только приняв приглашение — этой организации, что
+	// проверяет модуль tenant по AccountTenantID.
+	if p.TenantID != uuid.Nil && p.IdpAlias == "" {
 		return nil, apperr.Wrap(apperr.Conflict, errHasOrganizationAccept)
 	}
 	resp, err := s.tenants.AcceptInvitation(ctx, tenantport.AcceptInvitationRequest{
 		InvitationToken: req.Token, IdpSubjectID: p.UserID.String(), Email: p.Email, DisplayName: p.Name,
+		AccountTenantID: p.TenantID,
 	})
 	if err != nil {
 		return nil, err

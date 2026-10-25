@@ -216,14 +216,17 @@ type claims struct {
 	Subject string `json:"sub"`
 	// Email, EmailVerified, Name — утверждения областей email и profile:
 	// кто это (R0.4.2: GET /me, подтверждение адреса владельца, FR-5).
-	Email         string   `json:"email"`
-	EmailVerified bool     `json:"email_verified"`
-	Name          string   `json:"name"`
-	TenantID      string   `json:"tenant_id"`
-	ACR           string   `json:"acr"`
-	AMR           []string `json:"amr"`
-	AuthTime      int64    `json:"auth_time"`
-	RealmAccess   struct {
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Name          string `json:"name"`
+	TenantID      string `json:"tenant_id"`
+	// IdentityProvider — псевдоним провайдера федерированного входа
+	// (R1.8.3).
+	IdentityProvider string   `json:"identity_provider"`
+	ACR              string   `json:"acr"`
+	AMR              []string `json:"amr"`
+	AuthTime         int64    `json:"auth_time"`
+	RealmAccess      struct {
 		Roles []string `json:"roles"`
 	} `json:"realm_access"`
 }
@@ -262,6 +265,7 @@ func principalOf(kind Realm, token *oidc.IDToken) (Principal, error) {
 			}
 			p.TenantID = tenantID
 		}
+		p.IdpAlias = c.IdentityProvider
 		// Роли организации в токене нет и из него не читается
 		// (authorization-model.md, раздел 3): решения — по источнику
 		// истины, отображение — orgRole ответа GET /me (R1.3.3, сверка

@@ -163,8 +163,14 @@ type TenantServiceClient interface {
 	ListDataRequests(ctx context.Context, in *ListDataRequestsRequest, opts ...grpc.CallOption) (*ListDataRequestsResponse, error)
 	UpdateDataRequestStatus(ctx context.Context, in *UpdateDataRequestStatusRequest, opts ...grpc.CallOption) (*UpdateDataRequestStatusResponse, error)
 	GetRetentionPolicy(ctx context.Context, in *GetRetentionPolicyRequest, opts ...grpc.CallOption) (*GetRetentionPolicyResponse, error)
+	// Deprecated: Do not use.
 	// Настройка федерации корпоративного провайдера идентификации (FR-3).
+	// УСТАРЕЛИ, НЕ РЕАЛИЗУЮТСЯ (R1.8.3): владелец федерации — Identity &
+	// Access (IdentityService.GetSsoConfig, UpdateSsoConfig; C4 L4 10g/05),
+	// который один обращается к административному API Keycloak. Методы
+	// оставлены ради совместимости (buf breaking, набор FILE).
 	GetSsoConfig(ctx context.Context, in *GetSsoConfigRequest, opts ...grpc.CallOption) (*GetSsoConfigResponse, error)
+	// Deprecated: Do not use.
 	UpdateSsoConfig(ctx context.Context, in *UpdateSsoConfigRequest, opts ...grpc.CallOption) (*UpdateSsoConfigResponse, error)
 	// ---- Подписка и биллинг (BR-15) ----
 	GetSubscription(ctx context.Context, in *GetSubscriptionRequest, opts ...grpc.CallOption) (*GetSubscriptionResponse, error)
@@ -539,6 +545,7 @@ func (c *tenantServiceClient) GetRetentionPolicy(ctx context.Context, in *GetRet
 	return out, nil
 }
 
+// Deprecated: Do not use.
 func (c *tenantServiceClient) GetSsoConfig(ctx context.Context, in *GetSsoConfigRequest, opts ...grpc.CallOption) (*GetSsoConfigResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetSsoConfigResponse)
@@ -549,6 +556,7 @@ func (c *tenantServiceClient) GetSsoConfig(ctx context.Context, in *GetSsoConfig
 	return out, nil
 }
 
+// Deprecated: Do not use.
 func (c *tenantServiceClient) UpdateSsoConfig(ctx context.Context, in *UpdateSsoConfigRequest, opts ...grpc.CallOption) (*UpdateSsoConfigResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(UpdateSsoConfigResponse)
@@ -792,8 +800,14 @@ type TenantServiceServer interface {
 	ListDataRequests(context.Context, *ListDataRequestsRequest) (*ListDataRequestsResponse, error)
 	UpdateDataRequestStatus(context.Context, *UpdateDataRequestStatusRequest) (*UpdateDataRequestStatusResponse, error)
 	GetRetentionPolicy(context.Context, *GetRetentionPolicyRequest) (*GetRetentionPolicyResponse, error)
+	// Deprecated: Do not use.
 	// Настройка федерации корпоративного провайдера идентификации (FR-3).
+	// УСТАРЕЛИ, НЕ РЕАЛИЗУЮТСЯ (R1.8.3): владелец федерации — Identity &
+	// Access (IdentityService.GetSsoConfig, UpdateSsoConfig; C4 L4 10g/05),
+	// который один обращается к административному API Keycloak. Методы
+	// оставлены ради совместимости (buf breaking, набор FILE).
 	GetSsoConfig(context.Context, *GetSsoConfigRequest) (*GetSsoConfigResponse, error)
+	// Deprecated: Do not use.
 	UpdateSsoConfig(context.Context, *UpdateSsoConfigRequest) (*UpdateSsoConfigResponse, error)
 	// ---- Подписка и биллинг (BR-15) ----
 	GetSubscription(context.Context, *GetSubscriptionRequest) (*GetSubscriptionResponse, error)

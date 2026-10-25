@@ -69,6 +69,23 @@ publishers:
       cpu: 500m
       memory: 256Mi
 
+# Служба признаков функциональности flagd (R1.8.3; templates/flagd.yaml).
+# Файл признаков — ConfigMap flagsConfigMap (ключ flags.json): его создаёт
+# deploy/staging/install.sh из deploy/flagd/flags.json и меняет
+# администратор, чарт его не трогает. Версия — та же, что в deploy/compose
+# и testkit.
+flagd:
+  enabled: true
+  image: ghcr.io/open-feature/flagd:v0.16.3
+  flagsConfigMap: flagd-flags
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
+
 migrate:
   resources:
     requests:
@@ -168,6 +185,10 @@ config:
   # движок пуст, и проверки через него отказывали бы всем.
   authz:
     engine: embedded
+  # Признаки функциональности по организации (R1.8.3; templates/flagd.yaml):
+  # OFREP flagd релиза. Без адреса все признаки выключены.
+  flags:
+    ofrep_url: http://alveola-flagd:8016
 
 networkPolicy:
   enabled: true

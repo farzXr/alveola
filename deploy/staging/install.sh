@@ -89,6 +89,12 @@
 #   GITHUB_REPOSITORY     <владелец>/<репозиторий> на GitHub: подпись образа —
 #                         от рабочего процесса ci.yml его ветки main (R1.8.1);
 #                         обязателен
+#   FLAGD_FLAGS_FILE      файл признаков функциональности flagd (R1.8.3) —
+#                         ConfigMap flagd-flags, если его ещё нет (по
+#                         умолчанию deploy/flagd/flags.json: corporate-sso
+#                         выключен всем); существующий не перезаписывается —
+#                         перечень организаций меняет администратор
+#                         (deploy/flagd/README.md)
 
 set -euo pipefail
 
@@ -350,6 +356,17 @@ if [[ -n "${FIRMWARE_SIGNING_KEYS:-}" ]]; then
 fi
 kubectl -n "$NS" get configmap firmware-signing-keys >/dev/null 2>&1 || \
     { echo "FIRMWARE_SIGNING_KEYS обязателен при первом запуске: открытые ключи подписи выпусков (R1.2.1)" >&2; exit 2; }
+# Признаки функциональности flagd (R1.8.3, templates/flagd.yaml чарта):
+# файл признаков — ConfigMap flagd-flags. Создаётся один раз: дальше
+# перечень организаций признака corporate-sso меняет администратор, и
+# повторный запуск install.sh не должен возвращать его к файлу
+# репозитория. Без ConfigMap под flagd не стартует, поэтому install.sh
+# запускается ДО выката образа R1.8.3.
+if ! kubectl -n "$NS" get configmap flagd-flags >/dev/null 2>&1; then
+    log "ConfigMap flagd-flags"
+    kubectl -n "$NS" create configmap flagd-flags \
+        --from-file=flags.json="${FLAGD_FLAGS_FILE:-$ROOT/deploy/flagd/flags.json}"
+fi
 # Ключ app движка авторизации (R1.3.1): проверки прав процесса serve.
 ensure_key alveola-app ALVEOLA_PERMIFY__TOKEN "$(secret_value permify app-key)"
 # Ключ вебхука Alertmanager сводки состояния платформы (R1.7.2): его же

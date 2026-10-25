@@ -62,6 +62,7 @@ import (
 	identityonboarding "alveola/internal/identity/app/onboarding"
 	identityprofiles "alveola/internal/identity/app/profiles"
 	"alveola/internal/identity/app/recovery"
+	identitysso "alveola/internal/identity/app/sso"
 	identitydomain "alveola/internal/identity/domain"
 	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
@@ -97,6 +98,7 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/crypto/pgkeys"
+	"alveola/internal/platform/flags"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
@@ -385,10 +387,23 @@ func loginURL(cfg config.Config) string {
 // newIdentity — порт модуля identity: профили пользователей (R0.4.3;
 // адрес — шифротекстом ключом организации, R0.10.8), восстановление
 // доступа (R0.4.5), удаление учётных записей и профилей организации через
-// административный API Keycloak (R1.5.3).
-func newIdentity(pool *pg.Pool, keys *crypto.TenantKeys, rec *recovery.Service, kc *idp.KeycloakAdmin,
-	clk clock.Clock) identityport.Identity {
-	return identityapp.New(pool, identityrepo.NewProfileRepo(), profileEmails(keys), rec, kc, clk)
+// административный API Keycloak (R1.5.3), федерация корпоративного
+// провайдера идентификации (R1.8.3): регистрация провайдера организации в
+// управляемом realm и допуск входа по признаку corporate-sso (flagd) и
+// тарифу. Метаданные провайдера по http:// — только в dev.
+func newIdentity(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKeys, rec *recovery.Service, kc *idp.KeycloakAdmin,
+	tenants tenantport.Tenant, features flags.Flags, clk clock.Clock, logger *slog.Logger) identityport.Identity {
+	federation := identitysso.New(identitysso.Deps{
+		Pool: pool, Repo: identityrepo.NewSSORepo(), Broker: kc, Flags: features, Tenants: tenants, Clock: clk,
+		Logger: logger, PublicBaseURL: cfg.HTTP.PublicBaseURL, AllowHTTPMetadata: cfg.App.Env == "dev",
+	})
+	return identityapp.New(pool, identityrepo.NewProfileRepo(), profileEmails(keys), rec, kc, clk).WithSSO(federation)
+}
+
+// newFlags — признаки функциональности по организации (flagd через
+// OpenFeature, R1.8.3); без flags.ofrep_url все признаки выключены.
+func newFlags(ctx context.Context, cfg config.Config) (flags.Flags, error) {
+	return flags.New(ctx, cfg.Flags)
 }
 
 // profileEmails — поле адреса профиля (FR-28c, R0.10.8): только
@@ -461,7 +476,7 @@ func newSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Ciph
 	}
 	profiles := gatewayonboarding.NewProfiles(identity, logger)
 	return session.NewManager(sessionstore.New(c, cipher), exchanger, a, clk, cfg.Session.TTL, logger,
-		session.WithPrincipalHook(profiles.Sync)), nil
+		session.WithPrincipalHook(profiles.Sync), session.WithFederation(gatewayonboarding.NewFederation(identity))), nil
 }
 
 // newConsoleSessions — сессии входа в консоль поддержки через BFF
@@ -536,7 +551,7 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
 		Provisioning: prov.Port, Notifications: notifications, WebPushPublicKey: cfg.WebPush.VAPIDPublicKey,
-		Authz: authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links,
+		Authz: authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links, Identity: identity,
 	})
 	public := bff.Public()
 	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {

@@ -17,11 +17,14 @@ var (
 )
 
 func Where[Q psql.Filterable]() struct {
-	Profiles profileWhere[Q]
+	Profiles   profileWhere[Q]
+	SSOConfigs ssoConfigWhere[Q]
 } {
 	return struct {
-		Profiles profileWhere[Q]
+		Profiles   profileWhere[Q]
+		SSOConfigs ssoConfigWhere[Q]
 	}{
-		Profiles: buildProfileWhere[Q](Profiles.Columns),
+		Profiles:   buildProfileWhere[Q](Profiles.Columns),
+		SSOConfigs: buildSSOConfigWhere[Q](SSOConfigs.Columns),
 	}
 }

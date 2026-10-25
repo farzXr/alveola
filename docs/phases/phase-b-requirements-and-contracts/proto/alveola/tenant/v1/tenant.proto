@@ -134,8 +134,16 @@ service TenantService {
   rpc GetRetentionPolicy(GetRetentionPolicyRequest) returns (GetRetentionPolicyResponse);
 
   // Настройка федерации корпоративного провайдера идентификации (FR-3).
-  rpc GetSsoConfig(GetSsoConfigRequest) returns (GetSsoConfigResponse);
-  rpc UpdateSsoConfig(UpdateSsoConfigRequest) returns (UpdateSsoConfigResponse);
+  // УСТАРЕЛИ, НЕ РЕАЛИЗУЮТСЯ (R1.8.3): владелец федерации — Identity &
+  // Access (IdentityService.GetSsoConfig, UpdateSsoConfig; C4 L4 10g/05),
+  // который один обращается к административному API Keycloak. Методы
+  // оставлены ради совместимости (buf breaking, набор FILE).
+  rpc GetSsoConfig(GetSsoConfigRequest) returns (GetSsoConfigResponse) {
+    option deprecated = true;
+  }
+  rpc UpdateSsoConfig(UpdateSsoConfigRequest) returns (UpdateSsoConfigResponse) {
+    option deprecated = true;
+  }
 
   // ---- Подписка и биллинг (BR-15) ----
   rpc GetSubscription(GetSubscriptionRequest) returns (GetSubscriptionResponse);
@@ -366,6 +374,13 @@ message AcceptInvitationRequest {
   string email = 3;
   // Отображаемое имя участника (утверждение name).
   string display_name = 4;
+  // Организация, к которой уже привязана учётная запись принимающего
+  // (утверждение tenant_id), пусто — не привязана. Учётная запись,
+  // созданная входом через корпоративного провайдера, привязана к его
+  // организации с первого входа (фиксированный преобразователь по
+  // псевдониму, T-30) и принять может только приглашение этой
+  // организации; иное — FAILED_PRECONDITION (R1.8.3).
+  string account_tenant_id = 5;
 }
 
 message RevokeInvitationRequest {

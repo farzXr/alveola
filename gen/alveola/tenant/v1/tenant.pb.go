@@ -1976,9 +1976,16 @@ type AcceptInvitationRequest struct {
 	// NOT_FOUND, неотличимо от неверного токена.
 	Email string `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
 	// Отображаемое имя участника (утверждение name).
-	DisplayName   string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	DisplayName string `protobuf:"bytes,4,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// Организация, к которой уже привязана учётная запись принимающего
+	// (утверждение tenant_id), пусто — не привязана. Учётная запись,
+	// созданная входом через корпоративного провайдера, привязана к его
+	// организации с первого входа (фиксированный преобразователь по
+	// псевдониму, T-30) и принять может только приглашение этой
+	// организации; иное — FAILED_PRECONDITION (R1.8.3).
+	AccountTenantId string `protobuf:"bytes,5,opt,name=account_tenant_id,json=accountTenantId,proto3" json:"account_tenant_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *AcceptInvitationRequest) Reset() {
@@ -2035,6 +2042,13 @@ func (x *AcceptInvitationRequest) GetEmail() string {
 func (x *AcceptInvitationRequest) GetDisplayName() string {
 	if x != nil {
 		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *AcceptInvitationRequest) GetAccountTenantId() string {
+	if x != nil {
+		return x.AccountTenantId
 	}
 	return ""
 }
@@ -8224,12 +8238,13 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12;\n" +
 	"\vaccepted_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"acceptedAt\"\xa3\x01\n" +
+	"acceptedAt\"\xcf\x01\n" +
 	"\x17AcceptInvitationRequest\x12)\n" +
 	"\x10invitation_token\x18\x01 \x01(\tR\x0finvitationToken\x12$\n" +
 	"\x0eidp_subject_id\x18\x02 \x01(\tR\fidpSubjectId\x12\x14\n" +
 	"\x05email\x18\x03 \x01(\tR\x05email\x12!\n" +
-	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName\"\x88\x01\n" +
+	"\fdisplay_name\x18\x04 \x01(\tR\vdisplayName\x12*\n" +
+	"\x11account_tenant_id\x18\x05 \x01(\tR\x0faccountTenantId\"\x88\x01\n" +
 	"\x17RevokeInvitationRequest\x12#\n" +
 	"\rinvitation_id\x18\x01 \x01(\tR\finvitationId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12+\n" +
@@ -8724,7 +8739,7 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\tPurgePart\x12\x1a\n" +
 	"\x16PURGE_PART_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10PURGE_PART_SITES\x10\x01\x12\x1b\n" +
-	"\x17PURGE_PART_ORGANIZATION\x10\x022\x89(\n" +
+	"\x17PURGE_PART_ORGANIZATION\x10\x022\x93(\n" +
 	"\rTenantService\x12_\n" +
 	"\fCreateTenant\x12&.alveola.tenant.v1.CreateTenantRequest\x1a'.alveola.tenant.v1.CreateTenantResponse\x12V\n" +
 	"\tGetTenant\x12#.alveola.tenant.v1.GetTenantRequest\x1a$.alveola.tenant.v1.GetTenantResponse\x12n\n" +
@@ -8763,9 +8778,9 @@ const file_alveola_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x0fListInvitations\x12).alveola.tenant.v1.ListInvitationsRequest\x1a*.alveola.tenant.v1.ListInvitationsResponse\x12k\n" +
 	"\x10ListDataRequests\x12*.alveola.tenant.v1.ListDataRequestsRequest\x1a+.alveola.tenant.v1.ListDataRequestsResponse\x12\x80\x01\n" +
 	"\x17UpdateDataRequestStatus\x121.alveola.tenant.v1.UpdateDataRequestStatusRequest\x1a2.alveola.tenant.v1.UpdateDataRequestStatusResponse\x12q\n" +
-	"\x12GetRetentionPolicy\x12,.alveola.tenant.v1.GetRetentionPolicyRequest\x1a-.alveola.tenant.v1.GetRetentionPolicyResponse\x12_\n" +
-	"\fGetSsoConfig\x12&.alveola.tenant.v1.GetSsoConfigRequest\x1a'.alveola.tenant.v1.GetSsoConfigResponse\x12h\n" +
-	"\x0fUpdateSsoConfig\x12).alveola.tenant.v1.UpdateSsoConfigRequest\x1a*.alveola.tenant.v1.UpdateSsoConfigResponse\x12h\n" +
+	"\x12GetRetentionPolicy\x12,.alveola.tenant.v1.GetRetentionPolicyRequest\x1a-.alveola.tenant.v1.GetRetentionPolicyResponse\x12d\n" +
+	"\fGetSsoConfig\x12&.alveola.tenant.v1.GetSsoConfigRequest\x1a'.alveola.tenant.v1.GetSsoConfigResponse\"\x03\x88\x02\x01\x12m\n" +
+	"\x0fUpdateSsoConfig\x12).alveola.tenant.v1.UpdateSsoConfigRequest\x1a*.alveola.tenant.v1.UpdateSsoConfigResponse\"\x03\x88\x02\x01\x12h\n" +
 	"\x0fGetSubscription\x12).alveola.tenant.v1.GetSubscriptionRequest\x1a*.alveola.tenant.v1.GetSubscriptionResponse\x12Y\n" +
 	"\n" +
 	"ChangePlan\x12$.alveola.tenant.v1.ChangePlanRequest\x1a%.alveola.tenant.v1.ChangePlanResponse\x12_\n" +

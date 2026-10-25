@@ -195,6 +195,14 @@ func (a *KeycloakAdmin) do(t testing.TB, method, p string, body any, want int) K
 	return KeycloakRequest(t, a.kc.BaseURL, token, method, p, body, want)
 }
 
+// Request — произвольный запрос административного API от имени
+// администратора master с проверкой кода ответа (настройки провайдеров
+// области в тестах федерации, R1.8.3).
+func (a *KeycloakAdmin) Request(t testing.TB, method, p string, body any, want int) KeycloakReply {
+	t.Helper()
+	return a.do(t, method, p, body, want)
+}
+
 // KeycloakReply — ответ Keycloak с прочитанным телом.
 type KeycloakReply struct {
 	Status int

@@ -23,6 +23,7 @@ const ALL: Action[] = [
   'viewOrganization',
   'manageOwnChannels',
   'viewSubscription',
+  'configureSso',
 ];
 
 const SITE_A = 'site-a';
@@ -41,7 +42,7 @@ describe('can: роли организации', () => {
   // отвязка, площадки, правила и участники — administer (владелец,
   // администратор), подтверждение тревоги — operate (и оператор),
   // перечни организации — view (все), свои каналы — self (все), подписка
-  // — manage_billing (только владелец). Роль организации действует на всех площадках и на
+  // и федерация SSO — manage_billing (только владелец). Роль организации действует на всех площадках и на
   // нераспределённых устройствах.
   it.each<[OrgRole, Action[]]>([
     ['owner', ALL],

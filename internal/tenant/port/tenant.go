@@ -462,6 +462,11 @@ type AcceptInvitationRequest struct {
 	IdpSubjectID string
 	Email        string
 	DisplayName  string
+	// AccountTenantID — организация, к которой уже привязана учётная запись
+	// (утверждение tenant_id); uuid.Nil — не привязана. Учётная запись
+	// входа через корпоративного провайдера привязана к его организации с
+	// первого входа (R1.8.3) и принимает только её приглашения.
+	AccountTenantID uuid.UUID
 }
 
 // AcceptInvitationResponse — alveola.tenant.v1.AcceptInvitationResponse.

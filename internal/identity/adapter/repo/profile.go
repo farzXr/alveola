@@ -112,8 +112,14 @@ func (ProfileRepo) UserIDs(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) 
 }
 
 // DeleteTenant — erasure.Repository: профили организации контекста
-// транзакции (роль alveola_data_eraser, политика eraser_delete).
+// транзакции и её настройки федерации profiles.sso_configs (R1.8.3) —
+// обе таблицы схемы (роль alveola_data_eraser, политика eraser_delete).
+// Возвращает число удалённых профилей.
 func (ProfileRepo) DeleteTenant(ctx context.Context, tx pgx.Tx) (int64, error) {
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM profiles.sso_configs WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`); err != nil {
+		return 0, fmt.Errorf("profiles.sso_configs: удаление настроек федерации организации: %w", err)
+	}
 	tag, err := tx.Exec(ctx, `
 		DELETE FROM profiles.profiles WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid`)
 	if err != nil {

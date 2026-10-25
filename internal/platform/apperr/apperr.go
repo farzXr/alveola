@@ -61,6 +61,13 @@ const (
 	// 05-api-contracts-overview.md, раздел 2.10; R1.3.5). В gRPC —
 	// FailedPrecondition: повтор того же запроса не поможет, нужна версия.
 	PreconditionRequired
+	// PlanFeatureUnavailable — функция недоступна организации: её нет в
+	// тарифе либо она ещё не включена организации признаком
+	// функциональности (ответ PlanFeatureUnavailable контракта, 403
+	// plan-feature-unavailable; федерация корпоративного провайдера
+	// идентификации, R1.8.3). Отличается от Forbidden: права у
+	// пользователя есть, нет возможности у организации.
+	PlanFeatureUnavailable
 )
 
 // kinds — единственная таблица отображения (00-conventions.md, раздел 8).
@@ -85,6 +92,7 @@ var kinds = [...]struct {
 	PreconditionFailed: {"PreconditionFailed", http.StatusPreconditionFailed, codes.Aborted},
 	PreconditionRequired: {"PreconditionRequired", http.StatusPreconditionRequired,
 		codes.FailedPrecondition},
+	PlanFeatureUnavailable: {"PlanFeatureUnavailable", http.StatusForbidden, codes.PermissionDenied},
 }
 
 func (k Kind) valid() bool { return int(k) < len(kinds) }

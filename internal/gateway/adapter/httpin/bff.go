@@ -41,6 +41,17 @@ func (b *BFF) Custom() map[string]http.Handler {
 	}
 }
 
+// Возврат на страницу входа веб-клиента при отказе во входе через
+// корпоративного провайдера (R1.8.3): параметр error страницы /login.
+const (
+	LoginErrorPath = "/login?error="
+	// SSOUnavailable — вход через провайдера организации недоступен
+	// (признак выключен, тариф, провайдер не настроен или выключен).
+	SSOUnavailable = "sso_unavailable"
+	// SSODenied — провайдер вернул пользователя, но вход не допущен.
+	SSODenied = "sso_denied"
+)
+
 var (
 	errBFFDisabled = errors.New("httpin: вход через BFF не настроен (oidc.redirect_url)")
 	errNoCode      = errors.New("httpin: в возврате нет code или state")
@@ -56,6 +67,15 @@ func (b *BFF) startLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	target, err := b.m.BeginLogin(r.Context(), q.Get("returnTo"), q.Get("idpAlias"))
+	if apperr.Is(err, apperr.Forbidden) {
+		// Вход через провайдера организации не допущен (R1.8.3): браузер
+		// пришёл сюда переходом, а не запросом клиента, — тело problem+json
+		// он показал бы как есть. Возврат на страницу входа с причиной; чья
+		// организация и почему — не раскрывается.
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, LoginErrorPath+SSOUnavailable, http.StatusFound)
+		return
+	}
 	if err != nil {
 		b.pw.Write(w, r, err)
 		return
@@ -80,6 +100,15 @@ func (b *BFF) completeLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s, _, returnTo, err := b.m.CompleteLogin(r.Context(), code, state)
+	if apperr.Is(err, apperr.Forbidden) {
+		// Вход через провайдера вернулся, но не допущен (адрес не из
+		// доменов организации, учётная запись другой организации,
+		// федерация выключена, R1.8.3): сессии нет, сессия Keycloak
+		// завершена.
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, LoginErrorPath+SSODenied, http.StatusFound)
+		return
+	}
 	if err != nil {
 		b.pw.Write(w, r, err)
 		return

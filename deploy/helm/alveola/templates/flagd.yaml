@@ -1,0 +1,130 @@
+{{- /*
+Служба признаков функциональности flagd (R1.8.3; 13a-technology-stack.md,
+раздел 11.2; 12-deployment-plan.md — компонент platform-services, на
+пилоте — в пространстве имён приложения): признаки вычисляются для
+организации по правилам файла flags.json, приложение спрашивает их
+клиентом OpenFeature по протоколу OFREP (порт 8016, config.flags.ofrep_url).
+
+Файл признаков — ConfigMap flagd.flagsConfigMap, который создаёт
+deploy/staging/install.sh из deploy/flagd/flags.json (если его ещё нет) и
+меняет администратор (перечень организаций признака corporate-sso;
+deploy/flagd/README.md). Чарт ConfigMap не создаёт: иначе выкат версии
+приложения возвращал бы перечень к содержимому чарта. flagd опрашивает
+файл и подхватывает обновление ConfigMap без перезапуска (kubelet
+обновляет смонтированный том за минуту).
+
+Метка app.kubernetes.io/name — flagd, а не имя чарта: сетевая политика
+приложения выбирает поды по имени чарта и закрыла бы входящие на 8016.
+Своя политика: входящие — только от подов приложения (serve, задачи
+миграций и публикаторы) на OFREP; исходящих нет.
+
+Одна реплика: при её отказе признаки не вычисляются, и вход через
+корпоративный SSO отвечает 503 (а не включается и не выключается молча) до
+перезапуска пода — секунды.
+*/ -}}
+{{- if .Values.flagd.enabled }}
+{{- $name := printf "%s-flagd" (include "alveola.fullname" .) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: flagd
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: {{ .Chart.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: flagd
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: flagd
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: {{ .Chart.Name }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: flagd
+          image: {{ .Values.flagd.image | quote }}
+          args: ["start", "--uri", "file:/etc/flagd/flags.json", "--log-format", "json"]
+          ports:
+            - name: ofrep
+              containerPort: 8016
+            - name: management
+              containerPort: 8014
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: management
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: management
+            periodSeconds: 5
+          resources:
+            {{- toYaml .Values.flagd.resources | nindent 12 }}
+          securityContext:
+            {{- include "alveola.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: flags
+              mountPath: /etc/flagd
+              readOnly: true
+      volumes:
+        - name: flags
+          configMap:
+            name: {{ .Values.flagd.flagsConfigMap }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: flagd
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: {{ .Chart.Name }}
+spec:
+  selector:
+    app.kubernetes.io/name: flagd
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: ofrep
+      port: 8016
+      targetPort: ofrep
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: flagd
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: {{ .Chart.Name }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: flagd
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "alveola.selectorLabels" . | nindent 14 }}
+      ports:
+        - port: ofrep
+  egress: []
+{{- end }}
+{{- end }}

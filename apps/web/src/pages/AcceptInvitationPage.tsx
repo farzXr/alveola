@@ -22,7 +22,7 @@ import { LogoutButton } from '../components/LogoutButton.tsx';
 import { errorMessage } from '../errors.ts';
 import { acceptError, roleLabel, useAcceptInvitation } from '../members.ts';
 import { PATHS } from '../paths.ts';
-import { useCurrentUser, useSession } from '../session.ts';
+import { isMember, useCurrentUser, useSession } from '../session.ts';
 
 /** Период опроса /me после принятия — как после регистрации организации. */
 const ACCEPT_POLL_MS = 2_000;
@@ -35,7 +35,9 @@ export function AcceptInvitationPage() {
   const session = useSession(accepted ? ACCEPT_POLL_MS : false);
 
   // Учётная запись подключена к организации приглашения: дальше — приложение.
-  if (accepted && user.organizationId !== undefined) {
+  // Участие — по роли, а не по organizationId: учётная запись входа через
+  // корпоративный SSO привязана к организации и до принятия (R1.8.3).
+  if (accepted && isMember(user)) {
     return <Navigate to={PATHS.dashboard} replace />;
   }
 
@@ -55,8 +57,9 @@ export function AcceptInvitationPage() {
   }
 
   // Учётная запись уже в организации: сервер ответил бы 409 — экран
-  // объясняет это сразу, не отправляя запрос.
-  if (user.organizationId !== undefined) {
+  // объясняет это сразу, не отправляя запрос. Учётная запись входа через
+  // SSO без ролей приглашение своей организации принимает (R1.8.3).
+  if (isMember(user)) {
     return (
       <AuthLayout title="Приглашение в организацию">
         <Alert color="yellow" role="alert">

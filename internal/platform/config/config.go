@@ -68,6 +68,25 @@ type Config struct {
 	DataLifecycle DataLifecycle `koanf:"datalifecycle"`
 	// Status — сводка состояния платформы (R1.7.2).
 	Status Status `koanf:"status"`
+	// Flags — признаки функциональности по организации (flagd, R1.8.3).
+	Flags Flags `koanf:"flags"`
+}
+
+// Flags — служба признаков функциональности (13a-technology-stack.md,
+// раздел 11.2; R1.8.3): flagd отдельным процессом, к которому приложение
+// обращается клиентом OpenFeature по протоколу удалённой оценки OFREP.
+// Признак вычисляется для организации (контекст оценки — tenantId), а не
+// глобально: так включается вход через корпоративный SSO (FR-3,
+// 11-cicd-and-environments.md, раздел 1).
+type Flags struct {
+	// OFREPURL — адрес OFREP flagd (порт 8016): http://alveola-flagd:8016
+	// в кластере, http://localhost:8016 в dev. Пусто — служба не
+	// подключена, и все признаки выключены: возможность, требующая
+	// признака, недоступна, а не включена по умолчанию.
+	OFREPURL string `koanf:"ofrep_url" validate:"omitempty,http_url"`
+	// Timeout — предельное время одной оценки. Превышение — отказ службы
+	// (503 там, где признак решает исход), а не «выключено» молча.
+	Timeout time.Duration `koanf:"timeout" validate:"gt=0,lte=10s"`
 }
 
 // Status — сводка состояния платформы (FR-36, US-803; R1.7.2): приём
@@ -612,6 +631,9 @@ func defaults() map[string]any {
 		// Удаление данных организации (R1.5.3): тишина приёма показаний
 		// после отвязки устройств.
 		"datalifecycle.quiet_period": "2m",
+		// Оценка признака функциональности (R1.8.3): flagd отвечает за
+		// миллисекунды, 2 с — с запасом на перезапуск пода.
+		"flags.timeout": "2s",
 	}
 }
 

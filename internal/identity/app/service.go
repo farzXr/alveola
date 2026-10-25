@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"errors"
 
 	"alveola/internal/identity/app/erasure"
 	"alveola/internal/identity/app/profiles"
 	"alveola/internal/identity/app/recovery"
+	"alveola/internal/identity/app/sso"
 	"alveola/internal/identity/port"
+	"alveola/internal/platform/apperr"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/pg"
 )
@@ -20,6 +23,9 @@ type Service struct {
 	recovery *recovery.Service
 	// erasure — удаление учётных записей и профилей организации (R1.5.3).
 	erasure *erasure.Service
+	// sso — федерация корпоративного провайдера идентификации (R1.8.3);
+	// nil — не подключена (служебные подкоманды).
+	sso *sso.Manager
 }
 
 // Repository — хранилище профилей (adapter/repo.ProfileRepo).
@@ -36,6 +42,41 @@ type Repository interface {
 func New(pool *pg.Pool, repo Repository, emails profiles.Emails, rec *recovery.Service, accounts erasure.Accounts,
 	clk clock.Clock) *Service {
 	return &Service{profiles: profiles.New(pool, repo, emails, clk), recovery: rec, erasure: erasure.New(pool, repo, accounts, clk)}
+}
+
+// WithSSO подключает федерацию корпоративного провайдера идентификации
+// (R1.8.3) и возвращает тот же сервис.
+func (s *Service) WithSSO(m *sso.Manager) *Service {
+	s.sso = m
+	return s
+}
+
+var errNoSSO = errors.New("identity: федерация провайдера идентификации не подключена")
+
+// GetSsoConfig — port.Identity (R1.8.3).
+func (s *Service) GetSsoConfig(ctx context.Context, req port.GetSsoConfigRequest) (port.GetSsoConfigResponse, error) {
+	if s.sso == nil {
+		return port.GetSsoConfigResponse{}, apperr.Wrap(apperr.Unavailable, errNoSSO)
+	}
+	return s.sso.GetSsoConfig(ctx, req)
+}
+
+// UpdateSsoConfig — port.Identity (R1.8.3).
+func (s *Service) UpdateSsoConfig(ctx context.Context, req port.UpdateSsoConfigRequest) (port.UpdateSsoConfigResponse, error) {
+	if s.sso == nil {
+		return port.UpdateSsoConfigResponse{}, apperr.Wrap(apperr.Unavailable, errNoSSO)
+	}
+	return s.sso.UpdateSsoConfig(ctx, req)
+}
+
+// CheckFederatedLogin — port.Identity (R1.8.3). Без федерации вход через
+// провайдера не допускается (Forbidden), а не «служба недоступна»:
+// процесс, собранный без неё, федерированных входов не принимает.
+func (s *Service) CheckFederatedLogin(ctx context.Context, req port.CheckFederatedLoginRequest) (port.CheckFederatedLoginResponse, error) {
+	if s.sso == nil {
+		return port.CheckFederatedLoginResponse{}, apperr.Wrap(apperr.Forbidden, errNoSSO)
+	}
+	return s.sso.CheckFederatedLogin(ctx, req)
 }
 
 // DeleteUser — port.Identity (R1.5.5).

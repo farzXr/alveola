@@ -2416,7 +2416,7 @@ type ContactChannelList struct {
 	NextCursor *string          `json:"nextCursor,omitempty"`
 }
 
-// CurrentUser Пользователь, ещё не состоящий в организации (учётная запись создана, организация не зарегистрирована и приглашение не принято), получает ответ без organizationId, organizationName и orgRole: ему доступны только регистрация организации (createOrganization) и приём приглашения.
+// CurrentUser Пользователь, ещё не состоящий в организации (учётная запись создана, организация не зарегистрирована и приглашение не принято), получает ответ без organizationId, organizationName и orgRole: ему доступны только регистрация организации (createOrganization) и приём приглашения. Учётная запись входа через корпоративный SSO (FR-3) привязана к организации своего провайдера с первого входа: organizationId и organizationName есть, а orgRole и siteGrants нет, пока она не приняла приглашение этой организации, — прав в организации у неё нет.
 type CurrentUser struct {
 	DisplayName   *string             `json:"displayName,omitempty"`
 	Email         openapi_types.Email `json:"email"`
@@ -3158,22 +3158,26 @@ type SiteScopedRuleScope string
 // SiteScopedRuleSeverity null или отсутствие поля при создании — warning: предупреждение не будит дежурного ночью, как critical, и не теряется среди информационных.
 type SiteScopedRuleSeverity string
 
-// SsoConfig defines model for SsoConfig.
+// SsoConfig Настройки федерации. Секрет клиента не возвращается. У ненастроенной федерации (notConfigured) protocol, metadataUrl и clientId отсутствуют, перечень доменов пуст; clientId есть только у oidc.
 type SsoConfig struct {
-	// AllowedEmailDomains Перечень доменов, адреса из которых принимаются от федерированного провайдера. Обязателен: без него провайдер организации может заявить адрес пользователя другой организации (08-threat-model…, T-27).
-	//
-	//
-	// Examples: ["school42.ru"]
 	AllowedEmailDomains []string `json:"allowedEmailDomains"`
+	ClientId            *string  `json:"clientId,omitempty"`
 	Enabled             bool     `json:"enabled"`
 
 	// IdpAlias Псевдоним провайдера в управляемом realm. Именно к нему привязан идентификатор организации: он выставляется фиксированным преобразователем на стороне платформы и от провайдера прийти не может.
-	IdpAlias    string            `json:"idpAlias"`
-	LastError   *string           `json:"lastError,omitempty"`
-	LoginUrl    string            `json:"loginUrl"`
-	MetadataUrl *string           `json:"metadataUrl,omitempty"`
-	Protocol    SsoConfigProtocol `json:"protocol"`
-	Status      SsoConfigStatus   `json:"status"`
+	IdpAlias string `json:"idpAlias"`
+
+	// LastError Причина status error — отказ провайдера идентификации платформы.
+	LastError *string `json:"lastError,omitempty"`
+
+	// LoginUrl Адрес входа через провайдера организации, который администратор раздаёт пользователям: страница входа веб-клиента с кнопкой «Войти через SSO».
+	LoginUrl    string             `json:"loginUrl"`
+	MetadataUrl *string            `json:"metadataUrl,omitempty"`
+	Protocol    *SsoConfigProtocol `json:"protocol,omitempty"`
+	Status      SsoConfigStatus    `json:"status"`
+
+	// VerifiedAt Первый допущенный вход через провайдера.
+	VerifiedAt *time.Time `json:"verifiedAt,omitempty"`
 }
 
 // SsoConfigProtocol defines model for SsoConfig.Protocol.
@@ -3184,14 +3188,24 @@ type SsoConfigStatus string
 
 // SsoConfigRequest defines model for SsoConfigRequest.
 type SsoConfigRequest struct {
-	// AllowedEmailDomains Перечень доменов, адреса из которых принимаются от федерированного провайдера. Обязателен: без него провайдер организации может заявить адрес пользователя другой организации (08-threat-model…, T-27).
+	// AllowedEmailDomains Перечень доменов, адреса из которых принимаются от федерированного провайдера. Обязателен: без него провайдер организации может заявить адрес пользователя другой организации (08-threat-model…, T-27). Поддомены заявленного домена не принимаются.
 	//
 	//
 	// Examples: ["school42.ru"]
-	AllowedEmailDomains []string                 `json:"allowedEmailDomains"`
-	Enabled             bool                     `json:"enabled"`
-	MetadataUrl         *string                  `json:"metadataUrl,omitempty"`
-	Protocol            SsoConfigRequestProtocol `json:"protocol"`
+	AllowedEmailDomains []string `json:"allowedEmailDomains"`
+
+	// ClientId Идентификатор клиента платформы у провайдера OIDC; обязателен для oidc, у saml отсутствует.
+	ClientId *string `json:"clientId,omitempty"`
+
+	// ClientSecret Секрет клиента OIDC. Обязателен при первой настройке oidc и при смене clientId; отсутствие при изменении — прежний секрет. Хранится только в провайдере идентификации платформы и в ответах не возвращается.
+	ClientSecret *string `json:"clientSecret,omitempty"`
+
+	// Enabled Выключенный провайдер остаётся зарегистрированным, но вход через него не допускается.
+	Enabled bool `json:"enabled"`
+
+	// MetadataUrl Документ обнаружения OIDC (.well-known/openid-configuration) либо метаданные SAML провайдера; только https.
+	MetadataUrl string                   `json:"metadataUrl"`
+	Protocol    SsoConfigRequestProtocol `json:"protocol"`
 }
 
 // SsoConfigRequestProtocol defines model for SsoConfigRequest.Protocol.
@@ -3545,7 +3559,7 @@ type StartLoginParams struct {
 	// ReturnTo Относительный путь возврата после входа, по умолчанию «/». Абсолютные URI, пути вида //host и пути с обратной косой чертой отклоняются (400): браузер понял бы их как адрес другого сайта — открытое перенаправление после входа.
 	ReturnTo *string `form:"returnTo,omitempty" json:"returnTo,omitempty"`
 
-	// IdpAlias Псевдоним корпоративного провайдера идентификации для входа через федерацию (FR-3, тариф Enterprise). Отсутствие означает вход через управляемый realm платформы.
+	// IdpAlias Псевдоним корпоративного провайдера идентификации для входа через федерацию (FR-3, тариф Enterprise; idpAlias из SsoConfig, вида sso-<идентификатор организации>). Отсутствие означает вход через управляемый realm платформы. Вход через провайдера допускается, только если организации включён признак corporate-sso (flagd), тариф допускает федерацию, а провайдер настроен и включён; иначе — перенаправление на страницу входа веб-клиента /login?error=sso_unavailable, без указания причины.
 	IdpAlias *string `form:"idpAlias,omitempty" json:"idpAlias,omitempty"`
 }
 
@@ -19135,15 +19149,25 @@ type GetSsoConfigResponseObject interface {
 	VisitGetSsoConfigResponse(w http.ResponseWriter) error
 }
 
-type GetSsoConfig200JSONResponse SsoConfig
+type GetSsoConfig200ResponseHeaders struct {
+	ETag *string
+}
+
+type GetSsoConfig200JSONResponse struct {
+	Body    SsoConfig
+	Headers GetSsoConfig200ResponseHeaders
+}
 
 func (response GetSsoConfig200JSONResponse) VisitGetSsoConfigResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.ETag != nil {
+		w.Header().Set("ETag", fmt.Sprint(*response.Headers.ETag))
+	}
 	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err

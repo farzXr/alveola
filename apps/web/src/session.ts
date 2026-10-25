@@ -106,10 +106,25 @@ const RETURN_TO = /^\/[^/\\]/;
  * возвращает на returnTo. Корень «/» — значение сервера по умолчанию, и
  * передавать его незачем (шаблон контракта его и не допускает).
  */
-export function loginUrl(returnTo?: string): string {
+export function loginUrl(returnTo?: string, idpAlias?: string): string {
   const url = `${API_BASE_URL}/auth/login`;
-  if (returnTo === undefined || !RETURN_TO.test(returnTo)) return url;
-  return `${url}?${new URLSearchParams({ returnTo }).toString()}`;
+  const params = new URLSearchParams();
+  if (returnTo !== undefined && RETURN_TO.test(returnTo)) params.set('returnTo', returnTo);
+  // Вход через корпоративный SSO (R1.8.3): idpAlias — провайдер
+  // организации, сервер сразу ведёт к нему (kc_idp_hint).
+  if (idpAlias !== undefined) params.set('idpAlias', idpAlias);
+  const query = params.toString();
+  return query === '' ? url : `${url}?${query}`;
+}
+
+/**
+ * Пользователь состоит в организации: у него есть роль организации либо
+ * роли на площадках. Учётная запись входа через корпоративный SSO
+ * привязана к организации провайдера с первого входа (organizationId
+ * есть), но участником становится, только приняв приглашение (R1.8.3).
+ */
+export function isMember(user: Pick<CurrentUser, 'organizationId' | 'orgRole' | 'siteGrants'>): boolean {
+  return user.organizationId !== undefined && (user.orgRole !== undefined || (user.siteGrants ?? []).length > 0);
 }
 
 /**

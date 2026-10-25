@@ -1,7 +1,7 @@
 import type { Schema } from '@alveola/api-client';
 import { screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { json, mockApi } from '../test/api.ts';
+import { json, mockApi, problem } from '../test/api.ts';
 import { ORG_ID, member, owner } from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
@@ -11,6 +11,7 @@ afterEach(() => {
 
 const USAGE = `/organizations/${ORG_ID}/usage`;
 const SUBSCRIPTION = `/organizations/${ORG_ID}/subscription`;
+const SSO = `/organizations/${ORG_ID}/sso`;
 
 // US-202: Basic, 10 устройств, подключено 8 — «80 % лимита»; US-214:
 // пятый пользователь из пяти — предел достигнут.
@@ -47,6 +48,9 @@ function orgApi(user: Schema<'CurrentUser'> = owner) {
     'GET /me': () => json(200, user),
     [`GET ${USAGE}`]: () => json(200, usage),
     [`GET ${SUBSCRIPTION}`]: () => json(200, trial),
+    // Федерация SSO (R1.8.3) — не Enterprise: 403 plan-feature-unavailable.
+    [`GET ${SSO}`]: () =>
+      problem(403, 'plan-feature-unavailable', { detail: 'Вход через корпоративный SSO доступен на тарифе Enterprise.' }),
   });
 }
 
@@ -102,6 +106,8 @@ describe('OrganizationPage', () => {
       expect(await screen.findByText('Использовано 80 % лимита: 8 из 10.')).toBeInTheDocument();
       expect(screen.queryByRole('heading', { name: 'Подписка' })).not.toBeInTheDocument();
       expect(api.calls(`GET ${SUBSCRIPTION}`)).toHaveLength(0);
+      expect(screen.queryByRole('heading', { name: 'Вход через корпоративный SSO' })).not.toBeInTheDocument();
+      expect(api.calls(`GET ${SSO}`)).toHaveLength(0);
     },
   );
 });

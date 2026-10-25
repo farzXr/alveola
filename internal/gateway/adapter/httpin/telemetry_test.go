@@ -22,6 +22,7 @@ import (
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
 	"alveola/internal/gateway/app/tenantctx"
+	identitymocks "alveola/internal/identity/port/mocks"
 	monitoringmocks "alveola/internal/monitoring/port/mocks"
 	notificationmocks "alveola/internal/notification/port/mocks"
 	"alveola/internal/platform/authn"
@@ -54,6 +55,8 @@ type env struct {
 	// provisioning — порт Device Provisioning: отзыв сертификатов
 	// организацией (R1.6.2).
 	provisioning *provisioningmocks.DeviceProvisioning
+	// identity — порт Identity & Access: федерация SSO (R1.8.3).
+	identity *identitymocks.Identity
 }
 
 // newEnv — маршруты Gateway на собственном mux с настоящей проверкой
@@ -89,13 +92,14 @@ func newEnv(t *testing.T) *env {
 	rules := monitoringmocks.NewMonitoringRules(t)
 	notifications := notificationmocks.NewNotifications(t)
 	provisioning := provisioningmocks.NewDeviceProvisioning(t)
+	identity := identitymocks.NewIdentity(t)
 	binder := tenantctx.NewBinder(tenants, clock.System{}, time.Minute, logger)
 	mux := http.NewServeMux()
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: rules,
 		Provisioning:  provisioning,
 		Notifications: notifications, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located, Site: located}),
-		Confirmer: binder,
+		Confirmer: binder, Identity: identity,
 	}), pw, logger, httpin.Options{
 		Auth:   authn.Middleware(a, pw, authn.RealmClient),
 		Tenant: binder.Middleware(pw),
@@ -103,7 +107,7 @@ func newEnv(t *testing.T) *env {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, idp: idp, port: agg, tenants: tenants, roles: roles, devices: devices, located: located,
-		runtime: runtime, rules: rules, notifications: notifications, provisioning: provisioning}
+		runtime: runtime, rules: rules, notifications: notifications, provisioning: provisioning, identity: identity}
 }
 
 // owner — пользователь — владелец любой организации.

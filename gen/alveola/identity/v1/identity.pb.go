@@ -23,6 +23,115 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type SsoProtocol int32
+
+const (
+	SsoProtocol_SSO_PROTOCOL_UNSPECIFIED SsoProtocol = 0
+	SsoProtocol_SSO_PROTOCOL_OIDC        SsoProtocol = 1
+	SsoProtocol_SSO_PROTOCOL_SAML        SsoProtocol = 2
+)
+
+// Enum value maps for SsoProtocol.
+var (
+	SsoProtocol_name = map[int32]string{
+		0: "SSO_PROTOCOL_UNSPECIFIED",
+		1: "SSO_PROTOCOL_OIDC",
+		2: "SSO_PROTOCOL_SAML",
+	}
+	SsoProtocol_value = map[string]int32{
+		"SSO_PROTOCOL_UNSPECIFIED": 0,
+		"SSO_PROTOCOL_OIDC":        1,
+		"SSO_PROTOCOL_SAML":        2,
+	}
+)
+
+func (x SsoProtocol) Enum() *SsoProtocol {
+	p := new(SsoProtocol)
+	*p = x
+	return p
+}
+
+func (x SsoProtocol) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SsoProtocol) Descriptor() protoreflect.EnumDescriptor {
+	return file_alveola_identity_v1_identity_proto_enumTypes[0].Descriptor()
+}
+
+func (SsoProtocol) Type() protoreflect.EnumType {
+	return &file_alveola_identity_v1_identity_proto_enumTypes[0]
+}
+
+func (x SsoProtocol) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SsoProtocol.Descriptor instead.
+func (SsoProtocol) EnumDescriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{0}
+}
+
+type SsoStatus int32
+
+const (
+	SsoStatus_SSO_STATUS_UNSPECIFIED SsoStatus = 0
+	// Федерация не настраивалась.
+	SsoStatus_SSO_STATUS_NOT_CONFIGURED SsoStatus = 1
+	// Провайдер зарегистрирован в управляемом realm, успешного входа через
+	// него ещё не было.
+	SsoStatus_SSO_STATUS_PENDING_VERIFICATION SsoStatus = 2
+	// Через провайдера выполнен хотя бы один допущенный вход.
+	SsoStatus_SSO_STATUS_ACTIVE SsoStatus = 3
+	// Регистрация в управляемом realm не удалась (last_error).
+	SsoStatus_SSO_STATUS_ERROR SsoStatus = 4
+)
+
+// Enum value maps for SsoStatus.
+var (
+	SsoStatus_name = map[int32]string{
+		0: "SSO_STATUS_UNSPECIFIED",
+		1: "SSO_STATUS_NOT_CONFIGURED",
+		2: "SSO_STATUS_PENDING_VERIFICATION",
+		3: "SSO_STATUS_ACTIVE",
+		4: "SSO_STATUS_ERROR",
+	}
+	SsoStatus_value = map[string]int32{
+		"SSO_STATUS_UNSPECIFIED":          0,
+		"SSO_STATUS_NOT_CONFIGURED":       1,
+		"SSO_STATUS_PENDING_VERIFICATION": 2,
+		"SSO_STATUS_ACTIVE":               3,
+		"SSO_STATUS_ERROR":                4,
+	}
+)
+
+func (x SsoStatus) Enum() *SsoStatus {
+	p := new(SsoStatus)
+	*p = x
+	return p
+}
+
+func (x SsoStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SsoStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_alveola_identity_v1_identity_proto_enumTypes[1].Descriptor()
+}
+
+func (SsoStatus) Type() protoreflect.EnumType {
+	return &file_alveola_identity_v1_identity_proto_enumTypes[1]
+}
+
+func (x SsoStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SsoStatus.Descriptor instead.
+func (SsoStatus) EnumDescriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{1}
+}
+
 type Profile struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	UserId       string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
@@ -1257,6 +1366,467 @@ func (*RequestPasswordResetResponse) Descriptor() ([]byte, []int) {
 	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{19}
 }
 
+type SsoConfig struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Enabled  bool                   `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Protocol SsoProtocol            `protobuf:"varint,2,opt,name=protocol,proto3,enum=alveola.identity.v1.SsoProtocol" json:"protocol,omitempty"`
+	// Документ обнаружения OIDC либо метаданные SAML провайдера.
+	MetadataUrl string `protobuf:"bytes,3,opt,name=metadata_url,json=metadataUrl,proto3" json:"metadata_url,omitempty"`
+	// Идентификатор клиента платформы у провайдера OIDC. Секрет клиента в
+	// ответах не возвращается и в хранилище платформы не попадает: его
+	// хранит только Keycloak (UpdateSsoConfigRequest.client_secret).
+	ClientId string `protobuf:"bytes,4,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	// Домены, адреса из которых принимаются от провайдера (T-27).
+	AllowedEmailDomains []string `protobuf:"bytes,5,rep,name=allowed_email_domains,json=allowedEmailDomains,proto3" json:"allowed_email_domains,omitempty"`
+	// Псевдоним провайдера в управляемом realm: sso-<идентификатор
+	// организации>. К нему привязан идентификатор организации
+	// (фиксированный преобразователь tenant_id, T-30).
+	IdpAlias string `protobuf:"bytes,6,opt,name=idp_alias,json=idpAlias,proto3" json:"idp_alias,omitempty"`
+	// Адрес входа через провайдера, который администратор организации
+	// раздаёт пользователям.
+	LoginUrl   string                 `protobuf:"bytes,7,opt,name=login_url,json=loginUrl,proto3" json:"login_url,omitempty"`
+	Status     SsoStatus              `protobuf:"varint,8,opt,name=status,proto3,enum=alveola.identity.v1.SsoStatus" json:"status,omitempty"`
+	LastError  string                 `protobuf:"bytes,9,opt,name=last_error,json=lastError,proto3" json:"last_error,omitempty"`
+	VerifiedAt *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=verified_at,json=verifiedAt,proto3" json:"verified_at,omitempty"`
+	// Версия настроек для If-Match.
+	Etag          string `protobuf:"bytes,11,opt,name=etag,proto3" json:"etag,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SsoConfig) Reset() {
+	*x = SsoConfig{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SsoConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SsoConfig) ProtoMessage() {}
+
+func (x *SsoConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SsoConfig.ProtoReflect.Descriptor instead.
+func (*SsoConfig) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *SsoConfig) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *SsoConfig) GetProtocol() SsoProtocol {
+	if x != nil {
+		return x.Protocol
+	}
+	return SsoProtocol_SSO_PROTOCOL_UNSPECIFIED
+}
+
+func (x *SsoConfig) GetMetadataUrl() string {
+	if x != nil {
+		return x.MetadataUrl
+	}
+	return ""
+}
+
+func (x *SsoConfig) GetClientId() string {
+	if x != nil {
+		return x.ClientId
+	}
+	return ""
+}
+
+func (x *SsoConfig) GetAllowedEmailDomains() []string {
+	if x != nil {
+		return x.AllowedEmailDomains
+	}
+	return nil
+}
+
+func (x *SsoConfig) GetIdpAlias() string {
+	if x != nil {
+		return x.IdpAlias
+	}
+	return ""
+}
+
+func (x *SsoConfig) GetLoginUrl() string {
+	if x != nil {
+		return x.LoginUrl
+	}
+	return ""
+}
+
+func (x *SsoConfig) GetStatus() SsoStatus {
+	if x != nil {
+		return x.Status
+	}
+	return SsoStatus_SSO_STATUS_UNSPECIFIED
+}
+
+func (x *SsoConfig) GetLastError() string {
+	if x != nil {
+		return x.LastError
+	}
+	return ""
+}
+
+func (x *SsoConfig) GetVerifiedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.VerifiedAt
+	}
+	return nil
+}
+
+func (x *SsoConfig) GetEtag() string {
+	if x != nil {
+		return x.Etag
+	}
+	return ""
+}
+
+type GetSsoConfigRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSsoConfigRequest) Reset() {
+	*x = GetSsoConfigRequest{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSsoConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSsoConfigRequest) ProtoMessage() {}
+
+func (x *GetSsoConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSsoConfigRequest.ProtoReflect.Descriptor instead.
+func (*GetSsoConfigRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *GetSsoConfigRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+type GetSsoConfigResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Config        *SsoConfig             `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSsoConfigResponse) Reset() {
+	*x = GetSsoConfigResponse{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSsoConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSsoConfigResponse) ProtoMessage() {}
+
+func (x *GetSsoConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSsoConfigResponse.ProtoReflect.Descriptor instead.
+func (*GetSsoConfigResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *GetSsoConfigResponse) GetConfig() *SsoConfig {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+type UpdateSsoConfigRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	TenantId string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Поля idp_alias, login_url, status, last_error, verified_at и etag
+	// запроса игнорируются: их вычисляет платформа.
+	Config *SsoConfig `protobuf:"bytes,2,opt,name=config,proto3" json:"config,omitempty"`
+	// Секрет клиента OIDC. Пусто при изменении — прежний секрет сохраняется.
+	ClientSecret   string `protobuf:"bytes,3,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+	IfMatch        string `protobuf:"bytes,4,opt,name=if_match,json=ifMatch,proto3" json:"if_match,omitempty"`
+	IdempotencyKey string `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *UpdateSsoConfigRequest) Reset() {
+	*x = UpdateSsoConfigRequest{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateSsoConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateSsoConfigRequest) ProtoMessage() {}
+
+func (x *UpdateSsoConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateSsoConfigRequest.ProtoReflect.Descriptor instead.
+func (*UpdateSsoConfigRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *UpdateSsoConfigRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *UpdateSsoConfigRequest) GetConfig() *SsoConfig {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+func (x *UpdateSsoConfigRequest) GetClientSecret() string {
+	if x != nil {
+		return x.ClientSecret
+	}
+	return ""
+}
+
+func (x *UpdateSsoConfigRequest) GetIfMatch() string {
+	if x != nil {
+		return x.IfMatch
+	}
+	return ""
+}
+
+func (x *UpdateSsoConfigRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
+type UpdateSsoConfigResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Config        *SsoConfig             `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateSsoConfigResponse) Reset() {
+	*x = UpdateSsoConfigResponse{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateSsoConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateSsoConfigResponse) ProtoMessage() {}
+
+func (x *UpdateSsoConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateSsoConfigResponse.ProtoReflect.Descriptor instead.
+func (*UpdateSsoConfigResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *UpdateSsoConfigResponse) GetConfig() *SsoConfig {
+	if x != nil {
+		return x.Config
+	}
+	return nil
+}
+
+type CheckFederatedLoginRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	IdpAlias string                 `protobuf:"bytes,1,opt,name=idp_alias,json=idpAlias,proto3" json:"idp_alias,omitempty"`
+	// Утверждения проверенного токена после возврата от провайдера; пусты
+	// при проверке до перенаправления (completed = false).
+	TenantId      string `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	Email         string `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`
+	Completed     bool   `protobuf:"varint,4,opt,name=completed,proto3" json:"completed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckFederatedLoginRequest) Reset() {
+	*x = CheckFederatedLoginRequest{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckFederatedLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckFederatedLoginRequest) ProtoMessage() {}
+
+func (x *CheckFederatedLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckFederatedLoginRequest.ProtoReflect.Descriptor instead.
+func (*CheckFederatedLoginRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *CheckFederatedLoginRequest) GetIdpAlias() string {
+	if x != nil {
+		return x.IdpAlias
+	}
+	return ""
+}
+
+func (x *CheckFederatedLoginRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *CheckFederatedLoginRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *CheckFederatedLoginRequest) GetCompleted() bool {
+	if x != nil {
+		return x.Completed
+	}
+	return false
+}
+
+type CheckFederatedLoginResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Организация провайдера.
+	TenantId      string `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckFederatedLoginResponse) Reset() {
+	*x = CheckFederatedLoginResponse{}
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckFederatedLoginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckFederatedLoginResponse) ProtoMessage() {}
+
+func (x *CheckFederatedLoginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_identity_v1_identity_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckFederatedLoginResponse.ProtoReflect.Descriptor instead.
+func (*CheckFederatedLoginResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_identity_v1_identity_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *CheckFederatedLoginResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
 var File_alveola_identity_v1_identity_proto protoreflect.FileDescriptor
 
 const file_alveola_identity_v1_identity_proto_rawDesc = "" +
@@ -1344,7 +1914,52 @@ const file_alveola_identity_v1_identity_proto_rawDesc = "" +
 	"\rauthorize_url\x18\x03 \x01(\tR\fauthorizeUrl\"3\n" +
 	"\x1bRequestPasswordResetRequest\x12\x14\n" +
 	"\x05email\x18\x01 \x01(\tR\x05email\"\x1e\n" +
-	"\x1cRequestPasswordResetResponse2\xd8\a\n" +
+	"\x1cRequestPasswordResetResponse\"\xb9\x03\n" +
+	"\tSsoConfig\x12\x18\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\x12<\n" +
+	"\bprotocol\x18\x02 \x01(\x0e2 .alveola.identity.v1.SsoProtocolR\bprotocol\x12!\n" +
+	"\fmetadata_url\x18\x03 \x01(\tR\vmetadataUrl\x12\x1b\n" +
+	"\tclient_id\x18\x04 \x01(\tR\bclientId\x122\n" +
+	"\x15allowed_email_domains\x18\x05 \x03(\tR\x13allowedEmailDomains\x12\x1b\n" +
+	"\tidp_alias\x18\x06 \x01(\tR\bidpAlias\x12\x1b\n" +
+	"\tlogin_url\x18\a \x01(\tR\bloginUrl\x126\n" +
+	"\x06status\x18\b \x01(\x0e2\x1e.alveola.identity.v1.SsoStatusR\x06status\x12\x1d\n" +
+	"\n" +
+	"last_error\x18\t \x01(\tR\tlastError\x12;\n" +
+	"\vverified_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"verifiedAt\x12\x12\n" +
+	"\x04etag\x18\v \x01(\tR\x04etag\"2\n" +
+	"\x13GetSsoConfigRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"N\n" +
+	"\x14GetSsoConfigResponse\x126\n" +
+	"\x06config\x18\x01 \x01(\v2\x1e.alveola.identity.v1.SsoConfigR\x06config\"\xd6\x01\n" +
+	"\x16UpdateSsoConfigRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x126\n" +
+	"\x06config\x18\x02 \x01(\v2\x1e.alveola.identity.v1.SsoConfigR\x06config\x12#\n" +
+	"\rclient_secret\x18\x03 \x01(\tR\fclientSecret\x12\x19\n" +
+	"\bif_match\x18\x04 \x01(\tR\aifMatch\x12'\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\"Q\n" +
+	"\x17UpdateSsoConfigResponse\x126\n" +
+	"\x06config\x18\x01 \x01(\v2\x1e.alveola.identity.v1.SsoConfigR\x06config\"\x8a\x01\n" +
+	"\x1aCheckFederatedLoginRequest\x12\x1b\n" +
+	"\tidp_alias\x18\x01 \x01(\tR\bidpAlias\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x14\n" +
+	"\x05email\x18\x03 \x01(\tR\x05email\x12\x1c\n" +
+	"\tcompleted\x18\x04 \x01(\bR\tcompleted\":\n" +
+	"\x1bCheckFederatedLoginResponse\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId*Y\n" +
+	"\vSsoProtocol\x12\x1c\n" +
+	"\x18SSO_PROTOCOL_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11SSO_PROTOCOL_OIDC\x10\x01\x12\x15\n" +
+	"\x11SSO_PROTOCOL_SAML\x10\x02*\x98\x01\n" +
+	"\tSsoStatus\x12\x1a\n" +
+	"\x16SSO_STATUS_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19SSO_STATUS_NOT_CONFIGURED\x10\x01\x12#\n" +
+	"\x1fSSO_STATUS_PENDING_VERIFICATION\x10\x02\x12\x15\n" +
+	"\x11SSO_STATUS_ACTIVE\x10\x03\x12\x14\n" +
+	"\x10SSO_STATUS_ERROR\x10\x042\xa5\n" +
+	"\n" +
 	"\x0fIdentityService\x12i\n" +
 	"\x0eResolveSubject\x12*.alveola.identity.v1.ResolveSubjectRequest\x1a+.alveola.identity.v1.ResolveSubjectResponse\x12]\n" +
 	"\n" +
@@ -1356,7 +1971,10 @@ const file_alveola_identity_v1_identity_proto_rawDesc = "" +
 	"DeleteUser\x12&.alveola.identity.v1.DeleteUserRequest\x1a'.alveola.identity.v1.DeleteUserResponse\x12i\n" +
 	"\x0eDeleteByTenant\x12*.alveola.identity.v1.DeleteByTenantRequest\x1a+.alveola.identity.v1.DeleteByTenantResponse\x12c\n" +
 	"\fVerifyStepUp\x12(.alveola.identity.v1.VerifyStepUpRequest\x1a).alveola.identity.v1.VerifyStepUpResponse\x12{\n" +
-	"\x14RequestPasswordReset\x120.alveola.identity.v1.RequestPasswordResetRequest\x1a1.alveola.identity.v1.RequestPasswordResetResponseB\xc2\x01\n" +
+	"\x14RequestPasswordReset\x120.alveola.identity.v1.RequestPasswordResetRequest\x1a1.alveola.identity.v1.RequestPasswordResetResponse\x12c\n" +
+	"\fGetSsoConfig\x12(.alveola.identity.v1.GetSsoConfigRequest\x1a).alveola.identity.v1.GetSsoConfigResponse\x12l\n" +
+	"\x0fUpdateSsoConfig\x12+.alveola.identity.v1.UpdateSsoConfigRequest\x1a,.alveola.identity.v1.UpdateSsoConfigResponse\x12x\n" +
+	"\x13CheckFederatedLogin\x12/.alveola.identity.v1.CheckFederatedLoginRequest\x1a0.alveola.identity.v1.CheckFederatedLoginResponseB\xc2\x01\n" +
 	"\x17com.alveola.identity.v1B\rIdentityProtoP\x01Z*alveola/gen/alveola/identity/v1;identityv1\xa2\x02\x03AIX\xaa\x02\x13Alveola.Identity.V1\xca\x02\x13Alveola\\Identity\\V1\xe2\x02\x1fAlveola\\Identity\\V1\\GPBMetadata\xea\x02\x15Alveola::Identity::V1b\x06proto3"
 
 var (
@@ -1371,64 +1989,86 @@ func file_alveola_identity_v1_identity_proto_rawDescGZIP() []byte {
 	return file_alveola_identity_v1_identity_proto_rawDescData
 }
 
-var file_alveola_identity_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_alveola_identity_v1_identity_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_alveola_identity_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_alveola_identity_v1_identity_proto_goTypes = []any{
-	(*Profile)(nil),                         // 0: alveola.identity.v1.Profile
-	(*ResolveSubjectRequest)(nil),           // 1: alveola.identity.v1.ResolveSubjectRequest
-	(*ResolveSubjectResponse)(nil),          // 2: alveola.identity.v1.ResolveSubjectResponse
-	(*GetProfileRequest)(nil),               // 3: alveola.identity.v1.GetProfileRequest
-	(*GetProfileResponse)(nil),              // 4: alveola.identity.v1.GetProfileResponse
-	(*UpdateProfileRequest)(nil),            // 5: alveola.identity.v1.UpdateProfileRequest
-	(*UpdateProfileResponse)(nil),           // 6: alveola.identity.v1.UpdateProfileResponse
-	(*CreateUserForInvitationRequest)(nil),  // 7: alveola.identity.v1.CreateUserForInvitationRequest
-	(*CreateUserForInvitationResponse)(nil), // 8: alveola.identity.v1.CreateUserForInvitationResponse
-	(*DisableUserRequest)(nil),              // 9: alveola.identity.v1.DisableUserRequest
-	(*DisableUserResponse)(nil),             // 10: alveola.identity.v1.DisableUserResponse
-	(*DeleteUserRequest)(nil),               // 11: alveola.identity.v1.DeleteUserRequest
-	(*DeleteUserResponse)(nil),              // 12: alveola.identity.v1.DeleteUserResponse
-	(*DeleteByTenantRequest)(nil),           // 13: alveola.identity.v1.DeleteByTenantRequest
-	(*DeleteByTenantResponse)(nil),          // 14: alveola.identity.v1.DeleteByTenantResponse
-	(*VerifyStepUpRequest)(nil),             // 15: alveola.identity.v1.VerifyStepUpRequest
-	(*VerifyStepUpResponse)(nil),            // 16: alveola.identity.v1.VerifyStepUpResponse
-	(*StepUpChallenge)(nil),                 // 17: alveola.identity.v1.StepUpChallenge
-	(*RequestPasswordResetRequest)(nil),     // 18: alveola.identity.v1.RequestPasswordResetRequest
-	(*RequestPasswordResetResponse)(nil),    // 19: alveola.identity.v1.RequestPasswordResetResponse
-	(*timestamppb.Timestamp)(nil),           // 20: google.protobuf.Timestamp
-	(v1.OrgRole)(0),                         // 21: alveola.common.v1.OrgRole
-	(*v1.Actor)(nil),                        // 22: alveola.common.v1.Actor
+	(SsoProtocol)(0),                        // 0: alveola.identity.v1.SsoProtocol
+	(SsoStatus)(0),                          // 1: alveola.identity.v1.SsoStatus
+	(*Profile)(nil),                         // 2: alveola.identity.v1.Profile
+	(*ResolveSubjectRequest)(nil),           // 3: alveola.identity.v1.ResolveSubjectRequest
+	(*ResolveSubjectResponse)(nil),          // 4: alveola.identity.v1.ResolveSubjectResponse
+	(*GetProfileRequest)(nil),               // 5: alveola.identity.v1.GetProfileRequest
+	(*GetProfileResponse)(nil),              // 6: alveola.identity.v1.GetProfileResponse
+	(*UpdateProfileRequest)(nil),            // 7: alveola.identity.v1.UpdateProfileRequest
+	(*UpdateProfileResponse)(nil),           // 8: alveola.identity.v1.UpdateProfileResponse
+	(*CreateUserForInvitationRequest)(nil),  // 9: alveola.identity.v1.CreateUserForInvitationRequest
+	(*CreateUserForInvitationResponse)(nil), // 10: alveola.identity.v1.CreateUserForInvitationResponse
+	(*DisableUserRequest)(nil),              // 11: alveola.identity.v1.DisableUserRequest
+	(*DisableUserResponse)(nil),             // 12: alveola.identity.v1.DisableUserResponse
+	(*DeleteUserRequest)(nil),               // 13: alveola.identity.v1.DeleteUserRequest
+	(*DeleteUserResponse)(nil),              // 14: alveola.identity.v1.DeleteUserResponse
+	(*DeleteByTenantRequest)(nil),           // 15: alveola.identity.v1.DeleteByTenantRequest
+	(*DeleteByTenantResponse)(nil),          // 16: alveola.identity.v1.DeleteByTenantResponse
+	(*VerifyStepUpRequest)(nil),             // 17: alveola.identity.v1.VerifyStepUpRequest
+	(*VerifyStepUpResponse)(nil),            // 18: alveola.identity.v1.VerifyStepUpResponse
+	(*StepUpChallenge)(nil),                 // 19: alveola.identity.v1.StepUpChallenge
+	(*RequestPasswordResetRequest)(nil),     // 20: alveola.identity.v1.RequestPasswordResetRequest
+	(*RequestPasswordResetResponse)(nil),    // 21: alveola.identity.v1.RequestPasswordResetResponse
+	(*SsoConfig)(nil),                       // 22: alveola.identity.v1.SsoConfig
+	(*GetSsoConfigRequest)(nil),             // 23: alveola.identity.v1.GetSsoConfigRequest
+	(*GetSsoConfigResponse)(nil),            // 24: alveola.identity.v1.GetSsoConfigResponse
+	(*UpdateSsoConfigRequest)(nil),          // 25: alveola.identity.v1.UpdateSsoConfigRequest
+	(*UpdateSsoConfigResponse)(nil),         // 26: alveola.identity.v1.UpdateSsoConfigResponse
+	(*CheckFederatedLoginRequest)(nil),      // 27: alveola.identity.v1.CheckFederatedLoginRequest
+	(*CheckFederatedLoginResponse)(nil),     // 28: alveola.identity.v1.CheckFederatedLoginResponse
+	(*timestamppb.Timestamp)(nil),           // 29: google.protobuf.Timestamp
+	(v1.OrgRole)(0),                         // 30: alveola.common.v1.OrgRole
+	(*v1.Actor)(nil),                        // 31: alveola.common.v1.Actor
 }
 var file_alveola_identity_v1_identity_proto_depIdxs = []int32{
-	20, // 0: alveola.identity.v1.Profile.created_at:type_name -> google.protobuf.Timestamp
-	20, // 1: alveola.identity.v1.Profile.last_login_at:type_name -> google.protobuf.Timestamp
-	0,  // 2: alveola.identity.v1.ResolveSubjectResponse.profile:type_name -> alveola.identity.v1.Profile
-	21, // 3: alveola.identity.v1.ResolveSubjectResponse.org_role:type_name -> alveola.common.v1.OrgRole
-	0,  // 4: alveola.identity.v1.GetProfileResponse.profile:type_name -> alveola.identity.v1.Profile
-	0,  // 5: alveola.identity.v1.UpdateProfileResponse.profile:type_name -> alveola.identity.v1.Profile
-	22, // 6: alveola.identity.v1.DisableUserRequest.actor:type_name -> alveola.common.v1.Actor
-	17, // 7: alveola.identity.v1.VerifyStepUpResponse.challenge:type_name -> alveola.identity.v1.StepUpChallenge
-	1,  // 8: alveola.identity.v1.IdentityService.ResolveSubject:input_type -> alveola.identity.v1.ResolveSubjectRequest
-	3,  // 9: alveola.identity.v1.IdentityService.GetProfile:input_type -> alveola.identity.v1.GetProfileRequest
-	5,  // 10: alveola.identity.v1.IdentityService.UpdateProfile:input_type -> alveola.identity.v1.UpdateProfileRequest
-	7,  // 11: alveola.identity.v1.IdentityService.CreateUserForInvitation:input_type -> alveola.identity.v1.CreateUserForInvitationRequest
-	9,  // 12: alveola.identity.v1.IdentityService.DisableUser:input_type -> alveola.identity.v1.DisableUserRequest
-	11, // 13: alveola.identity.v1.IdentityService.DeleteUser:input_type -> alveola.identity.v1.DeleteUserRequest
-	13, // 14: alveola.identity.v1.IdentityService.DeleteByTenant:input_type -> alveola.identity.v1.DeleteByTenantRequest
-	15, // 15: alveola.identity.v1.IdentityService.VerifyStepUp:input_type -> alveola.identity.v1.VerifyStepUpRequest
-	18, // 16: alveola.identity.v1.IdentityService.RequestPasswordReset:input_type -> alveola.identity.v1.RequestPasswordResetRequest
-	2,  // 17: alveola.identity.v1.IdentityService.ResolveSubject:output_type -> alveola.identity.v1.ResolveSubjectResponse
-	4,  // 18: alveola.identity.v1.IdentityService.GetProfile:output_type -> alveola.identity.v1.GetProfileResponse
-	6,  // 19: alveola.identity.v1.IdentityService.UpdateProfile:output_type -> alveola.identity.v1.UpdateProfileResponse
-	8,  // 20: alveola.identity.v1.IdentityService.CreateUserForInvitation:output_type -> alveola.identity.v1.CreateUserForInvitationResponse
-	10, // 21: alveola.identity.v1.IdentityService.DisableUser:output_type -> alveola.identity.v1.DisableUserResponse
-	12, // 22: alveola.identity.v1.IdentityService.DeleteUser:output_type -> alveola.identity.v1.DeleteUserResponse
-	14, // 23: alveola.identity.v1.IdentityService.DeleteByTenant:output_type -> alveola.identity.v1.DeleteByTenantResponse
-	16, // 24: alveola.identity.v1.IdentityService.VerifyStepUp:output_type -> alveola.identity.v1.VerifyStepUpResponse
-	19, // 25: alveola.identity.v1.IdentityService.RequestPasswordReset:output_type -> alveola.identity.v1.RequestPasswordResetResponse
-	17, // [17:26] is the sub-list for method output_type
-	8,  // [8:17] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	29, // 0: alveola.identity.v1.Profile.created_at:type_name -> google.protobuf.Timestamp
+	29, // 1: alveola.identity.v1.Profile.last_login_at:type_name -> google.protobuf.Timestamp
+	2,  // 2: alveola.identity.v1.ResolveSubjectResponse.profile:type_name -> alveola.identity.v1.Profile
+	30, // 3: alveola.identity.v1.ResolveSubjectResponse.org_role:type_name -> alveola.common.v1.OrgRole
+	2,  // 4: alveola.identity.v1.GetProfileResponse.profile:type_name -> alveola.identity.v1.Profile
+	2,  // 5: alveola.identity.v1.UpdateProfileResponse.profile:type_name -> alveola.identity.v1.Profile
+	31, // 6: alveola.identity.v1.DisableUserRequest.actor:type_name -> alveola.common.v1.Actor
+	19, // 7: alveola.identity.v1.VerifyStepUpResponse.challenge:type_name -> alveola.identity.v1.StepUpChallenge
+	0,  // 8: alveola.identity.v1.SsoConfig.protocol:type_name -> alveola.identity.v1.SsoProtocol
+	1,  // 9: alveola.identity.v1.SsoConfig.status:type_name -> alveola.identity.v1.SsoStatus
+	29, // 10: alveola.identity.v1.SsoConfig.verified_at:type_name -> google.protobuf.Timestamp
+	22, // 11: alveola.identity.v1.GetSsoConfigResponse.config:type_name -> alveola.identity.v1.SsoConfig
+	22, // 12: alveola.identity.v1.UpdateSsoConfigRequest.config:type_name -> alveola.identity.v1.SsoConfig
+	22, // 13: alveola.identity.v1.UpdateSsoConfigResponse.config:type_name -> alveola.identity.v1.SsoConfig
+	3,  // 14: alveola.identity.v1.IdentityService.ResolveSubject:input_type -> alveola.identity.v1.ResolveSubjectRequest
+	5,  // 15: alveola.identity.v1.IdentityService.GetProfile:input_type -> alveola.identity.v1.GetProfileRequest
+	7,  // 16: alveola.identity.v1.IdentityService.UpdateProfile:input_type -> alveola.identity.v1.UpdateProfileRequest
+	9,  // 17: alveola.identity.v1.IdentityService.CreateUserForInvitation:input_type -> alveola.identity.v1.CreateUserForInvitationRequest
+	11, // 18: alveola.identity.v1.IdentityService.DisableUser:input_type -> alveola.identity.v1.DisableUserRequest
+	13, // 19: alveola.identity.v1.IdentityService.DeleteUser:input_type -> alveola.identity.v1.DeleteUserRequest
+	15, // 20: alveola.identity.v1.IdentityService.DeleteByTenant:input_type -> alveola.identity.v1.DeleteByTenantRequest
+	17, // 21: alveola.identity.v1.IdentityService.VerifyStepUp:input_type -> alveola.identity.v1.VerifyStepUpRequest
+	20, // 22: alveola.identity.v1.IdentityService.RequestPasswordReset:input_type -> alveola.identity.v1.RequestPasswordResetRequest
+	23, // 23: alveola.identity.v1.IdentityService.GetSsoConfig:input_type -> alveola.identity.v1.GetSsoConfigRequest
+	25, // 24: alveola.identity.v1.IdentityService.UpdateSsoConfig:input_type -> alveola.identity.v1.UpdateSsoConfigRequest
+	27, // 25: alveola.identity.v1.IdentityService.CheckFederatedLogin:input_type -> alveola.identity.v1.CheckFederatedLoginRequest
+	4,  // 26: alveola.identity.v1.IdentityService.ResolveSubject:output_type -> alveola.identity.v1.ResolveSubjectResponse
+	6,  // 27: alveola.identity.v1.IdentityService.GetProfile:output_type -> alveola.identity.v1.GetProfileResponse
+	8,  // 28: alveola.identity.v1.IdentityService.UpdateProfile:output_type -> alveola.identity.v1.UpdateProfileResponse
+	10, // 29: alveola.identity.v1.IdentityService.CreateUserForInvitation:output_type -> alveola.identity.v1.CreateUserForInvitationResponse
+	12, // 30: alveola.identity.v1.IdentityService.DisableUser:output_type -> alveola.identity.v1.DisableUserResponse
+	14, // 31: alveola.identity.v1.IdentityService.DeleteUser:output_type -> alveola.identity.v1.DeleteUserResponse
+	16, // 32: alveola.identity.v1.IdentityService.DeleteByTenant:output_type -> alveola.identity.v1.DeleteByTenantResponse
+	18, // 33: alveola.identity.v1.IdentityService.VerifyStepUp:output_type -> alveola.identity.v1.VerifyStepUpResponse
+	21, // 34: alveola.identity.v1.IdentityService.RequestPasswordReset:output_type -> alveola.identity.v1.RequestPasswordResetResponse
+	24, // 35: alveola.identity.v1.IdentityService.GetSsoConfig:output_type -> alveola.identity.v1.GetSsoConfigResponse
+	26, // 36: alveola.identity.v1.IdentityService.UpdateSsoConfig:output_type -> alveola.identity.v1.UpdateSsoConfigResponse
+	28, // 37: alveola.identity.v1.IdentityService.CheckFederatedLogin:output_type -> alveola.identity.v1.CheckFederatedLoginResponse
+	26, // [26:38] is the sub-list for method output_type
+	14, // [14:26] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_alveola_identity_v1_identity_proto_init() }
@@ -1441,13 +2081,14 @@ func file_alveola_identity_v1_identity_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_identity_v1_identity_proto_rawDesc), len(file_alveola_identity_v1_identity_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   20,
+			NumEnums:      2,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
 		GoTypes:           file_alveola_identity_v1_identity_proto_goTypes,
 		DependencyIndexes: file_alveola_identity_v1_identity_proto_depIdxs,
+		EnumInfos:         file_alveola_identity_v1_identity_proto_enumTypes,
 		MessageInfos:      file_alveola_identity_v1_identity_proto_msgTypes,
 	}.Build()
 	File_alveola_identity_v1_identity_proto = out.File

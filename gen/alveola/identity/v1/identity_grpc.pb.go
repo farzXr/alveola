@@ -28,6 +28,9 @@ const (
 	IdentityService_DeleteByTenant_FullMethodName          = "/alveola.identity.v1.IdentityService/DeleteByTenant"
 	IdentityService_VerifyStepUp_FullMethodName            = "/alveola.identity.v1.IdentityService/VerifyStepUp"
 	IdentityService_RequestPasswordReset_FullMethodName    = "/alveola.identity.v1.IdentityService/RequestPasswordReset"
+	IdentityService_GetSsoConfig_FullMethodName            = "/alveola.identity.v1.IdentityService/GetSsoConfig"
+	IdentityService_UpdateSsoConfig_FullMethodName         = "/alveola.identity.v1.IdentityService/UpdateSsoConfig"
+	IdentityService_CheckFederatedLogin_FullMethodName     = "/alveola.identity.v1.IdentityService/CheckFederatedLogin"
 )
 
 // IdentityServiceClient is the client API for IdentityService service.
@@ -102,6 +105,28 @@ type IdentityServiceClient interface {
 	// либо по времени ответа. Вызывается без x-tenant-id: пользователь не
 	// вошёл, организация неизвестна.
 	RequestPasswordReset(ctx context.Context, in *RequestPasswordResetRequest, opts ...grpc.CallOption) (*RequestPasswordResetResponse, error)
+	// ---- Федерация корпоративного провайдера идентификации (FR-3, R1.8.3) ----
+	//
+	// Владелец федерации — Identity & Access (C4 L4 10g/05, SSO Broker
+	// Config; SA/02-api.md): модуль, который один говорит с
+	// административным API Keycloak. Прежде методы были объявлены в
+	// TenantService; там они оставлены устаревшими ради совместимости
+	// (buf breaking, набор FILE) и не реализуются.
+	//
+	// Настройки федерации организации. Вызывается с x-tenant-id.
+	GetSsoConfig(ctx context.Context, in *GetSsoConfigRequest, opts ...grpc.CallOption) (*GetSsoConfigResponse, error)
+	// Изменение настроек: регистрация, изменение и выключение провайдера
+	// организации в управляемом realm. Вызывается с x-tenant-id.
+	UpdateSsoConfig(ctx context.Context, in *UpdateSsoConfigRequest, opts ...grpc.CallOption) (*UpdateSsoConfigResponse, error)
+	// Допуск входа через федерированного провайдера: признак
+	// corporate-sso организации включён (flagd), тариф допускает
+	// федерацию, провайдер настроен и включён, адрес — из заявленного
+	// домена, учётная запись привязана к организации провайдера. Gateway
+	// вызывает его до перенаправления к провайдеру и после возврата, до
+	// создания сессии, а также при каждом обновлении токенов
+	// федерированной сессии. Вызывается без x-tenant-id: организация
+	// выводится из псевдонима провайдера.
+	CheckFederatedLogin(ctx context.Context, in *CheckFederatedLoginRequest, opts ...grpc.CallOption) (*CheckFederatedLoginResponse, error)
 }
 
 type identityServiceClient struct {
@@ -202,6 +227,36 @@ func (c *identityServiceClient) RequestPasswordReset(ctx context.Context, in *Re
 	return out, nil
 }
 
+func (c *identityServiceClient) GetSsoConfig(ctx context.Context, in *GetSsoConfigRequest, opts ...grpc.CallOption) (*GetSsoConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSsoConfigResponse)
+	err := c.cc.Invoke(ctx, IdentityService_GetSsoConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) UpdateSsoConfig(ctx context.Context, in *UpdateSsoConfigRequest, opts ...grpc.CallOption) (*UpdateSsoConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateSsoConfigResponse)
+	err := c.cc.Invoke(ctx, IdentityService_UpdateSsoConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *identityServiceClient) CheckFederatedLogin(ctx context.Context, in *CheckFederatedLoginRequest, opts ...grpc.CallOption) (*CheckFederatedLoginResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckFederatedLoginResponse)
+	err := c.cc.Invoke(ctx, IdentityService_CheckFederatedLogin_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // IdentityServiceServer is the server API for IdentityService service.
 // All implementations must embed UnimplementedIdentityServiceServer
 // for forward compatibility.
@@ -274,6 +329,28 @@ type IdentityServiceServer interface {
 	// либо по времени ответа. Вызывается без x-tenant-id: пользователь не
 	// вошёл, организация неизвестна.
 	RequestPasswordReset(context.Context, *RequestPasswordResetRequest) (*RequestPasswordResetResponse, error)
+	// ---- Федерация корпоративного провайдера идентификации (FR-3, R1.8.3) ----
+	//
+	// Владелец федерации — Identity & Access (C4 L4 10g/05, SSO Broker
+	// Config; SA/02-api.md): модуль, который один говорит с
+	// административным API Keycloak. Прежде методы были объявлены в
+	// TenantService; там они оставлены устаревшими ради совместимости
+	// (buf breaking, набор FILE) и не реализуются.
+	//
+	// Настройки федерации организации. Вызывается с x-tenant-id.
+	GetSsoConfig(context.Context, *GetSsoConfigRequest) (*GetSsoConfigResponse, error)
+	// Изменение настроек: регистрация, изменение и выключение провайдера
+	// организации в управляемом realm. Вызывается с x-tenant-id.
+	UpdateSsoConfig(context.Context, *UpdateSsoConfigRequest) (*UpdateSsoConfigResponse, error)
+	// Допуск входа через федерированного провайдера: признак
+	// corporate-sso организации включён (flagd), тариф допускает
+	// федерацию, провайдер настроен и включён, адрес — из заявленного
+	// домена, учётная запись привязана к организации провайдера. Gateway
+	// вызывает его до перенаправления к провайдеру и после возврата, до
+	// создания сессии, а также при каждом обновлении токенов
+	// федерированной сессии. Вызывается без x-tenant-id: организация
+	// выводится из псевдонима провайдера.
+	CheckFederatedLogin(context.Context, *CheckFederatedLoginRequest) (*CheckFederatedLoginResponse, error)
 	mustEmbedUnimplementedIdentityServiceServer()
 }
 
@@ -310,6 +387,15 @@ func (UnimplementedIdentityServiceServer) VerifyStepUp(context.Context, *VerifyS
 }
 func (UnimplementedIdentityServiceServer) RequestPasswordReset(context.Context, *RequestPasswordResetRequest) (*RequestPasswordResetResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RequestPasswordReset not implemented")
+}
+func (UnimplementedIdentityServiceServer) GetSsoConfig(context.Context, *GetSsoConfigRequest) (*GetSsoConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSsoConfig not implemented")
+}
+func (UnimplementedIdentityServiceServer) UpdateSsoConfig(context.Context, *UpdateSsoConfigRequest) (*UpdateSsoConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateSsoConfig not implemented")
+}
+func (UnimplementedIdentityServiceServer) CheckFederatedLogin(context.Context, *CheckFederatedLoginRequest) (*CheckFederatedLoginResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CheckFederatedLogin not implemented")
 }
 func (UnimplementedIdentityServiceServer) mustEmbedUnimplementedIdentityServiceServer() {}
 func (UnimplementedIdentityServiceServer) testEmbeddedByValue()                         {}
@@ -494,6 +580,60 @@ func _IdentityService_RequestPasswordReset_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _IdentityService_GetSsoConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSsoConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).GetSsoConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_GetSsoConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).GetSsoConfig(ctx, req.(*GetSsoConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_UpdateSsoConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateSsoConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).UpdateSsoConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_UpdateSsoConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).UpdateSsoConfig(ctx, req.(*UpdateSsoConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _IdentityService_CheckFederatedLogin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CheckFederatedLoginRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(IdentityServiceServer).CheckFederatedLogin(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: IdentityService_CheckFederatedLogin_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(IdentityServiceServer).CheckFederatedLogin(ctx, req.(*CheckFederatedLoginRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // IdentityService_ServiceDesc is the grpc.ServiceDesc for IdentityService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -536,6 +676,18 @@ var IdentityService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RequestPasswordReset",
 			Handler:    _IdentityService_RequestPasswordReset_Handler,
+		},
+		{
+			MethodName: "GetSsoConfig",
+			Handler:    _IdentityService_GetSsoConfig_Handler,
+		},
+		{
+			MethodName: "UpdateSsoConfig",
+			Handler:    _IdentityService_UpdateSsoConfig_Handler,
+		},
+		{
+			MethodName: "CheckFederatedLogin",
+			Handler:    _IdentityService_CheckFederatedLogin_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

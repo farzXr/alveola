@@ -176,6 +176,24 @@ services:
     # клиента HTTP, а у permify нет подкоманды проверки. make up ждёт
     # запуска контейнера; готовность API — GET /healthz на DEV_PERMIFY_PORT.
 
+  flagd:
+    # Служба признаков функциональности (R1.8.3; 13a-technology-stack.md,
+    # раздел 11.2): признак вычисляется для организации по правилам файла
+    # deploy/flagd/flags.json, приложение спрашивает его клиентом
+    # OpenFeature по протоколу OFREP (порт 8016). flagd перечитывает файл
+    # сам (опрос изменения файла), без перезапуска: вход через
+    # корпоративный SSO включается организации добавлением её
+    # идентификатора в перечень признака corporate-sso.
+    image: ghcr.io/open-feature/flagd:v0.16.3
+    command: ["start", "--uri", "file:/etc/flagd/flags.json"]
+    ports:
+      - "127.0.0.1:${DEV_FLAGD_PORT:-8016}:8016"
+    volumes:
+      - ../flagd:/etc/flagd:ro
+    # Проверки состояния нет: образ distroless, без оболочки и клиента
+    # HTTP. Готовность — GET /readyz служебного порта 8014 (наружу не
+    # публикуется) либо оценка признака на DEV_FLAGD_PORT.
+
   keycloak:
     image: quay.io/keycloak/keycloak:26.3
     # Режим разработки: HTTP, встроенная база, без кэша тем. Области

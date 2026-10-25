@@ -39,6 +39,40 @@ type Manager struct {
 	// realm — область, токены которой принимает менеджер: клиентов у BFF
 	// клиентского API, сотрудников у входа в консоль поддержки (R1.4.1).
 	realm authn.Realm
+	// federation — допуск входа через корпоративного провайдера (R1.8.3);
+	// nil — федерированный вход не допускается.
+	federation Federation
+}
+
+// Federation — допуск входа через корпоративного провайдера
+// идентификации организации (FR-3; R1.8.3): признак corporate-sso
+// организации, тариф, настройки провайдера, домен адреса и организация
+// учётной записи (порт Identity & Access, CheckFederatedLogin). Отказ —
+// apperr.Forbidden, отказ проверяющих служб — apperr.Unavailable.
+type Federation interface {
+	// Admit — вход через провайдера alias допустим. p == nil — проверка
+	// до перенаправления к провайдеру; иначе — субъект проверенного токена
+	// после возврата либо после обновления токенов.
+	Admit(ctx context.Context, alias string, p *authn.Principal) error
+}
+
+// WithFederation — допуск федерированного входа. Без него вход с idpAlias
+// и сессия с токеном федерированного входа отвергаются: процесс, которому
+// федерацию не подключили, её не допускает.
+func WithFederation(f Federation) Option { return func(m *Manager) { m.federation = f } }
+
+var errNoFederation = errors.New("session: федерированный вход не подключён")
+
+// admit — допуск федерированного входа; вход через управляемую область
+// (alias пуст) проверки не требует.
+func (m *Manager) admit(ctx context.Context, alias string, p *authn.Principal) error {
+	if alias == "" {
+		return nil
+	}
+	if m.federation == nil {
+		return apperr.Wrap(apperr.Forbidden, errNoFederation)
+	}
+	return m.federation.Admit(ctx, alias, p)
 }
 
 // PrincipalHook вызывается после входа и после обновления токенов, если
@@ -91,6 +125,12 @@ func (m *Manager) BeginLogin(ctx context.Context, returnTo, idpHint string) (str
 	if !returnToPattern.MatchString(returnTo) {
 		return "", apperr.Wrap(apperr.BadRequest, errBadReturnTo)
 	}
+	// Вход через корпоративного провайдера проверяется до перенаправления
+	// (R1.8.3): иначе пользователь выключенной организации прошёл бы вход у
+	// своего провайдера и получил отказ только после возврата.
+	if err := m.admit(ctx, idpHint, nil); err != nil {
+		return "", err
+	}
 	state, err := randomToken()
 	if err != nil {
 		return "", err
@@ -138,6 +178,16 @@ func (m *Manager) CompleteLogin(ctx context.Context, code, state string) (Sessio
 	}
 	p, err := m.principal(ctx, tokens)
 	if err != nil {
+		return Session{}, authn.Principal{}, "", err
+	}
+	// Федерированный вход допускается по утверждениям токена, а не по
+	// параметру запроса: провайдера мог выбрать и сам пользователь на
+	// странице Keycloak. Отказ завершает сессию в Keycloak — иначе
+	// следующий вход прошёл бы без провайдера по его сессии.
+	if err := m.admit(ctx, p.IdpAlias, &p); err != nil {
+		if lerr := m.oidc.Logout(ctx, tokens.Refresh); lerr != nil {
+			m.logger.WarnContext(ctx, "выход в Keycloak после отказа во входе не выполнен", "err", lerr)
+		}
 		return Session{}, authn.Principal{}, "", err
 	}
 	id, err := randomToken()
@@ -212,6 +262,22 @@ func (m *Manager) Refresh(ctx context.Context, s Session) (Session, authn.Princi
 	}
 	if p.UserID != s.UserID {
 		return Session{}, authn.Principal{}, apperr.Wrap(apperr.Unauthenticated, errors.New("session: обновлённый токен другого пользователя"))
+	}
+	// Федерированная сессия перепроверяется при каждом обновлении токенов
+	// (R1.8.3): выключенный признак организации, выключенный провайдер или
+	// смена тарифа завершают её в пределах срока токена доступа, а не
+	// через срок сессии.
+	if err := m.admit(ctx, p.IdpAlias, &p); err != nil {
+		if !apperr.Is(err, apperr.Forbidden) {
+			return Session{}, authn.Principal{}, err
+		}
+		if derr := m.store.Delete(ctx, s.ID); derr != nil {
+			m.logger.WarnContext(ctx, "сессия не удалена после отказа во входе через провайдера", "err", derr)
+		}
+		if lerr := m.oidc.Logout(ctx, tokens.Refresh); lerr != nil {
+			m.logger.WarnContext(ctx, "выход в Keycloak после отказа во входе не выполнен", "err", lerr)
+		}
+		return Session{}, authn.Principal{}, apperr.Wrap(apperr.Unauthenticated, err)
 	}
 	changed := s.TenantID != p.TenantID || s.EmailVerified != p.EmailVerified
 	s.Tokens = tokens

@@ -23,7 +23,7 @@ Container_Ext(gateway, "API Gateway", "Go", "Профиль. Проверку в
 System_Ext(idp, "Keycloak", "Внешний IdP, контур РФ", "ЕДИНСТВЕННОЕ хранилище учётных данных:\nпароли, MFA, федерация корпоративного SSO")
 Container_Ext(tenant_svc, "Tenant Management", "Go", "Членство в организации, роль, площадки")
 Container_Ext(notifications, "Notifications", "Go", "Запрос контактов получателей")
-Container_Ext(flagd, "flagd", "OpenFeature", "Включение SSO по тенанту")
+Container_Ext(flagd, "flagd", "OpenFeature, OFREP", "Включение SSO по тенанту (признак corporate-sso)")
 ContainerDb_Ext(pg, "PostgreSQL HA", "PostgreSQL 16, схема profiles", "Профили: idp_subject_id, email, отображаемое имя.\nУчётных данных НЕ содержит")
 Container_Ext(otel, "OpenTelemetry Collector", "OTel", "Трейсы, метрики, логи")
 
@@ -58,7 +58,7 @@ Rel(grpcapi, idpclient, "Письмо восстановления доступ�
 Rel(idpclient, idp, "Admin API управляемой области (realm)", "HTTPS")
 Rel(claims, idp, "Метаданные провайдера, ключи подписи", "OIDC/JWKS")
 Rel(ssobroker, idp, "Регистрация внешнего провайдера тенанта", "Admin API")
-Rel(ssobroker, flagd, "Включён ли SSO для этого тенанта", "gRPC")
+Rel(ssobroker, flagd, "Включён ли SSO для этого тенанта", "OFREP (HTTP)")
 Rel(grpcapi, tenant_svc, "Роль и членство в организации", "gRPC")
 Rel(repo, pg, "Схема profiles", "SQL/TCP")
 Rel(grpcapi, otel, "Трейсы и метрики", "OTLP")

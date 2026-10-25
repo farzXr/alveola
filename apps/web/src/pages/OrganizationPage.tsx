@@ -7,10 +7,12 @@
 // «достигнут предел». Подписку видит только владелец
 // (organization.manage_billing): остальным раздел не показывается и
 // запрос не отправляется. До подключения оплаты (R3) подписка только
-// читается: изменить тариф из интерфейса нельзя.
+// читается: изменить тариф из интерфейса нельзя. Вход через корпоративный
+// SSO (R1.8.3) настраивает тоже только владелец (SsoSection).
 import { Alert, Badge, Center, Group, Loader, Paper, Progress, SimpleGrid, Stack, Text, Title } from '@mantine/core';
 import type { ReactNode } from 'react';
 import { ErrorAlert } from '../components/ErrorAlert.tsx';
+import { SsoSection } from '../components/SsoSection.tsx';
 import { formatDateTime } from '../format.ts';
 import { useCan } from '../permissions.ts';
 import { useOrganizationId } from '../session.ts';
@@ -149,11 +151,13 @@ function SubscriptionSection({ orgId }: { orgId: string }) {
 export function OrganizationPage() {
   const orgId = useOrganizationId();
   const canViewSubscription = useCan('viewSubscription');
+  const canConfigureSso = useCan('configureSso');
   return (
     <Stack>
       <Title order={2}>Организация</Title>
       <UsageSection orgId={orgId} />
       {canViewSubscription && <SubscriptionSection orgId={orgId} />}
+      {canConfigureSso && <SsoSection orgId={orgId} />}
     </Stack>
   );
 }

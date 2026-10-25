@@ -1171,9 +1171,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Настройки федерации корпоративного провайдера идентификации (FR-3) */
+        /**
+         * Настройки федерации корпоративного провайдера идентификации (FR-3)
+         * @description Федерация не настраивалась — status notConfigured; idpAlias и loginUrl известны и тогда. Версия настроек для If-Match изменения — заголовок ETag (у ненастроенной федерации — тоже).
+         */
         get: operations["getSsoConfig"];
-        /** Изменить настройки федерации (FR-3) */
+        /**
+         * Изменить настройки федерации (FR-3)
+         * @description Провайдер регистрируется в управляемом realm (identity brokering Keycloak) по его метаданным. Keycloak отверг регистрацию (метаданные недоступны или неверны) — 200 с status error и lastError, вход через провайдера не допускается до исправления; недоступность Keycloak — 503 без изменений. Подтверждённая федерация (active) остаётся подтверждённой, если провайдер тот же; иначе — pendingVerification до первого допущенного входа.
+         */
         put: operations["updateSsoConfig"];
         post?: never;
         delete?: never;
@@ -1270,7 +1276,7 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** @description Пользователь, ещё не состоящий в организации (учётная запись создана, организация не зарегистрирована и приглашение не принято), получает ответ без organizationId, organizationName и orgRole: ему доступны только регистрация организации (createOrganization) и приём приглашения. */
+        /** @description Пользователь, ещё не состоящий в организации (учётная запись создана, организация не зарегистрирована и приглашение не принято), получает ответ без organizationId, organizationName и orgRole: ему доступны только регистрация организации (createOrganization) и приём приглашения. Учётная запись входа через корпоративный SSO (FR-3) привязана к организации своего провайдера с первого входа: organizationId и organizationName есть, а orgRole и siteGrants нет, пока она не приняла приглашение этой организации, — прав в организации у неё нет. */
         CurrentUser: {
             /** Format: uuid */
             userId: string;
@@ -1357,27 +1363,52 @@ export interface components {
             items: components["schemas"]["LatestReading"][];
         };
         SsoConfigRequest: {
+            /** @description Выключенный провайдер остаётся зарегистрированным, но вход через него не допускается. */
             enabled: boolean;
             /** @enum {string} */
             protocol: "saml" | "oidc";
-            /** Format: uri */
-            metadataUrl?: string | null;
             /**
-             * @description Перечень доменов, адреса из которых принимаются от федерированного провайдера. Обязателен: без него провайдер организации может заявить адрес пользователя другой организации (08-threat-model…, T-27).
+             * Format: uri
+             * @description Документ обнаружения OIDC (.well-known/openid-configuration) либо метаданные SAML провайдера; только https.
+             */
+            metadataUrl: string;
+            /** @description Идентификатор клиента платформы у провайдера OIDC; обязателен для oidc, у saml отсутствует. */
+            clientId?: string | null;
+            /** @description Секрет клиента OIDC. Обязателен при первой настройке oidc и при смене clientId; отсутствие при изменении — прежний секрет. Хранится только в провайдере идентификации платформы и в ответах не возвращается. */
+            clientSecret?: string | null;
+            /**
+             * @description Перечень доменов, адреса из которых принимаются от федерированного провайдера. Обязателен: без него провайдер организации может заявить адрес пользователя другой организации (08-threat-model…, T-27). Поддомены заявленного домена не принимаются.
              * @example [
              *       "school42.ru"
              *     ]
              */
             allowedEmailDomains: string[];
         };
-        SsoConfig: components["schemas"]["SsoConfigRequest"] & {
+        /** @description Настройки федерации. Секрет клиента не возвращается. У ненастроенной федерации (notConfigured) protocol, metadataUrl и clientId отсутствуют, перечень доменов пуст; clientId есть только у oidc. */
+        SsoConfig: {
+            enabled: boolean;
+            /** @enum {string} */
+            protocol?: "saml" | "oidc";
+            /** Format: uri */
+            metadataUrl?: string;
+            clientId?: string;
+            allowedEmailDomains: string[];
             /** @description Псевдоним провайдера в управляемом realm. Именно к нему привязан идентификатор организации: он выставляется фиксированным преобразователем на стороне платформы и от провайдера прийти не может. */
             idpAlias: string;
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description Адрес входа через провайдера организации, который администратор раздаёт пользователям: страница входа веб-клиента с кнопкой «Войти через SSO».
+             */
             loginUrl: string;
             /** @enum {string} */
             status: "notConfigured" | "pendingVerification" | "active" | "error";
-            lastError?: string | null;
+            /** @description Причина status error — отказ провайдера идентификации платформы. */
+            lastError?: string;
+            /**
+             * Format: date-time
+             * @description Первый допущенный вход через провайдера.
+             */
+            verifiedAt?: string;
         };
         PlatformStatus: {
             /** @enum {string} */
@@ -4678,7 +4709,7 @@ export interface operations {
             query?: {
                 /** @description Относительный путь возврата после входа, по умолчанию «/». Абсолютные URI, пути вида //host и пути с обратной косой чертой отклоняются (400): браузер понял бы их как адрес другого сайта — открытое перенаправление после входа. */
                 returnTo?: string;
-                /** @description Псевдоним корпоративного провайдера идентификации для входа через федерацию (FR-3, тариф Enterprise). Отсутствие означает вход через управляемый realm платформы. */
+                /** @description Псевдоним корпоративного провайдера идентификации для входа через федерацию (FR-3, тариф Enterprise; idpAlias из SsoConfig, вида sso-<идентификатор организации>). Отсутствие означает вход через управляемый realm платформы. Вход через провайдера допускается, только если организации включён признак corporate-sso (flagd), тариф допускает федерацию, а провайдер настроен и включён; иначе — перенаправление на страницу входа веб-клиента /login?error=sso_unavailable, без указания причины. */
                 idpAlias?: string;
             };
             header?: never;
@@ -4687,7 +4718,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Перенаправление на страницу входа. Значения state, nonce и code_verifier сохраняются на стороне сервера до создания сессии; клиенту они не передаются. */
+            /** @description Перенаправление на страницу входа провайдера идентификации (с idpAlias — сразу к провайдеру организации, параметр kc_idp_hint). Значения state, nonce и code_verifier сохраняются на стороне сервера до создания сессии; клиенту они не передаются. Вход через провайдера не допущен — перенаправление на /login?error=sso_unavailable. */
             302: {
                 headers: {
                     Location: components["headers"]["Location"];
@@ -4712,7 +4743,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Сессия создана, кука __Host-sid установлена, выполнено перенаправление на returnTo. Токен в браузер не передаётся. */
+            /** @description Сессия создана, кука __Host-sid установлена, выполнено перенаправление на returnTo. Токен в браузер не передаётся. Вход через корпоративного провайдера, который вернул пользователя, но не допущен (адрес не из доменов организации, учётная запись другой организации, федерация или признак corporate-sso выключены), сессии не создаёт: сессия у провайдера идентификации завершается, перенаправление — на /login?error=sso_denied. */
             302: {
                 headers: {
                     Location: components["headers"]["Location"];
@@ -5400,6 +5431,7 @@ export interface operations {
             /** @description OK */
             200: {
                 headers: {
+                    ETag: components["headers"]["ETag"];
                     [name: string]: unknown;
                 };
                 content: {

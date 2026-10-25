@@ -26,6 +26,9 @@ type Accounts interface {
 	FindByTenant(ctx context.Context, tenantID uuid.UUID) ([]domain.Account, error)
 	// DeleteUser удаляет учётную запись; её нет — не ошибка.
 	DeleteUser(ctx context.Context, id string) error
+	// DeleteIdentityProvider удаляет провайдера организации из
+	// управляемого realm (R1.8.3); его нет — не ошибка.
+	DeleteIdentityProvider(ctx context.Context, alias string) error
 }
 
 // Repository — профили (adapter/repo.ProfileRepo).
@@ -72,6 +75,12 @@ func (s *Service) DeleteByTenant(ctx context.Context, req port.DeleteByTenantReq
 	}
 	if s.accounts == nil {
 		return port.DeleteByTenantResponse{}, apperr.Wrap(apperr.Unavailable, errNoAccounts)
+	}
+	// Провайдер организации (R1.8.3) — первым: пока он зарегистрирован,
+	// вход через него создавал бы учётные записи организации после их
+	// удаления.
+	if err := s.accounts.DeleteIdentityProvider(ctx, domain.SSOAlias(req.TenantID)); err != nil {
+		return port.DeleteByTenantResponse{}, fmt.Errorf("identity: удаление провайдера организации: %w", err)
 	}
 	var users []uuid.UUID
 	if err := s.pool.InTenantTx(ctx, req.TenantID, func(tx pgx.Tx) (err error) {

@@ -38,6 +38,8 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, "json", cfg.Log.Format)
 	assert.Empty(t, cfg.OTel.Endpoint, "экспорт выключен")
 	assert.Equal(t, "alveola", cfg.OTel.ServiceName)
+	assert.Empty(t, cfg.Flags.OFREPURL, "flagd не подключён — признаки выключены (R1.8.3)")
+	assert.Equal(t, 2*time.Second, cfg.Flags.Timeout)
 	assert.InDelta(t, 1.0, cfg.OTel.SampleRatio, 0)
 	assert.Empty(t, cfg.HTTP.TrustedProxies, "X-Forwarded-For не доверяют никому")
 	assert.Empty(t, cfg.HTTP.WebDir, "веб-клиент в dev — Vite, приложение его не раздаёт")
@@ -225,6 +227,8 @@ func TestLoad_FailFast(t *testing.T) {
 		{"Permify без ключа вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_AUTHZ__ENGINE=permify"}, true, "permify.token: обязательно вне dev"},
 		{"короткий ключ вебхука Alertmanager", []string{"ALVEOLA_STATUS__WEBHOOK_TOKEN=short"}, true, "status.webhook_token: длина не меньше 32"},
 		{"ссылка на дашборд не http", []string{"ALVEOLA_STATUS__DASHBOARD_URL=grafana/d/alveola"}, true, "status.dashboard_url: ожидается адрес http:// или https://"},
+		{"адрес flagd не URL", []string{"ALVEOLA_FLAGS__OFREP_URL=flagd:8016"}, true, "flags.ofrep_url: ожидается адрес http:// или https://"},
+		{"оценка признака дольше 10 с", []string{"ALVEOLA_FLAGS__TIMEOUT=11s"}, true, "flags.timeout: должно быть не больше 10s"},
 		{"длительность не разбирается", []string{"ALVEOLA_HTTP__WRITE_TIMEOUT=долго"}, false, "http.write_timeout"},
 		{"опечатка в имени ключа", []string{"ALVEOLA_HTTP__ADR=:8000"}, false, "adr"},
 		{"нет файла конфигурации", []string{FileEnv + "=/nonexistent/alveola.yaml"}, false, "файл конфигурации"},
@@ -305,4 +309,5 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.Equal(t, "alveola-firmware", cfg.Firmware.Bucket)
 	assert.NotEmpty(t, cfg.Status.WebhookToken.Reveal(), "вебхук Alertmanager стенда dev (R1.7.2)")
 	assert.Equal(t, "http://localhost:3000/d/alveola-modules", cfg.Status.DashboardURL)
+	assert.Equal(t, "http://localhost:8016", cfg.Flags.OFREPURL, "flagd локального окружения (R1.8.3)")
 }

@@ -67,7 +67,12 @@ export type Action =
    */
   | 'manageOwnChannels'
   /** getSubscription — organization.manage_billing (FR-9). */
-  | 'viewSubscription';
+  | 'viewSubscription'
+  /**
+   * getSsoConfig, updateSsoConfig — organization.manage_billing: федерацию
+   * корпоративного провайдера настраивает только владелец (SA/10, R1.8.3).
+   */
+  | 'configureSso';
 
 // organization: permission X = перечень ролей организации. device.manage
 // и site.administer у ролей организации — organization.administer,
@@ -86,6 +91,8 @@ const ORG_ALLOWED: Record<Action, readonly OrgRole[]> = {
   // Подписка и оплата — только владелец (SA/10-role-policy.md); прочим
   // getSubscription отвечает 403, и раздел им не показывается.
   viewSubscription: ['owner'],
+  // Настройка федерации — только владелец (SA/10-role-policy.md; R1.8.3).
+  configureSso: ['owner'],
 };
 
 // site: permission X = роли площадки OR organization.X; device:

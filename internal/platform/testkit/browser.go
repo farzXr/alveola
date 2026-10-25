@@ -90,6 +90,19 @@ func (b *Browser) Cookies(t testing.TB, rawURL string) []*http.Cookie {
 // телом: тело закрыто, его копия — в Page.Body.
 func (b *Browser) Do(t testing.TB, req *http.Request) Page {
 	t.Helper()
+	// Внутренний адрес тестового Keycloak (область корпоративного
+	// провайдера, CorporateIdP) — на адрес хоста; куки от порта не зависят.
+	if req.URL.Scheme+"://"+req.URL.Host == KeycloakInternalURL {
+		kc, err := kcStart()
+		if err != nil {
+			t.Fatalf("testkit: Keycloak: %v", err)
+		}
+		base, err := url.Parse(kc.BaseURL)
+		if err != nil {
+			t.Fatalf("testkit: адрес Keycloak: %v", err)
+		}
+		req.URL.Host, req.Host = base.Host, base.Host
+	}
 	resp, err := b.client.Do(req)
 	if err != nil {
 		t.Fatalf("testkit: %s %s: %v", req.Method, req.URL, err)
@@ -165,7 +178,8 @@ type Credentials struct {
 // запрос авторизации либо на перенаправление к нему): следует
 // перенаправлениям внутри Keycloak, заполняет формы входа и второго
 // фактора и возвращает первое перенаправление ИЗ Keycloak — на адрес
-// возврата клиента с кодом авторизации.
+// возврата клиента с кодом авторизации. Вход через корпоративного
+// провайдера (kc_idp_hint) проходит так же: страница входа — его области.
 func (b *Browser) Login(t testing.TB, kc KeycloakServer, start Page, c Credentials) Page {
 	t.Helper()
 	return b.walk(t, kc, start, c, false)
@@ -188,7 +202,9 @@ func (b *Browser) walk(t testing.TB, kc KeycloakServer, p Page, c Credentials, r
 	for range 10 {
 		switch {
 		case p.StatusCode >= 300 && p.StatusCode < 400:
-			loc := p.Location()
+			// Перенаправление к корпоративному провайдеру — другой области
+			// того же Keycloak по внутреннему адресу (CorporateIdP, R1.8.3).
+			loc := kc.toBaseURL(p.Location())
 			if !strings.HasPrefix(loc, kc.BaseURL+"/") {
 				return p
 			}

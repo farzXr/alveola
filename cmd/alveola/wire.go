@@ -63,6 +63,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newAuthorizer,
 		newKeycloakAdmin,
 		newRecovery,
+		newFlags,
 		newIdentity,
 		newIdentityMembers,
 		newSessions,

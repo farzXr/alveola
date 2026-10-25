@@ -15,6 +15,11 @@ aliases:
     up_plural: Profiles
     down_singular: profile
     down_plural: profiles
+  profiles.sso_configs:
+    up_singular: SSOConfig
+    up_plural: SSOConfigs
+    down_singular: ssoConfig
+    down_plural: ssoConfigs
 
 type_system: database/sql
 

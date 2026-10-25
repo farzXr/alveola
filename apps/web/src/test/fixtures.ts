@@ -47,6 +47,18 @@ export function siteMember(grants: NonNullable<Schema<'CurrentUser'>['siteGrants
   };
 }
 
+/**
+ * Учётная запись входа через корпоративный SSO до принятия приглашения
+ * (R1.8.3): привязана к организации провайдера, ролей нет.
+ */
+export const federatedNewcomer: Schema<'CurrentUser'> = {
+  userId: USER_ID,
+  email: 'ivan@school42.ru',
+  organizationId: ORG_ID,
+  organizationName: owner.organizationName,
+  emailVerified: true,
+};
+
 /** Учётная запись без организации: создана на странице Keycloak, организация не зарегистрирована. */
 export const newcomer: Schema<'CurrentUser'> = {
   userId: USER_ID,

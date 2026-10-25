@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"alveola/internal/identity/domain"
 )
 
 // Identity — входящий порт модуля: alveola.identity.v1.IdentityService
@@ -37,6 +39,100 @@ type Identity interface {
 	// адрес и имя), профиль обезличивается — идентификатор остаётся для
 	// журнала аудита. Идемпотентно. Вызывает планировщик.
 	DeleteUser(ctx context.Context, req DeleteUserRequest) (DeleteUserResponse, error)
+	// GetSsoConfig — настройки федерации корпоративного провайдера
+	// идентификации организации (FR-3; R1.8.3). Федерация не
+	// настраивалась — Status SsoNotConfigured. Тариф без федерации либо
+	// признак corporate-sso организации выключен —
+	// apperr.PlanFeatureUnavailable.
+	GetSsoConfig(ctx context.Context, req GetSsoConfigRequest) (GetSsoConfigResponse, error)
+	// UpdateSsoConfig — регистрация, изменение и выключение провайдера
+	// организации в управляемом realm с проверкой версии (IfMatch: пусто —
+	// apperr.PreconditionRequired, не та — apperr.PreconditionFailed).
+	// Отказ Keycloak в регистрации — настройки со статусом SsoError и
+	// причиной, а не ошибка; недоступность Keycloak — apperr.Unavailable.
+	UpdateSsoConfig(ctx context.Context, req UpdateSsoConfigRequest) (UpdateSsoConfigResponse, error)
+	// CheckFederatedLogin — допуск входа через провайдера IdpAlias:
+	// признак, тариф, провайдер включён и зарегистрирован; после возврата
+	// (Completed) — адрес из заявленного домена и учётная запись
+	// организации провайдера. Отказ — apperr.Forbidden; отказ службы
+	// признаков — apperr.Unavailable. Первый допущенный вход переводит
+	// федерацию в SsoActive.
+	CheckFederatedLogin(ctx context.Context, req CheckFederatedLoginRequest) (CheckFederatedLoginResponse, error)
+}
+
+// SsoProtocol — alveola.identity.v1.SsoProtocol.
+type SsoProtocol = domain.SSOProtocol
+
+// Протоколы провайдера.
+const (
+	SsoProtocolOIDC = domain.SSOProtocolOIDC
+	SsoProtocolSAML = domain.SSOProtocolSAML
+)
+
+// SsoStatus — alveola.identity.v1.SsoStatus.
+type SsoStatus = domain.SSOStatus
+
+// Состояния федерации.
+const (
+	SsoNotConfigured       = domain.SSONotConfigured
+	SsoPendingVerification = domain.SSOPendingVerification
+	SsoActive              = domain.SSOActive
+	SsoError               = domain.SSOError
+)
+
+// SsoConfig — alveola.identity.v1.SsoConfig.
+type SsoConfig struct {
+	Enabled             bool
+	Protocol            SsoProtocol
+	MetadataURL         string
+	ClientID            string
+	AllowedEmailDomains []string
+	IdpAlias            string
+	LoginURL            string
+	Status              SsoStatus
+	LastError           string
+	VerifiedAt          *time.Time
+	ETag                string
+}
+
+// GetSsoConfigRequest — alveola.identity.v1.GetSsoConfigRequest.
+type GetSsoConfigRequest struct {
+	TenantID uuid.UUID
+}
+
+// GetSsoConfigResponse — alveola.identity.v1.GetSsoConfigResponse.
+type GetSsoConfigResponse struct {
+	Config SsoConfig
+}
+
+// UpdateSsoConfigRequest — alveola.identity.v1.UpdateSsoConfigRequest.
+// Из Config читаются Enabled, Protocol, MetadataURL, ClientID и
+// AllowedEmailDomains; остальное вычисляет модуль.
+type UpdateSsoConfigRequest struct {
+	TenantID uuid.UUID
+	Config   SsoConfig
+	// ClientSecret — секрет клиента OIDC; пусто — прежний.
+	ClientSecret string
+	IfMatch      string
+}
+
+// UpdateSsoConfigResponse — alveola.identity.v1.UpdateSsoConfigResponse.
+type UpdateSsoConfigResponse struct {
+	Config SsoConfig
+}
+
+// CheckFederatedLoginRequest — alveola.identity.v1.CheckFederatedLoginRequest.
+type CheckFederatedLoginRequest struct {
+	IdpAlias string
+	// TenantID, Email — утверждения проверенного токена (Completed).
+	TenantID  uuid.UUID
+	Email     string
+	Completed bool
+}
+
+// CheckFederatedLoginResponse — alveola.identity.v1.CheckFederatedLoginResponse.
+type CheckFederatedLoginResponse struct {
+	TenantID uuid.UUID
 }
 
 // DeleteByTenantRequest — alveola.identity.v1.DeleteByTenantRequest.

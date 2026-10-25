@@ -365,6 +365,21 @@ include-operation-id = "updateNotificationPreferences"
 parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
 checks.missing_required_header.expected-statuses = [400, 428]
 
+# Федерация корпоративного провайдера идентификации (R1.8.3): getSsoConfig,
+# updateSsoConfig — организация из токена теста, владелец; порт Identity —
+# мок (чтение — ненастроенная федерация, изменение — настройки запроса в
+# pendingVerification). If-Match обязателен (без него — 428). Тариф,
+# признак corporate-sso, отказ Keycloak и устаревшую версию проверяют
+# интеграционные тесты модуля identity.
+[[operations]]
+include-operation-id = "getSsoConfig"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+
+[[operations]]
+include-operation-id = "updateSsoConfig"
+parameters = { "path.orgId" = "${ALVEOLA_CONTRACT_ORG_ID}" }
+checks.missing_required_header.expected-statuses = [400, 428]
+
 # Контактные каналы (R0.8.1): listContactChannels, createContactChannel,
 # verifyContactChannel, removeContactChannel — организация из токена
 # теста; порт Notifications — мок (перечень — адрес учётной записи и

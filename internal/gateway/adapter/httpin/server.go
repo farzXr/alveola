@@ -13,6 +13,7 @@ import (
 	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/support"
+	identityport "alveola/internal/identity/port"
 	monitoringport "alveola/internal/monitoring/port"
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
@@ -51,6 +52,8 @@ type Server struct {
 	exportLinks ExportLinks
 	// clock — время проверки давности второго фактора (R1.5.3).
 	clock clock.Clock
+	// identity — настройки федерации корпоративного провайдера (R1.8.3).
+	identity identityport.Identity
 }
 
 var _ api.StrictServerInterface = (*Server)(nil)
@@ -94,6 +97,9 @@ type Deps struct {
 	ExportLinks ExportLinks
 	// Clock — часы проверки второго фактора (R1.5.3); nil — системные.
 	Clock clock.Clock
+	// Identity — Identity & Access: настройки федерации корпоративного
+	// провайдера идентификации (R1.8.3); nil — операции отвечают 503.
+	Identity identityport.Identity
 }
 
 // NewServer собирает обработчики над портами модулей.
@@ -101,7 +107,7 @@ func NewServer(d Deps) *Server {
 	s := &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
 		rules: d.Monitoring, provisioning: d.Provisioning, notifications: d.Notifications, webPushKey: d.WebPushPublicKey, authz: d.Authz,
 		sessions:  d.Sessions,
-		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks, clock: d.Clock}
+		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks, clock: d.Clock, identity: d.Identity}
 	if s.clock == nil {
 		s.clock = clock.System{}
 	}

@@ -55,6 +55,12 @@ type Principal struct {
 	// authenticated-without-organization) и всегда — у сотрудников
 	// платформы: из токена области alveola-platform tenant_id не читается.
 	TenantID uuid.UUID
+	// IdpAlias — псевдоним корпоративного провайдера, через которого
+	// выполнен вход (утверждение identity_provider: заметка сессии
+	// Keycloak, которую выпускает преобразователь клиента alveola-bff;
+	// R1.8.3). Пусто — вход через управляемую область. Только у области
+	// клиентов: в область сотрудников федерация не настраивается (T-31).
+	IdpAlias string
 	// PlatformRole — PlatformSupport, если роль выдана в области
 	// alveola-platform; в токене области клиентов всегда пусто.
 	PlatformRole string

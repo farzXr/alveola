@@ -82,6 +82,29 @@ service IdentityService {
   // либо по времени ответа. Вызывается без x-tenant-id: пользователь не
   // вошёл, организация неизвестна.
   rpc RequestPasswordReset(RequestPasswordResetRequest) returns (RequestPasswordResetResponse);
+
+  // ---- Федерация корпоративного провайдера идентификации (FR-3, R1.8.3) ----
+  //
+  // Владелец федерации — Identity & Access (C4 L4 10g/05, SSO Broker
+  // Config; SA/02-api.md): модуль, который один говорит с
+  // административным API Keycloak. Прежде методы были объявлены в
+  // TenantService; там они оставлены устаревшими ради совместимости
+  // (buf breaking, набор FILE) и не реализуются.
+  //
+  // Настройки федерации организации. Вызывается с x-tenant-id.
+  rpc GetSsoConfig(GetSsoConfigRequest) returns (GetSsoConfigResponse);
+  // Изменение настроек: регистрация, изменение и выключение провайдера
+  // организации в управляемом realm. Вызывается с x-tenant-id.
+  rpc UpdateSsoConfig(UpdateSsoConfigRequest) returns (UpdateSsoConfigResponse);
+  // Допуск входа через федерированного провайдера: признак
+  // corporate-sso организации включён (flagd), тариф допускает
+  // федерацию, провайдер настроен и включён, адрес — из заявленного
+  // домена, учётная запись привязана к организации провайдера. Gateway
+  // вызывает его до перенаправления к провайдеру и после возврата, до
+  // создания сессии, а также при каждом обновлении токенов
+  // федерированной сессии. Вызывается без x-tenant-id: организация
+  // выводится из псевдонима провайдера.
+  rpc CheckFederatedLogin(CheckFederatedLoginRequest) returns (CheckFederatedLoginResponse);
 }
 
 message Profile {
@@ -243,3 +266,88 @@ message RequestPasswordResetRequest {
 }
 
 message RequestPasswordResetResponse {}
+
+// ============================================================
+// Федерация провайдера идентификации (FR-3, R1.8.3)
+// ============================================================
+
+enum SsoProtocol {
+  SSO_PROTOCOL_UNSPECIFIED = 0;
+  SSO_PROTOCOL_OIDC = 1;
+  SSO_PROTOCOL_SAML = 2;
+}
+
+enum SsoStatus {
+  SSO_STATUS_UNSPECIFIED = 0;
+  // Федерация не настраивалась.
+  SSO_STATUS_NOT_CONFIGURED = 1;
+  // Провайдер зарегистрирован в управляемом realm, успешного входа через
+  // него ещё не было.
+  SSO_STATUS_PENDING_VERIFICATION = 2;
+  // Через провайдера выполнен хотя бы один допущенный вход.
+  SSO_STATUS_ACTIVE = 3;
+  // Регистрация в управляемом realm не удалась (last_error).
+  SSO_STATUS_ERROR = 4;
+}
+
+message SsoConfig {
+  bool enabled = 1;
+  SsoProtocol protocol = 2;
+  // Документ обнаружения OIDC либо метаданные SAML провайдера.
+  string metadata_url = 3;
+  // Идентификатор клиента платформы у провайдера OIDC. Секрет клиента в
+  // ответах не возвращается и в хранилище платформы не попадает: его
+  // хранит только Keycloak (UpdateSsoConfigRequest.client_secret).
+  string client_id = 4;
+  // Домены, адреса из которых принимаются от провайдера (T-27).
+  repeated string allowed_email_domains = 5;
+  // Псевдоним провайдера в управляемом realm: sso-<идентификатор
+  // организации>. К нему привязан идентификатор организации
+  // (фиксированный преобразователь tenant_id, T-30).
+  string idp_alias = 6;
+  // Адрес входа через провайдера, который администратор организации
+  // раздаёт пользователям.
+  string login_url = 7;
+  SsoStatus status = 8;
+  string last_error = 9;
+  google.protobuf.Timestamp verified_at = 10;
+  // Версия настроек для If-Match.
+  string etag = 11;
+}
+
+message GetSsoConfigRequest {
+  string tenant_id = 1;
+}
+
+message GetSsoConfigResponse {
+  SsoConfig config = 1;
+}
+
+message UpdateSsoConfigRequest {
+  string tenant_id = 1;
+  // Поля idp_alias, login_url, status, last_error, verified_at и etag
+  // запроса игнорируются: их вычисляет платформа.
+  SsoConfig config = 2;
+  // Секрет клиента OIDC. Пусто при изменении — прежний секрет сохраняется.
+  string client_secret = 3;
+  string if_match = 4;
+  string idempotency_key = 5;
+}
+
+message UpdateSsoConfigResponse {
+  SsoConfig config = 1;
+}
+
+message CheckFederatedLoginRequest {
+  string idp_alias = 1;
+  // Утверждения проверенного токена после возврата от провайдера; пусты
+  // при проверке до перенаправления (completed = false).
+  string tenant_id = 2;
+  string email = 3;
+  bool completed = 4;
+}
+
+message CheckFederatedLoginResponse {
+  // Организация провайдера.
+  string tenant_id = 1;
+}

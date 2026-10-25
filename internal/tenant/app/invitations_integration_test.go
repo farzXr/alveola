@@ -166,8 +166,16 @@ func TestAcceptInvitation_Rejections(t *testing.T) {
 	register(t, e, other)
 	_, err = accept(t, e, token, other, "a@example.test")
 	assert.True(t, apperr.Is(err, apperr.Conflict), "%v", err)
-	_, err = accept(t, e, token, uuid.New(), "a@example.test")
-	require.NoError(t, err, "после отказа 409 приглашение действует")
+	// Учётная запись входа через SSO другой организации (R1.8.3): привязана к
+	// ней утверждением tenant_id — приглашение чужой организации 409; своей
+	// — принимает.
+	fed := uuid.New()
+	_, err = e.svc.AcceptInvitation(t.Context(), port.AcceptInvitationRequest{InvitationToken: token,
+		IdpSubjectID: fed.String(), Email: "a@example.test", AccountTenantID: uuid.New()})
+	assert.True(t, apperr.Is(err, apperr.Conflict), "%v", err)
+	_, err = e.svc.AcceptInvitation(t.Context(), port.AcceptInvitationRequest{InvitationToken: token,
+		IdpSubjectID: fed.String(), Email: "a@example.test", AccountTenantID: tn.TenantID})
+	require.NoError(t, err, "после отказа 409 приглашение действует; своя организация принимается")
 
 	// Отозванное и истёкшее.
 	revoked, rtoken := invite(t, e, tn.TenantID, owner, "b@example.test", port.RoleViewer)

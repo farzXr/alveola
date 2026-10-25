@@ -2,7 +2,16 @@ import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { json, mockApi, problem } from '../test/api.ts';
-import { CSRF_TOKEN, ORG_ID, USER_ID, clearCsrfCookie, newcomer, owner, setCsrfCookie } from '../test/fixtures.ts';
+import {
+  CSRF_TOKEN,
+  ORG_ID,
+  USER_ID,
+  clearCsrfCookie,
+  federatedNewcomer,
+  newcomer,
+  owner,
+  setCsrfCookie,
+} from '../test/fixtures.ts';
 import { renderAt } from '../test/render.tsx';
 
 beforeEach(() => {
@@ -102,5 +111,20 @@ describe('AcceptInvitationPage', () => {
     expect(screen.queryByRole('button', { name: 'Принять приглашение' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Выйти' })).toBeInTheDocument();
     expect(api.calls(`POST ${ACCEPT}`)).toHaveLength(0);
+  });
+
+  // R1.8.3: учётная запись входа через SSO привязана к организации
+  // провайдера с первого входа, но приглашение своей организации
+  // принимает — экран не считает её участником, пока нет роли.
+  it('учётная запись входа через SSO без ролей принимает приглашение', async () => {
+    const api = mockApi({ 'GET /me': () => json(200, federatedNewcomer) });
+    api.on(`POST ${ACCEPT}`, () =>
+      json(200, { userId: USER_ID, email: federatedNewcomer.email, role: 'operator', status: 'active' }),
+    );
+    renderAt(`/invitations/${TOKEN}`);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Принять приглашение' }));
+    expect(await screen.findByText('Вы присоединились к организации с ролью «Дежурный».')).toBeInTheDocument();
+    expect(api.calls(`POST ${ACCEPT}`)).toHaveLength(1);
   });
 });

@@ -41,11 +41,12 @@ type env struct {
 }
 
 // fakeAccounts — erasure.Accounts: учётные записи с атрибутом
-// организации и удалённые.
+// организации и удалённые, удалённые провайдеры организаций (R1.8.3).
 type fakeAccounts struct {
-	mu       sync.Mutex
-	byTenant map[uuid.UUID][]domain.Account
-	deleted  map[string]bool
+	mu        sync.Mutex
+	byTenant  map[uuid.UUID][]domain.Account
+	deleted   map[string]bool
+	providers []string
 }
 
 func (f *fakeAccounts) FindByTenant(_ context.Context, tenantID uuid.UUID) ([]domain.Account, error) {
@@ -64,6 +65,13 @@ func (f *fakeAccounts) DeleteUser(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleted[id] = true
+	return nil
+}
+
+func (f *fakeAccounts) DeleteIdentityProvider(_ context.Context, alias string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.providers = append(f.providers, alias)
 	return nil
 }
 
@@ -220,19 +228,31 @@ func TestDeleteByTenant_FR47(t *testing.T) {
 		gone:  {{ID: withProfile.String(), TenantID: gone}, {ID: noProfile.String(), TenantID: gone}},
 		other: {{ID: otherUser.String(), TenantID: other}},
 	}
+	// Настройки федерации обеих организаций (R1.8.3).
+	for _, tenant := range []uuid.UUID{gone, other} {
+		require.NoError(t, e.pool.InTenantTx(ctx, tenant, func(tx pgx.Tx) error {
+			now := e.clock.Now()
+			return repo.NewSSORepo().Save(ctx, tx, domain.SSOConfig{TenantID: tenant, Protocol: domain.SSOProtocolSAML,
+				MetadataURL: "https://idp.example.test/saml", AllowedEmailDomains: []string{"example.test"},
+				Status: domain.SSOPendingVerification, CreatedAt: now, UpdatedAt: now})
+		}))
+	}
 
 	resp, err := e.svc.DeleteByTenant(ctx, port.DeleteByTenantRequest{TenantID: gone, DataRequestID: uuid.New()})
 	require.NoError(t, err)
 	assert.Equal(t, port.DeleteByTenantResponse{DeletedProfiles: 1, DeletedIdpUsers: 2}, resp)
 	assert.Equal(t, map[string]bool{withProfile.String(): true, noProfile.String(): true}, e.accounts.deleted)
-	count := func(tenant uuid.UUID) (n int) {
+	assert.Equal(t, []string{"sso-" + gone.String()}, e.accounts.providers, "провайдер организации удалён из realm")
+	count := func(tenant uuid.UUID, table string) (n int) {
 		require.NoError(t, e.pool.InTenantTx(ctx, tenant, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT count(*) FROM profiles.profiles`).Scan(&n)
+			return tx.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&n)
 		}))
 		return n
 	}
-	assert.Zero(t, count(gone))
-	assert.Equal(t, 1, count(other), "профиль другой организации")
+	assert.Zero(t, count(gone, "profiles.profiles"))
+	assert.Equal(t, 1, count(other, "profiles.profiles"), "профиль другой организации")
+	assert.Zero(t, count(gone, "profiles.sso_configs"), "настройки федерации удалены")
+	assert.Equal(t, 1, count(other, "profiles.sso_configs"), "настройки другой организации")
 
 	resp, err = e.svc.DeleteByTenant(ctx, port.DeleteByTenantRequest{TenantID: gone, DataRequestID: uuid.New()})
 	require.NoError(t, err)

@@ -22,6 +22,63 @@ func (_m *Identity) EXPECT() *Identity_Expecter {
 	return &Identity_Expecter{mock: &_m.Mock}
 }
 
+// CheckFederatedLogin provides a mock function with given fields: ctx, req
+func (_m *Identity) CheckFederatedLogin(ctx context.Context, req port.CheckFederatedLoginRequest) (port.CheckFederatedLoginResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CheckFederatedLogin")
+	}
+
+	var r0 port.CheckFederatedLoginResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.CheckFederatedLoginRequest) (port.CheckFederatedLoginResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.CheckFederatedLoginRequest) port.CheckFederatedLoginResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.CheckFederatedLoginResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.CheckFederatedLoginRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Identity_CheckFederatedLogin_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'CheckFederatedLogin'
+type Identity_CheckFederatedLogin_Call struct {
+	*mock.Call
+}
+
+// CheckFederatedLogin is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.CheckFederatedLoginRequest
+func (_e *Identity_Expecter) CheckFederatedLogin(ctx interface{}, req interface{}) *Identity_CheckFederatedLogin_Call {
+	return &Identity_CheckFederatedLogin_Call{Call: _e.mock.On("CheckFederatedLogin", ctx, req)}
+}
+
+func (_c *Identity_CheckFederatedLogin_Call) Run(run func(ctx context.Context, req port.CheckFederatedLoginRequest)) *Identity_CheckFederatedLogin_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.CheckFederatedLoginRequest))
+	})
+	return _c
+}
+
+func (_c *Identity_CheckFederatedLogin_Call) Return(_a0 port.CheckFederatedLoginResponse, _a1 error) *Identity_CheckFederatedLogin_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Identity_CheckFederatedLogin_Call) RunAndReturn(run func(context.Context, port.CheckFederatedLoginRequest) (port.CheckFederatedLoginResponse, error)) *Identity_CheckFederatedLogin_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // DeleteByTenant provides a mock function with given fields: ctx, req
 func (_m *Identity) DeleteByTenant(ctx context.Context, req port.DeleteByTenantRequest) (port.DeleteByTenantResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -136,6 +193,63 @@ func (_c *Identity_DeleteUser_Call) RunAndReturn(run func(context.Context, port.
 	return _c
 }
 
+// GetSsoConfig provides a mock function with given fields: ctx, req
+func (_m *Identity) GetSsoConfig(ctx context.Context, req port.GetSsoConfigRequest) (port.GetSsoConfigResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for GetSsoConfig")
+	}
+
+	var r0 port.GetSsoConfigResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetSsoConfigRequest) (port.GetSsoConfigResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.GetSsoConfigRequest) port.GetSsoConfigResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.GetSsoConfigResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.GetSsoConfigRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Identity_GetSsoConfig_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'GetSsoConfig'
+type Identity_GetSsoConfig_Call struct {
+	*mock.Call
+}
+
+// GetSsoConfig is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.GetSsoConfigRequest
+func (_e *Identity_Expecter) GetSsoConfig(ctx interface{}, req interface{}) *Identity_GetSsoConfig_Call {
+	return &Identity_GetSsoConfig_Call{Call: _e.mock.On("GetSsoConfig", ctx, req)}
+}
+
+func (_c *Identity_GetSsoConfig_Call) Run(run func(ctx context.Context, req port.GetSsoConfigRequest)) *Identity_GetSsoConfig_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.GetSsoConfigRequest))
+	})
+	return _c
+}
+
+func (_c *Identity_GetSsoConfig_Call) Return(_a0 port.GetSsoConfigResponse, _a1 error) *Identity_GetSsoConfig_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Identity_GetSsoConfig_Call) RunAndReturn(run func(context.Context, port.GetSsoConfigRequest) (port.GetSsoConfigResponse, error)) *Identity_GetSsoConfig_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // RequestPasswordReset provides a mock function with given fields: ctx, req
 func (_m *Identity) RequestPasswordReset(ctx context.Context, req port.RequestPasswordResetRequest) (port.RequestPasswordResetResponse, error) {
 	ret := _m.Called(ctx, req)
@@ -246,6 +360,63 @@ func (_c *Identity_ResolveSubject_Call) Return(_a0 port.ResolveSubjectResponse, 
 }
 
 func (_c *Identity_ResolveSubject_Call) RunAndReturn(run func(context.Context, port.ResolveSubjectRequest) (port.ResolveSubjectResponse, error)) *Identity_ResolveSubject_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
+// UpdateSsoConfig provides a mock function with given fields: ctx, req
+func (_m *Identity) UpdateSsoConfig(ctx context.Context, req port.UpdateSsoConfigRequest) (port.UpdateSsoConfigResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for UpdateSsoConfig")
+	}
+
+	var r0 port.UpdateSsoConfigResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.UpdateSsoConfigRequest) (port.UpdateSsoConfigResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.UpdateSsoConfigRequest) port.UpdateSsoConfigResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.UpdateSsoConfigResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.UpdateSsoConfigRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// Identity_UpdateSsoConfig_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'UpdateSsoConfig'
+type Identity_UpdateSsoConfig_Call struct {
+	*mock.Call
+}
+
+// UpdateSsoConfig is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.UpdateSsoConfigRequest
+func (_e *Identity_Expecter) UpdateSsoConfig(ctx interface{}, req interface{}) *Identity_UpdateSsoConfig_Call {
+	return &Identity_UpdateSsoConfig_Call{Call: _e.mock.On("UpdateSsoConfig", ctx, req)}
+}
+
+func (_c *Identity_UpdateSsoConfig_Call) Run(run func(ctx context.Context, req port.UpdateSsoConfigRequest)) *Identity_UpdateSsoConfig_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.UpdateSsoConfigRequest))
+	})
+	return _c
+}
+
+func (_c *Identity_UpdateSsoConfig_Call) Return(_a0 port.UpdateSsoConfigResponse, _a1 error) *Identity_UpdateSsoConfig_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *Identity_UpdateSsoConfig_Call) RunAndReturn(run func(context.Context, port.UpdateSsoConfigRequest) (port.UpdateSsoConfigResponse, error)) *Identity_UpdateSsoConfig_Call {
 	_c.Call.Return(run)
 	return _c
 }

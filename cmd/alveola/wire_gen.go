@@ -216,7 +216,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	recoveryService := newRecovery(cfg, keycloakAdmin, logger)
-	identity := newIdentity(pool, tenantKeys, recoveryService, keycloakAdmin, clock)
+	flags, err := newFlags(ctx, cfg)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	identity := newIdentity(cfg, pool, tenantKeys, recoveryService, keycloakAdmin, tenant, flags, clock, logger)
 	sessionManager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
 	if err != nil {
 		cleanup4()

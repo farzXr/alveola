@@ -88,6 +88,8 @@ packages:
       Store:
       OIDC:
       Verifier:
+      # Допуск входа через корпоративного провайдера (R1.8.3).
+      Federation:
   # Сессии для подписчика tenant.member.changed Gateway (R0.4.8):
   # завершение сессий проверяется без Redis.
   alveola/internal/gateway/adapter/bus:

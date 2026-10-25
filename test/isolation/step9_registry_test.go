@@ -93,7 +93,8 @@ var eraserTables = []string{
 	"tenants.tenants", "tenants.users", "tenants.invitations", "tenants.sites", "tenants.user_site_roles",
 	"rules.rules", "rules.alerts", "rules.rule_eval_state", "rules.device_sites",
 	"notifications.notification_deliveries", "notifications.contact_channels", "notifications.alert_progress",
-	"notifications.notification_preferences", "profiles.profiles", "runtime.device_commands", "platform.failed_messages",
+	"notifications.notification_preferences", "profiles.profiles", "profiles.sso_configs", "runtime.device_commands",
+	"platform.failed_messages",
 	"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox", "testkit.outbox",
 }
 
@@ -446,7 +447,8 @@ func checkDataEraser(t *testing.T, e *env) {
 	}
 	tables := []string{"rules.rule_eval_state", "rules.alerts", "rules.rules",
 		"notifications.notification_deliveries", "notifications.alert_progress", "notifications.contact_channels",
-		"notifications.notification_preferences", "runtime.device_commands", "profiles.profiles", "tenants.invitations",
+		"notifications.notification_preferences", "runtime.device_commands", "profiles.sso_configs", "profiles.profiles",
+		"tenants.invitations",
 		"tenants.sites", "tenants.users", "tenants.tenants"}
 	want := make(map[string]int64, len(tables))
 	for _, table := range tables {

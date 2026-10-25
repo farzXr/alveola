@@ -90,7 +90,7 @@ type Tenants struct {
 // выгрузку tenants.data_requests (R1.5.2), ключ организации platform.tenant_keys и
 // контактный канал владельца notifications.contact_channels (R0.8.1) и
 // его предпочтения оповещений notifications.notification_preferences
-// (R1.6.4), номер события тревоги notifications.alert_progress (R0.8.4), строки
+// (R1.6.4), настройки федерации profiles.sso_configs (R1.8.3), номер события тревоги notifications.alert_progress (R0.8.4), строки
 // таблицы-образца testkit.tenant_probe, записи исходящей
 // таблицы-образца testkit.outbox и записи журнала аудита
 // audit.audit_log. Задача, добавляющая таблицу
@@ -277,6 +277,16 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.UserIDs = append(tenant.UserIDs, ownerID)
+
+	// Настройки федерации корпоративного провайдера (R1.8.3): OIDC,
+	// подтверждена, домен example.test.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO profiles.sso_configs (tenant_id, idp_alias, protocol, metadata_url, client_id, allowed_email_domains,
+		                                  enabled, status, verified_at, created_at, updated_at)
+		VALUES ($1, $2, 'OIDC', 'https://idp.example.test/.well-known/openid-configuration',
+		        'alveola', ARRAY['example.test'], true, 'ACTIVE', now(), now(), now())`, tenant.ID, "sso-"+tenant.ID.String()); err != nil {
+		return err
+	}
 
 	// Исполненная заявка владельца на выгрузку данных (R1.5.2): срок —
 	// 30 дней, архив истёк и удалён.
