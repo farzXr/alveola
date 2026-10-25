@@ -29,6 +29,7 @@ observability-up`, раздел «Стенд dev»).
 | `prometheus/admin.rules.yaml` | Журнал аудита: `AL-AUDIT-FAIL` — R1.7.3 |
 | `prometheus/*.rules.test.yaml` | Модульные тесты каждого файла правил (`promtool test rules`) |
 | `alertmanager/alveola.yaml` | Маршрут Alertmanager к сводке состояния платформы: оповещения с меткой `status_page` → вебхук приложения `POST /alertmanager/webhook` (R1.7.2) |
+| `loki/retention.yaml` | Срок хранения журналов пространства имён `alveola` в кластерном Loki — 90 суток (журналы безопасности и входа, R1.8.4 П-6; R1.8.6) |
 | `grafana/alveola-modules.json` | Дашборд «Alveola — модули ядра»: задержка и доля ошибок по каждому модулю ядра, конвейер показаний и тревог, шина и исходящие таблицы, движок авторизации и планировщик, отметки выпусков (US-801, FR-36; R1.7.1) |
 
 Проверка — `make lint-alerts` (входит в `make lint`, шаг 1 CI):
@@ -79,6 +80,24 @@ kubectl -n observability create configmap alveola-dashboards \
 момент появления. Отметку не публикует конвейер: Grafana недоступна
 раннерам GitHub, а учётная запись `ci-deployer` ограничена пространством
 имён `alveola` (`prometheus/releases.rules.yaml`).
+
+## Срок хранения журналов
+
+Журналы приложения собирает кластерный Loki (`observability`). Срок
+хранения журналов пространства имён `alveola` — 90 суток (2160 ч):
+перечень процессов обработки ПДн относит их к журналам безопасности и
+входа (R1.8.4, раздел 4.2, П-6). Фрагмент `loki/retention.yaml`
+администратор стека сливает с конфигурацией Loki 3.x (ключи `compactor` и
+`limits_config`; в чарте `grafana/loki` — `loki.compactor` и
+`loki.limits_config`). Удаляет записи compactor: без
+`retention_enabled: true` срок в `limits_config` не действует.
+
+Проверка фрагмента (R1.8.6) — тем же Loki, слитым с минимальной
+конфигурацией: `loki -config.file=<слитый файл> -verify-config` —
+`config is valid`; без `delete_request_store` Loki 3 отказывает
+(`compactor.delete-request-store should be configured when retention is
+enabled`). Журналы входа и администраторов в базе Keycloak хранятся тот же
+срок (`deploy/keycloak/README.md`, «Тема входа и сроки журналов»).
 
 ## Страница состояния платформы
 

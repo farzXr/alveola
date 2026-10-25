@@ -29,6 +29,30 @@ type SeedOrganization struct {
 	Cookie  string       `json:"cookie"`
 	CSRF    string       `json:"csrf"`
 	Devices []SeedDevice `json:"devices"`
+	// Sites — площадки организации (R1.8.6, G6-11: фильтр площадки):
+	// устройства распределены по ним по очереди. Пусто — профиль R0 без
+	// площадок (LOAD_SITES=0).
+	Sites []SeedSite `json:"sites,omitempty"`
+	// SiteMember — участник без роли организации, наблюдатель первой
+	// площадки: область действия его запросов разрешается по площадкам
+	// (FR-55), а не по организации.
+	SiteMember *SeedMember `json:"siteMember,omitempty"`
+}
+
+// SeedSite — площадка организации.
+type SeedSite struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// SeedMember — участник с ролью только на площадке SiteID и его сессия
+// BFF (как у владельца).
+type SeedMember struct {
+	Email  string `json:"email"`
+	UserID string `json:"userId"`
+	SiteID string `json:"siteId"`
+	Cookie string `json:"cookie"`
+	CSRF   string `json:"csrf"`
 }
 
 // SeedDevice — устройство, привязанное к организации, с правилом
@@ -42,6 +66,8 @@ type SeedDevice struct {
 	// (PKCS#8): выпущены удостоверяющим центром стенда при подготовке.
 	CertPEM string `json:"certPem"`
 	KeyPEM  string `json:"keyPem"`
+	// SiteID — площадка устройства (пусто без площадок).
+	SiteID string `json:"siteId,omitempty"`
 	// Alerting — устройство чередует показание выше порога и два ниже:
 	// каждые три показания тревога создаётся и закрывается (источник
 	// наблюдений NFR-PERF-1).

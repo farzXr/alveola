@@ -32,7 +32,8 @@
   ],
   "defaultLocale": "ru",
   "attributes": {
-    "acr.loa.map": "{\"pwd\":1,\"mfa\":2}"
+    "acr.loa.map": "{\"pwd\":1,\"mfa\":2}",
+    "adminEventsExpiration": "7776000"
   },
   "smtpServer": {
     "host": "${KC_SMTP_HOST:mailpit}",

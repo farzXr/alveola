@@ -219,6 +219,10 @@ services:
       - "127.0.0.1:${DEV_KC_PORT:-8180}:8080"
     volumes:
       - ../keycloak:/opt/keycloak/data/import:ro
+      # Тема входа области alveola со ссылкой на политику обработки ПДн
+      # (R1.8.6); каталог themes импорт областей не читает — берутся
+      # только файлы *.json.
+      - ../keycloak/themes/alveola:/opt/keycloak/themes/alveola:ro
     depends_on:
       mailpit:
         condition: service_healthy

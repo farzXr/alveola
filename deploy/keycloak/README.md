@@ -13,6 +13,11 @@ Keycloak пропускает.
 | тесты (`testkit.Keycloak`) | файлы копируются в контейнер; секреты клиентов — свои, тестовые |
 | staging (`deploy/staging/keycloak.yaml`) | ConfigMap `keycloak-realms`, который создаёт `install.sh` |
 
+Тема входа `themes/alveola` (R1.8.6) монтируется в
+`/opt/keycloak/themes/alveola`: в dev — каталогом, в тестах — копией
+файлов, в staging и prod — ConfigMap `keycloak-theme` (`install.sh`).
+Каталог `themes` импорт областей не читает.
+
 ## Области
 
 **`alveola`** — управляемая область пользователей организаций (один
@@ -80,6 +85,23 @@ realm на всех клиентов, с брокерингом корпорат
   область `basic`);
 - роль области `platform:support`.
 
+## Тема входа и сроки журналов (R1.8.6)
+
+- Тема `alveola` (`themes/alveola/login`) наследует `keycloak.v2` и
+  добавляет в подвал карточки входа ссылку «Политика обработки
+  персональных данных» на `https://alveola.ru/privacy` (свойство
+  `privacyPolicyUrl` темы; тот же адрес — в веб-клиенте,
+  `apps/web/src/privacy.ts`). Ссылка есть на страницах входа,
+  регистрации и восстановления доступа области `alveola` — там, где
+  пользователь вводит персональные данные (152-ФЗ, ст. 18.1, ч. 2).
+  Область `alveola-platform` остаётся на стандартной теме: её учётные
+  записи заводит администратор платформы.
+- Журналы входа (`eventsExpiration`) и действий администраторов
+  (атрибут области `adminEventsExpiration`) обеих областей хранятся
+  90 суток (7 776 000 с) — срок журналов безопасности и входа политики
+  обработки ПДн (`R1.8.4`, П-6). Keycloak удаляет записи старше срока
+  сам.
+
 ## Подстановки
 
 Значения, различающиеся по окружениям, заданы подстановками
@@ -109,3 +131,18 @@ roles», преобразователь `identity_provider` клиента `alve
 «Clients → alveola-bff → Client scopes → dedicated → Add mapper → By
 configuration → User Session Note») — расхождение файла и области
 обнаруживает экспорт (`kc.sh export --realm <имя>`) и сравнение.
+
+Для R1.8.6 (тема входа и сроки журналов) в уже развёрнутой области —
+после `install.sh` (ConfigMap `keycloak-theme` и том пода):
+
+```bash
+kubectl -n alveola exec -it deploy/keycloak -- bash -c '
+  K=/opt/keycloak/bin/kcadm.sh; C="--config /tmp/kcadm.config"
+  $K config credentials $C --server http://localhost:8080 --realm master \
+    --user "$KC_BOOTSTRAP_ADMIN_USERNAME" --password "$KC_BOOTSTRAP_ADMIN_PASSWORD"
+  $K update realms/alveola $C -s loginTheme=alveola -s eventsExpiration=7776000 \
+    -s attributes.adminEventsExpiration=7776000
+  $K update realms/alveola-platform $C -s eventsExpiration=7776000 \
+    -s attributes.adminEventsExpiration=7776000
+  rm -f /tmp/kcadm.config'
+```

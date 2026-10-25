@@ -76,25 +76,34 @@ spec:
       # отказывают). Роль alveola создаётся здесь без входа — вход и
       # пароль ей выдаёт spec.managed.roles ниже (оператор применяет их
       # после инициализации).
+      #
+      # Владелец alveola_owner — роль initdb: её пароль из Secret
+      # alveola-pg-owner согласует сам оператор (как пароль владельца базы
+      # приложения), а CREATEROLE — для миграции R0.2.4: она создаёт
+      # групповые роли и выдаёт их пользователю alveola. В managed.roles
+      # владельца нет (R1.8.6): PostgreSQL 16+ сам делает создателя роли
+      # её членом с ADMIN OPTION, на этом членстве держатся выданные им
+      # GRANT … TO alveola, и оператор, сверяя членство владельца с пустым
+      # inRoles, в каждом цикле пытался REVOKE alveola_app FROM
+      # alveola_owner и получал «dependent privileges exist».
       postInitApplicationSQL:
         - REVOKE ALL ON DATABASE alveola FROM PUBLIC
-        - CREATE ROLE alveola NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT
+        - ALTER ROLE alveola_owner NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS INHERIT
+        - CREATE ROLE alveola NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT
         - GRANT CONNECT, TEMPORARY ON DATABASE alveola TO alveola
   managed:
     roles:
-      # CREATEROLE нужен миграции R0.2.4: она создаёт групповые роли и
-      # выдаёт их пользователю alveola.
-      - name: alveola_owner
-        ensure: present
-        login: true
-        createrole: true
-        createdb: false
-        superuser: false
-        replication: false
-        bypassrls: false
-        inherit: true
-        passwordSecret:
-          name: alveola-pg-owner
+      # Пользователь приложения (R1.8.6). inRoles — все роли, которые
+      # миграции выдают alveola (рабочая alveola_app и служебные роли
+      # реестра, 00-conventions.md, раздел 10.1): оператор сверяет
+      # членство с этим перечнем и отзывает лишнее, поэтому новая
+      # служебная роль добавляется сюда в той же задаче, что и миграция
+      # (сверка — TestStep9_ManagedRolesManifest набора изоляции).
+      # inherit: false — умолчание для членства, которое выдаст сам
+      # оператор (GRANT без WITH, если членство пропало): без
+      # наследования, то есть отказ, а не тихое наследование прав
+      # служебной роли. Наследование alveola_app и SET служебных ролей
+      # миграции задают явно (WITH INHERIT …).
       - name: alveola
         ensure: present
         login: true
@@ -103,7 +112,24 @@ spec:
         superuser: false
         replication: false
         bypassrls: false
-        inherit: true
+        inherit: false
+        inRoles:
+          - alveola_app
+          - alveola_binder
+          - alveola_platform_admin
+          - alveola_outbox_publisher
+          - alveola_validator
+          - alveola_invitation_reader
+          - alveola_tenant_scanner
+          - alveola_dlq_writer
+          - alveola_liveness_seeder
+          - alveola_audit_reader
+          - alveola_audit_writer
+          - alveola_provisioner
+          - alveola_dlq_reader
+          - alveola_outbox_cleaner
+          - alveola_data_eraser
+          - alveola_key_shredder
         passwordSecret:
           name: alveola-pg-app
       # Владелец базы keycloak (Database ниже); пароль — Secret keycloak-db.

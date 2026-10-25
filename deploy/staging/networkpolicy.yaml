@@ -2,9 +2,15 @@
 # раздел 1.1: по умолчанию в пространстве имён запрещено всё, разрешения
 # — явно). Политику подов приложения задаёт чарт (deploy/helm/alveola).
 #
-# Входящие в пространство имён — только перечисленные ниже; исходящие не
-# ограничены здесь: хранилищам наружу ходить незачем, а операторам и
-# балансировщику ответы идут по установленным соединениям.
+# Входящие в пространство имён — только перечисленные ниже. Исходящие
+# (R1.8.6, G2-52) — тоже: default-deny-egress запрещает их всем подам, а
+# политики allow-*-egress в конце файла открывают каждому компоненту его
+# зависимости (DNS, своя база, S3 копий, API Kubernetes). Ответы на
+# входящие соединения идут по установленным соединениям и политикой
+# исходящих не ограничиваются. Внешние адреса задаются только портом:
+# NetworkPolicy не знает имён (FQDN), а адреса Selectel и корпоративных
+# IdP не постоянны, — остаточный риск и сужение по именам — R2 (ОВ-7,
+# Istio ambient).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -12,6 +18,14 @@ metadata:
 spec:
   podSelector: {}
   policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-egress
+spec:
+  podSelector: {}
+  policyTypes: ["Egress"]
 ---
 # Приложение (serve и задача миграций) → хранилища, брокер, SMTP.
 apiVersion: networking.k8s.io/v1
@@ -266,3 +280,280 @@ spec:
               app.kubernetes.io/name: alveola
       ports:
         - port: 3476
+---
+# --- Исходящие (R1.8.6, G2-52) -------------------------------------------
+# Redis и Mailpit наружу не ходят: исходящих разрешений у них нет.
+#
+# Задача миграций чарта (хук pre-install, pre-upgrade): DNS, PostgreSQL,
+# Permify (схема), ClickHouse. Политика подов приложения из чарта
+# (templates/networkpolicy.yaml) — обычный ресурс выпуска: при первой
+# установке Helm создаёт её после хуков, и без этого разрешения задача
+# миграций упиралась бы в запрет исходящих, не разрешив даже имя базы
+# (найдено на k3d в R1.8.6).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-alveola-migrate-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alveola
+      app.kubernetes.io/component: migrate
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+      ports:
+        - port: 3476
+    - to:
+        - podSelector:
+            matchLabels:
+              clickhouse.altinity.com/chi: alveola
+      ports:
+        - port: 9000
+---
+# PostgreSQL (CloudNativePG): DNS; реплики между собой (prod: instances:
+# 2) и задание присоединения реплики; API Kubernetes — менеджер экземпляра
+# читает Cluster и Secret и пишет статус (адрес API — вне подов, у k3s —
+# порт 6443 узла, у управляемых кластеров — 443); S3 копий и архива WAL
+# (Barman Cloud Plugin, 443 — Selectel; R0.10.4, R1.8.2).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-postgres-egress
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: alveola-pg
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - ports:
+        - port: 443
+        - port: 6443
+---
+# ClickHouse: DNS; S3 копий — clickhouse-backup (R0.10.4), 443.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-clickhouse-egress
+spec:
+  podSelector:
+    matchLabels:
+      clickhouse.altinity.com/chi: alveola
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - ports:
+        - port: 443
+---
+# EMQX: DNS; служебный слушатель приложения (порт ops 9090) —
+# авторизационный hook (R0.6.1), вебхук присутствия (R1.2.5) и список
+# отзыва сертификатов устройств http://alveola:9090/pki/device.crl
+# (R1.1.5).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-emqx-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: emqx
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 9090
+---
+# Keycloak: DNS; своя база keycloak; корпоративные IdP организаций
+# (брокеринг, R1.8.3: метаданные, токены и ключи провайдера по HTTPS —
+# адрес задаёт организация, поэтому только порт 443). Письма областей — в
+# Mailpit (allow-keycloak-to-mailpit-egress, только staging) либо в
+# почтовый релей (prod, deploy/prod/networkpolicy.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - ports:
+        - port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-keycloak-to-mailpit-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: keycloak
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mailpit
+      ports:
+        - port: 1025
+---
+# step-ca и Permify: DNS и своя база (stepca, permify). Внешних
+# зависимостей нет: step-ca не публикует ни OCSP, ни CRL наружу (список
+# отзыва раздаёт приложение, R1.1.5), Permify без распределённого режима.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-step-ca-permify-egress
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: ["step-ca", "permify"]
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+---
+# Задания резервного копирования (backup.yaml, R0.10.4): суточная копия
+# ClickHouse — только REST API clickhouse-backup (7171); очистка версий —
+# только S3 (443).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backup-clickhouse-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: backup
+      app.kubernetes.io/component: clickhouse
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              clickhouse.altinity.com/chi: alveola
+      ports:
+        - port: 7171
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backup-prune-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: backup
+      app.kubernetes.io/component: prune
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - ports:
+        - port: 443

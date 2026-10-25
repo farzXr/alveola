@@ -30,6 +30,17 @@ describe('LoginPage', () => {
     );
   });
 
+  it('ссылка на политику обработки персональных данных (R1.8.6) — в новой вкладке', async () => {
+    mockApi({ 'GET /me': () => problem(401, 'unauthorized') });
+
+    renderAt('/login');
+
+    const policy = await screen.findByRole('link', { name: 'Политика обработки персональных данных' });
+    expect(policy).toHaveAttribute('href', 'https://alveola.ru/privacy');
+    expect(policy).toHaveAttribute('target', '_blank');
+    expect(policy).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
   it('при открытии /login напрямую возвращает на корень без returnTo', async () => {
     mockApi({ 'GET /me': () => problem(401, 'unauthorized') });
 

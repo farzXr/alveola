@@ -247,6 +247,54 @@ func TestRealms_PasswordHashArgon2(t *testing.T) {
 	}
 }
 
+// R1.8.6, требования к выпуску R1 (дорожная карта, 4.2):
+//   - ссылка на политику обработки персональных данных — на страницах
+//     входа и регистрации управляемой области (152-ФЗ ст. 18.1 ч. 2:
+//     доступ к политике там, где собираются данные); тема alveola из
+//     deploy/keycloak/themes;
+//   - журналы входа и действий администраторов Keycloak хранятся 90 суток
+//     (R1.8.4, перечень процессов обработки, П-6) в обеих областях.
+func TestRealms_PrivacyPolicyLinkAndEventRetention(t *testing.T) {
+	t.Parallel()
+	kc := testkit.Keycloak(t)
+	resp := kc.Token(t, "master", url.Values{
+		"grant_type": {"password"}, "client_id": {"admin-cli"},
+		"username": {kc.AdminUser}, "password": {kc.AdminPassword},
+	})
+	admin, _ := resp["access_token"].(string) //nolint:errcheck // пустой токен уронит запросы ниже
+
+	const ninetyDays = 90 * 24 * 60 * 60
+	for _, realm := range []string{testkit.KeycloakClientRealm, testkit.KeycloakPlatformRealm} {
+		var rep struct {
+			EventsEnabled      bool              `json:"eventsEnabled"`
+			EventsExpiration   int               `json:"eventsExpiration"`
+			AdminEventsEnabled bool              `json:"adminEventsEnabled"`
+			Attributes         map[string]string `json:"attributes"`
+			LoginTheme         string            `json:"loginTheme"`
+		}
+		testkit.KeycloakRequest(t, kc.BaseURL, admin, http.MethodGet, "/admin/realms/"+realm, nil, http.StatusOK).Decode(t, &rep)
+		assert.True(t, rep.EventsEnabled, "журнал входа области %s", realm)
+		assert.Equal(t, ninetyDays, rep.EventsExpiration, "срок журнала входа области %s", realm)
+		assert.True(t, rep.AdminEventsEnabled, "журнал администраторов области %s", realm)
+		assert.Equal(t, "7776000", rep.Attributes["adminEventsExpiration"], "срок журнала администраторов области %s", realm)
+		if realm == testkit.KeycloakClientRealm {
+			assert.Equal(t, "alveola", rep.LoginTheme)
+		}
+	}
+
+	const link = `href="https://alveola.ru/privacy"`
+	redirect := "http://127.0.0.1:1/cb/" + uuid.NewString()
+	kc.Admin().AllowRedirect(t, testkit.KeycloakClientRealm, testkit.KeycloakBFFClient, redirect)
+	_, challenge := testkit.PKCE()
+	for name, extra := range map[string]url.Values{"вход": nil, "регистрация": {"prompt": {"create"}}} {
+		page := testkit.NewBrowser(t).Get(t, kc.AuthorizeURL(testkit.KeycloakClientRealm, testkit.KeycloakBFFClient, redirect, challenge, extra))
+		require.Equal(t, http.StatusOK, page.StatusCode, name)
+		assert.Contains(t, page.Body, link, "страница «%s»: ссылка на политику", name)
+		assert.Contains(t, page.Body, "Политика обработки персональных данных", name)
+		assert.Contains(t, page.Body, `rel="noopener noreferrer"`, name)
+	}
+}
+
 // tokens — токены ответа конечной точки токенов.
 type tokens struct {
 	Access  string

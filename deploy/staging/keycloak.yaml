@@ -120,6 +120,7 @@ spec:
             - {name: quarkus, mountPath: /opt/keycloak/lib/quarkus}
             - {name: data, mountPath: /opt/keycloak/data}
             - {name: realms, mountPath: /opt/keycloak/data/import, readOnly: true}
+            - {name: theme, mountPath: /opt/keycloak/themes/alveola, readOnly: true}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: quarkus
@@ -128,6 +129,16 @@ spec:
           emptyDir: {sizeLimit: 256Mi}
         - name: realms
           configMap: {name: keycloak-realms}
+        # Тема входа alveola (R1.8.6, deploy/keycloak/themes; ConfigMap
+        # keycloak-theme создаёт install.sh).
+        - name: theme
+          configMap:
+            name: keycloak-theme
+            items:
+              - {key: theme.properties, path: login/theme.properties}
+              - {key: footer.ftl, path: login/footer.ftl}
+              - {key: messages_ru.properties, path: login/messages/messages_ru.properties}
+              - {key: messages_en.properties, path: login/messages/messages_en.properties}
         - name: tmp
           emptyDir: {sizeLimit: 256Mi}
 ---

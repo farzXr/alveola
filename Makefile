@@ -15,10 +15,11 @@ BIN_DIR := bin
 # Отчёты проверок и перечень состава образа (в .gitignore).
 DIST_DIR := dist
 
-# Инструменты, установленные через go install, лежат в GOPATH/bin; путь
-# добавляется в PATH рецептов, чтобы цели работали и без настройки
-# оболочки.
-export PATH := $(shell $(GO) env GOPATH)/bin:$(PATH)
+# Инструменты, установленные через go install, лежат в GOBIN (по
+# умолчанию GOPATH/bin); путь добавляется в PATH рецептов, чтобы цели
+# работали и без настройки оболочки.
+GO_INSTALL_DIR := $(or $(shell $(GO) env GOBIN),$(shell $(GO) env GOPATH)/bin)
+export PATH := $(GO_INSTALL_DIR):$(PATH)
 
 # Версия сборки: тег или сокращённый хеш коммита; вне git — dev.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -82,7 +83,9 @@ TOOL_cosign        := github.com/sigstore/cosign/v3/cmd/cosign@$(COSIGN_VERSION)
 TOOL_k3d           := github.com/k3d-io/k3d/v5@$(K3D_VERSION)
 GO_TOOLS := golangci-lint gitleaks govulncheck osv-scanner gosec actionlint syft helm kubeconform cosign k3d
 
-GOLANGCI_LINT ?= golangci-lint
+# golangci-lint по умолчанию — тот, что ставит make tool-golangci-lint;
+# версию сверяет цель golangci-lint-ensure перед каждым запуском (R1.8.6).
+GOLANGCI_LINT ?= $(GO_INSTALL_DIR)/golangci-lint
 HELM          ?= helm
 KUBECONFORM   ?= kubeconform
 COSIGN        ?= cosign
@@ -304,15 +307,33 @@ gen-check: gen ## Сгенерированный код совпадает с к
 .PHONY: lint
 lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts lint-dashboards lint-policy lint-localization ## Шаг 1: все статические проверки
 
+# Линтер в GOPATH/bin, оставшийся от прежней версии (обновление версии
+# в этом файле не переустанавливает его), даёт ложные typecheck: 2.13.2
+# не читает данные экспорта go1.27.3 (R1.8.6). Поэтому версия сверяется
+# перед запуском: линтер по умолчанию при расхождении переустанавливается
+# сам, заданный через GOLANGCI_LINT — останавливает проверку с понятной
+# ошибкой вместо ложных замечаний.
+.PHONY: golangci-lint-ensure
+golangci-lint-ensure:
+	@want='$(GOLANGCI_LINT_VERSION:v%=%)'; \
+	have=$$($(GOLANGCI_LINT) version --short 2>/dev/null || true); \
+	if [ "$$have" = "$$want" ]; then exit 0; fi; \
+	if [ "$(origin GOLANGCI_LINT)" != "file" ]; then \
+		echo "GOLANGCI_LINT=$(GOLANGCI_LINT): версия «$${have:-не найден}», нужна $$want (make tool-golangci-lint)" >&2; \
+		exit 1; \
+	fi; \
+	echo "golangci-lint «$${have:-не найден}» вместо $$want — установка закреплённой версии"; \
+	$(MAKE) --no-print-directory tool-golangci-lint
+
 .PHONY: lint-go
-lint-go: ## golangci-lint, включая depguard (границы модулей)
+lint-go: golangci-lint-ensure ## golangci-lint, включая depguard (границы модулей)
 	@# config verify сверяет .golangci.yml со схемой v2: ключ в старом
 	@# месте (linters-settings) при обычном запуске молча игнорируется.
 	$(GOLANGCI_LINT) config verify
 	$(GOLANGCI_LINT) run ./...
 
 .PHONY: lint-boundaries
-lint-boundaries: ## Блоки depguard против раскладки internal/ и самопроверка правил
+lint-boundaries: golangci-lint-ensure ## Блоки depguard против раскладки internal/ и самопроверка правил
 	bash scripts/gen-depguard.sh --check
 	GOLANGCI_LINT=$(GOLANGCI_LINT) bash scripts/test-depguard.sh
 

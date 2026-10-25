@@ -31,6 +31,12 @@ patches:
       kind: NetworkPolicy
       metadata:
         name: allow-keycloak-to-mailpit
+  - patch: |-
+      $patch: delete
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: allow-keycloak-to-mailpit-egress
   # Политика «приложение → Redis и Mailpit» заменена политикой только для
   # Redis (networkpolicy.yaml).
   - patch: |-

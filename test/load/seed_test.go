@@ -199,12 +199,7 @@ var actionLink = regexp.MustCompile(`(https?://\S+/login-actions/action-token\?\
 // пользователя, R0.10.2): организация в пробном периоде.
 func register(t *testing.T, base string, kc testkit.KeycloakServer, mail testkit.MailpitServer, email, name string) (owner, string) {
 	t.Helper()
-	o := owner{base: base, b: testkit.NewBrowser(t)}
-	start := throttledGet(t, o.b, base+"/api/v1/auth/login")
-	require.Equal(t, http.StatusFound, start.StatusCode, start.Body)
-	back := o.b.Register(t, kc, start, testkit.Credentials{Email: email,
-		Password: "Load-Пароль-" + uuid.NewString()[:8] + "-Aa1", FirstName: "Нагрузка", LastName: "Испытание"})
-	require.Equal(t, http.StatusFound, throttledGet(t, o.b, back.Location()).StatusCode)
+	o, _ := signUp(t, base, kc, email)
 	var org struct {
 		ID string `json:"id"`
 	}
@@ -229,6 +224,85 @@ func register(t *testing.T, base string, kc testkit.KeycloakServer, mail testkit
 	return o, org.ID
 }
 
+// signUp — учётная запись на странице Keycloak и вход через BFF: сессия
+// пользователя без организации и данные входа.
+func signUp(t *testing.T, base string, kc testkit.KeycloakServer, email string) (owner, testkit.Credentials) {
+	t.Helper()
+	o := owner{base: base, b: testkit.NewBrowser(t)}
+	creds := testkit.Credentials{Email: email,
+		Password: "Load-Пароль-" + uuid.NewString()[:8] + "-Aa1", FirstName: "Нагрузка", LastName: "Испытание"}
+	start := throttledGet(t, o.b, base+"/api/v1/auth/login")
+	require.Equal(t, http.StatusFound, start.StatusCode, start.Body)
+	back := o.b.Register(t, kc, start, creds)
+	require.Equal(t, http.StatusFound, throttledGet(t, o.b, back.Location()).StatusCode)
+	return o, creds
+}
+
+// signIn — вход паролем в новом браузере: новая сессия BFF.
+func signIn(t *testing.T, base string, kc testkit.KeycloakServer, creds testkit.Credentials) owner {
+	t.Helper()
+	o := owner{base: base, b: testkit.NewBrowser(t)}
+	start := throttledGet(t, o.b, base+"/api/v1/auth/login")
+	require.Equal(t, http.StatusFound, start.StatusCode, start.Body)
+	back := o.b.Login(t, kc, start, creds)
+	require.Equal(t, http.StatusFound, throttledGet(t, o.b, back.Location()).StatusCode)
+	return o
+}
+
+var invitationLink = regexp.MustCompile(`/invitations/([A-Za-z0-9_-]{32,})`)
+
+// siteMember — участник организации только с ролью наблюдателя площадки
+// siteID (R1.8.6, G6-11), заведённый как у пользователей: приглашение
+// владельца, письмо, регистрация, приём приглашения, роль на площадке,
+// снятие роли организации (FR-7, FR-55).
+func siteMember(t *testing.T, o owner, kc testkit.KeycloakServer, mail testkit.MailpitServer, orgID, siteID, email string) *SeedMember {
+	t.Helper()
+	org := "/api/v1/organizations/" + orgID
+	o.api(t, http.MethodPost, org+"/invitations", `{"email":"`+email+`","role":"viewer"}`, http.StatusCreated, nil)
+	msgs := mail.WaitFor(t, email, 1, 2*time.Minute)
+	text, err := mail.Text(t.Context(), msgs[0].ID)
+	require.NoError(t, err)
+	token := invitationLink.FindStringSubmatch(text)
+	require.NotNil(t, token, "ссылка приглашения: %s", text)
+
+	m, creds := signUp(t, o.base, kc, email)
+	var member struct {
+		UserID string `json:"userId"`
+	}
+	m.api(t, http.MethodPost, "/api/v1/invitations/"+token[1]+"/accept", ``, http.StatusOK, &member)
+	require.NotEmpty(t, member.UserID)
+	o.api(t, http.MethodPut, org+"/sites/"+siteID+"/members/"+member.UserID, `{"role":"viewer"}`, http.StatusOK, nil)
+	o.api(t, http.MethodPatch, org+"/members/"+member.UserID, `{"role":"none"}`, http.StatusOK, nil)
+	// Смена роли организации завершает сессии участника: Gateway — по
+	// событию ROLE_CHANGED, то есть асинхронно. Новый вход — после того как
+	// прежняя сессия завершена, иначе запоздавшее завершение снимет и его.
+	// Привязку учётной записи к организации Identity тоже выполняет по
+	// событию, поэтому /me опрашивается, как это делает экран приёма.
+	deadline := time.Now().Add(2 * time.Minute)
+	for m.b.Get(t, o.base+"/api/v1/me").StatusCode != http.StatusUnauthorized {
+		require.True(t, time.Now().Before(deadline), "сессия участника %s не завершена после смены роли", email)
+		time.Sleep(time.Second)
+	}
+	m = signIn(t, o.base, kc, creds)
+	for {
+		var me struct {
+			OrganizationID string `json:"organizationId"`
+			OrgRole        string `json:"orgRole"`
+			SiteGrants     []struct {
+				SiteID string `json:"siteId"`
+			} `json:"siteGrants"`
+		}
+		p := m.b.Get(t, o.base+"/api/v1/me")
+		if p.StatusCode == http.StatusOK && json.Unmarshal([]byte(p.Body), &me) == nil &&
+			me.OrganizationID == orgID && me.OrgRole == "" && len(me.SiteGrants) == 1 && me.SiteGrants[0].SiteID == siteID {
+			break
+		}
+		require.True(t, time.Now().Before(deadline), "участник площадки %s в сессии: %d %s", email, p.StatusCode, p.Body)
+		time.Sleep(time.Second)
+	}
+	return &SeedMember{Email: email, UserID: member.UserID, SiteID: siteID, Cookie: m.cookie(t), CSRF: m.csrf(t)}
+}
+
 // TestSeed — подготовка стенда к испытанию (make load-seed):
 //
 //   - LOAD_ORGS организаций (по умолчанию 15 — профиль интерфейса,
@@ -242,6 +316,12 @@ func register(t *testing.T, base string, kc testkit.KeycloakServer, mail testkit
 //     организации, как его запишет она;
 //   - правило «CO₂ > 1000 ppm» на каждом устройстве без напоминаний; доля
 //     LOAD_ALERTING (0,2) устройств помечается «тревожными»;
+//   - профиль R1 (R1.8.6, G6-11): LOAD_SITES площадок на организацию (по
+//     умолчанию 2, 0 — профиль R0 без площадок), устройства закреплены за
+//     ними по очереди; в каждой организации — участник без роли
+//     организации, наблюдатель первой площадки (приглашение, регистрация,
+//     приём, роль на площадке). Пределы площадок и пользователей пробного
+//     тарифа поднимает то же расширение;
 //   - операционные сертификаты устройств (ключ ECDSA P-256 на устройство)
 //     — модулем выпуска (R1.1.3) в процессе подготовки, а не точкой входа
 //     устройств: её предел 60 выпусков в час на подсеть остановил бы
@@ -257,7 +337,9 @@ func TestSeed(t *testing.T) {
 	orgs := loadInt(t, "LOAD_ORGS", 15)
 	devices := loadInt(t, "LOAD_DEVICES", 500)
 	alerting := loadFloat(t, "LOAD_ALERTING", 0.2)
+	sites := loadInt(t, "LOAD_SITES", 2)
 	require.Positive(t, orgs)
+	require.GreaterOrEqual(t, sites, 0)
 	require.GreaterOrEqual(t, devices, orgs)
 
 	cfg, err := config.Load()
@@ -282,14 +364,27 @@ func TestSeed(t *testing.T) {
 			_, err := tx.Exec(t.Context(), `
 				UPDATE tenants.tenants
 				SET custom_limit_override = jsonb_build_object(
-				    'device_limit', $2::int, 'reason_code', 'LOAD_TEST',
+				    'device_limit', $2::int, 'site_limit', $4::int, 'user_limit', 5, 'reason_code', 'LOAD_TEST',
 				    'granted_by', jsonb_build_object('type', 'PLATFORM_OPERATOR', 'id', 'loadtest'),
 				    'expires_at', $3::timestamptz)
-				WHERE tenant_id = $1`, tenant, perOrg, time.Now().Add(7*24*time.Hour))
+				WHERE tenant_id = $1`, tenant, perOrg, time.Now().Add(7*24*time.Hour), max(sites, 1))
 			return err
 		}))
-		out.Organizations = append(out.Organizations, SeedOrganization{ID: orgID, OwnerEmail: email})
-		t.Logf("организация %d/%d: %s", i+1, orgs, orgID)
+		so := SeedOrganization{ID: orgID, OwnerEmail: email}
+		for s := range sites {
+			var site struct {
+				SiteID string `json:"siteId"`
+			}
+			name := fmt.Sprintf("Корпус %c", 'А'+rune(s))
+			o.api(t, http.MethodPost, "/api/v1/organizations/"+orgID+"/sites", `{"name":"`+name+`"}`, http.StatusCreated, &site)
+			so.Sites = append(so.Sites, SeedSite{ID: site.SiteID, Name: name})
+		}
+		if sites > 0 {
+			so.SiteMember = siteMember(t, o, kc, mail, orgID, so.Sites[0].ID,
+				fmt.Sprintf("load-%s-%02d-site@example.test", run, i+1))
+		}
+		out.Organizations = append(out.Organizations, so)
+		t.Logf("организация %d/%d: %s, площадок %d", i+1, orgs, orgID, len(so.Sites))
 	}
 
 	items := make([]batch.Item, devices)
@@ -317,10 +412,16 @@ func TestSeed(t *testing.T) {
 		o.apiAuthz(t, http.MethodPost, "/api/v1/organizations/"+out.Organizations[oi].ID+"/rules",
 			`{"scope":"device","deviceId":"`+device.DeviceID+`","metric":"co2Ppm","operator":"gt","value":1000,`+
 				`"forDurationSec":0,"repeatIntervalSec":0}`, http.StatusCreated, &rule)
+		var siteID string
+		if s := out.Organizations[oi].Sites; len(s) > 0 {
+			siteID = s[(i/orgs)%len(s)].ID
+			o.api(t, http.MethodPut, "/api/v1/organizations/"+out.Organizations[oi].ID+"/devices/"+device.DeviceID+"/site",
+				`{"siteId":"`+siteID+`"}`, http.StatusOK, nil)
+		}
 		certPEM, keyPEM := issue(r.DeviceID, r.Serial)
 		out.Organizations[oi].Devices = append(out.Organizations[oi].Devices, SeedDevice{
 			ID: device.DeviceID, Serial: r.Serial, RuleID: rule.ID, CertPEM: certPEM, KeyPEM: keyPEM,
-			Alerting: alertEvery > 0 && i%alertEvery == 0,
+			Alerting: alertEvery > 0 && i%alertEvery == 0, SiteID: siteID,
 		})
 		if (i+1)%100 == 0 {
 			t.Logf("привязано устройств: %d/%d", i+1, devices)

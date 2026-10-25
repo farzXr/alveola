@@ -18,6 +18,7 @@ import { usePushResubscription } from '../pwa/resubscribe.ts';
 import { useCurrentUser, useOrganizationId } from '../session.ts';
 import { EmailVerificationBanner } from './EmailVerificationBanner.tsx';
 import { LogoutButton } from './LogoutButton.tsx';
+import { PrivacyPolicyLink } from './PrivacyPolicyLink.tsx';
 
 interface NavItem {
   to: string;
@@ -128,7 +129,11 @@ export function AppLayout() {
           ))}
         </AppShell.Section>
         <AppShell.Section p="xs">
-          <MyAccess />
+          <Stack gap="xs">
+            <MyAccess />
+            {/* Политика обработки ПДн (R1.8.6) — доступна и после входа. */}
+            <PrivacyPolicyLink />
+          </Stack>
         </AppShell.Section>
       </AppShell.Navbar>
       <AppShell.Main>

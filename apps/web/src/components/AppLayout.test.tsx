@@ -78,6 +78,18 @@ describe('выход', () => {
   });
 });
 
+describe('политика обработки персональных данных (R1.8.6)', () => {
+  it('ссылка — в навигации приложения после входа', async () => {
+    mockApi({ 'GET /me': () => json(200, owner) });
+    renderAt('/devices');
+
+    const nav = await screen.findByRole('navigation', { name: 'Разделы' });
+    const policy = within(nav).getByRole('link', { name: 'Политика обработки персональных данных' });
+    expect(policy).toHaveAttribute('href', 'https://alveola.ru/privacy');
+    expect(policy).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+});
+
 describe('доступ по ролям (R1.3.12)', () => {
   it('роль только на площадках: без разделов организации, свои оповещения есть, роли площадок внизу навигации', async () => {
     mockApi({
@@ -101,6 +113,8 @@ describe('доступ по ролям (R1.3.12)', () => {
       'Тревоги',
       'Журнал доставки',
       'Мои оповещения',
+      // Не раздел — ссылка на политику обработки ПДн внизу навигации (R1.8.6).
+      'Политика обработки персональных данных',
     ]);
     const access = within(nav).getByLabelText('Ваш доступ');
     expect(access).toHaveTextContent('Ваша роль: только площадки');

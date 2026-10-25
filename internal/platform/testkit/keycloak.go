@@ -3,6 +3,7 @@ package testkit
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"net"
 	"path/filepath"
 	"sync"
@@ -154,7 +155,8 @@ func startKeycloak() (KeycloakServer, error) {
 }
 
 // realmFiles — файлы deploy/keycloak/*.json для копирования в каталог
-// импорта контейнера.
+// импорта контейнера и тема входа deploy/keycloak/themes (R1.8.6) — в
+// каталог тем, как в dev и staging.
 func realmFiles() ([]testcontainers.ContainerFile, error) {
 	root, err := repoRoot()
 	if err != nil {
@@ -172,5 +174,21 @@ func realmFiles() ([]testcontainers.ContainerFile, error) {
 			FileMode:          0o644,
 		})
 	}
-	return files, nil
+	themes := filepath.Join(root, "deploy", "keycloak", "themes")
+	err = filepath.WalkDir(themes, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(themes, p)
+		if err != nil {
+			return err
+		}
+		files = append(files, testcontainers.ContainerFile{
+			HostFilePath:      p,
+			ContainerFilePath: "/opt/keycloak/themes/" + filepath.ToSlash(rel),
+			FileMode:          0o644,
+		})
+		return nil
+	})
+	return files, err
 }

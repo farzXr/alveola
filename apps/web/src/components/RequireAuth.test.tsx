@@ -79,6 +79,7 @@ describe('RequireAuth', () => {
       'Журнал доставки',
       'Организация',
       'Мои оповещения',
+      'Политика обработки персональных данных',
     ]);
     expect(within(nav).getByRole('link', { name: 'Устройства' })).toHaveAttribute('aria-current', 'page');
   });

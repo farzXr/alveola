@@ -501,10 +501,19 @@ kubectl -n "$NS" create configmap emqx-config \
     --dry-run=client -o yaml | kubectl apply -f -
 
 # --- 3а. Области Keycloak — из deploy/keycloak, как в dev и тестах --------
-log "ConfigMap keycloak-realms"
+log "ConfigMap keycloak-realms, keycloak-theme"
 kubectl -n "$NS" create configmap keycloak-realms \
     --from-file=alveola-realm.json="$ROOT/deploy/keycloak/alveola-realm.json" \
     --from-file=alveola-platform-realm.json="$ROOT/deploy/keycloak/alveola-platform-realm.json" \
+    --dry-run=client -o yaml | kubectl apply -f -
+# Тема входа alveola (R1.8.6): ссылка на политику обработки ПДн. Ключи
+# ConfigMap плоские, раскладка каталога темы — в items тома keycloak.yaml.
+THEME="$ROOT/deploy/keycloak/themes/alveola/login"
+kubectl -n "$NS" create configmap keycloak-theme \
+    --from-file=theme.properties="$THEME/theme.properties" \
+    --from-file=footer.ftl="$THEME/footer.ftl" \
+    --from-file=messages_ru.properties="$THEME/messages/messages_ru.properties" \
+    --from-file=messages_en.properties="$THEME/messages/messages_en.properties" \
     --dry-run=client -o yaml | kubectl apply -f -
 
 # --- 3б. PKI устройств и step-ca (R1.1.1) ---------------------------------

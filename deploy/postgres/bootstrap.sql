@@ -39,13 +39,16 @@ SELECT format(
 -- таблицы он получает только через членство в alveola_app, а служебные
 -- роли — без наследования (GRANT ... WITH INHERIT FALSE, SET TRUE),
 -- что выдаст миграция. NOBYPASSRLS указан явно: ни одна роль не обходит
--- защиту на уровне строк (tenant-isolation.md, раздел 3).
+-- защиту на уровне строк (tenant-isolation.md, раздел 3). NOINHERIT
+-- (R1.8.6, как в staging, deploy/staging/postgres.yaml) — умолчание для
+-- членства, выданного без WITH INHERIT: без наследования; миграции
+-- задают его явно.
 SELECT 'CREATE ROLE alveola'
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola')
 \gexec
 SELECT format(
     'ALTER ROLE alveola WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
-    'NOREPLICATION NOBYPASSRLS INHERIT PASSWORD %L',
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
     :'app_password')
 \gexec
 

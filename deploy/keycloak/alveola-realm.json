@@ -30,8 +30,12 @@
     "ru"
   ],
   "defaultLocale": "ru",
+  "loginTheme": "alveola",
+  "attributes": {
+    "adminEventsExpiration": "7776000"
+  },
   "eventsEnabled": true,
-  "eventsExpiration": 2592000,
+  "eventsExpiration": 7776000,
   "adminEventsEnabled": true,
   "adminEventsDetailsEnabled": false,
   "smtpServer": {

@@ -18,7 +18,9 @@ import (
 // шаг 9; 13-runbook.md, 4.42, шаг 6) проверить, что у каждой таблицы с
 // tenant_id включены ENABLE и FORCE ROW LEVEL SECURITY и есть политика
 // alveola_app, ни у одной роли нет BYPASSRLS, а экспортёру метрик
-// CloudNativePG не доступна ни одна таблица. Остальной набор поднимает
+// CloudNativePG не доступна ни одна таблица, а пользователь alveola
+// наследует только alveola_app (R1.8.6: служебные роли — без
+// наследования и после согласования managed.roles оператором). Остальной набор поднимает
 // собственные контейнеры и восстановленное окружение не проверяет.
 //
 // DSN — переменная ISOLATION_VERIFY_DSN (make verify-isolation,
@@ -38,6 +40,7 @@ func TestVerify_DeployedCatalog(t *testing.T) {
 	assertTablesProtected(t, tables)
 	assert.Empty(t, bypassRoles(t, conn), "роли с BYPASSRLS")
 	assert.Empty(t, exporterTables(t, conn), "таблицы, доступные экспортёру метрик cnpg_metrics_exporter")
+	assertOnlyAppInherited(t, appMemberships(t, conn))
 	t.Logf("проверено таблиц с tenant_id: %d", len(tables))
 }
 
