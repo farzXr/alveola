@@ -15,6 +15,7 @@
 #   SMTP_USERNAME=<…> SMTP_PASSWORD=<…> \
 #   FIRMWARE_S3_ACCESS_KEY=<…> FIRMWARE_S3_SECRET_KEY=<…> \
 #   FIRMWARE_SIGNING_KEYS=<sb-pub-0.pem и sb-pub-1.pem одним файлом> \
+#   REGISTRY_URL=cr.selcloud.ru GITHUB_REPOSITORY=<владелец>/<репозиторий> \
 #     deploy/prod/install.sh
 #
 # Переменные — как у deploy/staging/install.sh. STAGING_DEVICE_CIDRS

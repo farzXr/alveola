@@ -1,0 +1,126 @@
+# Что может запустить конвейер (R1.8.1; NFR-SEC-8, M-62, остаточный риск
+# R0.0.4, раздел 4.1): учётная запись выката создаёт Deployment и Job
+# пространства имён alveola, а RBAC Kubernetes не различает, какие образы
+# и Secret в них указаны. Политика сужает это право до того, что
+# выкатывает чарт монолита:
+#   - образы — только из реестра платформы (их подпись проверяет
+#     alveola-verify-images: вместе политики дают «конвейер запускает
+#     только подписанные образы»);
+#   - Secret — только те, на которые ссылается чарт (values.yaml:
+#     secrets.*, imagePullSecrets, provisioning.tlsSecret,
+#     provisioning.provisionerSecret); ключи S3 копий, пароли
+#     суперпользователей хранилищ, ключи центров PKI, Keycloak — нет;
+#   - учётные записи подов — только чарта (у них нет прав и токена);
+#   - без привилегий узла: hostPath, сети и процессов узла,
+#     privileged-контейнеров.
+# Объекты, которые создаёт администратор (deploy/staging, операторы
+# хранилищ), политика не затрагивает: условие — запрос от учётной записи
+# конвейера.
+#
+# Учётная запись конвейера (matchConditions):
+#   - пользователь OIDC задания GitHub Actions (R1.8.1, deploy/ci/ci-deployer.sh):
+#     имя — утверждение sub токена «repo:<владелец>/<репозиторий>:environment:<окружение>»
+#     с префиксом издателя «<issuer>#», который API-сервер добавляет по
+#     умолчанию; выражение принимает любой префикс, оканчивающийся на # или :,
+#     чтобы политика не перестала действовать при ином префиксе у
+#     провайдера (ci-deployer.sh проверяет отказ пробным запросом от
+#     имени привязанного пользователя);
+#   - прежняя сервисная учётная запись ci:ci-deployer (R0.0.4) — на время
+#     перехода.
+#
+# Шаблон: ${POLICY_NAMESPACE} и ${POLICY_IMAGE_PREFIX} подставляет
+# deploy/policy/render.py.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: alveola-ci-deployer
+  annotations:
+    policies.kyverno.io/title: Конвейер запускает только образы и секреты чарта
+    policies.kyverno.io/description: >-
+      R1.8.1, NFR-SEC-8, M-62: Deployment и Job учётной записи конвейера в
+      пространстве имён ${POLICY_NAMESPACE} — только образы
+      ${POLICY_IMAGE_PREFIX}/*, Secret и учётные записи чарта, без
+      привилегий узла.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ${POLICY_NAMESPACE}
+    resourceRules:
+      - apiGroups: [apps]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments]
+      - apiGroups: [batch]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [jobs]
+  # Роль конвейера создаёт только Deployment и Job (поды, ReplicaSet,
+  # StatefulSet, CronJob ей недоступны), поэтому порождать правила для
+  # других контроллеров не нужно.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConditions:
+    - name: ci-identity
+      expression: >-
+        request.userInfo.username == 'system:serviceaccount:ci:ci-deployer'
+        || request.userInfo.username.matches('(^|[#:])repo:[^/:]+/[^/:]+:')
+  variables:
+    - name: pod
+      expression: object.spec.template.spec
+    - name: containers
+      expression: >-
+        variables.pod.containers
+        + (has(variables.pod.initContainers) ? variables.pod.initContainers : [])
+    - name: volumes
+      expression: "has(variables.pod.volumes) ? variables.pod.volumes : []"
+    # Secret, на которые ссылается чарт (deploy/helm/alveola/values.yaml).
+    - name: allowedSecrets
+      expression: >-
+        ['registry-pull', 'alveola-app', 'alveola-migrate', 'alveola-publisher',
+         'device-endpoint-tls', 'step-ca-provisioner']
+    # Учётные записи подов чарта (serviceaccount.yaml, publishers.yaml);
+    # пусто — default у задачи миграций.
+    - name: allowedServiceAccounts
+      expression: >-
+        ['', 'default', 'alveola', 'alveola-tenant-outbox-publisher',
+         'alveola-device-outbox-publisher']
+  validations:
+    - expression: >-
+        variables.containers.all(c, c.image.startsWith('${POLICY_IMAGE_PREFIX}/'))
+      messageExpression: >-
+        'конвейер запускает только образы реестра платформы ${POLICY_IMAGE_PREFIX}/*: '
+        + variables.containers.filter(c, !c.image.startsWith('${POLICY_IMAGE_PREFIX}/')).map(c, c.image).join(', ')
+    - expression: >-
+        variables.volumes.all(v,
+          (!has(v.secret) || v.secret.secretName in variables.allowedSecrets)
+          && (!has(v.projected) || !has(v.projected.sources) || v.projected.sources.all(s,
+                !has(s.secret) || s.secret.name in variables.allowedSecrets)))
+        && variables.containers.all(c,
+          (!has(c.envFrom) || c.envFrom.all(e, !has(e.secretRef) || e.secretRef.name in variables.allowedSecrets))
+          && (!has(c.env) || c.env.all(e, !has(e.valueFrom) || !has(e.valueFrom.secretKeyRef)
+                || e.valueFrom.secretKeyRef.name in variables.allowedSecrets)))
+        && (!has(variables.pod.imagePullSecrets)
+            || variables.pod.imagePullSecrets.all(s, s.name in variables.allowedSecrets))
+      message: >-
+        конвейер ссылается только на Secret чарта (registry-pull, alveola-app,
+        alveola-migrate, alveola-publisher, device-endpoint-tls,
+        step-ca-provisioner)
+    - expression: >-
+        (has(variables.pod.serviceAccountName) ? variables.pod.serviceAccountName : '')
+        in variables.allowedServiceAccounts
+      message: конвейер запускает поды только с учётными записями чарта
+    - expression: >-
+        !(has(variables.pod.hostNetwork) && variables.pod.hostNetwork)
+        && !(has(variables.pod.hostPID) && variables.pod.hostPID)
+        && !(has(variables.pod.hostIPC) && variables.pod.hostIPC)
+        && variables.volumes.all(v, !has(v.hostPath))
+        && variables.containers.all(c, !has(c.securityContext) || !has(c.securityContext.privileged)
+             || !c.securityContext.privileged)
+      message: конвейер не запускает поды с привилегиями узла (hostPath, hostNetwork, hostPID, hostIPC, privileged)

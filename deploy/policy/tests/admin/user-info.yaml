@@ -1,0 +1,10 @@
+# Запрос администратора кластера (install.sh, deploy/staging): политика
+# конвейера к нему не применяется — хранилища и брокер работают на
+# сторонних образах и своих Secret.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: admin
+userInfo:
+  username: kubernetes-admin
+  groups: [system:masters, system:authenticated]

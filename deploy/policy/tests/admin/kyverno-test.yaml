@@ -1,0 +1,21 @@
+# Политика alveola-ci-deployer для администратора (R1.8.1): не
+# применяется (skip) — ни к чужому образу, ни к Secret копий.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: ci-deployer-admin
+policies:
+  - ../../policies.yaml
+resources:
+  - ../resources.yaml
+variables: ../values.yaml
+userinfo: user-info.yaml
+results:
+  - policy: alveola-ci-deployer
+    kind: Deployment
+    resources: [chart-server, foreign-image, backup-secret-env, host-path]
+    result: skip
+  - policy: alveola-ci-deployer
+    kind: Job
+    resources: [foreign-init]
+    result: skip

@@ -7,7 +7,8 @@
 # копий, ObjectStore; вход (R0.10.5): Ingress-контроллер Traefik и
 # ClusterIssuer letsencrypt — как в prod; удостоверяющий центр устройств
 # step-ca (R1.1.1): материал PKI из каталога офлайн-процедуры; движок
-# авторизации Permify (R1.3.1): база и ключи. Выполняет администратор
+# авторизации Permify (R1.3.1): база и ключи; политика допуска (R1.8.1):
+# Kyverno и политики deploy/policy. Выполняет администратор
 # кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
 # нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
@@ -18,6 +19,7 @@
 #   BACKUP_S3_BUCKET=alveola-<суффикс>-backups-staging \
 #   BACKUP_S3_ACCESS_KEY=<access key alveola-backup> BACKUP_S3_SECRET_KEY=<secret key> \
 #   FIRMWARE_S3_ACCESS_KEY=<…> FIRMWARE_S3_SECRET_KEY=<…> FIRMWARE_SIGNING_KEYS=<файл ключей> \
+#   REGISTRY_URL=cr.selcloud.ru GITHUB_REPOSITORY=<владелец>/<репозиторий> \
 #     deploy/staging/install.sh
 #
 # Переменные:
@@ -80,6 +82,13 @@
 #                         (sb-pub-0.pem и sb-pub-1.pem подряд; R1.0.3,
 #                         раздел 4.5.1) — ConfigMap firmware-signing-keys;
 #                         обязателен при первом запуске после R1.2.1
+#   REGISTRY_URL          реестр образов (cr.selcloud.ru; секрет REGISTRY_URL
+#                         репозитория GitHub, R0.0.3): образы платформы —
+#                         REGISTRY_URL/alveola/*, их подпись проверяет
+#                         политика допуска (R1.8.1); обязателен
+#   GITHUB_REPOSITORY     <владелец>/<репозиторий> на GitHub: подпись образа —
+#                         от рабочего процесса ci.yml его ветки main (R1.8.1);
+#                         обязателен
 
 set -euo pipefail
 
@@ -95,6 +104,9 @@ BARMAN_PLUGIN_VERSION="0.15.1"
 # Ingress-контроллер staging и prod (R0.10.5): ingress-nginx без поддержки
 # с марта 2026 года; значения — deploy/staging/traefik-values.yaml.
 TRAEFIK_CHART_VERSION="41.6.1"
+# Kyverno — политика допуска (R1.8.1): подпись образов платформы и права
+# конвейера; версия чарта — та же, что KYVERNO_CHART_VERSION в Makefile.
+KYVERNO_CHART_VERSION="3.9.1"
 
 BACKUP_ENV="${BACKUP_ENV:-staging}"
 BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-https://s3.ru-3.storage.selcloud.ru}"
@@ -103,6 +115,8 @@ BACKUP_S3_FORCE_PATH_STYLE="${BACKUP_S3_FORCE_PATH_STYLE:-false}"
 BACKUP_S3_SSE="${BACKUP_S3_SSE-AES256}"
 : "${BACKUP_S3_BUCKET:?BACKUP_S3_BUCKET обязателен: бакет копий окружения (R0.0.4, шаг 8)}"
 case "$BACKUP_ENV" in staging|prod) ;; *) echo "BACKUP_ENV: staging или prod, а не $BACKUP_ENV" >&2; exit 2 ;; esac
+: "${REGISTRY_URL:?REGISTRY_URL обязателен: реестр образов платформы (политика допуска, R1.8.1)}"
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY обязателен: <владелец>/<репозиторий>, чей ci.yml подписывает образы (R1.8.1)}"
 
 log() { printf '==> %s\n' "$*" >&2; }
 
@@ -137,6 +151,11 @@ if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
     helm upgrade --install traefik traefik --repo https://traefik.github.io/charts \
         --version "$TRAEFIK_CHART_VERSION" -n traefik --create-namespace \
         -f "$ROOT/deploy/staging/traefik-values.yaml" --wait --timeout 5m
+
+    log "Kyverno (чарт ${KYVERNO_CHART_VERSION})"
+    helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno/ \
+        --version "$KYVERNO_CHART_VERSION" -n kyverno --create-namespace \
+        -f "$ROOT/deploy/policy/kyverno-values.yaml" --wait --timeout 10m
 fi
 
 # ClusterIssuer — после cert-manager (его CRD); кластерный ресурс, поэтому
@@ -144,6 +163,25 @@ fi
 # auth окружения выпускает и продлевает cert-manager по аннотациям Ingress.
 log "ClusterIssuer letsencrypt"
 kubectl apply -f "$ROOT/deploy/staging/cluster-issuer.yaml"
+
+# --- 1а. Политика допуска (R1.8.1) -----------------------------------------
+# Под с образом REGISTRY_URL/alveola/* запускается только с подписью и
+# подписанным перечнем состава от ci.yml ветки main; Deployment и Job
+# конвейера — только с образами реестра и Secret чарта (deploy/policy).
+# Сторонние образы хранилищ, брокера и Keycloak политика не затрагивает.
+# Первый раз — после того как в окружении работает образ, подписанный
+# конвейером (R1.8.1, раздел 3): иначе перезапуск пода прежнего,
+# неподписанного образа будет отвергнут. Подписи в закрытом реестре
+# Kyverno читает ключом забора образов — копия registry-pull в kyverno.
+log "политика допуска: образы ${REGISTRY_URL}/alveola/*, подпись — ${GITHUB_REPOSITORY}"
+pull_config="$(kubectl -n "$NS" get secret registry-pull -o 'jsonpath={.data.\.dockerconfigjson}' | base64 -d)"
+kubectl -n kyverno create secret generic registry-pull --type=kubernetes.io/dockerconfigjson \
+    --from-literal=.dockerconfigjson="$pull_config" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+POLICY_IMAGE_PREFIX="${REGISTRY_URL}/alveola" POLICY_NAMESPACE="$NS" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+    python3 "$ROOT/deploy/policy/render.py" | kubectl apply -f -
+for p in imagevalidatingpolicy/alveola-verify-images validatingpolicy/alveola-ci-deployer; do
+    kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true "$p" --timeout=120s
+done
 
 # --- 2. Секреты ----------------------------------------------------------
 # Пароли создаются здесь и в репозиторий не попадают. Существующий секрет

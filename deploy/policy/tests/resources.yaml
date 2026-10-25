@@ -1,0 +1,240 @@
+# Объекты для проверки политики alveola-ci-deployer (make lint-policy,
+# R1.8.1). Образы — реестра платформы проверок (cr.selcloud.ru/alveola,
+# значение POLICY_IMAGE_PREFIX в Makefile); подпись здесь не проверяется
+# (её проверяет make test-admission на учебном кластере).
+#
+# chart-server, chart-migrate — то, что выкатывает чарт: образ реестра,
+# Secret и учётные записи чарта. Остальные — по одному нарушению.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: chart-server
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: chart-server}
+  template:
+    metadata:
+      labels: {app: chart-server}
+    spec:
+      serviceAccountName: alveola
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: registry-pull
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:0123456789abcdef0123456789abcdef01234567
+          args: [serve]
+          envFrom:
+            - secretRef:
+                name: alveola-app
+          volumeMounts:
+            - {name: device-tls, mountPath: /etc/alveola/device-tls, readOnly: true}
+            - {name: provisioner, mountPath: /etc/alveola/provisioner, readOnly: true}
+      volumes:
+        - name: device-tls
+          secret: {secretName: device-endpoint-tls}
+        - name: provisioner
+          secret: {secretName: step-ca-provisioner}
+        - name: device-pki
+          configMap: {name: device-pki}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: chart-migrate
+  namespace: alveola
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: registry-pull
+      initContainers:
+        - name: migrate-postgres
+          image: cr.selcloud.ru/alveola/alveola@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          args: [migrate, up]
+          envFrom:
+            - secretRef:
+                name: alveola-migrate
+      containers:
+        - name: migrate-permify
+          image: cr.selcloud.ru/alveola/alveola@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          args: [migrate, permify]
+          env:
+            - name: ALVEOLA_PERMIFY__TOKEN
+              valueFrom:
+                secretKeyRef: {name: alveola-migrate, key: ALVEOLA_PERMIFY__TOKEN}
+---
+# Чужой образ с оболочкой — главный путь чтения Secret из пода.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: foreign-image
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: foreign-image}
+  template:
+    metadata:
+      labels: {app: foreign-image}
+    spec:
+      serviceAccountName: alveola
+      containers:
+        - name: shell
+          image: docker.io/amazon/aws-cli:2.37.9
+          command: [sleep, infinity]
+---
+# Образ «реестра» с похожим именем хоста: проверяется префикс целиком.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lookalike-registry
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: lookalike-registry}
+  template:
+    metadata:
+      labels: {app: lookalike-registry}
+    spec:
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola-evil/alveola:1
+---
+# Чужой образ во вспомогательном контейнере при своём основном.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: foreign-init
+  namespace: alveola
+spec:
+  template:
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: copy
+          image: docker.io/library/busybox:1.37
+          command: [cat, /secrets/ACCESS_SECRET_KEY]
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:1
+---
+# Свой образ, но Secret ключей S3 копий (не из чарта).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backup-secret-env
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: backup-secret-env}
+  template:
+    metadata:
+      labels: {app: backup-secret-env}
+    spec:
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:1
+          envFrom:
+            - secretRef:
+                name: backup-s3
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ca-secret-projected
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: ca-secret-projected}
+  template:
+    metadata:
+      labels: {app: ca-secret-projected}
+    spec:
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:1
+      volumes:
+        - name: ca
+          projected:
+            sources:
+              - configMap: {name: device-pki}
+              - secret: {name: step-ca}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: superuser-secret-key-ref
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: superuser-secret-key-ref}
+  template:
+    metadata:
+      labels: {app: superuser-secret-key-ref}
+    spec:
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:1
+          env:
+            - name: ALVEOLA_PG__DSN
+              valueFrom:
+                secretKeyRef: {name: alveola-pg-superuser, key: uri}
+---
+# Учётная запись оператора хранилища (читает Secret кластера PostgreSQL).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: operator-service-account
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: operator-service-account}
+  template:
+    metadata:
+      labels: {app: operator-service-account}
+    spec:
+      serviceAccountName: alveola-pg
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: host-path
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: host-path}
+  template:
+    metadata:
+      labels: {app: host-path}
+    spec:
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:1
+      volumes:
+        - name: root
+          hostPath: {path: /}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: privileged
+  namespace: alveola
+spec:
+  selector:
+    matchLabels: {app: privileged}
+  template:
+    metadata:
+      labels: {app: privileged}
+    spec:
+      hostPID: true
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:1
+          securityContext:
+            privileged: true

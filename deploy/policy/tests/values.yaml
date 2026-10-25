@@ -1,0 +1,10 @@
+# Метки пространства имён для namespaceSelector политик (в кластере их
+# ставит API-сервер сам).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Values
+metadata:
+  name: values
+namespaceSelector:
+  - name: alveola
+    labels:
+      kubernetes.io/metadata.name: alveola

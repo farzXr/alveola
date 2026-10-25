@@ -19,7 +19,8 @@ catalog:
   eslint-plugin-react-hooks: 7.1.1
   eslint-plugin-react-refresh: 0.5.7
   globals: 17.13.0
-  vite: 8.3.2
+  # 8.3.4 (R1.8.1): GHSA-587h-7wmj-h5pm и др., исправлены в 8.3.3.
+  vite: 8.3.4
   "@vitejs/plugin-react": 6.1.1
   vitest: 5.0.3
   jsdom: 30.1.1

@@ -1,0 +1,8 @@
+# Запрос от задания GitHub Actions окружения staging: имя пользователя
+# OIDC — префикс издателя и утверждение sub (deploy/ci/ci-deployer.sh).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: UserInfo
+metadata:
+  name: ci
+userInfo:
+  username: https://token.actions.githubusercontent.com#repo:example/alveola:environment:staging

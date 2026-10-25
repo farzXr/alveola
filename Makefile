@@ -53,7 +53,10 @@ IMAGE_TAG ?= $(VERSION)
 # собранный более старой версией Go, чем указана в go.mod (go 1.27),
 # отказывается анализировать модуль.
 # ---------------------------------------------------------------------
-GOLANGCI_LINT_VERSION := v2.13.2
+# 2.14.0 (R1.8.1): 2.13.2 (golang.org/x/tools 0.49) не читает данные
+# экспорта пакетов go1.27.2 — «export data version 5 is greater than
+# maximum supported version 4».
+GOLANGCI_LINT_VERSION := v2.14.0
 GITLEAKS_VERSION      := v8.30.1
 GOVULNCHECK_VERSION   := v1.8.0
 OSV_SCANNER_VERSION   := v2.6.0
@@ -62,6 +65,9 @@ ACTIONLINT_VERSION    := v1.7.12
 SYFT_VERSION          := v1.54.0
 HELM_VERSION          := v4.3.0
 KUBECONFORM_VERSION   := v0.7.0
+# Подпись образа (шаг 9) и учебный кластер политики допуска (R1.8.1).
+COSIGN_VERSION        := v3.1.3
+K3D_VERSION           := v5.9.0
 
 TOOL_golangci-lint := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
 TOOL_gitleaks      := github.com/zricethezav/gitleaks/v8@$(GITLEAKS_VERSION)
@@ -72,11 +78,14 @@ TOOL_actionlint    := github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VE
 TOOL_syft          := github.com/anchore/syft/cmd/syft@$(SYFT_VERSION)
 TOOL_helm          := helm.sh/helm/v4/cmd/helm@$(HELM_VERSION)
 TOOL_kubeconform   := github.com/yannh/kubeconform/cmd/kubeconform@$(KUBECONFORM_VERSION)
-GO_TOOLS := golangci-lint gitleaks govulncheck osv-scanner gosec actionlint syft helm kubeconform
+TOOL_cosign        := github.com/sigstore/cosign/v3/cmd/cosign@$(COSIGN_VERSION)
+TOOL_k3d           := github.com/k3d-io/k3d/v5@$(K3D_VERSION)
+GO_TOOLS := golangci-lint gitleaks govulncheck osv-scanner gosec actionlint syft helm kubeconform cosign k3d
 
 GOLANGCI_LINT ?= golangci-lint
 HELM          ?= helm
 KUBECONFORM   ?= kubeconform
+COSIGN        ?= cosign
 
 # Чарт монолита и окружение staging (R0.3.9). Версия Kubernetes проверки
 # схем — нижняя граница кластеров Selectel (R0.0.4).
@@ -110,6 +119,14 @@ PROMTOOL         ?= promtool
 PROMTOOL_VERSION := 3.5.0
 PROMETHEUS_RULES := deploy/monitoring/prometheus
 
+# Kyverno CLI — модульные тесты политик допуска (R1.8.1): готовый бинарь
+# выпуска; go install невозможен — go.mod Kyverno содержит директивы
+# replace. Версия — та же, что у Kyverno в кластере (чарт
+# KYVERNO_CHART_VERSION, deploy/staging/install.sh).
+KYVERNO               ?= kyverno
+KYVERNO_VERSION       := 1.19.1
+KYVERNO_CHART_VERSION := 3.9.1
+
 # Клиентская часть (R0.9.1): pnpm той версии, что указана в поле
 # packageManager корневого package.json (corepack enable). Turborepo по
 # умолчанию отправляет обезличенную статистику запусков в Vercel; сборке
@@ -128,7 +145,7 @@ help: ## Показать список целей
 # --- Инструменты -------------------------------------------------------
 
 .PHONY: tools
-tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy tool-promtool ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
+tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy tool-promtool tool-kyverno ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
 
 .PHONY: tool-trivy
 tool-trivy: ## Установить Trivy $(TRIVY_VERSION) официальным установщиком в GOPATH/bin
@@ -147,9 +164,27 @@ tool-promtool: ## Установить promtool $(PROMTOOL_VERSION) из вып�
 	tar -xzf "$$tmp/$$name.tar.gz" -C "$$tmp" "$$name/promtool"; \
 	install -m 0755 "$$tmp/$$name/promtool" "$$($(GO) env GOPATH)/bin/promtool"
 
+.PHONY: tool-kyverno
+tool-kyverno: ## Установить Kyverno CLI $(KYVERNO_VERSION) из выпуска в GOPATH/bin (контрольная сумма — checksums.txt выпуска)
+	@set -e; os=$$($(GO) env GOOS); arch=$$($(GO) env GOARCH); [ "$$arch" = amd64 ] && arch=x86_64; \
+	name=kyverno-cli_v$(KYVERNO_VERSION)_$${os}_$${arch}.tar.gz; \
+	base=https://github.com/kyverno/kyverno/releases/download/v$(KYVERNO_VERSION); \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -sSfL -o "$$tmp/$$name" "$$base/$$name"; \
+	curl -sSfL -o "$$tmp/checksums.txt" "$$base/checksums.txt"; \
+	(cd "$$tmp" && grep " $$name\$$" checksums.txt | shasum -a 256 -c -); \
+	tar -xzf "$$tmp/$$name" -C "$$tmp" kyverno; \
+	install -m 0755 "$$tmp/kyverno" "$$($(GO) env GOPATH)/bin/kyverno"
+
+# Инструменты собираются тем выпуском Go, что указан строкой toolchain в
+# go.mod (R1.8.1), а не тем, что установлен в системе: go install
+# pkg@версия строку toolchain модуля не читает, и анализаторы оказались бы
+# собраны выпуском старше того, которым собирается модуль.
+GO_TOOLCHAIN := $(shell awk '$$1 == "toolchain" { print $$2 }' go.mod 2>/dev/null)
+
 tool-%: ## Установить один инструмент: make tool-golangci-lint
 	@test -n "$(TOOL_$*)" || { echo "неизвестный инструмент: $*" >&2; exit 1; }
-	$(GO) install $(TOOL_$*)
+	GOTOOLCHAIN=$(or $(GO_TOOLCHAIN),auto) $(GO) install $(TOOL_$*)
 
 # --- Сборка и окружение ------------------------------------------------
 
@@ -267,7 +302,7 @@ gen-check: gen ## Сгенерированный код совпадает с к
 # --- Шаг 1. Lint -------------------------------------------------------
 
 .PHONY: lint
-lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts lint-dashboards ## Шаг 1: все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-alerts lint-dashboards lint-policy ## Шаг 1: все статические проверки
 
 .PHONY: lint-go
 lint-go: ## golangci-lint, включая depguard (границы модулей)
@@ -335,6 +370,20 @@ lint-alerts: ## Правила Prometheus: синтаксис и модульн�
 .PHONY: lint-dashboards
 lint-dashboards: ## Дашборды Grafana и выражения правил: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил
 	PROMTOOL=$(PROMTOOL) python3 scripts/check-dashboards.py
+
+# Политики допуска Kyverno (R1.8.1): шаблоны deploy/policy порождаются
+# с реестром и личностью подписи проверок, затем kyverno test прогоняет
+# deploy/policy/tests (учётная запись конвейера и администратор).
+# Подпись образов здесь не проверяется — это make test-admission.
+POLICY_TEST_PREFIX := cr.selcloud.ru/alveola
+
+.PHONY: lint-policy
+lint-policy: ## Политики допуска Kyverno: порождение из шаблонов и модульные тесты (kyverno test)
+	@rm -rf $(DIST_DIR)/policy && mkdir -p $(DIST_DIR)/policy
+	POLICY_IMAGE_PREFIX=$(POLICY_TEST_PREFIX) GITHUB_REPOSITORY=example/alveola \
+		python3 deploy/policy/render.py > $(DIST_DIR)/policy/policies.yaml
+	cp -R deploy/policy/tests $(DIST_DIR)/policy/
+	$(KYVERNO) test $(DIST_DIR)/policy --remove-color --require-tests
 
 # --- Шаг 2. Secrets ----------------------------------------------------
 
@@ -556,6 +605,57 @@ sbom: ## Шаг 8: перечень состава образа (CycloneDX) в d
 .PHONY: push
 push: ## Опубликовать образ в реестр (вход — docker login заранее)
 	docker push $(IMAGE):$(IMAGE_TAG)
+
+# --- Шаг 9. Sign (R1.8.1) ----------------------------------------------
+#
+# Подпись опубликованного образа по дайджесту и подписанный перечень
+# состава (in-toto, предикат CycloneDX из make sbom) — cosign keyless: в
+# задании GitHub Actions с permissions: id-token: write cosign берёт
+# OIDC-токен задания, Fulcio выдаёт на него сертификат на десять минут,
+# запись попадает в журнал прозрачности Rekor. Долгоживущего ключа
+# подписи нет (M-65). Проверку при запуске выполняет политика допуска
+# кластера (deploy/policy); verify-image — та же проверка до выката.
+# COSIGN_FLAGS — режим ключа учебного кластера (make test-admission).
+#
+# Формат подписи — прежний (тег sha256-<дайджест>.sig и .att рядом с
+# образом), а не пакет Sigstore версии 0.3 в ссылке OCI 1.1, который
+# cosign 3 пишет по умолчанию: Kyverno 1.19 подпись в новом формате не
+# находит («no signatures found»), а реестру не нужен API ссылок OCI 1.1.
+# Флаг формата cosign помечает устаревшим — переход вместе с поддержкой
+# в Kyverno (R1.8.1, раздел «Решения реализации»).
+SBOM            ?= $(DIST_DIR)/sbom.cdx.json
+COSIGN_FORMAT   := --new-bundle-format=false --use-signing-config=false
+COSIGN_FLAGS    ?=
+COSIGN_IDENTITY ?= https://github.com/$(GITHUB_REPOSITORY)/.github/workflows/ci.yml@refs/heads/main
+COSIGN_ISSUER   ?= https://token.actions.githubusercontent.com
+IMAGE_REF        = $(IMAGE)@$(IMAGE_DIGEST)
+
+.PHONY: image-ref-check
+image-ref-check:
+	@[[ "$(IMAGE_DIGEST)" =~ ^sha256:[0-9a-f]{64}$$ ]] || { echo "IMAGE_DIGEST: ожидается sha256:<64 знака>, а не '$(IMAGE_DIGEST)'"; exit 2; }
+
+.PHONY: sign
+sign: image-ref-check ## Шаг 9: подпись образа $(IMAGE)@$(IMAGE_DIGEST) (cosign keyless в CI)
+	$(COSIGN) sign --yes $(COSIGN_FORMAT) $(COSIGN_FLAGS) $(IMAGE_REF)
+
+.PHONY: attest-sbom
+attest-sbom: image-ref-check ## Шаг 9: подписанный перечень состава CycloneDX ($(SBOM)) к образу $(IMAGE)@$(IMAGE_DIGEST)
+	$(COSIGN) attest --yes $(COSIGN_FORMAT) $(COSIGN_FLAGS) --type cyclonedx --predicate $(SBOM) $(IMAGE_REF)
+
+.PHONY: verify-image
+verify-image: image-ref-check ## Шаг 9: подпись и перечень состава образа — от рабочего процесса ci.yml ветки main (GITHUB_REPOSITORY)
+	@test -n "$(GITHUB_REPOSITORY)" || { echo "GITHUB_REPOSITORY (<владелец>/<репозиторий>) обязателен"; exit 2; }
+	$(COSIGN) verify --certificate-identity '$(COSIGN_IDENTITY)' --certificate-oidc-issuer '$(COSIGN_ISSUER)' $(IMAGE_REF) > /dev/null
+	$(COSIGN) verify-attestation --type cyclonedx --certificate-identity '$(COSIGN_IDENTITY)' \
+		--certificate-oidc-issuer '$(COSIGN_ISSUER)' $(IMAGE_REF) > /dev/null
+	@echo "подпись и перечень состава $(IMAGE_REF): рабочий процесс $(COSIGN_IDENTITY)"
+
+# Учебный кластер политики допуска (TC-NFR-SEC8-01): k3d с Kyverno и
+# политиками deploy/policy, подпись ключом cosign, федерация OIDC с
+# издателем-заглушкой (scripts/test-admission.sh). Нужны Docker и сеть.
+.PHONY: test-admission
+test-admission: ## Шаг 9: учебный кластер — неподписанный образ не запускается, конвейер запускает только образы и Secret чарта (k3d, Kyverno)
+	KYVERNO_CHART_VERSION=$(KYVERNO_CHART_VERSION) COSIGN=$(COSIGN) bash scripts/test-admission.sh
 
 # --- Выкат (R0.3.9) -----------------------------------------------------
 

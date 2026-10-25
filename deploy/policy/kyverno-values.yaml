@@ -1,0 +1,21 @@
+# Значения чарта Kyverno (R1.8.1; deploy/staging/install.sh, чарт
+# KYVERNO_CHART_VERSION). Kyverno проверяет подписи образов платформы
+# (deploy/policy/verify-images.yaml) и права конвейера
+# (deploy/policy/ci-deployer.yaml); других политик кластер не получает.
+admissionController:
+  # Три реплики на разных узлах: веб-хук с failurePolicy: Fail — без
+  # Kyverno не запускаются поды платформы (сторонние образы — запускаются,
+  # условие веб-хука вычисляет API-сервер). Обновление узла или отказ
+  # одной реплики выкат не останавливают.
+  replicas: 3
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+# Отчёты о соответствии и фоновые проверки политикам не нужны (evaluation.background
+# выключен): меньше нагрузки на API-сервер. Контроллер очистки — тоже.
+backgroundController:
+  enabled: false
+cleanupController:
+  enabled: false
+reportsController:
+  enabled: false

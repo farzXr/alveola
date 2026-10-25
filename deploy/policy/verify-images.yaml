@@ -1,0 +1,128 @@
+# Политика допуска образов платформы (R1.8.1; NFR-SEC-8, мера M-62
+# 08-threat-model-and-data-protection.md, угроза T-62): под пространства
+# имён alveola с образом из реестра платформы запускается, только если
+# образ подписан конвейером (шаг 9, make sign) и к нему приложен
+# подписанный перечень состава CycloneDX (make attest-sbom).
+#
+# Шаблон: значения ${…} подставляет deploy/policy/render.py
+# (install.sh — при установке, make lint-policy и make test-admission —
+# для проверок); блоки «# <имя>:begin … # <имя>:end» он оставляет или
+# вырезает. keyless и key — два способа проверки подписи, остаётся один:
+#   keyless (по умолчанию) — сертификат Fulcio на OIDC-токен задания
+#     GitHub Actions: в проверке — личность рабочего процесса ci.yml на
+#     ветке main, долгоживущего ключа подписи нет нигде (M-65);
+#   key — открытый ключ cosign (POLICY_SIGNER_KEY): учебный кластер
+#     make test-admission и запасной режим, если общедоступный экземпляр
+#     Sigstore недоступен (R1.8.1, раздел «Решения реализации»).
+# tlog/notlog — с журналом прозрачности Rekor или без него
+# (POLICY_TLOG=false, только key); sbom — проверка перечня состава,
+# только с журналом.
+#
+# Проверяются поды, а не Deployment и Job (autogen выключен): Kyverno
+# заменяет тег дайджестом (mutateDigest) в самом поде — kubelet забирает
+# ровно проверенный образ, даже если тег в реестре потом перезапишут, а
+# шаблон Deployment остаётся таким, каким его выкатил Helm (задание
+# deploy-prod читает из него тег образа staging). Отказ виден в событиях
+# ReplicaSet или Job (FailedCreate), helm --wait после тайм-аута
+# откатывает выпуск.
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: alveola-verify-images
+  annotations:
+    policies.kyverno.io/title: Образы платформы — только подписанные конвейером
+    policies.kyverno.io/description: >-
+      R1.8.1, NFR-SEC-8, M-62: образ ${POLICY_IMAGE_PREFIX}/* в
+      пространстве имён ${POLICY_NAMESPACE} допускается с подписью cosign
+      и подписанным перечнем состава CycloneDX.
+spec:
+  validationActions: [Deny]
+  # Отказ Kyverno или ошибка проверки — отказ в запуске: неподписанный
+  # образ не должен проходить и тогда, когда проверить подпись нельзя.
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: 30
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: ${POLICY_NAMESPACE}
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  autogen:
+    podControllers:
+      controllers: []
+  # Веб-хук вызывается только для подов с образом реестра платформы:
+  # условие вычисляет сам API-сервер, поэтому при недоступном Kyverno
+  # (failurePolicy: Fail) не запускаются только поды платформы, а
+  # хранилища и брокер на сторонних образах перезапускаются как обычно.
+  matchConditions:
+    - name: platform-image
+      expression: >-
+        object.spec.containers.exists(c, c.image.startsWith('${POLICY_IMAGE_PREFIX}/'))
+        || (has(object.spec.initContainers)
+            && object.spec.initContainers.exists(c, c.image.startsWith('${POLICY_IMAGE_PREFIX}/')))
+  matchImageReferences:
+    - glob: "${POLICY_IMAGE_PREFIX}/*"
+  validationConfigurations:
+    required: true
+    mutateDigest: true
+    verifyDigest: true
+  # Реестр закрытый: подпись и перечень состава Kyverno читает с ключом
+  # забора образов — копией registry-pull (R0.0.4, шаг 6) в пространстве
+  # имён kyverno (install.sh). Реестр без TLS — только учебный кластер.
+  credentials:
+    secrets: [${POLICY_PULL_SECRET}]
+    allowInsecureRegistry: ${POLICY_INSECURE_REGISTRY}
+  attestors:
+    - name: signer
+      cosign:
+        # keyless:begin
+        keyless:
+          identities:
+            - subject: "${POLICY_SIGNER_IDENTITY}"
+              issuer: "${POLICY_SIGNER_ISSUER}"
+        # keyless:end
+        # key:begin
+        key:
+          data: |
+            ${POLICY_SIGNER_KEY}
+        # key:end
+        # Журнал прозрачности Rekor: запись о подписи — доказательство
+        # времени подписи для сертификата Fulcio на десять минут. Без
+        # журнала (notlog) — только режим key: подпись проверяется, а
+        # перечень состава — нет (Kyverno 1.19 отвергает аттестацию без
+        # проверенной записи журнала даже при insecureIgnoreTlog).
+        ctlog:
+          # tlog:begin
+          url: https://rekor.sigstore.dev
+          # tlog:end
+          # notlog:begin
+          insecureIgnoreTlog: true
+          # notlog:end
+  # sbom:begin
+  attestations:
+    - name: sbom
+      intoto:
+        type: https://cyclonedx.org/bom
+  # sbom:end
+  validations:
+    - expression: >-
+        images.containers.map(image, verifyImageSignatures(image, [attestors.signer])).all(e, e > 0)
+        && (!has(object.spec.initContainers) || images.initContainers.map(image, verifyImageSignatures(image, [attestors.signer])).all(e, e > 0))
+      message: >-
+        образ реестра платформы без подписи конвейера (cosign, шаг 9):
+        запускаются только образы, подписанные make sign
+    # sbom:begin
+    - expression: >-
+        images.containers.map(image, verifyAttestationSignatures(image, attestations.sbom, [attestors.signer])).all(e, e > 0)
+        && (!has(object.spec.initContainers) || images.initContainers.map(image, verifyAttestationSignatures(image, attestations.sbom, [attestors.signer])).all(e, e > 0))
+      message: >-
+        к образу реестра платформы не приложен подписанный перечень состава
+        CycloneDX (make attest-sbom)
+    # sbom:end

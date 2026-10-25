@@ -1,0 +1,38 @@
+# Политика alveola-ci-deployer для учётной записи конвейера (R1.8.1):
+# чарт проходит, каждое нарушение — отказ. Запуск — make lint-policy
+# (политики порождаются в dist/policy, сюда — копия каталога tests).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: ci-deployer-ci-identity
+policies:
+  - ../../policies.yaml
+resources:
+  - ../resources.yaml
+variables: ../values.yaml
+userinfo: user-info.yaml
+results:
+  - policy: alveola-ci-deployer
+    kind: Deployment
+    resources: [chart-server]
+    result: pass
+  - policy: alveola-ci-deployer
+    kind: Job
+    resources: [chart-migrate]
+    result: pass
+  - policy: alveola-ci-deployer
+    kind: Deployment
+    resources:
+      - foreign-image
+      - lookalike-registry
+      - backup-secret-env
+      - ca-secret-projected
+      - superuser-secret-key-ref
+      - operator-service-account
+      - host-path
+      - privileged
+    result: fail
+  - policy: alveola-ci-deployer
+    kind: Job
+    resources: [foreign-init]
+    result: fail

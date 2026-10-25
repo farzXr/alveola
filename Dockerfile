@@ -10,7 +10,12 @@
 # Сборка выполняется на платформе сборщика и кросс-компилируется под
 # целевую (TARGETOS/TARGETARCH задаёт BuildKit): на Mac с Apple Silicon
 # образ для linux/amd64 собирается без эмуляции.
-FROM --platform=$BUILDPLATFORM golang:1.27 AS build
+# Выпуск Go — точный (R1.8.1): golang:1.27 указывал бы на тот выпуск, что
+# закэширован у сборщика, а исправления бюллетеней (GO-2026-6599…6617 —
+# go1.27.2, GO-2026-6809 — go1.27.3) приходят патч-выпусками. Версия
+# совпадает со строкой toolchain в go.mod; образ golang задаёт
+# GOTOOLCHAIN=local и её не читает.
+FROM --platform=$BUILDPLATFORM golang:1.27.3 AS build
 
 WORKDIR /src
 

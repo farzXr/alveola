@@ -129,7 +129,7 @@ func (s *Service) GetHistory(ctx context.Context, req port.GetHistoryRequest) (p
 			for _, p := range points {
 				versions = append(versions, p.AQIFormulaVersion)
 			}
-		default:
+		case domain.ResolutionHour, domain.ResolutionDay:
 			points, err := s.reader.Aggregated(ctx, req.TenantID, req.DeviceID, res, effective, to, maxPoints+1)
 			if err != nil {
 				return port.GetHistoryResponse{}, err

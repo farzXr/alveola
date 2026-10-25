@@ -341,6 +341,8 @@ func TestSchemathesis(t *testing.T) {
 			r.CompletedAt, r.ExportURI, r.ExportExpiresAt = requestedAt.Add(time.Hour), "s3://exports/k.zip", requestedAt.Add(7*24*time.Hour)
 		case tenantport.DataRequestFailed:
 			r.CompletedAt, r.FailureReason = requestedAt.Add(time.Hour), "хранилище недоступно"
+		case tenantport.DataRequestPending, tenantport.DataRequestInProgress, tenantport.DataRequestCompleted:
+			// Незавершённая (и завершённая удалением) заявка — без ссылки и причины.
 		}
 		return r
 	}

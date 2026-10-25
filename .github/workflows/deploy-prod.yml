@@ -18,9 +18,10 @@
 # rollback и finalize — то же окружение prod, без проверок staging.
 #
 # Ключи S3 копий и административный kubeconfig здесь не нужны и не
-# используются (NFR-SEC-3, R0.0.4): только kubeconfig ci-deployer — Role
-# без чтения Secret (в staging — один Secret load-staging с ключами
-# синтетического стенда для подготовки нагрузки).
+# используются (NFR-SEC-3, R0.0.4): только Role ci-deployer без чтения
+# Secret (в staging — один Secret load-staging с ключами синтетического
+# стенда для подготовки нагрузки); с R1.8.1 — по OIDC-токену задания
+# окружения, без бессрочного токена в секретах GitHub.
 
 name: deploy-prod
 
@@ -42,6 +43,9 @@ permissions:
   contents: read
   # Чтение результатов прогонов ci (условие E2E в staging).
   actions: read
+  # OIDC-токен задания — учётные данные кластера (R1.8.1, M-65;
+  # scripts/ci-kube-token.sh) вместо секрета KUBE_CONFIG.
+  id-token: write
 
 # Выкаты и операции со слотами не идут параллельно и не отменяют друг
 # друга: прерванный helm upgrade оставил бы выпуск в pending-upgrade.
@@ -79,13 +83,13 @@ jobs:
             --jq '.jobs[] | select(.name == "E2E в staging") | .conclusion')"
           [[ "$e2e" == "success" ]] || { echo "E2E в staging: ${e2e:-не выполнялось}"; exit 1; }
           echo "ci ${run}: E2E в staging — success"
-      - name: kubeconfig staging
+      - name: kubeconfig staging (OIDC задания)
         env:
-          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          KUBE_API_SERVER: ${{ vars.KUBE_API_SERVER }}
+          KUBE_CA_DATA: ${{ vars.KUBE_CA_DATA }}
+          KUBE_OIDC_AUDIENCE: ${{ vars.KUBE_OIDC_AUDIENCE }}
         run: |
-          install -d -m 700 "$RUNNER_TEMP/kube"
-          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
-          chmod 600 "$RUNNER_TEMP/kube/config"
+          scripts/ci-kubeconfig.sh "$RUNNER_TEMP/kube/config"
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
       - name: Образ staging — этого коммита; дайджест
         id: image
@@ -98,6 +102,24 @@ jobs:
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "дайджест образа не прочитан: $id"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "образ $image, дайджест $digest"
+      # Подпись и перечень состава образа staging — от ci.yml ветки main
+      # (R1.8.1): та же проверка, что выполнит политика допуска prod, но
+      # до нагрузки и одобрения, а не отказом подов при выкате.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Вход в реестр
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ secrets.REGISTRY_URL }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+      - run: make tool-cosign
+      - name: Подпись образа
+        env:
+          IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/alveola
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: make verify-image
 
   load-staging:
     name: Нагрузка в staging
@@ -125,13 +147,13 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: kubeconfig staging
+      - name: kubeconfig staging (OIDC задания)
         env:
-          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          KUBE_API_SERVER: ${{ vars.KUBE_API_SERVER }}
+          KUBE_CA_DATA: ${{ vars.KUBE_CA_DATA }}
+          KUBE_OIDC_AUDIENCE: ${{ vars.KUBE_OIDC_AUDIENCE }}
         run: |
-          install -d -m 700 "$RUNNER_TEMP/kube"
-          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
-          chmod 600 "$RUNNER_TEMP/kube/config"
+          scripts/ci-kubeconfig.sh "$RUNNER_TEMP/kube/config"
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
       - name: port-forward PostgreSQL, приложение, Mailpit, EMQX, step-ca
         run: |
@@ -182,8 +204,8 @@ jobs:
     needs: [gate, load-staging]
     runs-on: ubuntu-24.04
     # Окружение prod: Required reviewers (не автор изменения; при одном
-    # исполнителе — отступление по риску R-8, R0.0.4, шаг 7) и его секрет
-    # KUBE_CONFIG — kubeconfig ci-deployer кластера prod.
+    # исполнителе — отступление по риску R-8, R0.0.4, шаг 7); учётная
+    # запись — OIDC «repo:<репозиторий>:environment:prod» (R1.8.1).
     environment: prod
     env:
       IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/alveola
@@ -198,13 +220,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make tool-helm
-      - name: kubeconfig prod
+      - name: kubeconfig prod (OIDC задания)
         env:
-          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          KUBE_API_SERVER: ${{ vars.KUBE_API_SERVER }}
+          KUBE_CA_DATA: ${{ vars.KUBE_CA_DATA }}
+          KUBE_OIDC_AUDIENCE: ${{ vars.KUBE_OIDC_AUDIENCE }}
         run: |
-          install -d -m 700 "$RUNNER_TEMP/kube"
-          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
-          chmod 600 "$RUNNER_TEMP/kube/config"
+          scripts/ci-kubeconfig.sh "$RUNNER_TEMP/kube/config"
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
       - name: Синее-зелёное развёртывание (deploy → smoke → switch)
         run: make deploy-prod
@@ -225,13 +247,13 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make tool-helm
-      - name: kubeconfig prod
+      - name: kubeconfig prod (OIDC задания)
         env:
-          KUBE_CONFIG: ${{ secrets.KUBE_CONFIG }}
+          KUBE_API_SERVER: ${{ vars.KUBE_API_SERVER }}
+          KUBE_CA_DATA: ${{ vars.KUBE_CA_DATA }}
+          KUBE_OIDC_AUDIENCE: ${{ vars.KUBE_OIDC_AUDIENCE }}
         run: |
-          install -d -m 700 "$RUNNER_TEMP/kube"
-          printf '%s' "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kube/config"
-          chmod 600 "$RUNNER_TEMP/kube/config"
+          scripts/ci-kubeconfig.sh "$RUNNER_TEMP/kube/config"
           echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
       - name: make prod-${{ inputs.action }}
         env:
