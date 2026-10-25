@@ -143,3 +143,24 @@ patches:
       - op: replace
         path: /spec/dnsNames/0
         value: mqtt.alveola.ru
+  # Kafka (R2.2.1): staging — минимальный размер узлов; prod — объём по
+  # потоку телеметрии за 7 суток хранения с RF=3 и память под страничный
+  # кэш журналов (13a-technology-stack.md, раздел 4.1.1).
+  - target:
+      group: kafka.strimzi.io
+      kind: KafkaNodePool
+      name: kafka
+    patch: |-
+      - op: replace
+        path: /spec/storage/volumes/0/size
+        value: 100Gi
+      - op: replace
+        path: /spec/resources
+        value:
+          requests: {cpu: "1", memory: 4Gi}
+          limits: {memory: 4Gi}
+      - op: replace
+        path: /spec/jvmOptions
+        value:
+          -Xms: 2g
+          -Xmx: 2g

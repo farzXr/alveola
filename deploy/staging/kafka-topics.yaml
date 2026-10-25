@@ -1,0 +1,276 @@
+# Топики шины (R2.2.1) — ресурсы KafkaTopic, их создаёт и сверяет topic
+# operator кластера alveola (kafka.yaml). Имя ресурса — имя топика
+# (06-data-contracts.md, раздел 3; точки в имени объекта Kubernetes
+# допустимы). Топик, которого нет здесь, не существует: автосоздание у
+# брокеров выключено. Удаление ресурса удаляет топик с данными.
+#
+# Параметры — 13a-technology-stack.md, раздел 4.1.1: RF=3,
+# min.insync.replicas=2, zstd; 12 разделов у телеметрии, 6 — у alerts.events
+# и device.*. Решение реализации: у прочих доменных событий
+# (tenant.*, rules.changed, site.lifecycle.changed, notifications.requested,
+# usage.threshold.reached) — 3 раздела, потому что их поток — единицы
+# событий в минуту на всю платформу, а порядок внутри организации
+# обеспечивает ключ, а не число разделов; разделов не меньше числа узлов —
+# лидеры распределены по всем трём. Число разделов только растёт
+# (увеличение меняет раздел ключа — порядок нарушается на время перехода),
+# поэтому начальное значение взято с запасом там, где поток велик.
+#
+# Очереди неразобранных сообщений *.dlq.v1 — R2.2.4.
+---
+# Сырые показания из MQTT (мост MQTT → Kafka, R2.2.5) → Telemetry Ingestion.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: telemetry.raw.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 12
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Проверенные показания: Monitoring & Rules, ClickHouse Sink, Device Runtime.
+# 7 суток — окно переигрывания при восстановлении ClickHouse (12-deployment-plan.md, раздел 4.1).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: telemetry.validated.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 12
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Подключение и отключение устройств (вебхук EMQX) → Device Runtime.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.presence.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 6
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Признак живости раз в 30 с → Device Runtime. Сутки, а не 7: потеря
+# отдельного признака безвредна (06, раздел 3.8), переигрывать его незачем.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.heartbeat.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 6
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 86400000
+---
+# Device Runtime → Monitoring & Rules.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.status.changed.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 6
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Device Identity → Ingestion, Runtime, Provisioning, Monitoring & Rules, Gateway.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.binding.changed.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 6
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Отзыв сертификата (Provisioning через outbox devices) → Device Identity, Runtime.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.certificate.revoked.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 6
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Команды устройству (Device Runtime) → Device Identity.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.command.changed.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 6
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Monitoring & Rules → Notifications; ключ alert_id.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: alerts.events.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 6
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Monitoring & Rules → Monitoring & Rules (все реплики), Tenant Management.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: rules.changed.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Tenant Management → Device Identity, Notifications, Scheduler, Gateway.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: tenant.status.changed.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Tenant Management → Identity, Notifications, Gateway.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: tenant.member.changed.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Tenant Management → Device Identity, Monitoring & Rules, Gateway.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: site.lifecycle.changed.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Запрос выгрузки или удаления данных (Tenant Management) → Scheduler.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: tenant.data-request.created.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Порог тарифа (Tenant, Device Identity, Monitoring & Rules) → Notifications.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: usage.threshold.reached.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
+# Системные письма (Tenant Management, Identity) → Notifications.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: notifications.requested.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000

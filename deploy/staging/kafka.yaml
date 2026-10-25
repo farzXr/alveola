@@ -1,0 +1,219 @@
+# Kafka (R2.2.1): кластер alveola оператора Strimzi 1.3.0 в пространстве
+# имён telemetry (12-deployment-plan.md, раздел 1.1) — Kafka 4.3.1 в
+# режиме KRaft, без ZooKeeper (в Strimzi 1.x его нет вовсе).
+#
+# Узлы — один пул kafka из трёх узлов с обеими ролями (контроллер и
+# брокер): по узлу на зону ru-6a/b/c (R2.0.1, раздел 1.4). Отдельные пулы
+# контроллеров и брокеров дали бы шесть подов при той же устойчивости к
+# отказу зоны: кворум контроллеров из трёх переживает потерю одного, а
+# реплики раздела (RF=3, min.insync.replicas=2) — потерю одного брокера.
+# Пулы разделяются, когда нагрузка брокеров начнёт мешать контроллерам
+# (признак — задержка фиксации метаданных), без пересоздания кластера.
+#
+# Зоны: rack.topologyKey — Kafka получает зону узла как broker.rack и
+# раскладывает реплики раздела по разным зонам; ограничение
+# topologySpreadConstraints не даёт планировщику поставить два узла
+# Kafka в одну зону (тогда отказ зоны унёс бы две реплики из трёх и
+# запись с acks=all встала бы).
+#
+# Слушатель клиентов один — tls (9093): TLS с сертификатом кластерного
+# центра Strimzi и SCRAM-SHA-512; права — simple (ACL), без ACL нет
+# доступа ни к чему (allow.everyone.if.no.acl.found по умолчанию false).
+# Принципалы и их ACL — kafka-users.yaml, топики — kafka-topics.yaml;
+# оба вида ресурсов исполняет entity operator этого кластера.
+#
+# Метка istio.io/dataplane-mode: none (R2.0.2, раздел «Состав mesh»):
+# Kafka — хранилище со своими TLS и аутентификацией, сетка его соединения
+# не перехватывает.
+#
+# Оператор ставит install.sh (чарт strimzi-kafka-operator, пространство
+# имён strimzi, watchNamespaces: [telemetry]).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: kafka
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  replicas: 3
+  roles:
+    - controller
+    - broker
+  storage:
+    type: jbod
+    volumes:
+      # Журнал метаданных KRaft — на том же томе, что разделы
+      # (kraftMetadata: shared): отдельный том на узел не нужен при
+      # трёх узлах с общей ролью.
+      - id: 0
+        type: persistent-claim
+        size: 20Gi
+        kraftMetadata: shared
+        # Том переживает удаление кластера: потеря тома — потеря данных
+        # окна восстановления ClickHouse (7 суток telemetry.validated).
+        deleteClaim: false
+  resources:
+    requests: {cpu: 250m, memory: 1Gi}
+    limits: {memory: 1Gi}
+  # Куча — половина памяти контейнера: остальное — страничный кэш
+  # журналов разделов и память вне кучи (буферы сети, native).
+  jvmOptions:
+    -Xms: 512m
+    -Xmx: 512m
+  template:
+    pod:
+      metadata:
+        labels:
+          istio.io/dataplane-mode: none
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/pool-name: kafka
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: alveola
+  namespace: telemetry
+spec:
+  kafka:
+    version: 4.3.1
+    metadataVersion: 4.3-IV0
+    rack:
+      topologyKey: topology.kubernetes.io/zone
+    listeners:
+      - name: tls
+        port: 9093
+        type: internal
+        tls: true
+        authentication:
+          type: scram-sha-512
+        # Входящие на слушатель клиентов (политику генерирует оператор):
+        # поды приложения в gateway (до выделения сервисов R2.5 — один
+        # монолит). Межузловые порты 9090/9091 оператор открывает только
+        # узлам Kafka, entity operator и самому оператору.
+        networkPolicyPeers:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: gateway
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: alveola
+    authorization:
+      type: simple
+    config:
+      # Подтверждённая запись (acks=all) переживает потерю одного узла
+      # из трёх: раздел принимает запись, пока в ISR не меньше двух реплик
+      # (NFR-REL-1; 12-deployment-plan.md, раздел 3).
+      default.replication.factor: 3
+      min.insync.replicas: 2
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+      # Топик создаётся только ресурсом KafkaTopic (kafka-topics.yaml):
+      # опечатка в имени топика у производителя — ошибка, а не новый
+      # топик с одной репликой по умолчанию.
+      auto.create.topics.enable: false
+      # Выбор лидера из реплик вне ISR потерял бы подтверждённые записи.
+      unclean.leader.election.enable: false
+      # Потребитель читает с реплики своей зоны (client.rack), а не только
+      # с лидера: межзонный трафик дороже внутризонного.
+      replica.selector.class: org.apache.kafka.common.replica.RackAwareReplicaSelector
+  entityOperator:
+    # Топики — ресурсы KafkaTopic, принципалы — KafkaUser; оба
+    # оператора следят за пространством имён кластера (telemetry).
+    topicOperator:
+      resources:
+        requests: {cpu: 50m, memory: 256Mi}
+        limits: {memory: 256Mi}
+    userOperator:
+      resources:
+        requests: {cpu: 50m, memory: 256Mi}
+        limits: {memory: 256Mi}
+    template:
+      pod:
+        metadata:
+          labels:
+            istio.io/dataplane-mode: none
+---
+# Исходящие узлов Kafka (запрет по умолчанию — networkpolicy.yaml,
+# default-deny-egress): DNS; межузловые порты — контроллер KRaft (9090) и
+# репликация (9091); API Kubernetes — контейнер инициализации читает
+# метку зоны своего узла для broker.rack (адрес API — вне подов: у k3s
+# порт 6443 узла, у управляемых кластеров — 443). Входящие открывает
+# политика, которую генерирует оператор (alveola-network-policy-kafka).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-kafka-egress
+  namespace: telemetry
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/cluster: alveola
+      strimzi.io/kind: Kafka
+      strimzi.io/name: alveola-kafka
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9090
+        - port: 9091
+    - ports:
+        - port: 443
+        - port: 6443
+---
+# Исходящие entity operator: DNS; узлы Kafka на порту репликации 9091 (он
+# подключается к нему с сертификатом кластерного центра); API Kubernetes —
+# ресурсы KafkaTopic, KafkaUser и секреты принципалов.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-kafka-entity-operator-egress
+  namespace: telemetry
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/cluster: alveola
+      strimzi.io/name: alveola-entity-operator
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9091
+    - ports:
+        - port: 443
+        - port: 6443

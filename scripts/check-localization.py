@@ -65,6 +65,7 @@ SKIP_KEYS = {"metadata", "image", "apiVersion", "kind", "imagePullPolicy"}
 
 # Ключи, значения которых похожи на имя узла, но называют файл, объект или
 # группу API: subPath, ключ Secret, fieldPath, имя модуля оператора.
+# Параметры Kafka `*.class` называют класс Java (R2.2.1).
 NAME_KEYS = {"name", "key", "subPath", "path", "fieldPath", "group", "apiGroup", "apiGroups"}
 
 URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s\"'`<>]+")
@@ -108,7 +109,7 @@ def hosts_in(value, key=""):
         m = HOSTPORT_RE.match(line.strip())
         if m:
             yield m.group(1)
-        elif key not in NAME_KEYS and BARE_HOST_RE.match(line.strip()):
+        elif key not in NAME_KEYS and not key.endswith(".class") and BARE_HOST_RE.match(line.strip()):
             yield line.strip()
 
 
@@ -162,6 +163,7 @@ data:
   bare: smtp.alveola.ru
   version: 1.27.3
   mount: {subPath: emqx.conf, key: ca.crt, group: cert-manager.io}
+  replica.selector.class: org.apache.kafka.common.replica.RackAwareReplicaSelector
 """
 SELF_TEST_BAD = {
     "внешний S3": "s3: https://s3.eu-central-1.amazonaws.com/bucket",
@@ -171,6 +173,7 @@ SELF_TEST_BAD = {
     "публичный IP": "otel: http://8.8.8.8:4318",
     "похожее имя кластера": "api: https://x.svc.example.com/",
     "узел без схемы и порта": "s3: s3.amazonaws.com",
+    "адрес в параметре класса": "foo.class: https://kafka.example.com/",
 }
 
 

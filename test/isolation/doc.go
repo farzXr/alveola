@@ -16,7 +16,7 @@
 //	шаг 4 (неразличимость тела)          assertIndistinguishable (stack_test.go)
 //	шаг 4 (неразличимость времени)       step4_timing_test.go, timing_test.go
 //	шаг 5 (хранилище, BYPASSRLS)         step5_storage_test.go
-//	шаг 6 (шина: топики и потребители)   step6_bus_test.go
+//	шаг 6 (шина: топики и потребители)   step6_bus_test.go; Kafka — step6_kafka_test.go (R2.2.1)
 //	шаг 7 (слои защиты по отдельности)   step7_layers_test.go, mutate-isolation.sh
 //	шаг 8 (утечка через пул)             step8_pool_test.go
 //	шаг 9 (реестр служебных ролей)       step9_registry_test.go

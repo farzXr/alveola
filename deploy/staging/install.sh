@@ -11,7 +11,8 @@
 # Kyverno и политики deploy/policy; пространства имён по
 # 12-deployment-plan.md, раздел 1.1, и ArgoCD (R2.1.1); сервисная сетка
 # Istio ambient, OpenBao и External Secrets Operator — секреты окружения
-# хранит OpenBao (R2.1.4). Выполняет администратор
+# хранит OpenBao (R2.1.4); шина событий (R2.2.1): оператор Strimzi и
+# кластер Kafka. Выполняет администратор
 # кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
 # нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
@@ -30,7 +31,8 @@
 #   deploy/staging/namespaces.yaml, имена постоянны: gateway —
 #   приложение, identity — Keycloak и Permify, devices — EMQX,
 #   platform-services — step-ca, data — хранилища и копии,
-#   notifications — SMTP-заглушка staging. Каждый Secret и ConfigMap
+#   notifications — SMTP-заглушка staging, telemetry — Kafka (R2.2.1;
+#   оператор Strimzi — в собственном пространстве имён strimzi). Каждый Secret и ConfigMap
 #   создаётся в пространстве имён того, кто его читает (ns_of ниже).
 #   До запуска в gateway должен быть секрет забора образов registry-pull
 #   (R0.0.4, шаг 6; namespaces.yaml применяется командой из
@@ -180,6 +182,10 @@ ISTIO_SHA256="b32bba09bc6138d738fd19a09ef6d0fcdd5c5c013efeb72969663c24a2bddd47"
 ISTIO_HUB="${ISTIO_HUB:-docker.io/istio}"
 ESO_CHART_VERSION="2.14.0"
 OPENBAO_INIT_FILE="${OPENBAO_INIT_FILE:-$HOME/alveola-ops/openbao-init-${BACKUP_ENV:-staging}.json}"
+# Strimzi (R2.2.1): оператор Kafka 1.3.0 (Kafka 4.3.x, только API
+# kafka.strimzi.io/v1); кластер, топики и принципалы — deploy/staging/kafka*.yaml.
+STRIMZI_VERSION="1.3.0"
+NS_TELEMETRY=telemetry
 
 BACKUP_ENV="${BACKUP_ENV:-staging}"
 BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-https://s3.ru-3.storage.selcloud.ru}"
@@ -298,6 +304,17 @@ if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
     helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno/ \
         --version "$KYVERNO_CHART_VERSION" -n kyverno --create-namespace \
         -f "$ROOT/deploy/policy/kyverno-values.yaml" --wait --timeout 10m
+
+    log "Strimzi $STRIMZI_VERSION"
+    # CRD — отдельно и server-side (helm ставит CRD только при первой
+    # установке и не обновляет их, а объём CRD превышает предел аннотации
+    # client-side apply); оператор следит только за пространством имён
+    # кластера Kafka.
+    kubectl apply --server-side --force-conflicts -f \
+        "https://github.com/strimzi/strimzi-kafka-operator/releases/download/${STRIMZI_VERSION}/strimzi-crds-${STRIMZI_VERSION}.yaml"
+    helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator \
+        --version "$STRIMZI_VERSION" -n strimzi --create-namespace --skip-crds \
+        --set "watchNamespaces={$NS_TELEMETRY}" --wait --timeout 5m
 
     log "ArgoCD (чарт ${ARGOCD_CHART_VERSION})"
     helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
@@ -1115,6 +1132,11 @@ fi
 log "ожидание готовности"
 kubectl -n "$NS_DATA" wait cluster.postgresql.cnpg.io/alveola-pg --for=condition=Ready --timeout=600s
 kubectl -n "$NS_DEVICES" rollout status statefulset/emqx --timeout=300s
+# Kafka (R2.2.1): Ready — все узлы в кворуме и entity operator работает;
+# топики и принципалы — их собственные условия Ready.
+kubectl -n "$NS_TELEMETRY" wait kafka.kafka.strimzi.io/alveola --for=condition=Ready --timeout=900s
+kubectl -n "$NS_TELEMETRY" wait kafkatopic.kafka.strimzi.io --all --for=condition=Ready --timeout=300s
+kubectl -n "$NS_TELEMETRY" wait kafkauser.kafka.strimzi.io --all --for=condition=Ready --timeout=300s
 kubectl -n "$NS_DATA" rollout status statefulset/redis --timeout=300s
 kubectl -n "$NS_PLATFORM" rollout status statefulset/openbao --timeout=300s
 kubectl -n "$NS_IDENTITY" wait gateway/waypoint --for=condition=Programmed --timeout=300s

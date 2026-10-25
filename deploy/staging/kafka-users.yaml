@@ -1,0 +1,474 @@
+# Принципалы шины (R2.2.1) — ресурсы KafkaUser, их исполняет user operator
+# кластера alveola (kafka.yaml): учётная запись SCRAM-SHA-512 с паролем в
+# Secret одноимённого принципала (пространство имён telemetry) и ACL.
+#
+# Принципал — ограниченный контекст (06-data-contracts.md, раздел 3;
+# 12-deployment-plan.md, раздел 1.1): у каждого — чтение только тех
+# топиков, потребителем которых он назван, и запись только тех, которых он
+# производитель (NFR-SEC-2: принцип наименьших привилегий). До выделения
+# сервисов (R2.5) все принципалы работают в одном процессе монолита:
+# публикатор каждой исходящей таблицы и каждая подписка подключаются к
+# Kafka своим принципалом (R2.2.2), поэтому граница прав та же, что после
+# выделения.
+#
+# Группы потребителей — префиксом по имени получателя (consumer_group,
+# 00-conventions.md, раздел 11): notification.alerts, notification.members, …
+# у Notifications. Чужая группа недоступна: присоединиться к группе
+# monitoring.readings и забрать её разделы Notifications не может.
+#
+# Шаг 6 набора изоляции (test/isolation/step6_kafka_test.go) применяет
+# этот файл к брокеру testcontainers и проверяет отказ: Notifications не
+# читает telemetry.*.
+#
+# Принципалы реестра схем (R2.2.3) и Kafka Connect (R2.2.5) добавляются
+# своими задачами; права на *.dlq.v1 — R2.2.4.
+---
+# Telemetry Ingestion: конвейер приёма (telemetry.raw → telemetry.validated),
+# ClickHouse Sink и кэш привязок (группы telemetry.ingestion, ingestion.*).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: telemetry-ingestion
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: telemetry.raw.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: telemetry.validated.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: telemetry.validated.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: group
+          name: telemetry.
+          patternType: prefix
+        operations: [Read]
+      - resource:
+          type: group
+          name: ingestion.
+          patternType: prefix
+        operations: [Read]
+---
+# Device Runtime: присутствие, признак живости, привязки, отзывы сертификатов;
+# публикует статусы и команды (outbox runtime).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: device-runtime
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: device.presence.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.heartbeat.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: telemetry.validated.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.certificate.revoked.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.status.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.command.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: group
+          name: runtime.
+          patternType: prefix
+        operations: [Read]
+---
+# Device Identity (реестр устройств): публикатор outbox devices — привязки,
+# отзывы сертификатов (их пишет в ту же таблицу Provisioning), пороги тарифа;
+# потребитель статуса организации, жизненного цикла площадки, отзывов, команд.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: device-registry
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: tenant.status.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.certificate.revoked.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.command.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.certificate.revoked.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: usage.threshold.reached.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: group
+          name: device.
+          patternType: prefix
+        operations: [Read]
+---
+# Device Provisioning: отзыв сертификата при отвязке (device.binding.changed).
+# Своих топиков не пишет: событие отзыва уходит через outbox devices.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: device-provisioning
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: device.binding.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: provisioning.
+          patternType: prefix
+        operations: [Read]
+---
+# Monitoring & Rules: оценка порогов по проверенным показаниям и статусам;
+# публикует тревоги, инвалидацию правил и пороги тарифа (outbox rules).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: monitoring-rules
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: telemetry.validated.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.status.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: rules.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: alerts.events.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: rules.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: usage.threshold.reached.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: group
+          name: monitoring.
+          patternType: prefix
+        operations: [Read]
+---
+# Notifications: тревоги, системные письма, исключение участника, статус
+# организации, пороги тарифа. Показаний (telemetry.*) не читает — шаг 6 набора
+# изоляции (10-test-strategy.md, раздел 2.1).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: notifications
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: alerts.events.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: notifications.requested.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.member.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: usage.threshold.reached.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: notification.
+          patternType: prefix
+        operations: [Read]
+---
+# Tenant Management: публикатор outbox tenants; читает rules.changed (счётчик
+# правил площадки, FR-59).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: tenant-management
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: rules.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.member.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.data-request.created.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: usage.threshold.reached.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: notifications.requested.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: group
+          name: tenant.
+          patternType: prefix
+        operations: [Read]
+---
+# Identity & Access: исключение участника (tenant.member.changed); системные
+# письма (notifications.requested, 06-data-contracts.md, раздел 3).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: identity
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: tenant.member.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: notifications.requested.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: group
+          name: identity.
+          patternType: prefix
+        operations: [Read]
+---
+# Gateway: инвалидация кэшей решений и контекста организации.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: gateway
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: tenant.member.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: gateway.
+          patternType: prefix
+        operations: [Read]
+---
+# Scheduler: сроки хранения по статусу организации, запросы выгрузки и удаления.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: scheduler
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: tenant.status.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.data-request.created.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: group
+          name: scheduler.
+          patternType: prefix
+        operations: [Read]

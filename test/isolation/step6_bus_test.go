@@ -40,8 +40,10 @@ import (
 //     организации, которая его произвела.
 //
 // Попытка чтения топика показаний принципалом сервиса оповещений
-// (формулировка шага для Kafka) проверяется с появлением шины и
-// принципалов на R2 (R2.1); на R0 её предмета нет.
+// (формулировка шага для Kafka) — step6_kafka_test.go (R2.2.1): права
+// принципалов Kafka из манифеста kafka-users.yaml на брокере
+// testcontainers. Этот тест остаётся для внутрипроцессной шины
+// (bus.driver: inproc — dev и тесты модулей).
 func TestStep6_BusDeliversOnlySubscribedTopicsWithProducerTenant(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, 8)
