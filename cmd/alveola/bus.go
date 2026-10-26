@@ -1,0 +1,102 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+
+	gatewaybus "alveola/internal/gateway/adapter/bus"
+	"alveola/internal/gateway/app/tenantctx"
+	"alveola/internal/platform/clock"
+	"alveola/internal/platform/config"
+	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/msgbus/kafka"
+	"alveola/internal/platform/outbox"
+	"alveola/internal/platform/pg"
+)
+
+// EventBus — шина событий процесса serve: внутрипроцессная (R0.2.9) или
+// Kafka (R2.2.2), по bus.driver. Модули получают из неё публикатор своей
+// исходящей таблицы и регистрируют подписки — объявления портов в app от
+// драйвера не зависят.
+type EventBus interface {
+	msgbus.Subscriber
+	Publisher(t outbox.Table) (msgbus.Publisher, error)
+	Run(ctx context.Context) error
+}
+
+// newEventBus — шина по bus.driver.
+func newEventBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.FailedMessages,
+	logger *slog.Logger) (EventBus, error) {
+	if cfg.Bus.Driver != "kafka" {
+		return inproc.New(pool, clk, inproc.Options{DeadLetters: dlq, Logger: logger, MaxWorkers: cfg.Bus.MaxWorkers})
+	}
+	opts := kafka.Options{
+		Brokers:           cfg.Kafka.Brokers,
+		TablePrincipals:   kafkaTablePrincipals,
+		ConsumerPrincipal: kafkaConsumerPrincipal,
+		DeadLetters:       dlq,
+		Producer:          "alveola/" + version,
+		AutoCreateTopics:  cfg.Kafka.AutoCreateTopics,
+		Logger:            logger,
+	}
+	if cfg.Kafka.CAFile != "" {
+		var err error
+		if opts.TLS, err = kafka.TLSConfig(cfg.Kafka.CAFile); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Kafka.CredentialsDir != "" {
+		opts.Credentials = kafka.FileCredentials(cfg.Kafka.CredentialsDir)
+	}
+	return kafka.New(pool, clk, opts)
+}
+
+// kafkaTablePrincipals — принципал Kafka публикатора исходящей таблицы:
+// ограниченный контекст — владелец таблицы, у которого право записи в её
+// топики (deploy/staging/kafka-users.yaml, R2.2.1).
+var kafkaTablePrincipals = map[outbox.Table]string{
+	tenantsOutbox:   "tenant-management",
+	devicesOutbox:   "device-registry",
+	rulesOutbox:     "monitoring-rules",
+	ingestionOutbox: "telemetry-ingestion",
+	runtimeOutbox:   "device-runtime",
+}
+
+// kafkaConsumerPrefixes — принципал подписки по префиксу имени
+// потребителя: префикс — тот же, что у права на группы принципала
+// (kafka-users.yaml), поэтому подписка с чужим префиксом не получила бы
+// и группу.
+var kafkaConsumerPrefixes = []struct{ prefix, principal string }{
+	{"notification.", "notifications"},
+	{"monitoring.", "monitoring-rules"},
+	{"telemetry.", "telemetry-ingestion"},
+	{"ingestion.", "telemetry-ingestion"},
+	{"runtime.", "device-runtime"},
+	{"device.", "device-registry"},
+	{"provisioning.", "device-provisioning"},
+	{"tenant.", "tenant-management"},
+	{"identity.", "identity"},
+	{"gateway.", "gateway"},
+	{"scheduler.", "scheduler"},
+}
+
+func kafkaConsumerPrincipal(consumer string) (string, bool) {
+	for _, p := range kafkaConsumerPrefixes {
+		if strings.HasPrefix(consumer, p.prefix) {
+			return p.principal, true
+		}
+	}
+	return "", false
+}
+
+// newGatewayTenantStatus — сброс процессного кэша состояния организации
+// на каждой реплике по tenant.status.changed (EN-R2.2b, R2.2.2).
+func newGatewayTenantStatus(binder *tenantctx.Binder, bus EventBus) (*gatewaybus.TenantStatus, error) {
+	s := gatewaybus.NewTenantStatus(binder)
+	if err := bus.Subscribe(s.Subscription()); err != nil {
+		return nil, err
+	}
+	return s, nil
+}

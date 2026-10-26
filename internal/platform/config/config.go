@@ -55,9 +55,11 @@ type Config struct {
 	// FCM — канал push приложения Android через Firebase Cloud Messaging
 	// (R2.7.3).
 	FCM FCM `koanf:"fcm"`
-	// Bus — внутрипроцессная шина событий (R0.2.9; размер пула
-	// обработчиков — R0.10.3).
+	// Bus — шина событий: внутрипроцессная (R0.2.9; размер пула
+	// обработчиков — R0.10.3) или Kafka (R2.2.2).
 	Bus Bus `koanf:"bus"`
+	// Kafka — подключение шины к Kafka при bus.driver=kafka (R2.2.2).
+	Kafka Kafka `koanf:"kafka"`
 	// Provisioning — точка входа устройств device.<домен> (R1.1.2).
 	Provisioning Provisioning `koanf:"provisioning"`
 	// ObjectStore — S3-совместимое объектное хранилище (R1.2.1).
@@ -385,9 +387,13 @@ type FCM struct {
 	BaseURL string `koanf:"base_url" validate:"required,url"`
 }
 
-// Bus — внутрипроцессная шина событий R0–R1 (outbox и очередь river,
-// R0.2.9).
+// Bus — шина событий (msgbus): внутрипроцессная R0–R1 (outbox и очередь
+// river, R0.2.9) либо Kafka (R2.2.2). Модули объявлений не меняют —
+// реализацию порта выбирает сборка приложения.
 type Bus struct {
+	// Driver — реализация шины: inproc (по умолчанию: dev, тесты модулей,
+	// R0–R1) или kafka (R2: staging и prod; раздел kafka).
+	Driver string `koanf:"driver" validate:"oneof=inproc kafka"`
 	// MaxWorkers — одновременно выполняемых доставок событий подписчикам
 	// в процессе. Каждое показание доставляется по меньшей мере двум
 	// подписчикам (запись в ClickHouse и оценка правил), и доставка держит
@@ -397,6 +403,29 @@ type Bus struct {
 	// при 50 — меньше секунды. Обработчик ждёт соединения из пула
 	// pg.max_conns, а не держит своё: пул соединений не увеличивается.
 	MaxWorkers int `koanf:"max_workers" validate:"gte=1,lte=500"`
+}
+
+// Kafka — подключение шины к кластеру Kafka (R2.2.1, R2.2.2). Принципалы
+// Kafka — ограниченные контексты (deploy/staging/kafka-users.yaml):
+// публикатор каждой исходящей таблицы и каждая подписка подключаются своим
+// принципалом SCRAM-SHA-512, пароль которого — файл с именем принципала в
+// каталоге CredentialsDir.
+type Kafka struct {
+	// Brokers — начальные адреса брокеров host:port
+	// (alveola-kafka-bootstrap.telemetry.svc:9093 в кластере).
+	Brokers []string `koanf:"brokers" validate:"dive,hostname_port"`
+	// CAFile — сертификаты кластерного центра Strimzi в PEM: TLS к
+	// брокерам. Файл перечитывается при смене — продление центра (новый
+	// сертификат рядом со старым) не требует перезапуска. Пусто — без TLS
+	// (только dev и тесты).
+	CAFile string `koanf:"ca_file"`
+	// CredentialsDir — каталог паролей принципалов (Secret alveola-kafka,
+	// смонтированный каталогом): файл <принципал> с паролем, читается при
+	// каждой аутентификации. Пусто — без SASL (только dev и тесты).
+	CredentialsDir string `koanf:"credentials_dir"`
+	// AutoCreateTopics — создавать недостающие топики (только dev: брокер
+	// compose). В кластере топики — ресурсы KafkaTopic (R2.2.1).
+	AutoCreateTopics bool `koanf:"auto_create_topics"`
 }
 
 // RateLimit — ограничение частоты клиентского API Gateway (R1.3.11;
@@ -677,6 +706,7 @@ func defaults() map[string]any {
 		"otel.sample_ratio":        1.0,
 		"pg.max_conns":             10,
 		"bus.max_workers":          50,
+		"bus.driver":               "inproc",
 		"ratelimit.enabled":        true,
 		"ratelimit.replicas":       2,
 		"mqtt.broker_url":          "mqtt://localhost:1884",

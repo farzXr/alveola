@@ -31,11 +31,14 @@ spec:
           volumeMounts:
             - {name: device-tls, mountPath: /etc/alveola/device-tls, readOnly: true}
             - {name: provisioner, mountPath: /etc/alveola/provisioner, readOnly: true}
+            - {name: kafka, mountPath: /etc/alveola/kafka, readOnly: true}
       volumes:
         - name: device-tls
           secret: {secretName: device-endpoint-tls}
         - name: provisioner
           secret: {secretName: step-ca-provisioner}
+        - name: kafka
+          secret: {secretName: alveola-kafka}
         - name: device-pki
           configMap: {name: device-pki}
 ---

@@ -45,6 +45,8 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Empty(t, cfg.HTTP.WebDir, "веб-клиент в dev — Vite, приложение его не раздаёт")
 	assert.Equal(t, int32(10), cfg.PG.MaxConns)
 	assert.Equal(t, 50, cfg.Bus.MaxWorkers, "обработчики шины выдерживают профиль NFR-PERF-4 (R0.10.3)")
+	assert.Equal(t, "inproc", cfg.Bus.Driver, "шина Kafka включается конфигурацией окружения (R2.2.2)")
+	assert.Empty(t, cfg.Kafka.Brokers)
 	assert.Empty(t, cfg.PG.MigrateDSN.Reveal(), "процессу serve DSN владельца не нужен")
 	assert.Equal(t, 90*24*time.Hour, cfg.Provisioning.CertificateTTL, "сертификат устройства — 90 суток (FR-17c)")
 	assert.Equal(t, "mqtt://localhost:1884", cfg.MQTT.BrokerURL, "слушатель сервисов брокера")
@@ -166,6 +168,13 @@ func TestLoad_FailFast(t *testing.T) {
 		{"пустой DSN", []string{"ALVEOLA_PG__DSN="}, true, "pg.dsn: обязательное значение"},
 		{"размер пула", []string{"ALVEOLA_PG__MAX_CONNS=0"}, true, "pg.max_conns: должно быть не меньше 1"},
 		{"обработчики шины", []string{"ALVEOLA_BUS__MAX_WORKERS=0"}, true, "bus.max_workers: должно быть не меньше 1"},
+		{"неизвестная шина", []string{"ALVEOLA_BUS__DRIVER=nats"}, true, "bus.driver: допустимые значения: inproc kafka"},
+		{"шина Kafka без брокеров", []string{"ALVEOLA_BUS__DRIVER=kafka"}, true, "kafka.brokers: обязательно при bus.driver=kafka"},
+		{"адрес брокера Kafka без порта", []string{"ALVEOLA_BUS__DRIVER=kafka", "ALVEOLA_KAFKA__BROKERS=kafka"}, true, "kafka.brokers[0]: ожидается адрес вида host:port"},
+		{"шина Kafka без TLS и SASL вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_SESSION__COOKIE_NAME=sid",
+			"ALVEOLA_BUS__DRIVER=kafka", "ALVEOLA_KAFKA__BROKERS=kafka:9093"}, true, "kafka.ca_file, kafka.credentials_dir: обязательны вне dev"},
+		{"автосоздание топиков вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_SESSION__COOKIE_NAME=sid",
+			"ALVEOLA_KAFKA__AUTO_CREATE_TOPICS=true"}, true, "kafka.auto_create_topics: только dev"},
 		{"издатель OIDC не URL", []string{"ALVEOLA_OIDC__ISSUER_URL=keycloak/realms/alveola", "ALVEOLA_OIDC__CLIENT_ID=alveola-bff"}, true, "oidc.issuer_url: ожидается абсолютный URL"},
 		{"издатель OIDC без клиента", []string{"ALVEOLA_OIDC__ISSUER_URL=http://localhost:8180/realms/alveola"}, true, "oidc.client_id: обязательное значение, если задано IssuerURL"},
 		{"одна область дважды", []string{"ALVEOLA_OIDC__ISSUER_URL=http://kc/realms/a", "ALVEOLA_OIDC__CLIENT_ID=c",
@@ -259,6 +268,18 @@ func TestLoad_FailFast(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+// Шина Kafka в dev — без TLS и SASL (брокер deploy/compose, R2.2.2); список
+// брокеров — через запятую.
+func TestLoad_KafkaDev(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(environ("ALVEOLA_BUS__DRIVER=kafka", "ALVEOLA_KAFKA__BROKERS=localhost:9092,localhost:9192"))
+	require.NoError(t, err)
+	assert.Equal(t, "kafka", cfg.Bus.Driver)
+	assert.Equal(t, []string{"localhost:9092", "localhost:9192"}, cfg.Kafka.Brokers)
+	assert.Empty(t, cfg.Kafka.CAFile)
+	assert.Empty(t, cfg.Kafka.CredentialsDir)
 }
 
 // Все нарушения перечисляются одной ошибкой.

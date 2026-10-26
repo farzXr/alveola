@@ -185,6 +185,16 @@ spec:
             {{- end }}
             - {name: ALVEOLA_DATALIFECYCLE__BUCKET, value: {{ $root.Values.dataLifecycle.bucket | quote }}}
             {{- end }}
+            {{- if $root.Values.kafka.enabled }}
+            # Шина событий на Kafka (R2.2.2) — только процессу serve: задаче
+            # миграций и публикаторам отношений шина не нужна. CA кластера и
+            # пароли принципалов — Secret kafka.secret (install.sh), файлы
+            # перечитываются: продление CA и смена пароля — без перезапуска.
+            - {name: ALVEOLA_BUS__DRIVER, value: kafka}
+            - {name: ALVEOLA_KAFKA__BROKERS, value: {{ join "," $root.Values.kafka.brokers | quote }}}
+            - {name: ALVEOLA_KAFKA__CA_FILE, value: /etc/alveola/kafka/ca.crt}
+            - {name: ALVEOLA_KAFKA__CREDENTIALS_DIR, value: /etc/alveola/kafka}
+            {{- end }}
           envFrom:
             # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD, ALVEOLA_MQTT__PASSWORD,
             # ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_SMTP__PASSWORD: Secret
@@ -222,7 +232,7 @@ spec:
             {{- toYaml $root.Values.resources | nindent 12 }}
           securityContext:
             {{- include "alveola.containerSecurityContext" $root | nindent 12 }}
-          {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled }}
+          {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled $root.Values.kafka.enabled }}
           volumeMounts:
             {{- if $root.Values.provisioning.enabled }}
             - {name: device-tls, mountPath: /etc/alveola/device-tls, readOnly: true}
@@ -235,8 +245,11 @@ spec:
             {{- if $root.Values.openbao.enabled }}
             - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
             {{- end }}
+            {{- if $root.Values.kafka.enabled }}
+            - {name: kafka, mountPath: /etc/alveola/kafka, readOnly: true}
+            {{- end }}
           {{- end }}
-      {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled }}
+      {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled $root.Values.kafka.enabled }}
       volumes:
         {{- if $root.Values.openbao.enabled }}
         # Токен учётной записи пода для входа в OpenBao (R2.1.4,
@@ -274,6 +287,12 @@ spec:
             items:
               - {key: signing-keys.pem, path: signing-keys.pem}
         {{- end }}
+        {{- end }}
+        {{- if $root.Values.kafka.enabled }}
+        # CA кластера Kafka (ca.crt) и пароли принципалов (файл на
+        # принципала): Secret из Secret-ов Strimzi (install.sh).
+        - name: kafka
+          secret: {secretName: {{ $root.Values.kafka.secret }}}
         {{- end }}
       {{- end }}
 {{- end }}

@@ -82,3 +82,8 @@ firmware:
 # у того же сервисного пользователя, что бакет образов (install.sh).
 dataLifecycle:
   bucket: alveola-exports
+
+# Шина событий на Kafka (R2.2.2): кластер alveola пространства имён
+# telemetry (deploy/staging/kafka.yaml); Secret alveola-kafka — install.sh.
+kafka:
+  enabled: true

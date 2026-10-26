@@ -19,7 +19,6 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto/baokeys"
 	"alveola/internal/platform/jobs"
-	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/objectstore"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
@@ -115,7 +114,7 @@ func newRelationsPurger(cfg config.Config) (datareq.RelationsPurger, error) {
 // журнал уничтожений в том же бакете (key-destructions/). Журнал
 // действий организаций (R2.7.1) — очистка по сроку хранения ролью И-15;
 // удаление журнала организации — в шаге outbox саги.
-func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, src SchedulerSources, exports ExportBucket,
+func newSchedulerJobs(cfg config.Config, pool *pg.Pool, bus EventBus, src SchedulerSources, exports ExportBucket,
 	clk clock.Clock, tel *otel.Telemetry) (*SchedulerJobs, error) {
 	defs := schedulerjobs.Definitions()
 	if err := defs.Validate(); err != nil {

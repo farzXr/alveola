@@ -28,7 +28,6 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
-	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/objectstore"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
@@ -169,7 +168,7 @@ func (p Provisioning) Hook(next http.Handler, logger *slog.Logger) http.Handler 
 // организации с событием device.certificate.revoked (R1.6.2). Корень и
 // ключ провизионера читаются здесь: ошибка — отказ запуска, а не отказ
 // первого выпуска.
-func newProvisioning(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, clk clock.Clock,
+func newProvisioning(cfg config.Config, pool *pg.Pool, bus EventBus, clk clock.Clock,
 	tel *otel.Telemetry) (Provisioning, error) {
 	p := cfg.Provisioning
 	if p.Addr == "" {

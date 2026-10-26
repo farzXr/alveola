@@ -84,7 +84,7 @@ spec:
     - name: allowedSecrets
       expression: >-
         ['registry-pull', 'alveola-app', 'alveola-migrate', 'alveola-publisher',
-         'device-endpoint-tls', 'step-ca-provisioner']
+         'device-endpoint-tls', 'step-ca-provisioner', 'alveola-kafka']
     # Учётные записи подов чарта (serviceaccount.yaml, publishers.yaml);
     # пусто — default у задачи миграций без сетки, alveola-migrate — у неё
     # же в сетке (R2.1.4: по ней waypoint разрешает запись схемы Permify).

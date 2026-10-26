@@ -105,7 +105,6 @@ import (
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
-	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/openbao"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/outbox"
@@ -177,12 +176,13 @@ func newDeadLetters(pool *pg.Pool, cipher *crypto.Cipher, clk clock.Clock) (*msg
 	return msgbus.NewFailedMessages(pool, cipher, clk, nil)
 }
 
-// newBus — внутрипроцессная шина событий (R0.2.9). Модули получают из неё
-// публикатор своей исходящей таблицы (bus.Publisher(outbox.Table(...)))
-// и регистрируют подписки (bus.Subscribe) в своих провайдерах — до
-// запуска App.Run. Число обработчиков — bus.max_workers (R0.10.3).
-func newBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.FailedMessages, logger *slog.Logger) (*inproc.Bus, error) {
-	return inproc.New(pool, clk, inproc.Options{DeadLetters: dlq, Logger: logger, MaxWorkers: cfg.Bus.MaxWorkers})
+// newBus — шина событий: внутрипроцессная (R0.2.9) или Kafka (R2.2.2), по
+// bus.driver (bus.go). Модули получают из неё публикатор своей исходящей
+// таблицы (bus.Publisher(outbox.Table(...))) и регистрируют подписки
+// (bus.Subscribe) в своих провайдерах — до запуска App.Run. Число
+// обработчиков внутрипроцессной шины — bus.max_workers (R0.10.3).
+func newBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.FailedMessages, logger *slog.Logger) (EventBus, error) {
+	return newEventBus(cfg, pool, clk, dlq, logger)
 }
 
 func newProblemWriter(logger *slog.Logger) httpx.ProblemWriter { return problem.New(logger) }
@@ -230,7 +230,7 @@ func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, device
 // подтверждение (R0.7.5). Создание правила, переведшее занятое на
 // устройстве через порог предупреждения, пишет usage.threshold.reached в
 // rules.outbox (R1.6.5).
-func newMonitoringRules(pool *pg.Pool, bus *inproc.Bus, tenants tenantport.Tenant, devices *deviceapp.Service,
+func newMonitoringRules(pool *pg.Pool, bus EventBus, tenants tenantport.Tenant, devices *deviceapp.Service,
 	alerts *monitoringalerts.Service, clk clock.Clock) (monitoringport.MonitoringRules, error) {
 	repo := monitoringrepo.New()
 	events, err := bus.Publisher(rulesOutbox)
@@ -288,7 +288,7 @@ func redisClient(cfg config.Redis) redis.UniversalClient {
 // newDeviceBinding и newMonitoringRules). Адреса участников и
 // приглашений — шифротекстом ключом организации и имитовставкой с ключом
 // crypto.hmac_key (FR-28c, R0.10.8).
-func newTenantModule(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, cipher *crypto.Cipher, keys *crypto.TenantKeys,
+func newTenantModule(cfg config.Config, pool *pg.Pool, bus EventBus, cipher *crypto.Cipher, keys *crypto.TenantKeys,
 	devices *deviceapp.Service, rules *monitoringapp.Service, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
@@ -319,7 +319,7 @@ func newTenantJobs(pool *pg.Pool, svc *tenantapp.Service, logger *slog.Logger) (
 // newDeviceTenantStatus — подписчик tenant.status.changed модуля
 // device/identity (R0.4.4): копия статуса организации у устройств
 // (devices.tenant_status, И-4). Подписка регистрируется до запуска шины.
-func newDeviceTenantStatus(pool *pg.Pool, bus *inproc.Bus) (*devicebus.TenantStatus, error) {
+func newDeviceTenantStatus(pool *pg.Pool, bus EventBus) (*devicebus.TenantStatus, error) {
 	c := devicebus.NewTenantStatus(tenantstatus.New(pool, devicerepo.NewDeviceRepo()))
 	if err := bus.Subscribe(c.Subscription()); err != nil {
 		return nil, err
@@ -330,7 +330,7 @@ func newDeviceTenantStatus(pool *pg.Pool, bus *inproc.Bus) (*devicebus.TenantSta
 // newSchedulerRetention — подписка планировщика на tenant.status.changed
 // (R0.6.5): срок хранения существующих показаний приводится к сроку
 // тарифа организации (решение Р-7) через порт Telemetry Aggregation.
-func newSchedulerRetention(tenants tenantport.Tenant, telemetry aggregationport.TelemetryAggregation, bus *inproc.Bus,
+func newSchedulerRetention(tenants tenantport.Tenant, telemetry aggregationport.TelemetryAggregation, bus EventBus,
 	logger *slog.Logger) (*schedulerbus.TenantStatus, error) {
 	c := schedulerbus.NewTenantStatus(schedulerretention.New(tenants, telemetry, logger))
 	if err := bus.Subscribe(c.Subscription()); err != nil {
@@ -439,7 +439,7 @@ func profileEmails(keys *crypto.TenantKeys) *crypto.Field {
 // API Keycloak. После подтверждения адреса Keycloak возвращает
 // пользователя на вход веб-клиента. Подписка регистрируется до запуска
 // шины.
-func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin, bus *inproc.Bus, clk clock.Clock,
+func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin, bus EventBus, clk clock.Clock,
 	logger *slog.Logger) (*identitybus.Members, error) {
 	onb := identityonboarding.New(kc, cfg.OIDC.ClientID, loginURL(cfg), logger)
 	off := identityoffboarding.New(kc, identityprofiles.New(pool, identityrepo.NewProfileRepo(), nil, clk), logger)
@@ -456,7 +456,7 @@ func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin,
 // сбрасываются (R1.3.3); отзыв прав ставит метку для измерения окна отзыва
 // (R1.3.11). Без входа через BFF (sessions == nil) подписка остаётся, а
 // завершать нечего.
-func newGatewayMembers(sessions *session.Manager, cache *gatewaycache.RedisCache, bus *inproc.Bus,
+func newGatewayMembers(sessions *session.Manager, cache *gatewaycache.RedisCache, bus EventBus,
 	logger *slog.Logger) (*gatewaybus.Members, error) {
 	var s gatewaybus.Sessions
 	if sessions != nil {
@@ -473,7 +473,7 @@ func newGatewayMembers(sessions *session.Manager, cache *gatewaycache.RedisCache
 // newGatewayBindings — подписчик device.binding.changed Gateway (R1.3.3):
 // сброс положительных решений по устройству при смене привязки и площадки
 // (10a/07, invalidateResourceRule).
-func newGatewayBindings(cache *gatewaycache.RedisCache, bus *inproc.Bus) (*gatewaybus.Bindings, error) {
+func newGatewayBindings(cache *gatewaycache.RedisCache, bus EventBus) (*gatewaybus.Bindings, error) {
 	b := gatewaybus.NewBindings(cache)
 	if err := bus.Subscribe(b.Subscription()); err != nil {
 		return nil, err
@@ -548,7 +548,7 @@ func newActivityLogPort(s *adminactivity.Service) adminport.ActivityLog { return
 // newAdminActivity — подписки модуля admin на activity.recorded (запись в
 // журнал организации) и tenant.status.changed (срок хранения по тарифу).
 // Подписки регистрируются до запуска шины.
-func newAdminActivity(s *adminactivity.Service, bus *inproc.Bus) (*adminbus.Activity, error) {
+func newAdminActivity(s *adminactivity.Service, bus EventBus) (*adminbus.Activity, error) {
 	c := adminbus.NewActivity(s, s)
 	for _, sub := range c.Subscriptions() {
 		if err := bus.Subscribe(sub); err != nil {
@@ -745,7 +745,7 @@ func newClickHouse(ctx context.Context, cfg config.Config) (driver.Conn, func(),
 // публикатор исходящей таблицы devices.outbox: события привязки — и
 // записанные служебной подкомандой alveola device register — передаёт
 // подписчикам шина этого процесса.
-func newDeviceRegistry(pool *pg.Pool, bus *inproc.Bus) (*deviceapp.Service, error) {
+func newDeviceRegistry(pool *pg.Pool, bus EventBus) (*deviceapp.Service, error) {
 	if _, err := bus.Publisher(devicesOutbox); err != nil {
 		return nil, err
 	}
@@ -764,7 +764,7 @@ func newDeviceRegistry(pool *pg.Pool, bus *inproc.Bus) (*deviceapp.Service, erro
 // (счётчики Redis общего ограничителя частоты, R0.5.3). Здесь же —
 // подписка device.compromised: блокировка устройства, сертификат которого
 // отозван как скомпрометированный (R1.6.2).
-func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, tenants tenantport.Tenant,
+func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus EventBus, tenants tenantport.Tenant,
 	limiter *ratelimit.Limiter, clk clock.Clock, logger *slog.Logger) (*binding.Manager, error) {
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
 	if err != nil {
@@ -807,7 +807,7 @@ func newRuntimeStore(rdb redis.UniversalClient) *runtimecache.RedisStatusStore {
 // подписки на device.binding.changed и device.certificate.revoked
 // (R1.6.2) регистрируются в шине до её запуска; задержка обнаружения
 // потери связи — гистограмма (R1.7.3).
-func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *runtimecache.RedisStatusStore,
+func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus EventBus, store *runtimecache.RedisStatusStore,
 	cmds *commands.Service, clk clock.Clock, tel *otel.Telemetry) (*DeviceRuntime, error) {
 	logger := tel.Logger
 	events, err := bus.Publisher(runtimeOutbox)
@@ -854,7 +854,7 @@ func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *
 // runtime.outbox, доставка через HTTP API брокера (ключ — тот же, что у
 // отзыва сертификатов, provisioning.broker_api_*; без него команды
 // принимаются и ждут), отметки недоставленных — в Redis.
-func newRuntimeCommands(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store *runtimecache.RedisStatusStore,
+func newRuntimeCommands(cfg config.Config, pool *pg.Pool, bus EventBus, store *runtimecache.RedisStatusStore,
 	rdb redis.UniversalClient, devices deviceport.DeviceRegistry, clk clock.Clock, logger *slog.Logger) (*commands.Service, error) {
 	events, err := bus.Publisher(runtimeOutbox)
 	if err != nil {
@@ -877,7 +877,7 @@ func newRuntimeCommands(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, store
 // newDeviceCommands — подписчик device.command.changed модуля
 // device/identity (R1.2.3): запрошенный и подтверждённый интервал в
 // карточке устройства. Подписка регистрируется до запуска шины.
-func newDeviceCommands(pool *pg.Pool, bus *inproc.Bus) (*devicebus.Commands, error) {
+func newDeviceCommands(pool *pg.Pool, bus EventBus) (*devicebus.Commands, error) {
 	c := devicebus.NewCommands(interval.New(pool, devicerepo.NewDeviceRepo()))
 	if err := bus.Subscribe(c.Subscription()); err != nil {
 		return nil, err
@@ -948,7 +948,7 @@ func newBrokerAuthz(v *validate.Validator, tel *otel.Telemetry) (*brokerauthz.Ha
 // Повторы DEVICE_UNKNOWN подавляются окном в Redis (R0.6.1); кэш
 // разрешения сбрасывается подписчиком device.binding.changed (R0.6.3);
 // позиция в шине — счётчик в Redis (R0.6.4).
-func newIngestion(cfg config.Config, pool *pg.Pool, bus *inproc.Bus, chConn driver.Conn, v *validate.Validator,
+func newIngestion(cfg config.Config, pool *pg.Pool, bus EventBus, chConn driver.Conn, v *validate.Validator,
 	cache *ingestioncache.Resolutions, rdb redis.UniversalClient, dlq *msgbus.FailedMessages, clk clock.Clock,
 	tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
 	sink, err := chsink.New(chConn, clk, tel.MeterProvider)
@@ -1005,7 +1005,7 @@ func newMonitoringJobs(pool *pg.Pool, logger *slog.Logger) (*MonitoringJobs, err
 // (newMonitoringRules). События тревог — в rules.outbox; напоминания —
 // задания очереди rules (R0.7.4), исполнитель регистрируется здесь, до
 // запуска очереди.
-func newAlertLifecycle(pool *pg.Pool, bus *inproc.Bus, q *MonitoringJobs, clk clock.Clock) (*monitoringalerts.Service, error) {
+func newAlertLifecycle(pool *pg.Pool, bus EventBus, q *MonitoringJobs, clk clock.Clock) (*monitoringalerts.Service, error) {
 	events, err := bus.Publisher(rulesOutbox)
 	if err != nil {
 		return nil, err
@@ -1024,7 +1024,7 @@ func newAlertLifecycle(pool *pg.Pool, bus *inproc.Bus, q *MonitoringJobs, clk cl
 // rules.outbox, сквозная гистограмма задержки «приём → тревога» (R0.3.8).
 // Правила создаёт пользователь (newMonitoringRules, R0.7.1). Подписки
 // регистрируются здесь, до запуска шины (App.Run).
-func newMonitoring(alerts *monitoringalerts.Service, bus *inproc.Bus, clk clock.Clock,
+func newMonitoring(alerts *monitoringalerts.Service, bus EventBus, clk clock.Clock,
 	tel *otel.Telemetry) (*monitoringbus.Consumers, error) {
 	consumers, err := monitoringbus.New(alerts, clk, tel.MeterProvider)
 	if err != nil {
@@ -1078,7 +1078,7 @@ func newNotificationJobs(pool *pg.Pool, logger *slog.Logger) (*NotificationJobs,
 // что у Gateway (встроенная реализация либо Permify под кэшем; кэш
 // обратный запрос не кэширует). Каналы адресата — по его предпочтениям и
 // окну «Не беспокоить» (R1.6.4).
-func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sender *notificationemail.Adapter,
+func newNotifications(pool *pg.Pool, bus EventBus, q *NotificationJobs, sender *notificationemail.Adapter,
 	push *PushProviders, ch *notificationchannels.Manager, prefs *notificationpreferences.Service,
 	tenants tenantport.Tenant, az authz.Authorizer, clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
 	senders := map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender}
@@ -1115,7 +1115,7 @@ func newNotifications(pool *pg.Pool, bus *inproc.Bus, q *NotificationJobs, sende
 // тем же ключом. Подписка регистрируется до запуска шины. Здесь же —
 // подписка notification.quota на usage.threshold.reached: письмо
 // владельцам о достижении 80 % предела тарифа (R1.6.5).
-func newNotificationSystem(pool *pg.Pool, bus *inproc.Bus, sender *notificationemail.Adapter, cipher *crypto.Cipher,
+func newNotificationSystem(pool *pg.Pool, bus EventBus, sender *notificationemail.Adapter, cipher *crypto.Cipher,
 	tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) (*notificationbus.System, error) {
 	svc := notificationsystem.New(pool, notificationrepo.New(), sender, clk, logger)
 	svc.SetTenants(tenants)
@@ -1287,7 +1287,7 @@ func newNotificationPort(pool *pg.Pool, ch *notificationchannels.Manager,
 // newNotificationMembers — подписка модуля Notifications на
 // tenant.member.changed (R0.8.1): канал EMAIL нового участника, отзыв
 // каналов исключённого. Подписка регистрируется до запуска шины.
-func newNotificationMembers(ch *notificationchannels.Manager, bus *inproc.Bus,
+func newNotificationMembers(ch *notificationchannels.Manager, bus EventBus,
 	logger *slog.Logger) (*notificationbus.Members, error) {
 	consumer := notificationbus.NewMembers(ch, logger)
 	if err := bus.Subscribe(consumer.Subscription()); err != nil {

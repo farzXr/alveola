@@ -5,7 +5,7 @@
 //
 //   - R0–R1 — msgbus/inproc: внутри процесса, поверх outbox и очереди
 //     river в PostgreSQL;
-//   - R2 — адаптер franz-go (Kafka, R2.2.2): тот же outbox, публикатор
+//   - R2 — msgbus/kafka (franz-go, R2.2.2): тот же outbox, публикатор
 //     отдаёт записи в Kafka, подписка — группа потребителей.
 //
 // Гарантии, одинаковые для обеих реализаций (00-conventions.md, раздел 11):

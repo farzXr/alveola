@@ -278,6 +278,41 @@ services:
       timeout: 3s
       retries: 20
 
+  kafka:
+    # Шина событий на Kafka в dev (R2.2.2): профиль kafka, make up его не
+    # поднимает — по умолчанию приложение работает с внутрипроцессной шиной.
+    # Запуск: docker compose -f deploy/compose/docker-compose.yml --profile
+    # kafka up -d kafka, затем ALVEOLA_BUS__DRIVER=kafka (.env.example).
+    # Один узел KRaft без TLS и SASL; топики создаёт приложение
+    # (kafka.auto_create_topics). Образ — тот же, что у тестов
+    # (testkit.KafkaImage); в staging и prod — кластер Strimzi (R2.2.1).
+    image: apache/kafka:4.3.1
+    profiles: [kafka]
+    environment:
+      CLUSTER_ID: YWx2ZW9sYS1kZXYta2Fma2Et
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      # Клиенты — на хосте (make run): адрес для них — порт хоста.
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:${DEV_KAFKA_PORT:-9092}
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    ports:
+      - "127.0.0.1:${DEV_KAFKA_PORT:-9092}:9092"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
   prometheus:
     # Стек наблюдаемости dev (R1.7.1): профиль observability, запуск — make
     # observability-up (make up его не поднимает). Правила

@@ -160,6 +160,20 @@ func (c Config) crossRules() []string {
 	if r := c.RuStorePush; (r.ProjectID == "") != (r.ServiceToken.Reveal() == "") {
 		problems = append(problems, "rustore_push: project_id и service_token задаются вместе")
 	}
+	// Шина Kafka (R2.2.2): без адресов брокеров её нет; вне dev — только
+	// TLS и SASL: события несут идентификаторы организаций и устройств, а
+	// принципал без пароля обошёл бы права на топики (NFR-SEC-2).
+	if c.Bus.Driver == "kafka" {
+		if len(c.Kafka.Brokers) == 0 {
+			problems = append(problems, "kafka.brokers: обязательно при bus.driver=kafka")
+		}
+		if c.App.Env != "dev" && (c.Kafka.CAFile == "" || c.Kafka.CredentialsDir == "") {
+			problems = append(problems, "kafka.ca_file, kafka.credentials_dir: обязательны вне dev при bus.driver=kafka")
+		}
+	}
+	if c.Kafka.AutoCreateTopics && c.App.Env != "dev" {
+		problems = append(problems, "kafka.auto_create_topics: только dev — топики кластера задаёт kafka-topics.yaml")
+	}
 	// Движок авторизации без ключа вне dev — Permify без аутентификации:
 	// любой под пространства имён мог бы и проверять, и писать отношения.
 	if c.Authz.Engine == "permify" && c.App.Env != "dev" && c.Permify.Token.Reveal() == "" {

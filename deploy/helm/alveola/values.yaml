@@ -134,6 +134,20 @@ secrets:
   # ALVEOLA_OIDC__CLIENT_SECRET (проверка конфигурации).
   publisher: alveola-publisher
 
+# Шина событий на Kafka (R2.2.2): процесс serve с bus.driver=kafka —
+# брокеры кластера alveola (deploy/staging/kafka.yaml, пространство имён
+# telemetry), TLS с CA кластера, SCRAM-SHA-512 паролями принципалов
+# (deploy/staging/kafka-users.yaml). Secret secret — копия CA кластера
+# (ca.crt: все сертификаты Secret alveola-cluster-ca-cert, при продлении
+# CA их два) и паролей принципалов (ключ — имя принципала); его создаёт
+# install.sh. Выключено — внутрипроцессная шина R0–R1 (bus.driver=inproc).
+# Значения шины — не в config: config получают и задача миграций, и
+# публикаторы отношений, которым Kafka не нужна.
+kafka:
+  enabled: false
+  brokers: ["alveola-kafka-bootstrap.telemetry.svc:9093"]
+  secret: alveola-kafka
+
 # Конфигурация приложения без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>
 # (00-conventions.md, раздел 5). Не указанные ключи берутся по умолчанию
 # из кода.
@@ -345,6 +359,19 @@ networkPolicy:
       ports:
         - port: 1884
         - port: 18083
+    # Kafka (R2.2.2) — telemetry: слушатель tls брокеров кластера alveola
+    # (его networkPolicyPeers пускают поды приложения, kafka.yaml).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/kind: Kafka
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9093
     # Удостоверяющий центр устройств и OpenBao (ключи организаций,
     # R2.1.4) — platform-services.
     - mesh: true

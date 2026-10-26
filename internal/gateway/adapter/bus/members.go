@@ -2,7 +2,9 @@
 // завершение сессий BFF участника при смене роли и исключении (C4 L4
 // 10a/03-bff-session-manager.puml, invalidationRule; R0.4.8) и сброс
 // кэша решений о доступе по субъекту (R1.3.3); device.binding.changed —
-// сброс кэша решений по устройству (bindings.go).
+// сброс кэша решений по устройству (bindings.go); tenant.status.changed —
+// сброс процессного кэша состояния организации на каждой реплике
+// (tenantstatus.go, R2.2.2).
 package bus
 
 import (

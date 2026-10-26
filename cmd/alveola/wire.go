@@ -76,6 +76,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newAdminActivity,
 		newGatewayMembers,
 		newGatewayBindings,
+		newGatewayTenantStatus,
 		newBinder,
 		newRateLimiter,
 		newRuntimeStore,

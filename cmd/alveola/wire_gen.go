@@ -45,7 +45,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	bus, err := newBus(cfg, pool, clock, failedMessages, logger)
+	eventBus, err := newBus(cfg, pool, clock, failedMessages, logger)
 	if err != nil {
 		cleanup2()
 		cleanup()
@@ -57,7 +57,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	service, err := newDeviceRegistry(pool, bus)
+	service, err := newDeviceRegistry(pool, eventBus)
 	if err != nil {
 		cleanup3()
 		cleanup2()
@@ -74,7 +74,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	rawConsumer, err := newIngestion(cfg, pool, bus, conn, validator, resolutions, universalClient, failedMessages, clock, telemetry)
+	rawConsumer, err := newIngestion(cfg, pool, eventBus, conn, validator, resolutions, universalClient, failedMessages, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -90,7 +90,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	alertsService, err := newAlertLifecycle(pool, bus, monitoringJobs, clock)
+	alertsService, err := newAlertLifecycle(pool, eventBus, monitoringJobs, clock)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -98,7 +98,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumers, err := newMonitoring(alertsService, bus, clock, telemetry)
+	consumers, err := newMonitoring(alertsService, eventBus, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -148,7 +148,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	limiter := newRateLimiter(universalClient, clock)
 	appService := newRuleRegistry(pool, clock)
-	service2, err := newTenantModule(cfg, pool, bus, cipher, tenantKeys, service, appService, clock, logger)
+	service2, err := newTenantModule(cfg, pool, eventBus, cipher, tenantKeys, service, appService, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -175,7 +175,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumer, err := newNotifications(pool, bus, notificationJobs, adapter, pushProviders, manager, preferencesService, tenant, authorizer, clock, telemetry)
+	consumer, err := newNotifications(pool, eventBus, notificationJobs, adapter, pushProviders, manager, preferencesService, tenant, authorizer, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -183,7 +183,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	system, err := newNotificationSystem(pool, bus, adapter, cipher, tenant, clock, logger)
+	system, err := newNotificationSystem(pool, eventBus, adapter, cipher, tenant, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -191,7 +191,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	members, err := newNotificationMembers(manager, bus, logger)
+	members, err := newNotificationMembers(manager, eventBus, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -207,7 +207,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	busMembers, err := newIdentityMembers(cfg, pool, keycloakAdmin, bus, clock, logger)
+	busMembers, err := newIdentityMembers(cfg, pool, keycloakAdmin, eventBus, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -241,7 +241,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	members2, err := newGatewayMembers(sessionManager, redisCache, bus, logger)
+	members2, err := newGatewayMembers(sessionManager, redisCache, eventBus, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -249,7 +249,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	bindings, err := newGatewayBindings(redisCache, bus)
+	bindings, err := newGatewayBindings(redisCache, eventBus)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -257,7 +257,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	tenantStatus, err := newDeviceTenantStatus(pool, bus)
+	binder := newBinder(tenant, clock, logger)
+	tenantStatus, err := newGatewayTenantStatus(binder, eventBus)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -265,7 +266,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	commands, err := newDeviceCommands(pool, bus)
+	busTenantStatus, err := newDeviceTenantStatus(pool, eventBus)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -273,7 +274,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	bindingManager, err := newDeviceBinding(cfg, pool, bus, tenant, limiter, clock, logger)
+	commands, err := newDeviceCommands(pool, eventBus)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -281,7 +282,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	provisioning, err := newProvisioning(cfg, pool, bus, clock, telemetry)
+	bindingManager, err := newDeviceBinding(cfg, pool, eventBus, tenant, limiter, clock, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	provisioning, err := newProvisioning(cfg, pool, eventBus, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -290,7 +299,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	deviceRegistry := newDevices(pool, bindingManager, tenant, provisioning, failedMessages, clock)
-	monitoringRules, err := newMonitoringRules(pool, bus, tenant, service, alertsService, clock)
+	monitoringRules, err := newMonitoringRules(pool, eventBus, tenant, service, alertsService, clock)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -299,7 +308,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	telemetryAggregation := newTelemetryAggregation(conn, tenant, deviceRegistry, monitoringRules, clock)
-	busTenantStatus, err := newSchedulerRetention(tenant, telemetryAggregation, bus, logger)
+	tenantStatus2, err := newSchedulerRetention(tenant, telemetryAggregation, eventBus, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -308,7 +317,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	activityService := newActivityLog(pool, tenant, clock, logger)
-	activity, err := newAdminActivity(activityService, bus)
+	activity, err := newAdminActivity(activityService, eventBus)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -326,7 +335,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	notifications := newNotificationPort(pool, manager, preferencesService)
 	redisStatusStore := newRuntimeStore(universalClient)
-	commandsService, err := newRuntimeCommands(cfg, pool, bus, redisStatusStore, universalClient, deviceRegistry, clock, logger)
+	commandsService, err := newRuntimeCommands(cfg, pool, eventBus, redisStatusStore, universalClient, deviceRegistry, clock, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -346,7 +355,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	schedulerJobs, err := newSchedulerJobs(cfg, pool, bus, schedulerSources, exportBucket, clock, telemetry)
+	schedulerJobs, err := newSchedulerJobs(cfg, pool, eventBus, schedulerSources, exportBucket, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -354,7 +363,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	mainDeviceRuntime, err := newDeviceRuntime(cfg, pool, bus, redisStatusStore, commandsService, clock, telemetry)
+	mainDeviceRuntime, err := newDeviceRuntime(cfg, pool, eventBus, redisStatusStore, commandsService, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -363,7 +372,6 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	problemWriter := newProblemWriter(logger)
-	binder := newBinder(tenant, clock, logger)
 	exportLinks := newExportLinks(cfg, exportBucket)
 	platformHealth := newPlatformHealth(cfg, pool, clock)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth, activityLog, pushProviders)
@@ -419,7 +427,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Logger:              logger,
 		Health:              health,
 		DB:                  pool,
-		Bus:                 bus,
+		Bus:                 eventBus,
 		Ingestion:           rawConsumer,
 		Monitoring:          consumers,
 		Notifications:       consumer,
@@ -428,9 +436,10 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		IdentityMembers:     busMembers,
 		GatewayMembers:      members2,
 		GatewayBindings:     bindings,
-		DeviceTenantStatus:  tenantStatus,
+		GatewayTenantStatus: tenantStatus,
+		DeviceTenantStatus:  busTenantStatus,
 		DeviceCommands:      commands,
-		SchedulerRetention:  busTenantStatus,
+		SchedulerRetention:  tenantStatus2,
 		AdminActivity:       activity,
 		TenantJobs:          tenantJobs,
 		MonitoringJobs:      monitoringJobs,

@@ -235,7 +235,7 @@ ns_of() {
         # читает его из своего пространства имён (device-endpoint.yaml).
         server-ca)
             echo cert-manager ;;
-        alveola-app|alveola-migrate|alveola-publisher|step-ca-provisioner|load-staging|registry-pull|firmware-signing-keys|flagd-flags|device-pki)
+        alveola-app|alveola-migrate|alveola-publisher|alveola-kafka|step-ca-provisioner|load-staging|registry-pull|firmware-signing-keys|flagd-flags|device-pki)
             echo "$NS_GATEWAY" ;;
         *) echo "ns_of: пространство имён объекта $1 не задано" >&2; return 1 ;;
     esac
@@ -1137,6 +1137,29 @@ kubectl -n "$NS_DEVICES" rollout status statefulset/emqx --timeout=300s
 kubectl -n "$NS_TELEMETRY" wait kafka.kafka.strimzi.io/alveola --for=condition=Ready --timeout=900s
 kubectl -n "$NS_TELEMETRY" wait kafkatopic.kafka.strimzi.io --all --for=condition=Ready --timeout=300s
 kubectl -n "$NS_TELEMETRY" wait kafkauser.kafka.strimzi.io --all --for=condition=Ready --timeout=300s
+# Шина приложения (R2.2.2): Secret alveola-kafka в gateway — CA кластера
+# (все сертификаты Secret alveola-cluster-ca-cert: при продлении CA там и
+# прежний, и новый) и пароли принципалов (ключ password Secret-а каждого
+# KafkaUser). Под читает только Secret своего пространства имён, а Strimzi
+# пишет их в telemetry, поэтому здесь — копия, и она перезаписывается
+# каждым запуском: повторять install.sh после продления CA кластера
+# (Strimzi продлевает его за 30 суток до истечения годового срока) и после
+# смены паролей — не реже раза в месяц. Приложение перечитывает файлы
+# Secret без перезапуска.
+cluster_ca=""
+for key in $(kubectl -n "$NS_TELEMETRY" get secret alveola-cluster-ca-cert \
+        -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'); do
+    [[ "$key" == *.crt ]] || continue
+    cluster_ca+="$(kubectl -n "$NS_TELEMETRY" get secret alveola-cluster-ca-cert -o "jsonpath={.data.${key//./\\.}}" | base64 -d)"$'\n'
+done
+[[ -n "$cluster_ca" ]] || { echo "нет сертификатов в $NS_TELEMETRY/alveola-cluster-ca-cert" >&2; exit 1; }
+kafka_args=(--from-literal=ca.crt="$cluster_ca")
+for user in $(kubectl -n "$NS_TELEMETRY" get kafkauser.kafka.strimzi.io -o 'jsonpath={.items[*].metadata.name}'); do
+    kafka_args+=(--from-literal="$user=$(kubectl -n "$NS_TELEMETRY" get secret "$user" -o 'jsonpath={.data.password}' | base64 -d)")
+done
+log "секрет alveola-kafka: CA кластера Kafka и пароли принципалов"
+kubectl -n "$(ns_of alveola-kafka)" create secret generic alveola-kafka "${kafka_args[@]}" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 kubectl -n "$NS_DATA" rollout status statefulset/redis --timeout=300s
 kubectl -n "$NS_PLATFORM" rollout status statefulset/openbao --timeout=300s
 kubectl -n "$NS_IDENTITY" wait gateway/waypoint --for=condition=Programmed --timeout=300s

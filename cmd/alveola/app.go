@@ -18,7 +18,6 @@ import (
 	notificationbus "alveola/internal/notification/adapter/bus"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
-	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/pg"
 	schedulerbus "alveola/internal/scheduler/adapter/bus"
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
@@ -81,7 +80,7 @@ type App struct {
 	Logger *slog.Logger
 	Health *httpx.Health
 	DB     *pg.Pool
-	Bus    *inproc.Bus
+	Bus    EventBus
 	// Ingestion — подписчик MQTT конвейера приёма (R0.3.4).
 	Ingestion *ingestionbus.RawConsumer
 	// Monitoring — подписки модуля Monitoring & Rules (R0.3.5). Своего
@@ -107,6 +106,10 @@ type App struct {
 	// GatewayBindings — подписка Gateway на device.binding.changed: сброс
 	// решений о доступе по устройству (R1.3.3); цикл — у шины.
 	GatewayBindings *gatewaybus.Bindings
+	// GatewayTenantStatus — широковещательная подписка Gateway на
+	// tenant.status.changed: сброс кэша состояния организации на каждой
+	// реплике (EN-R2.2b, R2.2.2); цикл — у шины.
+	GatewayTenantStatus *gatewaybus.TenantStatus
 	// DeviceTenantStatus — подписка модуля device/identity на
 	// tenant.status.changed (R0.4.4); цикл — у шины.
 	DeviceTenantStatus *devicebus.TenantStatus
