@@ -1,55 +1,12 @@
 # Модульные тесты правил входа (promtool test rules, make lint-alerts):
-# AL-KC-AVAIL — Keycloak не отвечает либо не опрашивается; AL-AUTH-FAIL —
-# поток неудачных входов, а не единичные опечатки.
+# AL-AUTH-FAIL — поток неудачных входов, а не единичные опечатки.
+# AL-KC-AVAIL — slo.rules.test.yaml (R2.6.2).
 rule_files:
   - identity.rules.yaml
 
 evaluation_interval: 1m
 
 tests:
-  - interval: 1m
-    input_series:
-      - series: 'up{job="keycloak",instance="keycloak-0"}'
-        values: '1x10 0x10'
-    alert_rule_test:
-      - eval_time: 9m
-        alertname: AL-KC-AVAIL
-        exp_alerts: []
-      - eval_time: 14m
-        alertname: AL-KC-AVAIL
-        exp_alerts:
-          - exp_labels:
-              severity: critical
-              status_page: degraded
-              incident_severity: sev2
-              job: keycloak
-              instance: keycloak-0
-            exp_annotations:
-              description: Keycloak не отвечает на опрос метрик (up = 0). Вход и регистрация недоступны; вошедшие пользователи продолжают работу.
-              public_summary: Вход в систему временно недоступен. Вошедшие пользователи продолжают работу.
-              runbook: 13-runbook.md, 4.27 «Недоступность входа в систему»
-              summary: Keycloak недоступен — вход в систему не работает
-
-  # Опроса нет вовсе — тоже оповещение.
-  - interval: 1m
-    input_series:
-      - series: 'up{job="alveola",instance="a-0"}'
-        values: '1x10'
-    alert_rule_test:
-      - eval_time: 5m
-        alertname: AL-KC-AVAIL
-        exp_alerts:
-          - exp_labels:
-              severity: critical
-              status_page: degraded
-              incident_severity: sev2
-              job: keycloak
-            exp_annotations:
-              description: "Опроса Keycloak нет: задание keycloak не настроено или цель не обнаружена. Вход и регистрация недоступны; вошедшие пользователи продолжают работу."
-              public_summary: Вход в систему временно недоступен. Вошедшие пользователи продолжают работу.
-              runbook: 13-runbook.md, 4.27 «Недоступность входа в систему»
-              summary: Keycloak недоступен — вход в систему не работает
-
   # Неудачные входы: 3 в минуту — норма; с 10-й минуты 60 в минуту
   # (1 в секунду) — через 10 минут оповещение.
   - interval: 1m

@@ -30,10 +30,17 @@ http_request_method. Поэтому модуль определяется пут
                                                  API: пути сервера api
                                                  контракта (без /support/** и
                                                  точки входа устройств)
-  alveola:api_{requests,errors}:rate{30m,1h,6h}  окна оповещения AL-GW-AVAIL
-  alveola:api_errors:ratio_rate{30m,1h,6h}       по скорости расходования
+  alveola:api_{requests,errors}:rate{30m,1h,2h,6h,1d,3d}
+  alveola:api_errors:ratio_rate{30m,1h,2h,6h,1d,3d}
+                                                 окна скорости расходования
                                                  бюджета (07-slo-catalog.md,
-                                                 раздел 2.1; R1.7.3)
+                                                 раздел 2.1; R1.7.3, R2.6.2:
+                                                 показатель api-availability
+                                                 deploy/monitoring/slo)
+  alveola:api_{requests,errors}_by_revision:rate15m{rollouts_pod_template_hash}
+                                                 то же по ревизии пода за 15
+                                                 минут — анализ выката
+                                                 (11-cicd, раздел 3.2; R2.6.2)
 
 Использование (из корня репозитория):
   python3 scripts/gen-module-rules.py           записать файл (make gen-monitoring)
@@ -97,8 +104,14 @@ RULES = [
 NOT_CLIENT = (r"^/support/", r"^/devices/")
 
 # Окна скорости расходования бюджета клиентского API кроме 5 минут
-# (07-slo-catalog.md, раздел 2.1; R1.7.3).
-BURN_WINDOWS = ("30m", "1h", "6h")
+# (07-slo-catalog.md, раздел 2.1; R1.7.3): пары критического уровня 1 ч /
+# 5 мин и 6 ч / 30 мин, предупреждения — 1 сут / 2 ч и 3 сут / 6 ч (R2.6.2).
+BURN_WINDOWS = ("30m", "1h", "2h", "6h", "1d", "3d")
+# Метка ревизии пода (хэш шаблона Argo Rollouts; переразметка задания
+# alveola, deploy/observability/values/prometheus.yaml) и окно анализа
+# постепенного выката (11-cicd, раздел 3.2: 15 минут).
+REVISION = "rollouts_pod_template_hash"
+REVISION_WINDOW = "15m"
 
 
 def module_of(path: str) -> str:
@@ -136,6 +149,19 @@ def rate_pair(record_prefix: str, sel: str, lbl: dict, window: str) -> list[dict
         {"record": f"alveola:{record_prefix}_errors:rate{window}",
          "expr": (f'sum(rate({count}{{{sel},http_response_status_code=~"5.."}}[{window}]))\n'
                   f"  or 0 * sum(rate({count}{{{sel}}}[{window}]))"), **lbl},
+    ]
+
+
+def rate_pair_by_revision(record_prefix: str, sel: str) -> list[dict]:
+    """Запросы и ответы 5xx в секунду по ревизии пода за окно анализа выката."""
+    count = f"{HISTOGRAM}_count"
+    w = REVISION_WINDOW
+    return [
+        {"record": f"alveola:{record_prefix}_requests_by_revision:rate{w}",
+         "expr": f"sum by ({REVISION}) (rate({count}{{{sel}}}[{w}]))"},
+        {"record": f"alveola:{record_prefix}_errors_by_revision:rate{w}",
+         "expr": (f'sum by ({REVISION}) (rate({count}{{{sel},http_response_status_code=~"5.."}}[{w}]))\n'
+                  f"  or 0 * sum by ({REVISION}) (rate({count}{{{sel}}}[{w}]))")},
     ]
 
 
@@ -202,10 +228,11 @@ def render() -> str:
         if paths:
             rules += rule_set("http", selector(paths), {"module": module})
     rules += rule_set("api", selector(client), {})
-    # Окна оповещения AL-GW-AVAIL по скорости расходования бюджета
-    # (07-slo-catalog.md, раздел 2.1: пары 1 ч / 5 мин и 6 ч / 30 мин).
+    # Окна скорости расходования бюджета клиентского API
+    # (07-slo-catalog.md, раздел 2.1) и по ревизии пода (R2.6.2).
     for window in BURN_WINDOWS:
         rules += rate_pair("api", selector(client), {}, window)
+    rules += rate_pair_by_revision("api", selector(client))
     rules += [
         {"record": "alveola:http_errors:ratio_rate5m",
          "expr": "alveola:http_errors:rate5m / alveola:http_requests:rate5m"},

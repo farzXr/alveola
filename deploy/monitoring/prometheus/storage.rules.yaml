@@ -11,6 +11,13 @@
 # Redis — доступность для приложения: alveola_dependency_up{dependency=
 # "redis"}, та же проверка, что снимает готовность пода (httpx.Health,
 # R1.7.3). Экспортёра Redis на R0–R1 нет.
+#
+# Место на томах PostgreSQL (R2.6.2) — kubelet_volume_stats_* задания
+# kubelet (deploy/observability/values/prometheus.yaml): метки namespace и
+# persistentvolumeclaim — тома экземпляров CloudNativePG alveola-pg-N
+# (и alveola-pg-N-wal, если журнал предзаписи вынесен на свой том).
+# Доступность PostgreSQL (99,96 %, AL-PG-AVAIL) — по скорости
+# расходования бюджета, slo.rules.yaml.
 groups:
   - name: alveola-storage
     interval: 1m
@@ -63,6 +70,31 @@ groups:
             реплике: фиксация транзакций ждёт синхронной реплики, запись в
             базу остановлена.
           runbook: 13-runbook.md, 4.24 «Переключение главного экземпляра базы данных»
+
+      # AL-PG-DISK — том экземпляра PostgreSQL заполнится в ближайшие 36
+      # часов, если место будет уходить с той же скоростью, что за
+      # последние 6 часов, — и так 1 час подряд. Запас не меньше суток к
+      # началу работы по вызову (09-reliability-model.md, раздел 3.2;
+      # R2.0.4): вызов вне часов реакции (08:00–23:00 МСК, маршрут
+      # alveola.yaml) ждёт их начала не дольше 9 часов, и к утру остаётся
+      # не меньше 36 − 1 − 9 = 26 часов — время расширить том (плейбук)
+      # без ночного вызова. Заполненный том останавливает запись в базу
+      # целиком — уровень критический. Шесть часов истории сглаживают
+      # суточный ход нагрузки и разовые выгрузки; у тома без роста
+      # прогноз не отрицателен.
+      - alert: AL-PG-DISK
+        expr: |
+          predict_linear(kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim=~"alveola-pg-.*"}[6h], 36 * 3600) < 0
+        for: 1h
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Том PostgreSQL заполнится в ближайшие 36 часов: {{ $labels.persistentvolumeclaim }}'
+          description: >-
+            При скорости расхода места за последние 6 часов том
+            {{ $labels.persistentvolumeclaim }} заполнится меньше чем за 36
+            часов. Заполненный том останавливает запись в базу.
+          runbook: 13-runbook.md, 4.49 «Заполнение тома базы данных»
 
       # AL-REDIS-DOWN — хотя бы одна реплика приложения не достаёт до Redis
       # 2 минуты подряд (min: частичная недоступность — тоже отказ для

@@ -1,0 +1,422 @@
+# Модульные тесты правил скорости расходования бюджета ошибок (promtool
+# test rules, make lint-alerts; R2.6.2, US-802). slo.rules.yaml порождён
+# scripts/gen-slo-rules.py из deploy/monitoring/slo/catalog.yaml; тесты —
+# по показателю каждого вида (события, время) и каждому оповещению
+# критического уровня: превышение удерживается — оповещение, короткий
+# всплеск при чистом длинном окне — нет; AL-SLO-BUDGET — медленный расход;
+# записи по ревизии пода — для анализа выката.
+rule_files:
+  - modules.rules.yaml
+  - slo.rules.yaml
+
+evaluation_interval: 1m
+# Порядок групп в одной точке времени: сначала записи модулей, затем
+# группа скорости расходования, которая их читает. Без явного порядка
+# promtool вычисляет группы в случайном порядке, и записи модулей видны
+# группе alveola-slo то в той же точке, то в предыдущей — момент
+# срабатывания и значение оповещения плавали бы на шаг.
+group_eval_order:
+  - alveola-modules
+  - alveola-slo
+
+tests:
+  # US-802, AL-GW-AVAIL по доле ответов 5xx (api-availability, 99,9 %):
+  # 10 запросов в секунду, с 60-й минуты 5 % ответов 5xx — скорость 50.
+  # Короткие окна превышают порог сразу, длинные — когда наберут долю:
+  # раньше всех пара 6 ч / 30 мин (на 10-й минуте), ещё через 2 —
+  # оповещение. Ошибки консоли поддержки бюджет клиентского API не
+  # расходуют.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'up{job="alveola",instance="a-0"}'
+        values: '1x100'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/organizations/{orgId}/rules",http_response_status_code="200"}'
+        values: '0+600x60 36000+570x40'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/organizations/{orgId}/rules",http_response_status_code="500"}'
+        values: '0x60 0+30x40'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/support/organizations",http_response_status_code="500"}'
+        values: '0+600x100'
+    alert_rule_test:
+      - eval_time: 65m
+        alertname: AL-GW-AVAIL
+        exp_alerts: []
+      # Пара 6 ч / 30 мин выше 6 с 70-й минуты (за 6 ч — 6,5: окно пока
+      # равно всей истории, доля 0,65 %). Превышение удерживается: на 71-й
+      # минуте оповещение ещё ждёт for (2 минуты), на 72-й — срабатывает
+      # (US-802: не позже 5 минут от начала удержания).
+      - eval_time: 71m
+        alertname: AL-GW-AVAIL
+        exp_alerts: []
+      - eval_time: 72m
+        alertname: AL-GW-AVAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: outage
+              slo: api-availability
+            exp_annotations:
+              summary: Клиентский API расходует бюджет ошибок быстрее нормы
+              description: 'Показатель api-availability расходует бюджет ошибок в 19.0 раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: api-availability — 99,9 % (07-slo-catalog.md, раздел 3); api-up — 99,9 % (07-slo-catalog.md, раздел 3).'
+              runbook: 13-runbook.md, 4.13 «Недоступность интерфейса и рост ошибок 5xx»
+              public_summary: Часть запросов к платформе завершается ошибкой. Ведутся работы по восстановлению.
+
+  # Пятиминутный всплеск 10 % ошибок после шести чистых часов: короткие
+  # окна (5 и 30 минут) превышены, длинные (1 ч — 0,83 %, 6 ч — 0,14 %) —
+  # нет; оповещения нет.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'up{job="alveola",instance="a-0"}'
+        values: '1x400'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/me",http_response_status_code="200"}'
+        values: '0+600x360 216000+540x5 218700+600x30'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/me",http_response_status_code="503"}'
+        values: '0x360 0+60x5 300x30'
+    alert_rule_test:
+      - eval_time: 366m
+        alertname: AL-GW-AVAIL
+        exp_alerts: []
+
+  # AL-GW-AVAIL по опросу (api-up): одна из двух реплик не отвечает — API
+  # доступен, тихо; с 20-й минуты не отвечает и вторая — запросов к
+  # приложению нет, доля 5xx молчит, оповещение — через 2 минуты (на 26-й
+  # минуте все пять минут короткого окна плохие: скорость 1 / 0,001).
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'up{job="alveola",instance="a-0"}'
+        values: '1x9 0x20'
+      - series: 'up{job="alveola",instance="a-1"}'
+        values: '1x19 0x10'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: AL-GW-AVAIL
+        exp_alerts: []
+      - eval_time: 26m
+        alertname: AL-GW-AVAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: outage
+              slo: api-up
+            exp_annotations:
+              summary: Клиентский API расходует бюджет ошибок быстрее нормы
+              description: 'Показатель api-up расходует бюджет ошибок в 1000.0 раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: api-availability — 99,9 % (07-slo-catalog.md, раздел 3); api-up — 99,9 % (07-slo-catalog.md, раздел 3).'
+              runbook: 13-runbook.md, 4.13 «Недоступность интерфейса и рост ошибок 5xx»
+              public_summary: Часть запросов к платформе завершается ошибкой. Ведутся работы по восстановлению.
+
+  # AL-KC-AVAIL (keycloak-availability, 99,9 %): Keycloak не отвечает с
+  # 10-й минуты — оповещение через 2 минуты, раньше — нет.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'up{job="alveola",instance="a-0"}'
+        values: '1x20'
+      - series: 'up{job="keycloak",instance="keycloak-0"}'
+        values: '1x9 0x10'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AL-KC-AVAIL
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: AL-KC-AVAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: degraded
+              incident_severity: sev2
+              slo: keycloak-availability
+            exp_annotations:
+              summary: Keycloak недоступен — вход в систему не работает
+              description: 'Показатель keycloak-availability расходует бюджет ошибок в 1000.0 раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: keycloak-availability — 99,9 % (07-slo-catalog.md, раздел 4).'
+              runbook: 13-runbook.md, 4.27 «Недоступность входа в систему»
+              public_summary: Вход в систему временно недоступен. Вошедшие пользователи продолжают работу.
+
+  # Опроса Keycloak нет вовсе — вход ненаблюдаем, тоже оповещение.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'up{job="alveola",instance="a-0"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AL-KC-AVAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: degraded
+              incident_severity: sev2
+              slo: keycloak-availability
+            exp_annotations:
+              summary: Keycloak недоступен — вход в систему не работает
+              description: 'Показатель keycloak-availability расходует бюджет ошибок в 1000.0 раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: keycloak-availability — 99,9 % (07-slo-catalog.md, раздел 4).'
+              runbook: 13-runbook.md, 4.27 «Недоступность входа в систему»
+              public_summary: Вход в систему временно недоступен. Вошедшие пользователи продолжают работу.
+
+  # AL-AUTHZ-AVAIL (authz-availability, 99,95 %): норма — 100 обращений в
+  # минуту, отказ раз в пять минут (0,2 %, скорость 4) — тихо по обеим
+  # парам окон.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'alveola_authz_request_duration_seconds_count{op="check",result="allowed"}'
+        values: '0+100x60'
+      - series: 'alveola_authz_request_duration_seconds_count{op="check",result="unavailable"}'
+        values: '0+0.2x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: AL-AUTHZ-AVAIL
+        exp_alerts: []
+
+  # Движок недоступен с 10-й минуты: все обращения — unavailable.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'alveola_authz_request_duration_seconds_count{op="check",result="allowed"}'
+        values: '0+100x10 1000x20'
+      - series: 'alveola_authz_request_duration_seconds_count{op="check",result="unavailable"}'
+        values: '0x10 0+100x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AL-AUTHZ-AVAIL
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: AL-AUTHZ-AVAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: outage
+              slo: authz-availability
+            exp_annotations:
+              summary: Движок авторизации недоступен — запросы получают 503
+              description: 'Показатель authz-availability расходует бюджет ошибок в 2000.0 раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: authz-availability — 99,95 % (07-slo-catalog.md, раздел 5).'
+              runbook: 13-runbook.md, 4.11 «Движок авторизации недоступен или деградирует»
+              public_summary: Часть запросов к платформе завершается ошибкой «сервис временно недоступен». Ведутся работы по восстановлению.
+
+  # AL-PG-AVAIL (postgres-availability, 99,96 %): alveola-pg-1 — главный,
+  # alveola-pg-2 — реплика. С 10-й минуты главный не отвечает
+  # (cnpg_collector_up = 0), а реплика не повышена — главного нет,
+  # оповещение через 2 минуты. Пока главный есть — тихо.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'cnpg_collector_up{pod="alveola-pg-1"}'
+        values: '1x9 0x10'
+      - series: 'cnpg_pg_replication_in_recovery{pod="alveola-pg-1"}'
+        values: '0x19'
+      - series: 'cnpg_collector_up{pod="alveola-pg-2"}'
+        values: '1x19'
+      - series: 'cnpg_pg_replication_in_recovery{pod="alveola-pg-2"}'
+        values: '1x19'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AL-PG-AVAIL
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AL-PG-AVAIL
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              slo: postgres-availability
+            exp_annotations:
+              summary: Нет доступного главного экземпляра PostgreSQL
+              description: 'Показатель postgres-availability расходует бюджет ошибок в 2500.0 раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: postgres-availability — 99,96 % (07-slo-catalog.md, раздел 17).'
+              runbook: 13-runbook.md, 4.48 «Недоступность базы данных»
+
+  # Переключение: реплика повышена на 10-й минуте, главный есть всё время —
+  # тихо (AL-PG-FAILOVER — отдельное оповещение storage.rules.yaml).
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'cnpg_collector_up{pod="alveola-pg-1"}'
+        values: '1x30'
+      - series: 'cnpg_pg_replication_in_recovery{pod="alveola-pg-1"}'
+        values: '0x9 1x20'
+      - series: 'cnpg_collector_up{pod="alveola-pg-2"}'
+        values: '1x30'
+      - series: 'cnpg_pg_replication_in_recovery{pod="alveola-pg-2"}'
+        values: '1x9 0x20'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: AL-PG-AVAIL
+        exp_alerts: []
+
+  # AL-SLO-BUDGET: 5 % отзывов прав дольше 30 с при бюджете 1 % — скорость
+  # 5: выше 3 за 2 ч и за 1 сут (длинное окно пока короче суток — доля та
+  # же), оповещение-задача через 15 минут. Вызова нет: у authz-revocation
+  # нет page. Метка le — в форме Prometheus 3 («30.0»).
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      # Прочие показатели в норме (без опроса они — нарушение).
+      - series: 'up{job="alveola",instance="a-0"}'
+        values: '1x60'
+      - series: 'up{job="keycloak",instance="keycloak-0"}'
+        values: '1x60'
+      - series: 'cnpg_collector_up{pod="alveola-pg-1"}'
+        values: '1x60'
+      - series: 'cnpg_pg_replication_in_recovery{pod="alveola-pg-1"}'
+        values: '0x60'
+      - series: 'alveola_authz_revocation_effective_seconds_bucket{le="30.0"}'
+        values: '0+9.5x60'
+      - series: 'alveola_authz_revocation_effective_seconds_count'
+        values: '0+10x60'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AL-SLO-BUDGET
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: AL-SLO-BUDGET
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              slo: authz-revocation
+            exp_annotations:
+              summary: Бюджет ошибок authz-revocation расходуется быстрее нормы
+              description: 'Показатель authz-revocation расходует бюджет ошибок в 5.0 раза быстрее нормы за 2 ч (при 3 и выше сутки подряд — 10 % месячного бюджета за сутки) либо за 6 ч (при 1 и выше трое суток подряд — бюджет кончится к концу окна). Не вызов: задача на разбор в рабочее время. Цель и источник — 07-slo-catalog.md, раздел 2.4.'
+              runbook: 13-runbook.md, 4.50 «Расход бюджета ошибок»
+
+  # 0,5 % отзывов дольше 30 с — скорость 0,5, бюджет расходуется медленнее
+  # нормы: тихо. Метка le — в форме Prometheus 2 («30»).
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      # Прочие показатели в норме (без опроса они — нарушение).
+      - series: 'up{job="alveola",instance="a-0"}'
+        values: '1x60'
+      - series: 'up{job="keycloak",instance="keycloak-0"}'
+        values: '1x60'
+      - series: 'cnpg_collector_up{pod="alveola-pg-1"}'
+        values: '1x60'
+      - series: 'cnpg_pg_replication_in_recovery{pod="alveola-pg-1"}'
+        values: '0x60'
+      - series: 'alveola_authz_revocation_effective_seconds_bucket{le="30"}'
+        values: '0+19.9x60'
+      - series: 'alveola_authz_revocation_effective_seconds_count'
+        values: '0+20x60'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: AL-SLO-BUDGET
+        exp_alerts: []
+    promql_expr_test:
+      - expr: round(alveola:slo_burn_rate:1h{slo="authz-revocation"}, 0.1)
+        eval_time: 50m
+        exp_samples:
+          - labels: '{slo="authz-revocation"}'
+            value: 0.5
+
+  # Задержка (api-latency-p95, время; бюджет — 5 % пятиминутных
+  # интервалов): P95 0,1 с, затем 0,3 с — плохое время, скорость 1 / 0,05
+  # = 20 за 5 минут; интервал без запросов (квантиль NaN) — хороший.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'alveola:api_latency_seconds:p95_5m'
+        values: '0.1x9 NaN NaN NaN NaN NaN NaN NaN NaN NaN NaN 0.1x19 0.3x20'
+    promql_expr_test:
+      - expr: alveola:slo_bad:indicator{slo="api-latency-p95"}
+        eval_time: 15m
+        exp_samples:
+          - labels: 'alveola:slo_bad:indicator{slo="api-latency-p95"}'
+            value: 0
+      - expr: round(alveola:slo_burn_rate:5m{slo="api-latency-p95"}, 0.1)
+        eval_time: 25m
+        exp_samples:
+          - labels: '{slo="api-latency-p95"}'
+            value: 0
+      - expr: round(alveola:slo_burn_rate:5m{slo="api-latency-p95"}, 0.1)
+        eval_time: 55m
+        exp_samples:
+          - labels: '{slo="api-latency-p95"}'
+            value: 20
+
+  # Анализ выката (11-cicd, раздел 3.2): стабильная ревизия — 1 % ответов
+  # 5xx (скорость 10), новая — 5 % (скорость 50); критерий отката —
+  # скорость новой выше 14,4 либо выше двух скоростей стабильной.
+  - interval: 1m
+    input_series:
+      # Prometheus работает 10 минут к началу теста: показатели вида
+      # «время» вычисляются с первой минуты (WARMUP gen-slo-rules.py).
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '-600+0x4400'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/me",http_response_status_code="200",rollouts_pod_template_hash="stable1"}'
+        values: '0+594x30'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/me",http_response_status_code="500",rollouts_pod_template_hash="stable1"}'
+        values: '0+6x30'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/me",http_response_status_code="200",rollouts_pod_template_hash="canary2"}'
+        values: '0+57x30'
+      - series: 'http_server_request_duration_seconds_count{http_route="/api/v1/me",http_response_status_code="500",rollouts_pod_template_hash="canary2"}'
+        values: '0+3x30'
+    promql_expr_test:
+      - expr: round(alveola:slo_burn_rate_by_revision:15m)
+        eval_time: 25m
+        exp_samples:
+          - labels: '{slo="api-availability",rollouts_pod_template_hash="stable1"}'
+            value: 10
+          - labels: '{slo="api-availability",rollouts_pod_template_hash="canary2"}'
+            value: 50
+
+  # Перезапуск Prometheus: до первого опроса ряда up{job="alveola"} нет,
+  # выражение api-up заменило бы отсутствие единицей — «простой» в
+  # коротком окне и AL-GW-AVAIL со status_page на странице состояния.
+  # Первые 2 минуты работы Prometheus показатель вида «время» не пишется:
+  # опрос с 1-й минуты, реплика отвечает — тихо.
+  - interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="prometheus",instance="localhost:9090"}'
+        values: '0+0x30'
+      - series: 'up{job="alveola",instance="a-0"}'
+        values: '_ 1x30'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AL-GW-AVAIL
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: AL-GW-AVAIL
+        exp_alerts: []
+    promql_expr_test:
+      - expr: alveola:slo_bad:indicator{slo="api-up"}
+        eval_time: 1m
+        exp_samples: []
+      - expr: alveola:slo_bad:indicator{slo="api-up"}
+        eval_time: 4m
+        exp_samples:
+          - labels: 'alveola:slo_bad:indicator{slo="api-up"}'
+            value: 0

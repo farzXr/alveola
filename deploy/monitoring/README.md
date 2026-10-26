@@ -27,22 +27,28 @@ ConfigMap `alveola-dashboards`; задания опроса — в
 | `prometheus/bus.rules.test.yaml` | Модульные тесты записей шины |
 | `prometheus/releases.rules.yaml` | Отметки выпусков: новая версия приложения в `target_info` (`alveola:release_started:5m`) — R1.7.1 |
 | `prometheus/releases.rules.test.yaml` | Модульные тесты отметок выпусков |
-| `prometheus/gateway.rules.yaml` | Клиентский API: `AL-GW-AVAIL` (скорость расходования бюджета ошибок), `AL-GW-LAT` — R1.7.3 |
-| `prometheus/identity.rules.yaml` | Вход: `AL-KC-AVAIL`, `AL-AUTH-FAIL` по метрикам Keycloak — R1.7.3 |
+| `prometheus/gateway.rules.yaml` | Клиентский API: `AL-GW-LAT` — R1.7.3 (`AL-GW-AVAIL` — с R2.6.2 в `slo.rules.yaml`) |
+| `prometheus/identity.rules.yaml` | Вход: `AL-AUTH-FAIL` по метрикам Keycloak — R1.7.3 (`AL-KC-AVAIL` — с R2.6.2 в `slo.rules.yaml`) |
+| `slo/catalog.yaml` | Каталог SLO в правилах (R2.6.2, US-802): показатели `07-slo-catalog.md`, раздел 2.4 — источник, цель, вид (события либо время) и оповещение критического уровня; сверяется с таблицей 07 (`scripts/check-alerts.py`) |
+| `prometheus/slo.rules.yaml` | **Порождён** `scripts/gen-slo-rules.py` из `slo/catalog.yaml` (`make gen-monitoring`): доля нарушений и скорость расходования бюджета ошибок за 5 мин — 3 сут (`alveola:slo_errors:ratio_rate<W>{slo}`, `alveola:slo_burn_rate:<W>{slo}`), по ревизии пода за 15 мин (`alveola:slo_burn_rate_by_revision:15m`); оповещения `AL-GW-AVAIL`, `AL-KC-AVAIL`, `AL-AUTHZ-AVAIL`, `AL-PG-AVAIL` (вызов) и `AL-SLO-BUDGET` (задача) — R2.6.2 |
 | `prometheus/devices.rules.yaml` | PKI и связь устройств: `AL-CRL-STALE`, `AL-CA-EXPIRY`, `AL-CERT-EXPIRY`, `AL-OFFLINE-DETECT`, `AL-DEVICE-DUP` — R1.7.3 |
-| `prometheus/storage.rules.yaml` | Хранилища: `AL-PG-FAILOVER`, `AL-PG-REPLAG` (CloudNativePG), `AL-REDIS-DOWN` — R1.7.3 |
+| `prometheus/storage.rules.yaml` | Хранилища: `AL-PG-FAILOVER`, `AL-PG-REPLAG` (CloudNativePG), `AL-REDIS-DOWN` — R1.7.3; прогноз заполнения тома PostgreSQL `AL-PG-DISK` — R2.6.2 |
 | `prometheus/admin.rules.yaml` | Журнал аудита: `AL-AUDIT-FAIL` — R1.7.3 |
 | `prometheus/*.rules.test.yaml` | Модульные тесты каждого файла правил (`promtool test rules`) |
-| `alertmanager/alveola.yaml` | Маршрут Alertmanager к сводке состояния платформы: оповещения с меткой `status_page` → вебхук приложения `POST /alertmanager/webhook` (R1.7.2) |
+| `alertmanager/alveola.yaml` | Конфигурация Alertmanager: оповещения с меткой `status_page` → вебхук приложения `POST /alertmanager/webhook` (R1.7.2); критические — вызов дежурного в часы реакции R2 и мессенджер, предупреждения — задачи, подавление `AL-SLO-BUDGET` при критическом по тому же `slo` (R2.6.2) |
 | `loki/retention.yaml` | Срок хранения журналов пространств имён платформы в кластерном Loki — 90 суток (журналы безопасности и входа, R1.8.4 П-6; R1.8.6) |
 | `grafana/alveola-modules.json` | Дашборд «Alveola — модули ядра»: задержка и доля ошибок по каждому модулю ядра, конвейер показаний и тревог, шина и исходящие таблицы, движок авторизации и планировщик, отметки выпусков (US-801, FR-36; R1.7.1) |
+| `grafana/alveola-slo.json` | Дашборд «Alveola — бюджет ошибок»: скорость расходования бюджета по показателям Каталога SLO за 1 ч, 6 ч, 1 сут, 3 сут, доля месячного бюджета за 3 сут и скорость по ревизии пода (R2.6.2) |
 | `grafana/alveola-requests.json` | Дашборд «Alveola — запросы и трассы»: задержка P95/P99, ответы 5xx и медленные запросы клиентского API по сырой гистограмме с exemplar — переход к трассе в Tempo и журналу в Loki (13a, раздел 7; R2.6.1) |
 
 Проверка — `make lint-alerts` (входит в `make lint`, шаг 1 CI):
 `promtool check rules`, `promtool test rules` и `scripts/check-alerts.py`
 — каждое оповещение есть в реестре (`07-slo-catalog.md`, раздел 2.3), ему
 сопоставлен плейбук (`13-runbook.md`, раздел 3.1), и аннотация `runbook`
-называет его номер. promtool — `make tool-promtool`.
+называет его номер; перечень `slo/catalog.yaml` совпадает с таблицей
+`07-slo-catalog.md`, раздел 2.4. С R2.6.2 — и `amtool check-config` с
+`amtool config routes test` маршрутов `alertmanager/alveola.yaml`.
+promtool — `make tool-promtool`, amtool — `make tool-amtool`.
 
 Дашборды проверяет `make lint-dashboards` (входит в `make lint`):
 `scripts/check-dashboards.py` сверяет устройство дашборда (переменная
@@ -114,7 +120,9 @@ enabled`). Журналы входа и администраторов в баз
 `incident_severity` (`sev1`…`sev3`, по умолчанию Sev-1 для `outage` и Sev-2
 для `degraded`), текст для клиентов — аннотация `public_summary` (без
 технических подробностей). Метки и аннотацию проверяет
-`scripts/check-alerts.py`. Сейчас их несут `AL-AUTHZ-AVAIL` (`outage`),
+`scripts/check-alerts.py`. Сейчас их несут `AL-GW-AVAIL` и
+`AL-AUTHZ-AVAIL` (`outage`), `AL-KC-AVAIL` (`degraded`, Sev-2),
+`AL-GW-LAT` (`degraded`, Sev-3),
 `AL-INGEST-LOSS` (`degraded`, Sev-1), `AL-ALERT-E2E` и `AL-NOTIF-E2E`
 (`degraded`).
 

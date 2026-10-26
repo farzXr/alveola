@@ -277,7 +277,8 @@ spec:
 ---
 # Alertmanager: оповещения от Prometheus, чтение Grafana. Исходящие —
 # вебхук сводки состояния на служебном слушателе приложения (gateway,
-# ops 9090; deploy/monitoring/alertmanager/alveola.yaml).
+# ops 9090; deploy/monitoring/alertmanager/alveola.yaml) и вебхуки
+# телефонии, мессенджера и трекера задач дежурных (443, R2.6.2).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -311,6 +312,8 @@ spec:
               app.kubernetes.io/name: alveola
       ports:
         - port: 9090
+    - ports:
+        - port: 443
 ---
 # kube-state-metrics: опрос Prometheus; исходящие — API Kubernetes.
 apiVersion: networking.k8s.io/v1

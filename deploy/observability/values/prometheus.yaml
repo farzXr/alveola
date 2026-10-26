@@ -214,6 +214,16 @@ alertmanager:
       secretName: alveola-status-webhook
       readOnly: true
       optional: true
+    # Адреса вебхуков вызова дежурного, мессенджера и трекера задач
+    # (R2.6.2; deploy/monitoring/alertmanager/alveola.yaml, url_file):
+    # Secret alveola-oncall создаёт install.sh. Без него Alertmanager
+    # запускается, а уведомления этих получателей отказывают.
+    - name: alveola-oncall
+      mountPath: /etc/alertmanager/secrets/alveola-oncall
+      subPath: ""
+      secretName: alveola-oncall
+      readOnly: true
+      optional: true
 
 kube-state-metrics:
   enabled: true

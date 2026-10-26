@@ -83,7 +83,7 @@ TARGET_INFO_LABELS = {"service_name", "service_version", "service_instance_id", 
 # Ряды внешних источников (задания опроса — deploy/monitoring/README.md):
 # метки не проверяются — их задаёт чужой код.
 EXTERNAL = (
-    "emqx_", "kube_", "barman_cloud_", "cnpg_", "keycloak_", "go_", "process_", "up",
+    "emqx_", "kube_", "kubelet_", "barman_cloud_", "cnpg_", "keycloak_", "go_", "process_", "up",
     # Экспортёр Kafka и метрики воркеров Connect (R2.2.5).
     "kafka_topic_", "kafka_consumergroup_", "kafka_connect_",
 )
@@ -166,7 +166,9 @@ def resolve_const(pkg_dir, ident):
 
 
 def rules_catalog():
-    """{запись: {метки}} — статические метки правила и группировка by (…)."""
+    """{запись: {метки}} — статические метки правила, группировка by (…) и
+    метки сопоставления on (…) бинарной операции: результат сохраняет их
+    (R2.6.2, скорость расходования — доля / on (slo) (1 − цель))."""
     records = {}
     for path in sorted(glob.glob(RULES)):
         doc = yaml.safe_load(open(path, encoding="utf-8")) or {}
@@ -175,7 +177,7 @@ def rules_catalog():
                 if "record" not in rule:
                     continue
                 labels = set((rule.get("labels") or {}).keys())
-                for grp in re.findall(r"\bby\s*\(([^)]*)\)", rule["expr"]):
+                for grp in re.findall(r"\b(?:by|on)\s*\(([^)]*)\)", rule["expr"]):
                     labels |= {x.strip() for x in grp.split(",") if x.strip() and x.strip() != "le"}
                 records.setdefault(rule["record"], set()).update(labels)
     return records

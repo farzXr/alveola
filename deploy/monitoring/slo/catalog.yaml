@@ -1,0 +1,162 @@
+# Каталог SLO в правилах Prometheus (R2.6.2, US-802; 07-slo-catalog.md,
+# разделы 2 и 2.4). Источник для scripts/gen-slo-rules.py, который порождает
+# deploy/monitoring/prometheus/slo.rules.yaml (make gen-monitoring):
+# записи доли нарушений и скорости расходования бюджета ошибок по окнам
+# 5m, 30m, 1h, 2h, 6h, 1d, 3d с меткой slo и оповещения по ним — по
+# образцу AL-GW-AVAIL R1.7.3 (multi-window multi-burn-rate, раздел 2.1).
+# Перечень сверяется с таблицей 07-slo-catalog.md, раздел 2.4
+# (scripts/check-alerts.py): показатель, цель и оповещение — те же.
+#
+# Поля показателя:
+#   slo        значение метки slo записей и оповещений
+#   section    раздел 07-slo-catalog.md, где показатель определён
+#   objective  цель (доля хорошего за 30 суток); бюджет — 1 − objective
+#   sli        events — доля плохих событий: errors / total, шаблоны с
+#              {window} (окно подставляет генератор);
+#              time — доля плохого времени: bad — выражение 0…1 в каждый
+#              момент (запись alveola:slo_bad:indicator), доля за окно —
+#              avg_over_time; нет ряда — нет наблюдения, а не нарушение,
+#              если выражение само не заменяет отсутствие единицей; первые
+#              2 минуты работы Prometheus запись не пишется (до первого
+#              опроса ряда up нет — gen-slo-rules.py, WARMUP)
+#   by_revision  (events) errors и total по метке rollouts_pod_template_hash
+#              за 15 минут — анализ постепенного выката (11-cicd, раздел
+#              3.2; R2.5.7): запись alveola:slo_burn_rate_by_revision:15m
+#   page       оповещение критического уровня (вызов дежурного) по парам
+#              окон 1 ч / 5 мин (14,4) и 6 ч / 30 мин (6); без page —
+#              только AL-SLO-BUDGET (задача на разбор, пары 1 сут / 2 ч и
+#              3 сут / 6 ч). Несколько показателей с одним page — одно
+#              правило (имя оповещения в файлах правил не повторяется).
+#
+# pages — метки и аннотации оповещений критического уровня (как в ручных
+# файлах правил: severity по реестру 07, раздел 2.3; плейбук 13-runbook.md,
+# раздел 3.1; status_page и public_summary — страница состояния, R1.7.2).
+
+slos:
+  # Клиентский API (раздел 3): ответы 5xx — записи alveola:api_*
+  # (modules.rules.yaml, порождены из путей контракта).
+  - slo: api-availability
+    section: "3"
+    objective: 0.999
+    sli: events
+    errors: alveola:api_errors:rate{window}
+    total: alveola:api_requests:rate{window}
+    by_revision:
+      errors: alveola:api_errors_by_revision:rate15m
+      total: alveola:api_requests_by_revision:rate15m
+    page: AL-GW-AVAIL
+  # Доступность по опросу (раздел 3, «успешные проверки готовности»):
+  # не отвечает ни одна реплика либо опроса нет. Доля 5xx этого не видит —
+  # без запросов к приложению нет и ответов.
+  - slo: api-up
+    section: "3"
+    objective: 0.999
+    sli: time
+    bad: 1 - (max(up{job="alveola"}) or on () vector(0))
+    page: AL-GW-AVAIL
+  # Задержка (раздел 3): бюджет — 5 % пятиминутных интервалов вне цели.
+  # Без запросов за интервал квантиль — NaN, сравнение ложно: интервал
+  # хороший.
+  - slo: api-latency-p95
+    section: "3"
+    objective: 0.95
+    sli: time
+    bad: alveola:api_latency_seconds:p95_5m > bool 0.2
+  - slo: api-latency-p99
+    section: "3"
+    objective: 0.95
+    sli: time
+    bad: alveola:api_latency_seconds:p99_5m > bool 0.5
+  # Keycloak (раздел 4): опрос management-порта; опроса нет — вход
+  # ненаблюдаем, то же, что неработающий.
+  - slo: keycloak-availability
+    section: "4"
+    objective: 0.999
+    sli: time
+    bad: 1 - (max(up{job="keycloak"}) or on () vector(0))
+    page: AL-KC-AVAIL
+  # Движок авторизации (раздел 5): обращения адаптера Permify с исходом
+  # unavailable (authz.rules.yaml — почему не up{job="permify"}). Без
+  # отказов за окно ряда ошибок нет: «or 0 * обращения».
+  - slo: authz-availability
+    section: "5"
+    objective: 0.9995
+    sli: events
+    errors: |-
+      sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[{window}]))
+        or 0 * sum(rate(alveola_authz_request_duration_seconds_count[{window}]))
+    total: sum(rate(alveola_authz_request_duration_seconds_count[{window}]))
+    page: AL-AUTHZ-AVAIL
+  - slo: authz-check-latency
+    section: "5"
+    objective: 0.95
+    sli: time
+    bad: histogram_quantile(0.95, sum by (le) (rate(alveola_authz_request_duration_seconds_bucket{op="check"}[5m]))) > bool 0.02
+  - slo: authz-sites-latency
+    section: "5"
+    objective: 0.95
+    sli: time
+    bad: histogram_quantile(0.95, sum by (le) (rate(alveola_authz_request_duration_seconds_bucket{op="accessible_sites"}[5m]))) > bool 0.08
+  - slo: outbox-latency
+    section: "5"
+    objective: 0.95
+    sli: time
+    bad: histogram_quantile(0.95, sum by (le) (rate(alveola_outbox_publish_latency_seconds_bucket{table=~"tenants.outbox|devices.outbox"}[5m]))) > bool 5
+  # Отзыв прав (раздел 5): бюджет — 1 % случаев отзыва дольше 30 с.
+  # Prometheus 3 нормализует le классических гистограмм («30» → «30.0»).
+  - slo: authz-revocation
+    section: "5"
+    objective: 0.99
+    sli: events
+    errors: |-
+      sum(rate(alveola_authz_revocation_effective_seconds_count[{window}]))
+        - sum(rate(alveola_authz_revocation_effective_seconds_bucket{le=~"30(\\.0)?"}[{window}]))
+    total: sum(rate(alveola_authz_revocation_effective_seconds_count[{window}]))
+  # PostgreSQL (раздел 17, 99,96 %): нет главного экземпляра, который
+  # отвечает, — менеджер экземпляра CloudNativePG опрашивается и
+  # cnpg_collector_up = 1 у экземпляра не в восстановлении. Опроса нет —
+  # база ненаблюдаема.
+  - slo: postgres-availability
+    section: "17"
+    objective: 0.9996
+    sli: time
+    bad: 1 - (max(cnpg_collector_up * on (pod) group_left () (cnpg_pg_replication_in_recovery == bool 0)) or on () vector(0))
+    page: AL-PG-AVAIL
+  # Redis (раздел 17): доступность для приложения — проверка готовности
+  # httpx.Health (как AL-REDIS-DOWN); нет приложения — нет наблюдения
+  # (его отсутствие видит api-up).
+  - slo: redis-availability
+    section: "17"
+    objective: 0.9998
+    sli: time
+    bad: 1 - min(alveola_dependency_up{dependency="redis"})
+
+pages:
+  AL-GW-AVAIL:
+    labels:
+      # Ответы 5xx и отказ всех реплик клиентского API — недоступность,
+      # она засчитывается в простой (страница состояния, R1.7.2).
+      status_page: outage
+    summary: Клиентский API расходует бюджет ошибок быстрее нормы
+    runbook: 13-runbook.md, 4.13 «Недоступность интерфейса и рост ошибок 5xx»
+    public_summary: Часть запросов к платформе завершается ошибкой. Ведутся работы по восстановлению.
+  AL-KC-AVAIL:
+    labels:
+      # Вошедшие работают (подпись токена — по кэшированным ключам):
+      # для клиентов — деградация.
+      status_page: degraded
+      incident_severity: sev2
+    summary: Keycloak недоступен — вход в систему не работает
+    runbook: 13-runbook.md, 4.27 «Недоступность входа в систему»
+    public_summary: Вход в систему временно недоступен. Вошедшие пользователи продолжают работу.
+  AL-AUTHZ-AVAIL:
+    labels:
+      status_page: outage
+    summary: Движок авторизации недоступен — запросы получают 503
+    runbook: 13-runbook.md, 4.11 «Движок авторизации недоступен или деградирует»
+    public_summary: Часть запросов к платформе завершается ошибкой «сервис временно недоступен». Ведутся работы по восстановлению.
+  AL-PG-AVAIL:
+    # Страница состояния — не отдельно: отказ базы виден клиенту ошибками
+    # API (AL-GW-AVAIL).
+    summary: Нет доступного главного экземпляра PostgreSQL
+    runbook: 13-runbook.md, 4.48 «Недоступность базы данных»

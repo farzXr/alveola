@@ -32,6 +32,13 @@
 #                         (Secret observability-s3), затем — только для
 #                         смены: существующий Secret не перезаписывается,
 #                         смена — kubectl delete secret и повторный запуск
+#   OBS_ONCALL_CALL_URL, OBS_ONCALL_CHAT_URL, OBS_TICKETS_URL
+#                         адреса вебхуков вызова дежурного (телефония),
+#                         мессенджера дежурных и трекера задач (R2.6.2;
+#                         deploy/monitoring/alertmanager/alveola.yaml) —
+#                         Secret alveola-oncall при первом запуске; без них
+#                         Secret не создаётся (предупреждение), смена — как
+#                         у observability-s3
 #   GRAFANA_ADMIN_PASSWORD
 #                         пароль администратора Grafana при первом запуске
 #                         (по умолчанию — случайный; Secret grafana-admin)
@@ -113,6 +120,20 @@ if ! exists secret alveola-status-webhook; then
     else
         echo "ПРЕДУПРЕЖДЕНИЕ: нет gateway/alveola-app — вебхук сводки состояния не получит ключ; повторите после deploy/staging/install.sh" >&2
     fi
+fi
+
+# Адреса получателей оповещений дежурных (R2.6.2): критическое — вызов и
+# мессенджер, предупреждение — задача (deploy/monitoring/alertmanager/alveola.yaml).
+if exists secret alveola-oncall; then
+    log "Secret alveola-oncall уже есть — не меняется"
+elif [[ -n "${OBS_ONCALL_CALL_URL:-}" && -n "${OBS_ONCALL_CHAT_URL:-}" && -n "${OBS_TICKETS_URL:-}" ]]; then
+    log "Secret alveola-oncall"
+    kubectl -n "$NS" create secret generic alveola-oncall \
+        --from-literal=call-url="$OBS_ONCALL_CALL_URL" \
+        --from-literal=chat-url="$OBS_ONCALL_CHAT_URL" \
+        --from-literal=tickets-url="$OBS_TICKETS_URL"
+else
+    echo "ПРЕДУПРЕЖДЕНИЕ: не заданы OBS_ONCALL_CALL_URL, OBS_ONCALL_CHAT_URL, OBS_TICKETS_URL — вызов дежурного и задачи не отправляются" >&2
 fi
 
 # --- Правила, дашборды, производные значения ------------------------------

@@ -712,7 +712,7 @@
       "id": 27,
       "type": "timeseries",
       "title": "Движок авторизации: доля отказов",
-      "description": "Доля обращений к Permify с исходом unavailable за 5 минут (alveola:authz_unavailable:ratio_5m); выше 5 % две минуты — AL-AUTHZ-AVAIL.",
+      "description": "Доля обращений к Permify с исходом unavailable за 5 минут (alveola:authz_unavailable:ratio_5m). Оповещение AL-AUTHZ-AVAIL — по скорости расходования бюджета доступности 99,95 % (дашборд «Alveola — бюджет ошибок», R2.6.2).",
       "datasource": {"type": "prometheus", "uid": "${datasource}"},
       "gridPos": {"h": 8, "w": 8, "x": 8, "y": 65},
       "fieldConfig": {

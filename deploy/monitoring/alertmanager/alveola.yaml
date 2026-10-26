@@ -1,21 +1,42 @@
-# Маршрут Alertmanager к сводке состояния платформы (R1.7.2; FR-36,
-# US-803). Alertmanager на R0–R1 — в кластерном стеке наблюдаемости
-# (пространство имён observability): администратор стека добавляет
-# маршрут и получателя ниже в его конфигурацию. Файл — полная
-# конфигурация, чтобы её можно было проверить отдельно:
+# Маршруты Alertmanager (R1.7.2 — сводка состояния платформы, FR-36,
+# US-803; R2.6.2 — вызов дежурного и задачи по Каталогу SLO, US-802).
+# Файл — полная конфигурация Alertmanager стека наблюдаемости
+# (пространство имён observability): deploy/observability/install.sh
+# передаёт его целиком значением alertmanager.config чарта. Проверка —
+# make lint-alerts (amtool check-config и amtool config routes test).
 #
-#   docker run --rm -v "$PWD/deploy/monitoring/alertmanager:/cfg:ro" --entrypoint amtool \
-#     prom/alertmanager:v0.28.1 check-config /cfg/alveola.yaml
+# Куда уходит оповещение (13-runbook.md, раздел 2; 04-sla.md, раздел 4.2):
+#   - status_page (outage либо degraded) — сводка состояния платформы,
+#     поверх уровня (continue): клиенту показываются только такие;
+#   - severity=critical — голосовой вызов дежурного в часы реакции R2
+#     (ежедневно 08:00–23:00 МСК: на этот режим рассчитана модель
+#     надёжности, 09-reliability-model.md, раздел 6.4) и сообщение в
+#     мессенджер круглосуточно — дополнение, а не основной канал. Вне
+#     часов реакции вызов не звонит: Alertmanager отправляет его с началом
+#     часов реакции, если оповещение ещё действует (запас прогноза
+#     AL-PG-DISK рассчитан на эту паузу);
+#   - severity=warning — задача на разбор в рабочее время (AL-SLO-BUDGET
+#     и пороговые предупреждения): без вызова.
+# Пока действует оповещение критического уровня по показателю, задача
+# AL-SLO-BUDGET того же показателя (метка slo) подавлена: её причина уже
+# разбирается по вызову.
 #
-# В сводку попадают только оповещения с меткой status_page (outage либо
-# degraded, правила deploy/monitoring/prometheus): остальные — технические,
-# клиенту не показываются (приложение отбрасывает их и само, если маршрут
-# окажется шире). Уведомление о завершении (send_resolved) закрывает
-# инцидент. Маршрут с continue: оповещение по-прежнему уходит и дежурному
-# (маршрутом стека к вызову по 13-runbook.md, раздел 2).
+# Адреса получателей — файлы Secret alveola-oncall (ключи call-url,
+# chat-url, tickets-url; deploy/observability/install.sh), смонтированного
+# в под Alertmanager: адрес вебхука телефонии и мессенджера — секрет.
+# Исходящие Alertmanager к ним — порт 443 (deploy/observability/networkpolicy.yaml).
 route:
   receiver: "null"
+  # Одно уведомление на оповещение со всеми его экземплярами (тома, slo).
+  group_by: ["alertname"]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
   routes:
+    # Сводка состояния платформы (R1.7.2). В сводку попадают только
+    # оповещения с меткой status_page: остальные — технические, клиенту не
+    # показываются (приложение отбрасывает их и само, если маршрут окажется
+    # шире). Уведомление о завершении (send_resolved) закрывает инцидент.
     - receiver: alveola-status
       matchers:
         - status_page=~"outage|degraded"
@@ -29,6 +50,45 @@ route:
       # приняло первое уведомление (повтор при отказе — свой у Alertmanager).
       repeat_interval: 1h
       continue: true
+
+    # Вызов дежурного: критический уровень, часы реакции R2. Подтверждение
+    # и эскалация к резервному при отсутствии подтверждения — у телефонии
+    # (13-runbook.md, раздел 2); повтор раз в 4 часа — напоминание о
+    # действующем оповещении.
+    - receiver: oncall-call
+      matchers:
+        - severity="critical"
+      active_time_intervals: ["reaction-hours"]
+      continue: true
+
+    # Мессенджер дежурных: критический уровень круглосуточно.
+    - receiver: oncall-chat
+      matchers:
+        - severity="critical"
+
+    # Задачи на разбор: предупреждения, по экземпляру показателя (slo) —
+    # отдельная задача на каждый расходующий бюджет показатель.
+    - receiver: tickets
+      matchers:
+        - severity="warning"
+      group_by: ["alertname", "slo"]
+      repeat_interval: 24h
+
+inhibit_rules:
+  - source_matchers:
+      - severity="critical"
+    target_matchers:
+      - alertname="AL-SLO-BUDGET"
+    equal: ["slo"]
+
+time_intervals:
+  # Часы реакции R2 (04-sla.md, раздел 4.2): ежедневно 08:00–23:00 МСК.
+  - name: reaction-hours
+    time_intervals:
+      - times:
+          - start_time: "08:00"
+            end_time: "23:00"
+        location: Europe/Moscow
 
 receivers:
   - name: "null"
@@ -46,3 +106,19 @@ receivers:
             # (deploy/staging/install.sh), смонтированный в под
             # Alertmanager Secret-ом пространства имён observability.
             credentials_file: /etc/alertmanager/secrets/alveola-status-webhook/token
+  # Вебхук телефонии (голосовой вызов по списку дежурных). Завершение не
+  # звонит.
+  - name: oncall-call
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/alveola-oncall/call-url
+        send_resolved: false
+  - name: oncall-chat
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/alveola-oncall/chat-url
+        send_resolved: true
+  # Трекер задач эксплуатации: создание задачи на разбор; завершение —
+  # отметка в задаче (закрывает её человек).
+  - name: tickets
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/alveola-oncall/tickets-url
+        send_resolved: true

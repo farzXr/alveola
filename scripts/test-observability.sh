@@ -19,7 +19,13 @@
 #   - Grafana: источники данных отвечают через прокси, ссылки exemplar и
 #     derived fields сохранены, дашборды загружены;
 #   - сетевые политики: Collector недоступен из пространства имён вне
-#     перечня, данные проходят по разрешённым путям.
+#     перечня, данные проходят по разрешённым путям;
+#   - US-802 (R2.6.2): при доле ответов 5xx ниже порога AL-GW-AVAIL молчит;
+#     доля поднята выше порога (POST /emit источника) — оповещение
+#     срабатывает в Prometheus за 5 минут, приходит в Alertmanager и
+#     доставляется получателям: сводке состояния, мессенджеру дежурных и
+#     (в часы реакции 08:00–23:00 МСК) вызову — их вебхуки на стенде
+#     указывают на источник запросов.
 #
 # Нужны Docker, k3d, helm, kubectl, go, curl, python3 и доступ в интернет
 # (образы чартов). kubeconfig пользователя не читается и не меняется:
@@ -115,11 +121,19 @@ if [[ "${OBS_REUSE:-}" != "1" ]]; then
     # рвёт соединение посреди helm install («http2: client connection
     # lost»); повторный запуск безопасен (секреты не перезаписываются,
     # выпуски обновляются).
+    # Ключ вебхука сводки состояния install.sh копирует из Secret
+    # приложения (gateway/alveola-app); получатели дежурных — приёмник
+    # уведомлений источника запросов (R2.6.2).
+    kubectl -n gateway create secret generic alveola-app \
+        --from-literal=ALVEOLA_STATUS__WEBHOOK_TOKEN=obs-test-token --dry-run=client -o yaml \
+        | kubectl apply -f - >&2
+    hook=http://alveola.gateway.svc:9090/alertmanager/webhook
     log "стек: deploy/observability/install.sh"
     for attempt in 1 2 3; do
         if OBS_S3_ENDPOINT=rustfs.s3.svc:443 OBS_S3_REGION=us-east-1 \
             OBS_S3_LOGS_BUCKET=alveola-logs-test OBS_S3_TRACES_BUCKET=alveola-traces-test \
             OBS_S3_ACCESS_KEY_ID=obs-test OBS_S3_SECRET_ACCESS_KEY=obs-test-secret \
+            OBS_ONCALL_CALL_URL="$hook" OBS_ONCALL_CHAT_URL="$hook" OBS_TICKETS_URL="$hook" \
             VALUES_OVERLAY_DIR="$ROOT/test/observability/values" HELM_TIMEOUT=15m \
             bash "$ROOT/deploy/observability/install.sh" >&2; then
             break
@@ -157,13 +171,17 @@ GRAFANA_PASSWORD="$(kubectl -n "$NS" get secret grafana-admin -o jsonpath='{.dat
 
 export P_GRAFANA P_LOKI P_TEMPO P_PROM P_AM P_EMIT GRAFANA_PASSWORD STATE ROOT
 
-# Сбор данных: ≥ 2 интервалов опроса и решение tail sampling (10 с) с запасом.
-log "ожидание данных (до 3 мин)"
-for _ in $(seq 1 36); do
+# Сбор данных: не меньше пяти ответов 500 (exemplar, трассы с ошибкой),
+# ≥ 2 интервалов опроса и решение tail sampling (10 с) с запасом.
+log "ожидание данных (до 4 мин)"
+for _ in $(seq 1 48); do
     n="$(curl -s "http://127.0.0.1:$P_PROM/api/v1/query" --data-urlencode \
-        'query=sum(http_server_request_duration_seconds_count{job="alveola"})' \
-        | python3 -c 'import json,sys; r=json.load(sys.stdin)["data"]["result"]; print(int(float(r[0]["value"][1])) if r else 0)')"
-    [[ "$n" -ge 300 ]] && break
+        'query=sum(http_server_request_duration_seconds_count{job="alveola",http_response_status_code="500"})' \
+        | python3 -c 'import json,sys
+try: r=json.load(sys.stdin)["data"]["result"]
+except Exception: r=[]
+print(int(float(r[0]["value"][1])) if r else 0)')"
+    [[ "$n" -ge 5 ]] && break
     sleep 5
 done
 sleep 20
@@ -298,7 +316,98 @@ check(len(dash) >= len([f for f in os.listdir(os.path.join(os.environ.get("ROOT"
 # Alertmanager: конфигурация загружена.
 st = get(P["AM"], "/api/v2/status")
 check("alveola-status" in st["config"]["original"], "Alertmanager: маршрут сводки состояния загружен")
+check(all(r in st["config"]["original"] for r in ("oncall-call", "oncall-chat", "tickets", "reaction-hours")),
+      "Alertmanager: получатели дежурных и часы реакции загружены (R2.6.2)")
 
+sys.exit(1 if failures else 0)
+PY
+
+# --- US-802 (R2.6.2): доля ошибок выше порога 5 минут — оповещение -----------
+
+log "US-802: доля ответов 5xx выше порога — AL-GW-AVAIL в Alertmanager (до 8 мин)"
+python3 - <<'PY' || failures=$((failures + 1))
+import datetime, json, os, sys, time, urllib.parse, urllib.request
+
+P = {k: os.environ["P_" + k] for k in ("PROM", "AM", "EMIT")}
+failures = 0
+SEL = 'ALERTS{alertname="AL-GW-AVAIL",slo="api-availability"}'
+
+
+def get(port, path, params=None):
+    url = f"http://127.0.0.1:{port}{path}" + ("?" + urllib.parse.urlencode(params) if params else "")
+    with urllib.request.urlopen(url, timeout=30) as r:
+        return json.load(r)
+
+
+def emit(ratio):
+    req = urllib.request.Request(f"http://127.0.0.1:{P['EMIT']}/emit?error_ratio={ratio}", method="POST")
+    urllib.request.urlopen(req, timeout=10).close()
+
+
+def check(ok, msg):
+    global failures
+    print(("ok    " if ok else "FAIL  ") + msg)
+    failures += 0 if ok else 1
+
+
+def burn(window):
+    r = get(P["PROM"], "/api/v1/query", {"query": f'alveola:slo_burn_rate:{window}{{slo="api-availability"}}'})["data"]["result"]
+    return float(r[0]["value"][1]) if r else float("nan")
+
+
+def state():
+    r = get(P["PROM"], "/api/v1/query", {"query": SEL})["data"]["result"]
+    return r[0]["metric"]["alertstate"] if r else "inactive"
+
+
+# Given: доля ниже порога (0,2 % при цели 99,9 %) — тишина.
+b5, b1h = burn("5m"), burn("1h")
+check(state() == "inactive" and b5 < 14.4 and b1h < 14.4,
+      f"доля 5xx ниже порога: AL-GW-AVAIL молчит (скорость за 5 мин {b5:.1f}, за 1 ч {b1h:.1f})")
+
+# When: половина ответов — 500, удерживается.
+emit(0.5)
+t0 = time.time()
+seen, fired = {}, None
+while time.time() - t0 < 480:
+    s = state()
+    seen.setdefault(s, round(time.time() - t0))
+    if s == "firing":
+        fired = time.time() - t0
+        break
+    time.sleep(10)
+check(fired is not None and fired <= 300,
+      f"Then: AL-GW-AVAIL сработало через {fired and round(fired)} с после подъёма доли ошибок (≤ 300 с; переходы {seen})")
+
+# Alertmanager принял оповещение.
+am = []
+for _ in range(12):
+    am = get(P["AM"], "/api/v2/alerts", {"filter": 'alertname="AL-GW-AVAIL"', "active": "true"})
+    if am:
+        break
+    time.sleep(5)
+check(any(a["labels"].get("slo") == "api-availability" and a["labels"].get("severity") == "critical" for a in am),
+      f"оповещение в Alertmanager (метки: {am and am[0]['labels']})")
+
+# Уведомления получателей: сводка состояния и мессенджер — всегда, вызов —
+# только в часы реакции (08:00–23:00 МСК).
+msk = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=3)))
+in_hours = 8 <= msk.hour < 23
+want = {"alveola-status", "oncall-chat"} | ({"oncall-call"} if in_hours else set())
+got = set()
+for _ in range(18):
+    for n in get(P["EMIT"], "/alertmanager/received"):
+        if any(a["labels"].get("alertname") == "AL-GW-AVAIL" and a["labels"].get("slo") == "api-availability"
+               for a in n.get("alerts", [])):
+            got.add(n.get("receiver"))
+    if want <= got:
+        break
+    time.sleep(5)
+check(want <= got, f"уведомления AL-GW-AVAIL получили {sorted(got)} (ожидались {sorted(want)})")
+check(in_hours or "oncall-call" not in got,
+      f"вызов вне часов реакции не отправлен (сейчас {msk:%H:%M} МСК)")
+
+emit(0.002)
 sys.exit(1 if failures else 0)
 PY
 

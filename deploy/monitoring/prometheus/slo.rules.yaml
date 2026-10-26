@@ -1,0 +1,658 @@
+# СГЕНЕРИРОВАНО scripts/gen-slo-rules.py из deploy/monitoring/slo/catalog.yaml
+# — не править вручную: make gen-monitoring (входит в make gen; make
+# gen-check сверяет файл с каталогом).
+#
+# Скорость расходования бюджета ошибок по Каталогу SLO (R2.6.2, US-802;
+# 07-slo-catalog.md, разделы 2.1 и 2.4): доля нарушений и скорость за окна
+# 5m, 30m, 1h, 2h, 6h, 1d, 3d с меткой slo; оповещения критического уровня
+# — пары 1 ч / 5 мин (14,4) и 6 ч / 30 мин (6), предупреждение
+# AL-SLO-BUDGET — пары 1 сут / 2 ч (3) и 3 сут / 6 ч (1). Маршруты —
+# deploy/monitoring/alertmanager/alveola.yaml.
+groups:
+  - name: alveola-slo
+    interval: 1m
+    rules:
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.999)
+        labels:
+          slo: api-availability
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.999)
+        labels:
+          slo: api-up
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.95)
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.95)
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.999)
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.9995)
+        labels:
+          slo: authz-availability
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.95)
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.95)
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.95)
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.99)
+        labels:
+          slo: authz-revocation
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.9996)
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_objective:ratio
+        expr: vector(0.9998)
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (1 - (max(up{job="alveola"}) or on () vector(0)))
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: api-up
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (alveola:api_latency_seconds:p95_5m > bool 0.2)
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (alveola:api_latency_seconds:p99_5m > bool 0.5)
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (1 - (max(up{job="keycloak"}) or on () vector(0)))
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (histogram_quantile(0.95, sum by (le) (rate(alveola_authz_request_duration_seconds_bucket{op="check"}[5m]))) > bool 0.02)
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (histogram_quantile(0.95, sum by (le) (rate(alveola_authz_request_duration_seconds_bucket{op="accessible_sites"}[5m]))) > bool 0.08)
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (histogram_quantile(0.95, sum by (le) (rate(alveola_outbox_publish_latency_seconds_bucket{table=~"tenants.outbox|devices.outbox"}[5m]))) > bool 5)
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (1 - (max(cnpg_collector_up * on (pod) group_left () (cnpg_pg_replication_in_recovery == bool 0)) or on () vector(0)))
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_bad:indicator
+        expr: |-
+          (1 - min(alveola_dependency_up{dependency="redis"}))
+          and on ()
+          (time() - max(process_start_time_seconds{job="prometheus"}) > 120)
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: |-
+          alveola:api_errors:rate5m
+          /
+          alveola:api_requests:rate5m
+        labels:
+          slo: api-availability
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-up"}[5m])
+        labels:
+          slo: api-up
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p95"}[5m])
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p99"}[5m])
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="keycloak-availability"}[5m])
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: |-
+          (
+            sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[5m]))
+              or 0 * sum(rate(alveola_authz_request_duration_seconds_count[5m]))
+          )
+          /
+          (sum(rate(alveola_authz_request_duration_seconds_count[5m])))
+        labels:
+          slo: authz-availability
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-check-latency"}[5m])
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-sites-latency"}[5m])
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="outbox-latency"}[5m])
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: |-
+          (
+            sum(rate(alveola_authz_revocation_effective_seconds_count[5m]))
+              - sum(rate(alveola_authz_revocation_effective_seconds_bucket{le=~"30(\\.0)?"}[5m]))
+          )
+          /
+          (sum(rate(alveola_authz_revocation_effective_seconds_count[5m])))
+        labels:
+          slo: authz-revocation
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="postgres-availability"}[5m])
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_errors:ratio_rate5m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="redis-availability"}[5m])
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: |-
+          alveola:api_errors:rate30m
+          /
+          alveola:api_requests:rate30m
+        labels:
+          slo: api-availability
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-up"}[30m])
+        labels:
+          slo: api-up
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p95"}[30m])
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p99"}[30m])
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="keycloak-availability"}[30m])
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: |-
+          (
+            sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[30m]))
+              or 0 * sum(rate(alveola_authz_request_duration_seconds_count[30m]))
+          )
+          /
+          (sum(rate(alveola_authz_request_duration_seconds_count[30m])))
+        labels:
+          slo: authz-availability
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-check-latency"}[30m])
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-sites-latency"}[30m])
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="outbox-latency"}[30m])
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: |-
+          (
+            sum(rate(alveola_authz_revocation_effective_seconds_count[30m]))
+              - sum(rate(alveola_authz_revocation_effective_seconds_bucket{le=~"30(\\.0)?"}[30m]))
+          )
+          /
+          (sum(rate(alveola_authz_revocation_effective_seconds_count[30m])))
+        labels:
+          slo: authz-revocation
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="postgres-availability"}[30m])
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_errors:ratio_rate30m
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="redis-availability"}[30m])
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: |-
+          alveola:api_errors:rate1h
+          /
+          alveola:api_requests:rate1h
+        labels:
+          slo: api-availability
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-up"}[1h])
+        labels:
+          slo: api-up
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p95"}[1h])
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p99"}[1h])
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="keycloak-availability"}[1h])
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: |-
+          (
+            sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[1h]))
+              or 0 * sum(rate(alveola_authz_request_duration_seconds_count[1h]))
+          )
+          /
+          (sum(rate(alveola_authz_request_duration_seconds_count[1h])))
+        labels:
+          slo: authz-availability
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-check-latency"}[1h])
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-sites-latency"}[1h])
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="outbox-latency"}[1h])
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: |-
+          (
+            sum(rate(alveola_authz_revocation_effective_seconds_count[1h]))
+              - sum(rate(alveola_authz_revocation_effective_seconds_bucket{le=~"30(\\.0)?"}[1h]))
+          )
+          /
+          (sum(rate(alveola_authz_revocation_effective_seconds_count[1h])))
+        labels:
+          slo: authz-revocation
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="postgres-availability"}[1h])
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_errors:ratio_rate1h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="redis-availability"}[1h])
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: |-
+          alveola:api_errors:rate2h
+          /
+          alveola:api_requests:rate2h
+        labels:
+          slo: api-availability
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-up"}[2h])
+        labels:
+          slo: api-up
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p95"}[2h])
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p99"}[2h])
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="keycloak-availability"}[2h])
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: |-
+          (
+            sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[2h]))
+              or 0 * sum(rate(alveola_authz_request_duration_seconds_count[2h]))
+          )
+          /
+          (sum(rate(alveola_authz_request_duration_seconds_count[2h])))
+        labels:
+          slo: authz-availability
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-check-latency"}[2h])
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-sites-latency"}[2h])
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="outbox-latency"}[2h])
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: |-
+          (
+            sum(rate(alveola_authz_revocation_effective_seconds_count[2h]))
+              - sum(rate(alveola_authz_revocation_effective_seconds_bucket{le=~"30(\\.0)?"}[2h]))
+          )
+          /
+          (sum(rate(alveola_authz_revocation_effective_seconds_count[2h])))
+        labels:
+          slo: authz-revocation
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="postgres-availability"}[2h])
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_errors:ratio_rate2h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="redis-availability"}[2h])
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: |-
+          alveola:api_errors:rate6h
+          /
+          alveola:api_requests:rate6h
+        labels:
+          slo: api-availability
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-up"}[6h])
+        labels:
+          slo: api-up
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p95"}[6h])
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p99"}[6h])
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="keycloak-availability"}[6h])
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: |-
+          (
+            sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[6h]))
+              or 0 * sum(rate(alveola_authz_request_duration_seconds_count[6h]))
+          )
+          /
+          (sum(rate(alveola_authz_request_duration_seconds_count[6h])))
+        labels:
+          slo: authz-availability
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-check-latency"}[6h])
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-sites-latency"}[6h])
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="outbox-latency"}[6h])
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: |-
+          (
+            sum(rate(alveola_authz_revocation_effective_seconds_count[6h]))
+              - sum(rate(alveola_authz_revocation_effective_seconds_bucket{le=~"30(\\.0)?"}[6h]))
+          )
+          /
+          (sum(rate(alveola_authz_revocation_effective_seconds_count[6h])))
+        labels:
+          slo: authz-revocation
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="postgres-availability"}[6h])
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_errors:ratio_rate6h
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="redis-availability"}[6h])
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: |-
+          alveola:api_errors:rate1d
+          /
+          alveola:api_requests:rate1d
+        labels:
+          slo: api-availability
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-up"}[1d])
+        labels:
+          slo: api-up
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p95"}[1d])
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p99"}[1d])
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="keycloak-availability"}[1d])
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: |-
+          (
+            sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[1d]))
+              or 0 * sum(rate(alveola_authz_request_duration_seconds_count[1d]))
+          )
+          /
+          (sum(rate(alveola_authz_request_duration_seconds_count[1d])))
+        labels:
+          slo: authz-availability
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-check-latency"}[1d])
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-sites-latency"}[1d])
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="outbox-latency"}[1d])
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: |-
+          (
+            sum(rate(alveola_authz_revocation_effective_seconds_count[1d]))
+              - sum(rate(alveola_authz_revocation_effective_seconds_bucket{le=~"30(\\.0)?"}[1d]))
+          )
+          /
+          (sum(rate(alveola_authz_revocation_effective_seconds_count[1d])))
+        labels:
+          slo: authz-revocation
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="postgres-availability"}[1d])
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_errors:ratio_rate1d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="redis-availability"}[1d])
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: |-
+          alveola:api_errors:rate3d
+          /
+          alveola:api_requests:rate3d
+        labels:
+          slo: api-availability
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-up"}[3d])
+        labels:
+          slo: api-up
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p95"}[3d])
+        labels:
+          slo: api-latency-p95
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="api-latency-p99"}[3d])
+        labels:
+          slo: api-latency-p99
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="keycloak-availability"}[3d])
+        labels:
+          slo: keycloak-availability
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: |-
+          (
+            sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[3d]))
+              or 0 * sum(rate(alveola_authz_request_duration_seconds_count[3d]))
+          )
+          /
+          (sum(rate(alveola_authz_request_duration_seconds_count[3d])))
+        labels:
+          slo: authz-availability
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-check-latency"}[3d])
+        labels:
+          slo: authz-check-latency
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="authz-sites-latency"}[3d])
+        labels:
+          slo: authz-sites-latency
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="outbox-latency"}[3d])
+        labels:
+          slo: outbox-latency
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: |-
+          (
+            sum(rate(alveola_authz_revocation_effective_seconds_count[3d]))
+              - sum(rate(alveola_authz_revocation_effective_seconds_bucket{le=~"30(\\.0)?"}[3d]))
+          )
+          /
+          (sum(rate(alveola_authz_revocation_effective_seconds_count[3d])))
+        labels:
+          slo: authz-revocation
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="postgres-availability"}[3d])
+        labels:
+          slo: postgres-availability
+      - record: alveola:slo_errors:ratio_rate3d
+        expr: avg_over_time(alveola:slo_bad:indicator{slo="redis-availability"}[3d])
+        labels:
+          slo: redis-availability
+      - record: alveola:slo_burn_rate:5m
+        expr: alveola:slo_errors:ratio_rate5m / on (slo) (1 - alveola:slo_objective:ratio)
+      - record: alveola:slo_burn_rate:30m
+        expr: alveola:slo_errors:ratio_rate30m / on (slo) (1 - alveola:slo_objective:ratio)
+      - record: alveola:slo_burn_rate:1h
+        expr: alveola:slo_errors:ratio_rate1h / on (slo) (1 - alveola:slo_objective:ratio)
+      - record: alveola:slo_burn_rate:2h
+        expr: alveola:slo_errors:ratio_rate2h / on (slo) (1 - alveola:slo_objective:ratio)
+      - record: alveola:slo_burn_rate:6h
+        expr: alveola:slo_errors:ratio_rate6h / on (slo) (1 - alveola:slo_objective:ratio)
+      - record: alveola:slo_burn_rate:1d
+        expr: alveola:slo_errors:ratio_rate1d / on (slo) (1 - alveola:slo_objective:ratio)
+      - record: alveola:slo_burn_rate:3d
+        expr: alveola:slo_errors:ratio_rate3d / on (slo) (1 - alveola:slo_objective:ratio)
+      - record: alveola:slo_errors_by_revision:ratio_rate15m
+        expr: |-
+          alveola:api_errors_by_revision:rate15m
+          /
+          alveola:api_requests_by_revision:rate15m
+        labels:
+          slo: api-availability
+      - record: alveola:slo_burn_rate_by_revision:15m
+        expr: |-
+          alveola:slo_errors_by_revision:ratio_rate15m
+            / on (slo) group_left () (1 - alveola:slo_objective:ratio)
+      - alert: AL-GW-AVAIL
+        expr: |-
+          (alveola:slo_burn_rate:5m{slo=~"api-availability|api-up"} > 14.4 and alveola:slo_burn_rate:1h{slo=~"api-availability|api-up"} > 14.4)
+          or
+          (alveola:slo_burn_rate:30m{slo=~"api-availability|api-up"} > 6 and alveola:slo_burn_rate:6h{slo=~"api-availability|api-up"} > 6)
+        for: 2m
+        labels:
+          severity: critical
+          status_page: outage
+        annotations:
+          summary: Клиентский API расходует бюджет ошибок быстрее нормы
+          description: 'Показатель {{ $labels.slo }} расходует бюджет ошибок в {{ printf "%.1f" $value }} раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: api-availability — 99,9 % (07-slo-catalog.md, раздел 3); api-up — 99,9 % (07-slo-catalog.md, раздел 3).'
+          runbook: 13-runbook.md, 4.13 «Недоступность интерфейса и рост ошибок 5xx»
+          public_summary: Часть запросов к платформе завершается ошибкой. Ведутся работы по восстановлению.
+      - alert: AL-KC-AVAIL
+        expr: |-
+          (alveola:slo_burn_rate:5m{slo="keycloak-availability"} > 14.4 and alveola:slo_burn_rate:1h{slo="keycloak-availability"} > 14.4)
+          or
+          (alveola:slo_burn_rate:30m{slo="keycloak-availability"} > 6 and alveola:slo_burn_rate:6h{slo="keycloak-availability"} > 6)
+        for: 2m
+        labels:
+          severity: critical
+          status_page: degraded
+          incident_severity: sev2
+        annotations:
+          summary: Keycloak недоступен — вход в систему не работает
+          description: 'Показатель {{ $labels.slo }} расходует бюджет ошибок в {{ printf "%.1f" $value }} раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: keycloak-availability — 99,9 % (07-slo-catalog.md, раздел 4).'
+          runbook: 13-runbook.md, 4.27 «Недоступность входа в систему»
+          public_summary: Вход в систему временно недоступен. Вошедшие пользователи продолжают работу.
+      - alert: AL-AUTHZ-AVAIL
+        expr: |-
+          (alveola:slo_burn_rate:5m{slo="authz-availability"} > 14.4 and alveola:slo_burn_rate:1h{slo="authz-availability"} > 14.4)
+          or
+          (alveola:slo_burn_rate:30m{slo="authz-availability"} > 6 and alveola:slo_burn_rate:6h{slo="authz-availability"} > 6)
+        for: 2m
+        labels:
+          severity: critical
+          status_page: outage
+        annotations:
+          summary: Движок авторизации недоступен — запросы получают 503
+          description: 'Показатель {{ $labels.slo }} расходует бюджет ошибок в {{ printf "%.1f" $value }} раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: authz-availability — 99,95 % (07-slo-catalog.md, раздел 5).'
+          runbook: 13-runbook.md, 4.11 «Движок авторизации недоступен или деградирует»
+          public_summary: Часть запросов к платформе завершается ошибкой «сервис временно недоступен». Ведутся работы по восстановлению.
+      - alert: AL-PG-AVAIL
+        expr: |-
+          (alveola:slo_burn_rate:5m{slo="postgres-availability"} > 14.4 and alveola:slo_burn_rate:1h{slo="postgres-availability"} > 14.4)
+          or
+          (alveola:slo_burn_rate:30m{slo="postgres-availability"} > 6 and alveola:slo_burn_rate:6h{slo="postgres-availability"} > 6)
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: Нет доступного главного экземпляра PostgreSQL
+          description: 'Показатель {{ $labels.slo }} расходует бюджет ошибок в {{ printf "%.1f" $value }} раза быстрее нормы (1 — бюджет 30 суток кончается ровно за 30 суток, 14,4 — за двое, 6 — за пять). Цели: postgres-availability — 99,96 % (07-slo-catalog.md, раздел 17).'
+          runbook: 13-runbook.md, 4.48 «Недоступность базы данных»
+      - alert: AL-SLO-BUDGET
+        expr: |-
+          (alveola:slo_burn_rate:2h > 3 and alveola:slo_burn_rate:1d > 3)
+          or
+          (alveola:slo_burn_rate:6h > 1 and alveola:slo_burn_rate:3d > 1)
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Бюджет ошибок {{ $labels.slo }} расходуется быстрее нормы
+          description: 'Показатель {{ $labels.slo }} расходует бюджет ошибок в {{ printf "%.1f" $value }} раза быстрее нормы за 2 ч (при 3 и выше сутки подряд — 10 % месячного бюджета за сутки) либо за 6 ч (при 1 и выше трое суток подряд — бюджет кончится к концу окна). Не вызов: задача на разбор в рабочее время. Цель и источник — 07-slo-catalog.md, раздел 2.4.'
+          runbook: 13-runbook.md, 4.50 «Расход бюджета ошибок»

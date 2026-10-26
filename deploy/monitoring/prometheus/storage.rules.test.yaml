@@ -109,3 +109,33 @@ tests:
               description: "Проверка готовности Redis не проходит: сессии веб-клиента, ограничение частоты, кэш решений о доступе и индекс присутствия устройств не работают (последствия по ролям — плейбук)."
               runbook: 13-runbook.md, 4.26 «Отказ кэша и хранилища сессий»
               summary: Redis недоступен приложению
+
+  # AL-PG-DISK (R2.6.2): том alveola-pg-1 — 10 ГБ свободно, расход 5 МБ в
+  # минуту (за 36 часов — 10,8 ГБ): прогноз отрицателен с первых минут,
+  # оповещение — через час подряд. Том alveola-pg-2 расходует 1 МБ в
+  # минуту (за 36 часов — 2,2 ГБ) — тихо; тома других пространств имён
+  # не рассматриваются.
+  - interval: 1m
+    input_series:
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="alveola-pg-1",node="n1"}'
+        values: '10000000000-5000000x120'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="data",persistentvolumeclaim="alveola-pg-2",node="n2"}'
+        values: '10000000000-1000000x120'
+      - series: 'kubelet_volume_stats_available_bytes{namespace="observability",persistentvolumeclaim="storage-loki-0",node="n1"}'
+        values: '10000000000-50000000x120'
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: AL-PG-DISK
+        exp_alerts: []
+      - eval_time: 70m
+        alertname: AL-PG-DISK
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              namespace: data
+              persistentvolumeclaim: alveola-pg-1
+              node: n1
+            exp_annotations:
+              summary: "Том PostgreSQL заполнится в ближайшие 36 часов: alveola-pg-1"
+              description: При скорости расхода места за последние 6 часов том alveola-pg-1 заполнится меньше чем за 36 часов. Заполненный том останавливает запись в базу.
+              runbook: 13-runbook.md, 4.49 «Заполнение тома базы данных»

@@ -26,34 +26,15 @@ groups:
   - name: alveola-authz
     interval: 1m
     rules:
+      # Доля отказов за 5 минут — панель дашборда «Alveola — модули
+      # ядра». Оповещение AL-AUTHZ-AVAIL с R2.6.2 — по скорости
+      # расходования бюджета 99,95 % (slo.rules.yaml, показатель
+      # authz-availability Каталога SLO deploy/monitoring/slo/catalog.yaml).
       - record: alveola:authz_unavailable:ratio_5m
         expr: |
           sum(rate(alveola_authz_request_duration_seconds_count{result="unavailable"}[5m]))
             /
           sum(rate(alveola_authz_request_duration_seconds_count[5m]))
-
-      # Больше 5 % обращений к движку отказывают 2 минуты подряд. Единичные
-      # отказы (перезапуск реплики Permify, разрыв соединения) порог не
-      # превышают; без обращений за окно отношение — NaN, и тишина не
-      # тревожит.
-      - alert: AL-AUTHZ-AVAIL
-        expr: alveola:authz_unavailable:ratio_5m > 0.05
-        for: 2m
-        labels:
-          severity: critical
-          # Инцидент страницы состояния платформы (R1.7.2;
-          # Alertmanager → вебхук приложения).
-          status_page: outage
-        annotations:
-          summary: Движок авторизации недоступен — запросы получают 503
-          description: >-
-            Доля отказов движка авторизации за 5 минут —
-            {{ $value | humanizePercentage }}. В режиме fail-closed каждый
-            отказ — ответ 503 с Retry-After.
-          runbook: 13-runbook.md, 4.11 «Движок авторизации недоступен или деградирует»
-          # Текст для клиентов на странице состояния (R1.7.2): без
-          # технических подробностей.
-          public_summary: Часть запросов к платформе завершается ошибкой «сервис временно недоступен». Ведутся работы по восстановлению.
 
       # Сверка нашла хотя бы одно расхождение за последний час. Исправления
       # сверка уже записала в outbox; оповещение — чтобы человек нашёл

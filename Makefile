@@ -123,6 +123,13 @@ PROMTOOL         ?= promtool
 PROMTOOL_VERSION := 3.5.0
 PROMETHEUS_RULES := deploy/monitoring/prometheus
 
+# amtool — проверка конфигурации и маршрутов Alertmanager (R2.6.2): готовый
+# бинарь выпуска той же версии, что Alertmanager стека наблюдаемости
+# (чарт prometheus, deploy/observability/install.sh).
+AMTOOL          ?= amtool
+AMTOOL_VERSION  := 0.34.1
+ALERTMANAGER_CONFIG := deploy/monitoring/alertmanager/alveola.yaml
+
 # Kyverno CLI — модульные тесты политик допуска (R1.8.1): готовый бинарь
 # выпуска; go install невозможен — go.mod Kyverno содержит директивы
 # replace. Версия — та же, что у Kyverno в кластере (чарт
@@ -161,7 +168,7 @@ help: ## Показать список целей
 # --- Инструменты -------------------------------------------------------
 
 .PHONY: tools
-tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy tool-promtool tool-kyverno tool-tofu tool-tflint ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
+tools: $(addprefix tool-,$(GO_TOOLS)) tool-trivy tool-promtool tool-amtool tool-kyverno tool-tofu tool-tflint ## Установить линтеры и сканеры закреплённых версий в GOPATH/bin
 
 .PHONY: tool-trivy
 tool-trivy: ## Установить Trivy $(TRIVY_VERSION) официальным установщиком в GOPATH/bin
@@ -179,6 +186,18 @@ tool-promtool: ## Установить promtool $(PROMTOOL_VERSION) из вып�
 	(cd "$$tmp" && grep " $$name.tar.gz\$$" sha256sums.txt | shasum -a 256 -c -); \
 	tar -xzf "$$tmp/$$name.tar.gz" -C "$$tmp" "$$name/promtool"; \
 	install -m 0755 "$$tmp/$$name/promtool" "$$($(GO) env GOPATH)/bin/promtool"
+
+.PHONY: tool-amtool
+tool-amtool: ## Установить amtool $(AMTOOL_VERSION) из выпуска Alertmanager в GOPATH/bin (контрольная сумма — sha256sums.txt выпуска)
+	@set -e; os=$$($(GO) env GOOS); arch=$$($(GO) env GOARCH); \
+	name=alertmanager-$(AMTOOL_VERSION).$$os-$$arch; \
+	base=https://github.com/prometheus/alertmanager/releases/download/v$(AMTOOL_VERSION); \
+	tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	curl -sSfL -o "$$tmp/$$name.tar.gz" "$$base/$$name.tar.gz"; \
+	curl -sSfL -o "$$tmp/sha256sums.txt" "$$base/sha256sums.txt"; \
+	(cd "$$tmp" && grep " $$name.tar.gz\$$" sha256sums.txt | shasum -a 256 -c -); \
+	tar -xzf "$$tmp/$$name.tar.gz" -C "$$tmp" "$$name/amtool"; \
+	install -m 0755 "$$tmp/$$name/amtool" "$$($(GO) env GOPATH)/bin/amtool"
 
 .PHONY: tool-kyverno
 tool-kyverno: ## Установить Kyverno CLI $(KYVERNO_VERSION) из выпуска в GOPATH/bin (контрольная сумма — checksums.txt выпуска)
@@ -313,8 +332,9 @@ gen-avro: ## Avro-схемы топиков из 06-data-contracts.md (разд�
 	python3 scripts/gen-avro.py
 
 .PHONY: gen-monitoring
-gen-monitoring: ## Записи Prometheus HTTP по модулям ядра из путей OpenAPI → deploy/monitoring/prometheus/modules.rules.yaml
+gen-monitoring: ## Записи Prometheus HTTP по модулям ядра из путей OpenAPI → modules.rules.yaml; скорость расходования бюджета по Каталогу SLO → slo.rules.yaml
 	python3 scripts/gen-module-rules.py
+	python3 scripts/gen-slo-rules.py
 
 .PHONY: gen-mocks
 gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ рядом с интерфейсом
@@ -328,6 +348,7 @@ gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ ря
 # «=», а не «:=»): к этому моменту gen-db уже создал новые.
 GENERATED = api gen cmd/alveola/wire_gen.go packages/api-client/src/schema.gen.ts \
 	internal/gateway/adapter/httpin/unimplemented.gen.go deploy/monitoring/prometheus/modules.rules.yaml \
+	deploy/monitoring/prometheus/slo.rules.yaml \
 	$(shell find internal -type d \( -name models -o -name dberrors -o -name mocks \) -not -path '*/node_modules/*' 2>/dev/null)
 
 .PHONY: gen-check
@@ -456,10 +477,23 @@ lint-tofu: ## OpenTofu: fmt, validate, tofu test модуля кластера �
 	done
 
 .PHONY: lint-alerts
-lint-alerts: ## Правила Prometheus: синтаксис и модульные тесты (promtool), сверка с реестром оповещений и плейбуками
+lint-alerts: ## Правила Prometheus: синтаксис и модульные тесты (promtool), сверка с реестром оповещений и плейбуками; конфигурация и маршруты Alertmanager (amtool)
 	$(PROMTOOL) check rules $(PROMETHEUS_RULES)/*.rules.yaml
 	cd $(PROMETHEUS_RULES) && $(PROMTOOL) test rules *.rules.test.yaml
 	python3 scripts/check-alerts.py
+	@# Маршруты (R2.6.2): критическое — вызов (в часы реакции) и
+	@# мессенджер, предупреждение — задача; страница состояния — по метке
+	@# status_page поверх уровня. amtool проверяет дерево маршрутов, а не
+	@# расписание: часы реакции — time_intervals конфигурации.
+	$(AMTOOL) check-config $(ALERTMANAGER_CONFIG)
+	$(AMTOOL) config routes test --config.file=$(ALERTMANAGER_CONFIG) --verify.receivers=alveola-status,oncall-call,oncall-chat \
+		alertname=AL-GW-AVAIL severity=critical status_page=outage slo=api-availability
+	$(AMTOOL) config routes test --config.file=$(ALERTMANAGER_CONFIG) --verify.receivers=oncall-call,oncall-chat \
+		alertname=AL-PG-DISK severity=critical persistentvolumeclaim=alveola-pg-1
+	$(AMTOOL) config routes test --config.file=$(ALERTMANAGER_CONFIG) --verify.receivers=tickets \
+		alertname=AL-SLO-BUDGET severity=warning slo=api-latency-p95
+	$(AMTOOL) config routes test --config.file=$(ALERTMANAGER_CONFIG) --verify.receivers=alveola-status,tickets \
+		alertname=AL-GW-LAT severity=warning status_page=degraded incident_severity=sev3
 
 .PHONY: lint-dashboards
 lint-dashboards: ## Дашборды Grafana и выражения правил: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил

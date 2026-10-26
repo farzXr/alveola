@@ -43,10 +43,15 @@ spec:
           env:
             - name: OTEL_ENDPOINT
               value: http://otel-collector.observability.svc:4317
+            # 20 запросов в секунду, 0,2 % ответов 500 (R2.6.2): ошибок
+            # хватает для exemplar и трасс с ошибкой за пару минут, а
+            # скорость расходования бюджета 99,9 % — 2, ниже порогов
+            # вызова (6 и 14,4): AL-GW-AVAIL молчит, пока проверка US-802
+            # не поднимет долю ошибок (POST /emit).
             - name: EMIT_RPS
-              value: "5"
+              value: "20"
             - name: EMIT_ERROR_RATIO
-              value: "0.02"
+              value: "0.002"
           ports:
             - name: http
               containerPort: 8000

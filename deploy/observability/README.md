@@ -20,8 +20,8 @@
 ```
 alveola (gateway) ──OTLP/gRPC 4317──► otel-collector ──OTLP──► tempo ──► S3 (alveola-traces-*)
         │                                   └────OTLP HTTP──► loki  ──► S3 (alveola-logs-*)
-        └── /metrics (OpenMetrics, exemplar) ◄── prometheus ──► alertmanager ──► вебхук сводки состояния
-                                                    ▲
+        └── /metrics (OpenMetrics, exemplar) ◄── prometheus ──► alertmanager ──► вебхук сводки состояния,
+                                                    ▲                           вызов дежурного, мессенджер, задачи
                         grafana ── prometheus / tempo / loki / alertmanager
 ```
 
@@ -63,12 +63,19 @@ KUBECONFIG=~/.kube/alveola-prod.yaml \
 OBS_S3_ENDPOINT=s3.ru-6.storage.selcloud.ru OBS_S3_REGION=ru-6 \
 OBS_S3_LOGS_BUCKET=alveola-logs-prod OBS_S3_TRACES_BUCKET=alveola-traces-prod \
 OBS_S3_ACCESS_KEY_ID=<…> OBS_S3_SECRET_ACCESS_KEY=<…> \
+OBS_ONCALL_CALL_URL=<вебхук телефонии> OBS_ONCALL_CHAT_URL=<вебхук мессенджера> \
+OBS_TICKETS_URL=<вебхук трекера задач> \
   deploy/observability/install.sh
 ```
 
+Адреса `OBS_ONCALL_*` и `OBS_TICKETS_URL` — получатели оповещений
+дежурных (R2.6.2, `deploy/monitoring/alertmanager/alveola.yaml`):
+критический уровень — голосовой вызов в часы реакции R2 и мессенджер,
+предупреждение — задача; они кладутся в Secret `alveola-oncall`.
+
 Повторный запуск обновляет правила, дашборды и выпуски; секреты
-(`observability-s3`, `grafana-admin`, `alveola-status-webhook`) не
-перезаписываются. Ключ вебхука сводки состояния копируется из Secret
+(`observability-s3`, `grafana-admin`, `alveola-status-webhook`,
+`alveola-oncall`) не перезаписываются. Ключ вебхука сводки состояния копируется из Secret
 `alveola-app` пространства имён `gateway` — запускать после
 `deploy/staging/install.sh` (или повторить).
 
@@ -85,4 +92,6 @@ OBS_S3_ACCESS_KEY_ID=<…> OBS_S3_SECRET_ACCESS_KEY=<…> \
 (значения стенда — `test/observability/values`, S3 — RustFS) и
 источником запросов `test/observability/emitter`: exemplar → трасса в
 Tempo → журнал в Loki, tail sampling, вырезание ПДн, источники данных и
-дашборды Grafana, сетевые политики.
+дашборды Grafana, сетевые политики; с R2.6.2 — US-802: доля ответов 5xx
+выше порога 5 минут — оповещение `AL-GW-AVAIL` в Alertmanager и
+уведомления его получателей.

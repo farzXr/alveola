@@ -35,6 +35,13 @@ deploy/monitoring/prometheus/*.rules.yaml:
 9.  Каждый плейбук раздела 4 — в таблице 3.1: его вызывает оповещение
     либо строка «— (по решению человека)».
 
+Каталог SLO в правилах (R2.6.2):
+
+10. Перечень deploy/monitoring/slo/catalog.yaml (источник slo.rules.yaml)
+    и таблица 07-slo-catalog.md, раздел 2.4, совпадают: тот же набор
+    показателей slo, у каждого — тот же раздел, вид (события/время), цель и
+    оповещение критического уровня.
+
 Использование: python3 scripts/check-alerts.py  (из корня репозитория)
 """
 import glob
@@ -46,6 +53,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SLO = os.path.join(ROOT, "docs/phases/phase-c-reliability-and-security/07-slo-catalog.md")
 RUNBOOK = os.path.join(ROOT, "docs/phases/phase-d-development-and-ops/13-runbook.md")
 RULES = os.path.join(ROOT, "deploy/monitoring/prometheus/*.rules.yaml")
+CATALOG = os.path.join(ROOT, "deploy/monitoring/slo/catalog.yaml")
+SLI_KIND = {"события": "events", "время": "time"}
 
 LEVELS = {"Критический": "critical", "Предупреждение": "warning"}
 
@@ -77,6 +86,37 @@ def section(text, heading):
     rest = text[m.end():]
     end = re.search(r"^#{1,%d} " % level, rest, re.M)
     return rest[: end.start()] if end else rest
+
+
+def check_catalog(slo_text):
+    """Пункт 10: перечень показателей в правилах и таблица 07, раздел 2.4."""
+    try:
+        import yaml
+    except ImportError:  # pragma: no cover
+        return ["требуется PyYAML: pip install pyyaml"]
+    problems = []
+    doc = yaml.safe_load(open(CATALOG, encoding="utf-8"))
+    catalog = {s["slo"]: s for s in doc.get("slos", [])}
+    table = {}
+    for m in re.finditer(r"^\| `([a-z0-9-]+)` \| [^|]+ \| (\d+) \| ([^|]+?) \| ([\d,]+) % \| (`AL-[A-Z0-9-]+`|—) \|$",
+                         section(slo_text, "2.4 Показатели в правилах скорости расходования"), re.M):
+        name, sec, kind, goal, page = m.groups()
+        table[name] = (sec, SLI_KIND.get(kind.strip(), kind.strip()), round(float(goal.replace(",", ".")) / 100, 6),
+                       page.strip("`") if page != "—" else None)
+    if not table:
+        problems.append("07-slo-catalog.md: таблица раздела 2.4 не найдена")
+    rel = os.path.relpath(CATALOG, ROOT)
+    for name in sorted(set(catalog) - set(table)):
+        problems.append(f"{rel}: показателя {name} нет в таблице 07-slo-catalog.md, раздел 2.4")
+    for name in sorted(set(table) - set(catalog)):
+        problems.append(f"07-slo-catalog.md, раздел 2.4: показателя {name} нет в {rel}")
+    for name in sorted(set(table) & set(catalog)):
+        s = catalog[name]
+        want = (str(s["section"]), s["sli"], round(float(s["objective"]), 6), s.get("page"))
+        if table[name] != want:
+            problems.append(f"{rel}: {name} — раздел, вид, цель или оповещение {want} расходятся с таблицей 07, "
+                            f"раздел 2.4: {table[name]}")
+    return problems
 
 
 def main():
@@ -150,6 +190,8 @@ def main():
         problems.append(f"13-runbook.md, раздел 3.1: {name} нет в реестре 07-slo-catalog.md")
     for number in sorted(playbooks - in_table, key=lambda n: [int(x) for x in n.split(".")]):
         problems.append(f"13-runbook.md: плейбука {number} нет в таблице раздела 3.1 (ни оповещения, ни «{HUMAN}»)")
+
+    problems += check_catalog(slo)
 
     for p in problems:
         print("ОШИБКА:", p)
