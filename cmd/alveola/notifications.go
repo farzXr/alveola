@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"go.opentelemetry.io/otel/metric"
@@ -26,11 +27,14 @@ type NotificationJobs struct {
 	broker *notificationBroker
 }
 
-// notificationBroker — соединение с брокером, публикатор и потребитель
-// очереди уведомлений.
+// notificationBroker — соединения с брокером, публикатор и потребитель
+// очереди уведомлений. Соединений два: брокер при перегрузке блокирует
+// публикующее соединение целиком (connection.blocked), и потребители на нём
+// не смогли бы подтверждать доставку — именно тогда, когда критические
+// оповещения нужнее всего (R2.4.2).
 type notificationBroker struct {
 	cfg      config.RabbitMQ
-	conn     *notificationamqp.Conn
+	consume  *notificationamqp.Conn
 	pub      *notificationamqp.Publisher
 	consumer *notificationamqp.Consumer
 	logger   *slog.Logger
@@ -44,8 +48,8 @@ const relayChannels = 20
 // newNotificationJobs — очередь доставки модуля Notifications в схеме
 // notifications (R0.8.2): таблица-очередь оповещений с очередями critical
 // и default. Таблицы — Go-миграция 0080201_notifications_river.go. С
-// R2.4.1 при заданном rabbitmq.url — ещё соединение с RabbitMQ:
-// устанавливается при первой публикации или подписке, поэтому
+// R2.4.1 при заданном rabbitmq.url — ещё соединения с RabbitMQ:
+// устанавливаются при первой публикации или подписке, поэтому
 // недоступный брокер не останавливает запуск (задания ждут в исходящей
 // очереди).
 func newNotificationJobs(cfg config.Config, pool *pg.Pool, logger *slog.Logger) (*NotificationJobs, func(), error) {
@@ -58,17 +62,26 @@ func newNotificationJobs(cfg config.Config, pool *pg.Pool, logger *slog.Logger) 
 	if r.URL == "" {
 		return q, func() {}, nil
 	}
-	conn, err := notificationamqp.NewConn(notificationamqp.Config{URL: r.URL, Username: r.Username,
-		Password: r.Password.Reveal(), CAFile: r.CAFile, Declare: r.DeclareTopology,
-		Name: "alveola-" + cfg.App.InstanceID, Logger: logger})
+	dial := func(role string) (*notificationamqp.Conn, error) {
+		return notificationamqp.NewConn(notificationamqp.Config{URL: r.URL, Username: r.Username,
+			Password: r.Password.Reveal(), CAFile: r.CAFile, Declare: r.DeclareTopology,
+			Name: "alveola-" + cfg.App.InstanceID + "-" + role, Logger: logger})
+	}
+	publish, err := dial("publish")
 	if err != nil {
 		return nil, nil, err
 	}
-	q.broker = &notificationBroker{cfg: r, conn: conn, pub: notificationamqp.NewPublisher(conn, relayChannels),
+	consume, err := dial("consume")
+	if err != nil {
+		return nil, nil, errors.Join(err, publish.Close())
+	}
+	q.broker = &notificationBroker{cfg: r, consume: consume, pub: notificationamqp.NewPublisher(publish, relayChannels),
 		logger: logger}
 	return q, func() {
-		if err := conn.Close(); err != nil {
-			logger.Warn("соединение с RabbitMQ закрыто с ошибкой", "error", err)
+		for _, c := range []*notificationamqp.Conn{consume, publish} {
+			if err := c.Close(); err != nil {
+				logger.Warn("соединение с RabbitMQ закрыто с ошибкой", "error", err)
+			}
 		}
 	}, nil
 }
@@ -98,7 +111,7 @@ func (q *NotificationJobs) RegisterBroker(svc *notificationdelivery.Service, clk
 	if err != nil {
 		return err
 	}
-	q.broker.consumer = notificationamqp.NewConsumer(q.broker.conn, q.broker.pub, svc, notificationamqp.ConsumerOptions{
+	q.broker.consumer = notificationamqp.NewConsumer(q.broker.consume, q.broker.pub, svc, notificationamqp.ConsumerOptions{
 		CriticalWorkers: q.broker.cfg.CriticalWorkers, DefaultWorkers: q.broker.cfg.DefaultWorkers,
 		Metrics: metrics, Clock: clk, Logger: q.broker.logger})
 	return nil

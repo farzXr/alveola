@@ -6,6 +6,8 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -22,7 +24,8 @@ import (
 // критической тревоге доставляется через RabbitMQ (решение Р-12) — письмо
 // приходит, в очереди river схемы notifications только задание публикации
 // (notification_publish, завершено), заданий доставки river нет; рабочие
-// очереди брокера после доставки пусты.
+// очереди брокера после доставки пусты; публикация и потребление идут по
+// разным соединениям (R2.4.2).
 func TestServe_R241_AlertEmailThroughRabbitMQ(t *testing.T) {
 	a := setEnv(t)
 	v := testkit.RabbitMQ(t).Vhost(t)
@@ -94,4 +97,20 @@ func TestServe_R241_AlertEmailThroughRabbitMQ(t *testing.T) {
 			return err == nil && n == 0
 		}, 15*time.Second, 500*time.Millisecond, q)
 	}
+
+	// Публикация и потребление — на разных соединениях (R2.4.2): брокер
+	// блокирует публикующее соединение целиком, а подтверждения потребителей
+	// должны проходить и тогда.
+	var names []string
+	require.Eventually(t, func() bool {
+		var err error
+		names, err = v.ConnectionNames(t.Context())
+		if err != nil {
+			return false
+		}
+		has := func(suffix string) bool {
+			return slices.ContainsFunc(names, func(n string) bool { return strings.HasSuffix(n, suffix) })
+		}
+		return has("-publish") && has("-consume")
+	}, 15*time.Second, 500*time.Millisecond, "соединения публикации и потребления раздельны: %v", &names)
 }

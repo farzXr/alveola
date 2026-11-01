@@ -190,6 +190,22 @@ func (v RabbitVhost) CloseConnections(ctx context.Context) (int, error) {
 	return len(conns), nil
 }
 
+// ConnectionNames — имена, заданные клиентами соединениям хоста. Статистика
+// модуля управления обновляется раз в несколько секунд.
+func (v RabbitVhost) ConnectionNames(ctx context.Context) ([]string, error) {
+	var conns []struct {
+		Name string `json:"user_provided_name"`
+	}
+	if err := v.Server.getJSON(ctx, "/api/vhosts/"+url.PathEscape(v.Name)+"/connections", &conns); err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(conns))
+	for _, c := range conns {
+		names = append(names, c.Name)
+	}
+	return names, nil
+}
+
 // QueueDepth — число сообщений очереди queue (готовых и выданных без
 // подтверждения). Статистика модуля управления обновляется раз в
 // несколько секунд; точный счёт — у AMQP (QueueDeclarePassive).

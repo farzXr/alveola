@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/metric/noop"
 
 	notificationamqp "alveola/internal/notification/adapter/amqp"
@@ -37,13 +38,15 @@ import (
 
 // sender — канал доставки теста: каждая отправка длится delay и
 // записывается по порядку с моментом; fail — сколько первых попыток по
-// тревоге отказывают.
+// тревоге отказывают; gates — уровни, отправка которых стоит до закрытия
+// канала (hold).
 type sender struct {
 	delay time.Duration
 	mu    sync.Mutex
 	sent  []sentAt
 	tries map[uuid.UUID]int
 	fail  map[uuid.UUID]int
+	gates map[domain.Severity]chan struct{}
 }
 
 type sentAt struct {
@@ -52,10 +55,21 @@ type sentAt struct {
 }
 
 func newSender(delay time.Duration) *sender {
-	return &sender{delay: delay, tries: map[uuid.UUID]int{}, fail: map[uuid.UUID]int{}}
+	return &sender{delay: delay, tries: map[uuid.UUID]int{}, fail: map[uuid.UUID]int{},
+		gates: map[domain.Severity]chan struct{}{}}
 }
 
 func (s *sender) Send(ctx context.Context, t delivery.Task) (delivery.Receipt, error) {
+	s.mu.Lock()
+	gate := s.gates[t.Alert.Severity]
+	s.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return delivery.Receipt{}, ctx.Err()
+		}
+	}
 	select {
 	case <-time.After(s.delay):
 	case <-ctx.Done():
@@ -71,6 +85,16 @@ func (s *sender) Send(ctx context.Context, t delivery.Task) (delivery.Receipt, e
 	return delivery.Receipt{ProviderMessageID: "<" + t.DeliveryID.String() + "@test>"}, nil
 }
 
+// hold останавливает отправку оповещений уровня sev: она продолжится, когда
+// вызывающий закроет возвращённый канал.
+func (s *sender) hold(sev domain.Severity) chan struct{} {
+	gate := make(chan struct{})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gates[sev] = gate
+	return gate
+}
+
 func (s *sender) setFail(id uuid.UUID, n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -81,6 +105,17 @@ func (s *sender) order() []sentAt {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]sentAt(nil), s.sent...)
+}
+
+// sentOf — принятые провайдером оповещения уровня sev.
+func (s *sender) sentOf(sev domain.Severity) []sentAt {
+	var out []sentAt
+	for _, m := range s.order() {
+		if m.alert.Severity == sev {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func (s *sender) attempts(id uuid.UUID) int {
@@ -110,6 +145,12 @@ type envOptions struct {
 	// lateVhost — хост ещё не создан: брокер для приложения недоступен,
 	// пока тест не создаст его (env.createVhost).
 	lateVhost bool
+	// meter — метрики потребителя; без него — noop.
+	meter metric.MeterProvider
+	// fetchPoll — опрос исходящей очереди river; без него — 100 мс.
+	fetchPoll time.Duration
+	// attemptTimeout — предел попытки потребителя; без него — умолчание.
+	attemptTimeout time.Duration
 }
 
 func newEnv(t *testing.T, o envOptions) *env {
@@ -119,7 +160,11 @@ func newEnv(t *testing.T, o envOptions) *env {
 	pool, closePool, err := pg.New(t.Context(), config.PG{DSN: config.Secret(db.AppDSN), MaxConns: 16})
 	require.NoError(t, err)
 	t.Cleanup(closePool)
-	q, err := jobs.New(pool, jobs.Config{Schema: "notifications", FetchPollInterval: 100 * time.Millisecond})
+	fetchPoll := o.fetchPoll
+	if fetchPoll == 0 {
+		fetchPoll = 100 * time.Millisecond
+	}
+	q, err := jobs.New(pool, jobs.Config{Schema: "notifications", FetchPollInterval: fetchPoll})
 	require.NoError(t, err)
 
 	e := &env{pool: pool, q: q, send: newSender(o.delay), tenant: uuid.New(), server: server}
@@ -153,13 +198,19 @@ func newEnv(t *testing.T, o envOptions) *env {
 		Clock: clk, Logger: slog.New(slog.DiscardHandler)})
 	require.NoError(t, notificationjobs.Register(q, e.svc, notificationjobs.Options{Clock: clk,
 		Meter: noop.NewMeterProvider()}))
-	pub := notificationamqp.NewPublisher(e.conn, 20)
+	// Публикатор и потребители — на разных соединениях, как в процессе serve.
+	pub := notificationamqp.NewPublisher(adminConn(t, url, user, password), 20)
 	require.NoError(t, notificationamqp.RegisterRelay(q, pub))
-	metrics, err := delivery.NewMetrics(noop.NewMeterProvider())
+	meter := o.meter
+	if meter == nil {
+		meter = noop.NewMeterProvider()
+	}
+	metrics, err := delivery.NewMetrics(meter)
 	require.NoError(t, err)
 	consumer := notificationamqp.NewConsumer(e.conn, pub, e.svc, notificationamqp.ConsumerOptions{
 		CriticalWorkers: max(o.criticalWorkers, 1), DefaultWorkers: max(o.workers, 1), Metrics: metrics,
-		Clock: clk, Logger: slog.New(slog.DiscardHandler), Jitter: func() float64 { return 0 }})
+		AttemptTimeout: o.attemptTimeout, Clock: clk, Logger: slog.New(slog.DiscardHandler),
+		Jitter: func() float64 { return 0 }})
 	var once sync.Once
 	e.run = func() {
 		once.Do(func() {
