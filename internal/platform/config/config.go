@@ -81,6 +81,35 @@ type Config struct {
 	// OpenBao — хранилище ключей организаций (crypto.keystore = openbao,
 	// R2.1.4).
 	OpenBao OpenBao `koanf:"openbao"`
+	// RabbitMQ — очередь уведомлений в брокере (решение Р-12, R2.4.1).
+	RabbitMQ RabbitMQ `koanf:"rabbitmq"`
+}
+
+// RabbitMQ — очередь уведомлений notifications.critical и
+// notifications.default в RabbitMQ (решение Р-12; 13a-technology-stack.md,
+// раздел 4.2; R2.4.1). Пустой url — очередь river схемы notifications
+// (R0.8.2): dev без брокера и окружения до R2.4.
+type RabbitMQ struct {
+	// URL — amqps://alveola-rabbitmq.notifications.svc:5671/alveola в
+	// кластере (последний сегмент — виртуальный хост); amqp:// — только
+	// dev. Учётных данных в адресе нет: адрес попадает в журналы.
+	URL string `koanf:"url" validate:"omitempty,url"`
+	// Username, Password — пользователь приложения виртуального хоста
+	// (deploy/staging/rabbitmq-topology.yaml: только публикация и чтение
+	// очередей уведомлений).
+	Username string `koanf:"username"`
+	Password Secret `koanf:"password"`
+	// CAFile — CA сертификата брокера (PEM, файл из Secret); пусто —
+	// системные корни.
+	CAFile string `koanf:"ca_file"`
+	// DeclareTopology — объявлять обменники и очереди при подключении:
+	// dev и тесты. В кластере топологию объявляет Messaging Topology
+	// Operator: у пользователя приложения нет прав configure.
+	DeclareTopology bool `koanf:"declare_topology"`
+	// CriticalWorkers, DefaultWorkers — обработчиков пулов
+	// notifications.critical и notifications.default в процессе.
+	CriticalWorkers int `koanf:"critical_workers" validate:"gte=1,lte=100"`
+	DefaultWorkers  int `koanf:"default_workers" validate:"gte=1,lte=100"`
 }
 
 // Flags — служба признаков функциональности (13a-technology-stack.md,
@@ -770,6 +799,10 @@ func defaults() map[string]any {
 		"openbao.jwt_path":   "/var/run/secrets/kubernetes.io/serviceaccount/token",
 		"openbao.keys_mount": "alveola-keys",
 		"openbao.timeout":    "5s",
+		// Очередь уведомлений в RabbitMQ (R2.4.1): выделенный пул
+		// критической очереди меньше, но не делится ни с кем.
+		"rabbitmq.critical_workers": 5,
+		"rabbitmq.default_workers":  10,
 	}
 }
 

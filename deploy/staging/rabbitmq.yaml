@@ -1,0 +1,112 @@
+# Брокер очереди уведомлений (решение Р-12; 13a-technology-stack.md,
+# раздел 4.2; 12-deployment-plan.md, раздел 3.3; R2.4.1): RabbitMQ из трёх
+# узлов — по одному в зоне (ru-6a, ru-6b, ru-6c), кворумные очереди
+# notifications.critical и notifications.default переживают отказ узла
+# без потери подтверждённых сообщений (запись — большинством, 2 из 3).
+# Кластер ведёт RabbitMQ Cluster Operator, обменники, очереди,
+# пользователя и права — Messaging Topology Operator
+# (rabbitmq-topology.yaml); операторы ставит install.sh.
+#
+# Клиент — процесс приложения (gateway, R2.5 — сервис Notifications в
+# этом же пространстве имён): AMQP с TLS на 5671, сертификат брокера
+# выпускает центр серверов (ClusterIssuer server-ca, device-endpoint.yaml),
+# приложение проверяет его по корню server-root.crt из ConfigMap device-pki.
+# Messaging Topology Operator ходит в API управления по HTTPS (15671) и
+# проверяет сертификат по корню центра серверов, который install.sh
+# монтирует в его под (ConfigMap alveola-server-root в rabbitmq-system).
+# Слушатели без TLS (AMQP 5672, HTTP API 15672) не отключены — их
+# закрывает сетевая политика allow-rabbitmq; показатели 15692 читает
+# Prometheus.
+apiVersion: rabbitmq.com/v1beta1
+kind: RabbitmqCluster
+metadata:
+  name: alveola-rabbitmq
+  namespace: notifications
+spec:
+  replicas: 3
+  # Выпуск 4.3 — решение реализации R2.4.1 (13a, раздел 4.2: было 4.1.x,
+  # поддержка которого закончилась); тот же образ — в тестах
+  # (testkit.RabbitMQImage) и deploy/compose.
+  image: rabbitmq:4.3.7-management
+  # Память: запрос равен пределу — RabbitMQ считает порог памяти
+  # (vm_memory_high_watermark) от предела контейнера, и узел с запросом
+  # меньше предела планировщик мог бы поставить туда, где этой памяти нет
+  # (оператор помечает такой кластер условием MemoryRequestAndLimitDifferent).
+  resources:
+    requests: {cpu: 500m, memory: 2Gi}
+    limits: {cpu: "1", memory: 2Gi}
+  persistence:
+    storage: 10Gi
+  tls:
+    secretName: alveola-rabbitmq-tls
+  rabbitmq:
+    additionalConfig: |
+      # Показатели по каждой очереди (rabbitmq_queue_messages{queue=...}):
+      # глубина очередей — условие AL-NOTIF-QUEUE (07-slo-catalog.md,
+      # раздел 14).
+      prometheus.return_per_object_metrics = true
+  # Узлы — в разных зонах (решение Р-12: отказ зоны оставляет кворум 2
+  # из 3): запрет второго узла в зоне. При нехватке зон под не
+  # планируется, а не садится вторым в зону. Поле affinity, а не
+  # topologySpreadConstraints через override: схема override требует
+  # полного шаблона пода (containers).
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola-rabbitmq
+          topologyKey: topology.kubernetes.io/zone
+  # Брокер вне сервисной сетки (R2.1.4; mesh.yaml, «Состав»), как EMQX, Redis
+  # и Kafka: у него свой TLS, а STRICT пространства имён notifications
+  # отверг бы Messaging Topology Operator (15671) и Prometheus (15692) —
+  # они не предъявляют mTLS сетки. Приложение из сетки соединяется напрямую
+  # на 5671, без HBONE.
+  override:
+    statefulSet:
+      spec:
+        template:
+          metadata:
+            labels:
+              istio.io/dataplane-mode: none
+---
+# Сертификат брокера: имена сервиса клиента и узлов (Erlang-распределение
+# идёт без TLS внутри пространства имён). Продление — за 30 суток до
+# истечения.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: alveola-rabbitmq-tls
+  namespace: notifications
+spec:
+  secretName: alveola-rabbitmq-tls
+  issuerRef:
+    name: server-ca
+    kind: ClusterIssuer
+  commonName: alveola-rabbitmq.notifications.svc
+  dnsNames:
+    - alveola-rabbitmq.notifications.svc
+    - alveola-rabbitmq.notifications.svc.cluster.local
+    - "*.alveola-rabbitmq-nodes.notifications.svc"
+    - "*.alveola-rabbitmq-nodes.notifications.svc.cluster.local"
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [digital signature, server auth]
+---
+# Не больше одного узла вне строя при добровольных прерываниях (обновление
+# узлов кластера): кворум 2 из 3 сохраняется (12-deployment-plan.md,
+# раздел 3.3). Cluster Operator PDB не создаёт.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: alveola-rabbitmq
+  namespace: notifications
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alveola-rabbitmq

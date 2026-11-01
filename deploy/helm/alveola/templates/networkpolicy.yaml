@@ -13,7 +13,8 @@ Traefik; селекторы — values: networkPolicy.*. Порт
 через kubelet и сетевой политикой не ограничивается.
 Исходящие: DNS; поды своего пространства имён (flagd выпуска); зависимости
 в других пространствах имён (R2.1.1: data, identity, devices,
-platform-services) — networkPolicy.dependencies; прочее — перечнем
+platform-services) — networkPolicy.dependencies; брокер очереди
+уведомлений (notifications, R2.4.1) — при rabbitmq.enabled; прочее — перечнем
 networkPolicy.extraEgress окружения (почтовый релей или заглушка, Traefik,
 объектное хранилище); OTel Collector — networkPolicy.otelEgress, когда
 задан config.otel.endpoint (R2.1.4).
@@ -115,6 +116,22 @@ spec:
     - to:
         - podSelector: {}
     {{- include "alveola.egressRules" (dict "rules" .Values.networkPolicy.dependencies "mesh" .Values.mesh.enabled) | nindent 4 }}
+    {{- if .Values.rabbitmq.enabled }}
+    # Очередь уведомлений (R2.4.1): AMQP с TLS к узлам RabbitMQ пространства
+    # имён notifications (вход открывает allow-rabbitmq,
+    # deploy/staging/networkpolicy.yaml). Брокер вне сетки (метка пода
+    # istio.io/dataplane-mode: none), соединение идёт напрямую на 5671,
+    # поэтому 15008 здесь не нужен.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola-rabbitmq
+      ports:
+        - port: 5671
+    {{- end }}
     {{- include "alveola.egressRules" (dict "rules" .Values.networkPolicy.extraEgress "mesh" .Values.mesh.enabled) | nindent 4 }}
     {{- if .Values.config.otel.endpoint }}
     {{- include "alveola.egressRules" (dict "rules" (list .Values.networkPolicy.otelEgress) "mesh" .Values.mesh.enabled) | nindent 4 }}

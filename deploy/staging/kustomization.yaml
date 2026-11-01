@@ -2,7 +2,8 @@
 # удостоверяющий центр устройств step-ca (R1.1.1); сертификат точки входа
 # устройств (R1.1.2); движок авторизации Permify (R1.3.1); OpenBao,
 # хранилища секретов External Secrets Operator и политики сервисной сетки
-# Istio (R2.1.4).
+# Istio (R2.1.4); брокер очереди уведомлений RabbitMQ и его топология
+# (R2.4.1).
 # Ставит администратор кластера скриптом install.sh (он же создаёт
 # секреты, ConfigMap брокера и областей Keycloak), а не конвейер: у
 # учётной записи конвейера нет прав на CRD операторов (R0.0.4, шаг 7).
@@ -28,6 +29,8 @@ resources:
   - openbao.yaml
   - external-secrets.yaml
   - mesh.yaml
+  - rabbitmq.yaml
+  - rabbitmq-topology.yaml
   - networkpolicy.yaml
   - backup.yaml
   # Kafka (R2.2.1): кластер оператора Strimzi, топики и принципалы шины.

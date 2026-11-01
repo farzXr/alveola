@@ -121,3 +121,8 @@ dataLifecycle:
 # telemetry (deploy/staging/kafka.yaml); Secret alveola-kafka — install.sh.
 kafka:
   enabled: true
+
+# Очередь уведомлений в RabbitMQ (R2.4.1): брокер deploy/staging/
+# rabbitmq.yaml (install.sh ставит операторы, пользователя и пароль).
+rabbitmq:
+  enabled: true

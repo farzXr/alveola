@@ -224,6 +224,25 @@ func (c Config) crossRules() []string {
 			problems = append(problems, "openbao.token: допустимо только в dev — в кластере вход по учётной записи (openbao.role)")
 		}
 	}
+	// Очередь уведомлений (R2.4.1): содержимое сообщений — снимок тревоги
+	// организации; вне dev — только TLS. Без пользователя брокер отверг бы
+	// первое же подключение, а объявление топологии требует прав configure,
+	// которых у пользователя приложения в кластере нет.
+	if r := c.RabbitMQ; r.URL != "" {
+		scheme, _, _ := strings.Cut(r.URL, "://")
+		switch {
+		case scheme != "amqp" && scheme != "amqps":
+			problems = append(problems, "rabbitmq.url: ожидается amqp:// или amqps://")
+		case scheme == "amqp" && c.App.Env != "dev":
+			problems = append(problems, "rabbitmq.url: amqp:// без TLS допустим только в dev")
+		}
+		if r.Username == "" {
+			problems = append(problems, "rabbitmq.username: обязательно при rabbitmq.url")
+		}
+		if r.DeclareTopology && c.App.Env == "prod" {
+			problems = append(problems, "rabbitmq.declare_topology: в prod топологию объявляет оператор")
+		}
+	}
 	return problems
 }
 

@@ -47,9 +47,8 @@ type TenantJobs struct{ *jobs.Client }
 // R0.7.4): напоминания по неподтверждённым тревогам.
 type MonitoringJobs struct{ *jobs.Client }
 
-// NotificationJobs — очередь доставки модуля Notifications (схема
-// notifications, R0.8.2): задания доставки оповещений о тревогах.
-type NotificationJobs struct{ *jobs.Client }
+// NotificationJobs — notifications.go (R2.4.1: очередь уведомлений в
+// RabbitMQ).
 
 // DeviceRuntime — фоновые циклы модуля device/runtime (R0.5.5):
 // подписчик признаков живости и обход индекса присутствия с засевом.

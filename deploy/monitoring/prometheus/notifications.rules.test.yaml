@@ -119,10 +119,79 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: warning
+              queue: notifications.critical
+              condition: wait
             exp_annotations:
               description: 95-й перцентиль ожидания задания доставки критической очереди за 5 минут — 4.85 с (норма — 2 с).
               runbook: "13-runbook.md, 4.12 «RabbitMQ: рост очереди исходящих уведомлений»"
-              summary: Скопление очереди критических оповещений
+              summary: "Скопление очереди оповещений: notifications.critical"
+
+  # AL-NOTIF-QUEUE по глубине очередей RabbitMQ (R2.4.1): ряд очереди
+  # отдаёт её ведущий узел. notifications.default — 4000 (норма 5000) —
+  # тихо; notifications.critical с 10-й минуты — 150 (норма 100) —
+  # оповещение через 5 минут; с 20-й default — 6000.
+  - interval: 1m
+    input_series:
+      - series: 'rabbitmq_queue_messages{instance="alveola-rabbitmq-server-0",vhost="alveola",queue="notifications.critical"}'
+        values: '5x10 150x20'
+      - series: 'rabbitmq_queue_messages{instance="alveola-rabbitmq-server-1",vhost="alveola",queue="notifications.default"}'
+        values: '4000x20 6000x10'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AL-NOTIF-QUEUE
+        exp_alerts: []
+      - eval_time: 18m
+        alertname: AL-NOTIF-QUEUE
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              queue: notifications.critical
+              condition: depth
+            exp_annotations:
+              description: В очереди notifications.critical 150 сообщений (норма — не больше 100 в notifications.critical и 5000 в notifications.default).
+              runbook: "13-runbook.md, 4.12 «RabbitMQ: рост очереди исходящих уведомлений»"
+              summary: "Скопление очереди оповещений: notifications.critical"
+      - eval_time: 28m
+        alertname: AL-NOTIF-QUEUE
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              queue: notifications.critical
+              condition: depth
+            exp_annotations:
+              description: В очереди notifications.critical 150 сообщений (норма — не больше 100 в notifications.critical и 5000 в notifications.default).
+              runbook: "13-runbook.md, 4.12 «RabbitMQ: рост очереди исходящих уведомлений»"
+              summary: "Скопление очереди оповещений: notifications.critical"
+          - exp_labels:
+              severity: warning
+              queue: notifications.default
+              condition: depth
+            exp_annotations:
+              description: В очереди notifications.default 6k сообщений (норма — не больше 100 в notifications.critical и 5000 в notifications.default).
+              runbook: "13-runbook.md, 4.12 «RabbitMQ: рост очереди исходящих уведомлений»"
+              summary: "Скопление очереди оповещений: notifications.default"
+
+  # AL-RMQ-QUORUM (R2.4.1): три готовых узла, затем один перезапускается
+  # (два — тихо), затем готов один — оповещение через минуту.
+  - interval: 30s
+    input_series:
+      - series: 'kube_statefulset_status_replicas_ready{namespace="notifications",statefulset="alveola-rabbitmq-server"}'
+        values: '3x10 2x10 1x10'
+      - series: 'kube_statefulset_status_replicas_ready{namespace="data",statefulset="redis"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 9m
+        alertname: AL-RMQ-QUORUM
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AL-RMQ-QUORUM
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              description: "Готовых узлов RabbitMQ — 1 из трёх: кворумные очереди notifications.critical и notifications.default не принимают и не выдают сообщения; задания ждут в исходящей очереди PostgreSQL."
+              runbook: 13-runbook.md, 4.38 «Потеря кворума очереди оповещений»
+              summary: Потеря кворума RabbitMQ очереди уведомлений
 
   # AL-NOTIF-CHANNEL (R1.7.3): почта — 2 отказа из 100 попыток в минуту
   # (2 %) — тихо; push с 10-й минуты отказывает в половине попыток —

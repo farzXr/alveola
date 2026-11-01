@@ -257,6 +257,24 @@ scrape_configs:
         action: keep
 ```
 
+С R2.4.1 — брокер очереди уведомлений RabbitMQ (порт `prometheus` 15692
+узлов `alveola-rabbitmq`, показатели по каждой очереди —
+`prometheus.return_per_object_metrics` в `deploy/staging/rabbitmq.yaml`;
+глубина очередей в `AL-NOTIF-QUEUE`). `AL-RMQ-QUORUM` — по готовности
+подов StatefulSet `alveola-rabbitmq-server` из kube-state-metrics. Задание
+в `deploy/observability/values/prometheus.yaml`:
+
+```yaml
+  - job_name: rabbitmq
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [notifications]}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: alveola-rabbitmq;prometheus
+        action: keep
+```
+
 Время последней суточной копии ClickHouse — состояние CronJob
 `clickhouse-backup` из kube-state-metrics (метрика
 `kube_cronjob_status_last_successful_time`), который входит в кластерный
@@ -268,7 +286,8 @@ scrape_configs:
 PostgreSQL — там же (`allow-alveola-to-postgres`); Prometheus → порт 9000
 Keycloak — там же (`allow-keycloak`, R1.7.3); Prometheus → порт 9404
 экспортёра Kafka — `deploy/staging/kafka.yaml` (`allow-kafka-exporter`) и воркеров
-моста — политика чарта `deploy/helm/kafka-connect`.
+моста — политика чарта `deploy/helm/kafka-connect`; Prometheus → порт 15692
+RabbitMQ — `deploy/staging/networkpolicy.yaml` (`allow-rabbitmq`, R2.4.1).
 
 Локально (`deploy/compose`, приложение — `make run`) оба источника
 читаются напрямую:

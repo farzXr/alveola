@@ -7,8 +7,8 @@
 # traefik, observability и external-secrets — в сетке без STRICT (в них
 # входит трафик извне сетки: клиенты через балансировщик, kubelet, API
 # Kubernetes к вебхукам). data вне сетки; хранилища и брокер в
-# пространствах имён сервисов (EMQX в devices) исключены меткой пода
-# istio.io/dataplane-mode: none.
+# пространствах имён сервисов (EMQX в devices, RabbitMQ в notifications)
+# исключены меткой пода istio.io/dataplane-mode: none.
 #
 # Исключение STRICT — служебный порт приложения 9090 (ops): брокер EMQX
 # вне сетки обращается к нему напрямую (авторизация публикаций, вебхук

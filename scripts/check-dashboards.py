@@ -86,6 +86,8 @@ EXTERNAL = (
     "emqx_", "kube_", "kubelet_", "barman_cloud_", "cnpg_", "keycloak_", "go_", "process_", "up",
     # Экспортёр Kafka и метрики воркеров Connect (R2.2.5).
     "kafka_topic_", "kafka_consumergroup_", "kafka_connect_",
+    # Брокер очереди уведомлений (R2.4.1, задание rabbitmq).
+    "rabbitmq_",
 )
 
 # Агрегации пишутся и как «sum by (…) (…)» — без скобки сразу за именем.

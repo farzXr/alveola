@@ -12,7 +12,7 @@
 #
 # Входящие в поды платформы от стека открывают их собственные политики:
 # служебный порт приложения — networkPolicy.metricsFrom чарта
-# (deploy/helm/alveola), Keycloak, EMQX и PostgreSQL —
+# (deploy/helm/alveola), Keycloak, EMQX, PostgreSQL и RabbitMQ —
 # deploy/staging/networkpolicy.yaml.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -195,9 +195,10 @@ spec:
 # Prometheus: запросы Grafana. Исходящие — цели опроса
 # (deploy/observability/values/prometheus.yaml, extraScrapeConfigs):
 # приложение (gateway, ops 9090), Keycloak (identity, management 9000),
-# EMQX (devices, 18083), PostgreSQL (data, metrics 9187), kube-state-metrics
-# и Collector; Alertmanager; API Kubernetes (обнаружение целей) и kubelet
-# узлов (10250).
+# EMQX (devices, 18083), PostgreSQL (data, metrics 9187), RabbitMQ
+# (notifications, 15692, брокер вне сетки — напрямую, без HBONE),
+# kube-state-metrics и Collector; Alertmanager; API Kubernetes (обнаружение
+# целей) и kubelet узлов (10250).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -252,6 +253,15 @@ spec:
               cnpg.io/cluster: alveola-pg
       ports:
         - port: 9187
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola-rabbitmq
+      ports:
+        - port: 15692
     - to:
         - podSelector:
             matchLabels:

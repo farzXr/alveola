@@ -11,7 +11,8 @@
 # плейбук — 13-runbook.md, 4.18.
 #
 # R1.7.3: AL-NOTIF-ORPHAN и AL-NOTIF-QUEUE на источниках R0–R1 (шина —
-# исходящие таблицы и очередь river, RabbitMQ нет):
+# исходящие таблицы и очередь river, RabbitMQ нет; R2.4.1 — глубина
+# очередей RabbitMQ и AL-RMQ-QUORUM, ниже):
 #   - тревога без доставки — событие тревоги, которое подписчик
 #     notification.alerts не обработал и записал в очередь неразобранных
 #     (alveola_msgbus_deliveries_total{outcome="failed"}): других путей
@@ -79,18 +80,56 @@ groups:
           runbook: 13-runbook.md, 4.19 «Тревога без записи о доставке»
 
       # AL-NOTIF-QUEUE — задания критической очереди ждут исполнителя
-      # дольше 2 с (P95 за 5 минут) 5 минут подряд.
+      # дольше 2 с (P95 за 5 минут) либо (R2.4.1) глубина очереди RabbitMQ
+      # выше нормы (07-slo-catalog.md, раздел 14: notifications.critical —
+      # 100, notifications.default — 5000) 5 минут подряд. Глубина — ряд
+      # брокера rabbitmq_queue_messages (prometheus.return_per_object_metrics,
+      # deploy/staging/rabbitmq.yaml) по максимуму узлов: ряд очереди
+      # отдаёт её ведущий узел. Без брокера (очередь river) глубины нет, и
+      # остаётся условие ожидания.
       - alert: AL-NOTIF-QUEUE
-        expr: alveola:notification_queue_wait_critical:p95_5m > 2
+        expr: |
+          label_replace(label_replace(alveola:notification_queue_wait_critical:p95_5m > 2,
+            "queue", "notifications.critical", "", ""), "condition", "wait", "", "")
+          or
+          label_replace(max by (queue) (rabbitmq_queue_messages{queue="notifications.critical"}) > 100,
+            "condition", "depth", "", "")
+          or
+          label_replace(max by (queue) (rabbitmq_queue_messages{queue="notifications.default"}) > 5000,
+            "condition", "depth", "", "")
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: Скопление очереди критических оповещений
+          summary: 'Скопление очереди оповещений: {{ $labels.queue }}'
           description: >-
-            95-й перцентиль ожидания задания доставки критической очереди за
-            5 минут — {{ $value | humanize }} с (норма — 2 с).
+            {{ if eq $labels.condition "wait" }}95-й перцентиль ожидания задания
+            доставки критической очереди за 5 минут — {{ $value | humanize }} с
+            (норма — 2 с).{{ else }}В очереди {{ $labels.queue }}
+            {{ $value | humanize }} сообщений (норма — не больше 100 в
+            notifications.critical и 5000 в notifications.default).{{ end }}
           runbook: "13-runbook.md, 4.12 «RabbitMQ: рост очереди исходящих уведомлений»"
+
+      # AL-RMQ-QUORUM (R2.4.1) — готовых узлов брокера очереди уведомлений
+      # меньше двух из трёх: у кворумных очередей нет большинства, они не
+      # принимают и не выдают сообщения. Источник — kube-state-metrics
+      # кластерного стека (готовность пода — проверка узла RabbitMQ
+      # оператором), а не ряды самого брокера: потерявший кворум кластер
+      # может не отдавать и показателей. 1 минута — перезапуск одного узла
+      # кворум не теряет и не тревожит.
+      - alert: AL-RMQ-QUORUM
+        expr: |
+          max(kube_statefulset_status_replicas_ready{namespace="notifications",statefulset="alveola-rabbitmq-server"}) < 2
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Потеря кворума RabbitMQ очереди уведомлений
+          description: >-
+            Готовых узлов RabbitMQ — {{ $value }} из трёх: кворумные очереди
+            notifications.critical и notifications.default не принимают и не
+            выдают сообщения; задания ждут в исходящей очереди PostgreSQL.
+          runbook: 13-runbook.md, 4.38 «Потеря кворума очереди оповещений»
 
       # AL-NOTIF-CHANNEL — провайдер канала отказывает больше чем в 10 %
       # попыток за 15 минут (и не меньше трёх отказов) 10 минут подряд.

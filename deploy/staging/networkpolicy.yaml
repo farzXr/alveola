@@ -6,7 +6,8 @@
 # С R2.1.1 компоненты разнесены по пространствам имён (namespaces.yaml):
 # gateway — приложение; identity — Keycloak и Permify; devices — EMQX;
 # platform-services — step-ca; data — PostgreSQL, ClickHouse, Redis и
-# задания копий; notifications — SMTP-заглушка staging. Соседи из других
+# задания копий; notifications — SMTP-заглушка staging и брокер очереди
+# уведомлений RabbitMQ (R2.4.1). Соседи из других
 # пространств имён задаются парой namespaceSelector + podSelector в одном
 # элементе списка (оба условия сразу), а не двумя элементами: два
 # элемента означали бы «любой под того пространства имён ИЛИ под с такой
@@ -1020,6 +1021,90 @@ spec:
       ports:
         - port: 1025
         - port: 15008
+---
+# Брокер очереди уведомлений (R2.4.1, rabbitmq.yaml): AMQP с TLS —
+# приложение (gateway; с R2.5 — сервис Notifications); узлы между собой —
+# epmd 4369, Erlang-распределение 25672 и CLI 35672–35682; HTTPS API
+# управления 15671 — Messaging Topology Operator (rabbitmq-system), он
+# объявляет топологию (rabbitmq-topology.yaml; у кластера с TLS оператор
+# ходит только в 15671); показатели 15692 — Prometheus кластерного
+# стека. Слушатели без TLS — AMQP 5672 и HTTP API 15672 — не открыты
+# никому.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-rabbitmq
+  namespace: notifications
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alveola-rabbitmq
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 5671
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola-rabbitmq
+      ports:
+        - port: 4369
+        - port: 25672
+        - port: 35672
+          endPort: 35682
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: rabbitmq-system
+      ports:
+        - port: 15671
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 15692
+---
+# RabbitMQ: DNS и соседние узлы. API Kubernetes не нужен: обнаружение
+# узлов RabbitMQ 4.x выводит имена соседей из порядкового номера пода
+# StatefulSet и к API не обращается.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-rabbitmq-egress
+  namespace: notifications
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alveola-rabbitmq
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola-rabbitmq
+      ports:
+        - port: 4369
+        - port: 25672
+        - port: 35672
+          endPort: 35682
 ---
 # --- data ------------------------------------------------------------------
 # PostgreSQL: приложение (serve, публикаторы, задача миграций — gateway),

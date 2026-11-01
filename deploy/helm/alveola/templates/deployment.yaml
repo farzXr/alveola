@@ -197,6 +197,15 @@ spec:
             # Реестр схем (R2.2.3): тело событий в Kafka — Avro.
             - {name: ALVEOLA_KAFKA__SCHEMA_REGISTRY_URL, value: {{ required "kafka.schemaRegistryURL обязателен при kafka.enabled" $root.Values.kafka.schemaRegistryURL | quote }}}
             {{- end }}
+            {{- if $root.Values.rabbitmq.enabled }}
+            # Очередь уведомлений в RabbitMQ (R2.4.1, решение Р-12): брокер
+            # пространства имён notifications, пароль пользователя —
+            # ALVEOLA_RABBITMQ__PASSWORD в Secret приложения (install.sh).
+            # Только процессу serve: задача миграций к брокеру не обращается.
+            - {name: ALVEOLA_RABBITMQ__URL, value: {{ required "rabbitmq.url обязателен" $root.Values.rabbitmq.url | quote }}}
+            - {name: ALVEOLA_RABBITMQ__USERNAME, value: {{ $root.Values.rabbitmq.username | quote }}}
+            - {name: ALVEOLA_RABBITMQ__CA_FILE, value: /etc/alveola/rabbitmq/ca.crt}
+            {{- end }}
           envFrom:
             # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD, ALVEOLA_MQTT__PASSWORD,
             # ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_SMTP__PASSWORD: Secret
@@ -234,7 +243,7 @@ spec:
             {{- toYaml $root.Values.resources | nindent 12 }}
           securityContext:
             {{- include "alveola.containerSecurityContext" $root | nindent 12 }}
-          {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled $root.Values.kafka.enabled }}
+          {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled $root.Values.kafka.enabled $root.Values.rabbitmq.enabled }}
           volumeMounts:
             {{- if $root.Values.provisioning.enabled }}
             - {name: device-tls, mountPath: /etc/alveola/device-tls, readOnly: true}
@@ -250,8 +259,11 @@ spec:
             {{- if $root.Values.kafka.enabled }}
             - {name: kafka, mountPath: /etc/alveola/kafka, readOnly: true}
             {{- end }}
+            {{- if $root.Values.rabbitmq.enabled }}
+            - {name: rabbitmq-ca, mountPath: /etc/alveola/rabbitmq, readOnly: true}
+            {{- end }}
           {{- end }}
-      {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled $root.Values.kafka.enabled }}
+      {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled $root.Values.kafka.enabled $root.Values.rabbitmq.enabled }}
       volumes:
         {{- if $root.Values.openbao.enabled }}
         # Токен учётной записи пода для входа в OpenBao (R2.1.4,
@@ -295,6 +307,18 @@ spec:
         # принципала): Secret из Secret-ов Strimzi (install.sh).
         - name: kafka
           secret: {secretName: {{ $root.Values.kafka.secret }}}
+        {{- end }}
+        {{- if $root.Values.rabbitmq.enabled }}
+        # Корень центра серверов (R1.1.2): им подписан сертификат брокера
+        # очереди уведомлений (deploy/staging/rabbitmq.yaml, R2.4.1).
+        # ConfigMap, а не Secret: открытые данные, и политика допуска
+        # конвейера (deploy/policy/ci-deployer.yaml) Secret чарта не
+        # расширяет.
+        - name: rabbitmq-ca
+          configMap:
+            name: {{ $root.Values.rabbitmq.caConfigMap }}
+            items:
+              - {key: {{ $root.Values.rabbitmq.caKey }}, path: ca.crt}
         {{- end }}
       {{- end }}
 {{- end }}

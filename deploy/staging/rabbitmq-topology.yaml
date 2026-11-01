@@ -1,0 +1,330 @@
+# Топология очереди уведомлений (решение Р-12; 13a-technology-stack.md,
+# раздел 4.2; 10d/06-priority-enqueuer.puml, 10d/11-retry-dlx-handler.puml;
+# R2.4.1) — объекты Messaging Topology Operator в кластере
+# alveola-rabbitmq (rabbitmq.yaml). Тот же состав и те же аргументы
+# объявляет приложение в dev и тестах (internal/notification/adapter/
+# amqp/topology.go); расхождение ловит TestTopology_MatchesManifest.
+#
+#   notifications (direct) ──critical──▶ notifications.critical ┐
+#                          ──default───▶ notifications.default  ├─▶ отказ на
+#   notifications.retry (headers, alveola-retry-step):          │   последней
+#        1s ─▶ notifications.retry.1s  ─┐ срок жизни сообщения  │   попытке,
+#        5s ─▶ notifications.retry.5s  ─┤ истёк — обратно в     │   x-delivery-limit
+#       15s ─▶ notifications.retry.15s ─┘ notifications с тем   │
+#                                         же ключом (пул)        ▼
+#   notifications.dlq (fanout) ──────────────────────▶ notifications.dlq
+#
+# Все очереди — кворумные; перенаправление (в ступень и из неё, в очередь
+# неразобранных) — «не менее одного раза» (x-dead-letter-strategy:
+# at-least-once, требует x-overflow: reject-publish): по умолчанию
+# кворумная очередь перенаправляет «не более одного раза» и теряет
+# сообщение при отказе узла в этот момент. Очереди удаляются из кластера
+# только вручную (deletionPolicy: retain): удаление объекта не должно
+# терять стоящие в них уведомления.
+apiVersion: rabbitmq.com/v1beta1
+kind: Vhost
+metadata:
+  name: alveola
+  namespace: notifications
+spec:
+  name: alveola
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Обменник рабочих очередей: ключ маршрута — пул (critical, default).
+apiVersion: rabbitmq.com/v1beta1
+kind: Exchange
+metadata:
+  name: notifications
+  namespace: notifications
+spec:
+  name: notifications
+  vhost: alveola
+  type: direct
+  durable: true
+  autoDelete: false
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Обменник ступеней лестницы повторов: очередь выбирает заголовок
+# alveola-retry-step (без префикса «x-»: такие аргументы привязки обменник
+# по заголовкам не сравнивает), ключ маршрута (пул) сохраняется.
+apiVersion: rabbitmq.com/v1beta1
+kind: Exchange
+metadata:
+  name: notifications-retry
+  namespace: notifications
+spec:
+  name: notifications.retry
+  vhost: alveola
+  type: headers
+  durable: true
+  autoDelete: false
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Обменник очереди неразобранных.
+apiVersion: rabbitmq.com/v1beta1
+kind: Exchange
+metadata:
+  name: notifications-dlq
+  namespace: notifications
+spec:
+  name: notifications.dlq
+  vhost: alveola
+  type: fanout
+  durable: true
+  autoDelete: false
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Критические оповещения (severity = CRITICAL): свой пул потребителей.
+apiVersion: rabbitmq.com/v1beta1
+kind: Queue
+metadata:
+  name: notifications-critical
+  namespace: notifications
+spec:
+  name: notifications.critical
+  vhost: alveola
+  type: quorum
+  durable: true
+  autoDelete: false
+  deletionPolicy: retain
+  arguments:
+    x-dead-letter-exchange: notifications.dlq
+    x-dead-letter-strategy: at-least-once
+    x-overflow: reject-publish
+    # Столько выдач без подтверждения (обработчик упал, канал закрыт) —
+    # и сообщение уходит в очередь неразобранных.
+    x-delivery-limit: 5
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Остальные оповещения (WARNING — высокий приоритет сообщения, INFO —
+# обычный).
+apiVersion: rabbitmq.com/v1beta1
+kind: Queue
+metadata:
+  name: notifications-default
+  namespace: notifications
+spec:
+  name: notifications.default
+  vhost: alveola
+  type: quorum
+  durable: true
+  autoDelete: false
+  deletionPolicy: retain
+  arguments:
+    x-dead-letter-exchange: notifications.dlq
+    x-dead-letter-strategy: at-least-once
+    x-overflow: reject-publish
+    # Столько выдач без подтверждения (обработчик упал, канал закрыт) —
+    # и сообщение уходит в очередь неразобранных.
+    x-delivery-limit: 5
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Неразобранные: разбор — оператор (13-runbook.md, плейбук 4.12).
+apiVersion: rabbitmq.com/v1beta1
+kind: Queue
+metadata:
+  name: notifications-dlq
+  namespace: notifications
+spec:
+  name: notifications.dlq
+  vhost: alveola
+  type: quorum
+  durable: true
+  autoDelete: false
+  deletionPolicy: retain
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Ступень 1s лестницы повторов: фиксированный срок жизни сообщения.
+apiVersion: rabbitmq.com/v1beta1
+kind: Queue
+metadata:
+  name: notifications-retry-1s
+  namespace: notifications
+spec:
+  name: notifications.retry.1s
+  vhost: alveola
+  type: quorum
+  durable: true
+  autoDelete: false
+  deletionPolicy: retain
+  arguments:
+    x-message-ttl: 1000
+    x-dead-letter-exchange: notifications
+    x-dead-letter-strategy: at-least-once
+    x-overflow: reject-publish
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Ступень 5s лестницы повторов: фиксированный срок жизни сообщения.
+apiVersion: rabbitmq.com/v1beta1
+kind: Queue
+metadata:
+  name: notifications-retry-5s
+  namespace: notifications
+spec:
+  name: notifications.retry.5s
+  vhost: alveola
+  type: quorum
+  durable: true
+  autoDelete: false
+  deletionPolicy: retain
+  arguments:
+    x-message-ttl: 5000
+    x-dead-letter-exchange: notifications
+    x-dead-letter-strategy: at-least-once
+    x-overflow: reject-publish
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Ступень 15s лестницы повторов: фиксированный срок жизни сообщения.
+apiVersion: rabbitmq.com/v1beta1
+kind: Queue
+metadata:
+  name: notifications-retry-15s
+  namespace: notifications
+spec:
+  name: notifications.retry.15s
+  vhost: alveola
+  type: quorum
+  durable: true
+  autoDelete: false
+  deletionPolicy: retain
+  arguments:
+    x-message-ttl: 15000
+    x-dead-letter-exchange: notifications
+    x-dead-letter-strategy: at-least-once
+    x-overflow: reject-publish
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+apiVersion: rabbitmq.com/v1beta1
+kind: Binding
+metadata:
+  name: notifications-critical
+  namespace: notifications
+spec:
+  vhost: alveola
+  source: notifications
+  destination: notifications.critical
+  destinationType: queue
+  routingKey: critical
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+apiVersion: rabbitmq.com/v1beta1
+kind: Binding
+metadata:
+  name: notifications-default
+  namespace: notifications
+spec:
+  vhost: alveola
+  source: notifications
+  destination: notifications.default
+  destinationType: queue
+  routingKey: default
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+apiVersion: rabbitmq.com/v1beta1
+kind: Binding
+metadata:
+  name: notifications-dlq
+  namespace: notifications
+spec:
+  vhost: alveola
+  source: notifications.dlq
+  destination: notifications.dlq
+  destinationType: queue
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+apiVersion: rabbitmq.com/v1beta1
+kind: Binding
+metadata:
+  name: notifications-retry-1s
+  namespace: notifications
+spec:
+  vhost: alveola
+  source: notifications.retry
+  destination: notifications.retry.1s
+  destinationType: queue
+  arguments:
+    x-match: all
+    alveola-retry-step: "1s"
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+apiVersion: rabbitmq.com/v1beta1
+kind: Binding
+metadata:
+  name: notifications-retry-5s
+  namespace: notifications
+spec:
+  vhost: alveola
+  source: notifications.retry
+  destination: notifications.retry.5s
+  destinationType: queue
+  arguments:
+    x-match: all
+    alveola-retry-step: "5s"
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+apiVersion: rabbitmq.com/v1beta1
+kind: Binding
+metadata:
+  name: notifications-retry-15s
+  namespace: notifications
+spec:
+  vhost: alveola
+  source: notifications.retry
+  destination: notifications.retry.15s
+  destinationType: queue
+  arguments:
+    x-match: all
+    alveola-retry-step: "15s"
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Пользователь приложения: пароль — Secret alveola-rabbitmq-app
+# (username, password; install.sh, копия пароля — ALVEOLA_RABBITMQ__PASSWORD
+# в Secret приложения alveola-app).
+apiVersion: rabbitmq.com/v1beta1
+kind: User
+metadata:
+  name: alveola
+  namespace: notifications
+spec:
+  tags: []
+  importCredentialsSecret:
+    name: alveola-rabbitmq-app
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq
+---
+# Права приложения — наименьшие (12-deployment-plan.md, раздел 3.3):
+# объявлять и удалять ничего нельзя (топологию ведёт оператор), публиковать
+# — только в обменники рабочих очередей и ступеней, читать — только
+# рабочие очереди. Очередь неразобранных разбирает оператор платформы
+# под администратором брокера.
+apiVersion: rabbitmq.com/v1beta1
+kind: Permission
+metadata:
+  name: alveola
+  namespace: notifications
+spec:
+  vhost: alveola
+  userReference:
+    name: alveola
+  permissions:
+    configure: "^$"
+    write: "^notifications(\\.retry)?$"
+    read: "^notifications\\.(critical|default)$"
+  rabbitmqClusterReference:
+    name: alveola-rabbitmq

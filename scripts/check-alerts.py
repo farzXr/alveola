@@ -65,7 +65,6 @@ TARGET_ONLY = {
     "AL-BAO-SEALED": "OpenBao — R2.1.4",
     "AL-KAFKA-DISK": "Kafka — R2.2.1",
     "AL-KAFKA-ISR": "Kafka — R2.2.1",
-    "AL-RMQ-QUORUM": "RabbitMQ — R2.4.1",
 }
 
 # Оповещения развёрнутых компонентов, источника которых ещё нет, — с

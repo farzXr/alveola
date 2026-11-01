@@ -258,6 +258,27 @@ services:
       timeout: 3s
       retries: 20
 
+  rabbitmq:
+    # Брокер очереди уведомлений (решение Р-12, R2.4.1): один узел вместо
+    # трёх кластера (deploy/staging/rabbitmq.yaml), тот же образ — в тестах
+    # (testkit.RabbitMQ). Топологию — обменники и очереди
+    # notifications.* — объявляет приложение при подключении
+    # (ALVEOLA_RABBITMQ__DECLARE_TOPOLOGY=true в .env.example); виртуальный
+    # хост — «/». Веб-интерфейс — http://localhost:15672.
+    image: rabbitmq:4.3.7-management
+    environment:
+      RABBITMQ_DEFAULT_USER: alveola
+      RABBITMQ_DEFAULT_PASS: ${DEV_RABBITMQ_PASSWORD:-alveola}
+    ports:
+      - "127.0.0.1:${DEV_RABBITMQ_PORT:-5672}:5672"
+      - "127.0.0.1:${DEV_RABBITMQ_UI_PORT:-15672}:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 15s
+      retries: 30
+      start_period: 20s
+
   objectstore:
     # S3-совместимое объектное хранилище (R1.2.1): подписанные образы
     # прошивки (firmware.bucket). В staging и prod — Selectel; здесь —

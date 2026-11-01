@@ -1087,17 +1087,6 @@ func newEmail(cfg config.Config, clk clock.Clock) (*notificationemail.Adapter, e
 	}), nil
 }
 
-// newNotificationJobs — очередь доставки модуля Notifications в схеме
-// notifications (R0.8.2): таблица-очередь оповещений с очередями critical
-// и default. Таблицы — Go-миграция 0080201_notifications_river.go.
-func newNotificationJobs(pool *pg.Pool, logger *slog.Logger) (*NotificationJobs, error) {
-	c, err := jobs.New(pool, jobs.Config{Schema: "notifications", Logger: logger})
-	if err != nil {
-		return nil, err
-	}
-	return &NotificationJobs{c}, nil
-}
-
 // newNotifications собирает модуль Notifications (R0.3.6, R0.8.2, R0.8.3):
 // подписка на alerts.events — отбор адресатов по участникам организации
 // (порт модуля tenant) с каналом EMAIL — адресом учётной записи, по
@@ -1128,9 +1117,14 @@ func newNotifications(pool *pg.Pool, bus EventBus, q *NotificationJobs, sender *
 		return nil, err
 	}
 	svc := notificationdelivery.New(notificationdelivery.Deps{Pool: pool, Deliveries: notificationrepo.New(),
-		Queue: q.Client, Recipients: selector, Addresses: ch, Senders: senders, Access: az,
+		Queue: q.Queue(), Recipients: selector, Addresses: ch, Senders: senders, Access: az,
 		Clock: clk, Logger: tel.Logger})
 	if err := notificationjobs.Register(q.Client, svc, notificationjobs.Options{Clock: clk, Meter: tel.MeterProvider}); err != nil {
+		return nil, err
+	}
+	// Очередь уведомлений в RabbitMQ (R2.4.1): исходящая очередь и
+	// выделенные пулы потребителей; без rabbitmq.url — ничего.
+	if err := q.RegisterBroker(svc, clk, tel.MeterProvider); err != nil {
 		return nil, err
 	}
 	consumer := notificationbus.New(svc)

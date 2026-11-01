@@ -485,3 +485,17 @@ firmware:
 # настроена (заявки переходят в FAILED с причиной).
 dataLifecycle:
   bucket: ""
+
+# Очередь уведомлений в RabbitMQ (решение Р-12; R2.4.1): брокер
+# alveola-rabbitmq пространства имён notifications (deploy/staging/
+# rabbitmq.yaml) — три узла с кворумными очередями notifications.critical
+# и notifications.default. Выключено — очередь river схемы notifications
+# (R0.8.2). Пароль пользователя — ALVEOLA_RABBITMQ__PASSWORD в Secret
+# приложения (install.sh); сертификат брокера выпущен центром серверов,
+# проверка — по корню server-root.crt из ConfigMap caConfigMap.
+rabbitmq:
+  enabled: false
+  url: amqps://alveola-rabbitmq.notifications.svc:5671/alveola
+  username: alveola
+  caConfigMap: device-pki
+  caKey: server-root.crt

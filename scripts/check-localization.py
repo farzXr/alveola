@@ -65,8 +65,10 @@ SKIP_KEYS = {"metadata", "image", "apiVersion", "kind", "imagePullPolicy"}
 
 # Ключи, значения которых похожи на имя узла, но называют файл, объект или
 # группу API: subPath, ключ Secret, fieldPath, имя модуля оператора.
-# Параметры Kafka `*.class` называют класс Java (R2.2.1).
-NAME_KEYS = {"name", "key", "subPath", "path", "fieldPath", "group", "apiGroup", "apiGroups"}
+# Параметры Kafka `*.class` называют класс Java (R2.2.1). Объекты топологии
+# RabbitMQ (Binding, Queue, R2.4.1) называют обменники и очереди.
+NAME_KEYS = {"name", "key", "subPath", "path", "fieldPath", "group", "apiGroup", "apiGroups",
+             "source", "destination", "x-dead-letter-exchange"}
 
 URL_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s\"'`<>]+")
 HOSTPORT_RE = re.compile(r"^([A-Za-z0-9_.-]+):[0-9]{1,5}$")
@@ -164,6 +166,8 @@ data:
   version: 1.27.3
   mount: {subPath: emqx.conf, key: ca.crt, group: cert-manager.io}
   replica.selector.class: org.apache.kafka.common.replica.RackAwareReplicaSelector
+  binding: {source: notifications.retry, destination: notifications.critical}
+  queue: {x-dead-letter-exchange: notifications.dlq}
 """
 SELF_TEST_BAD = {
     "внешний S3": "s3: https://s3.eu-central-1.amazonaws.com/bucket",
@@ -174,6 +178,7 @@ SELF_TEST_BAD = {
     "похожее имя кластера": "api: https://x.svc.example.com/",
     "узел без схемы и порта": "s3: s3.amazonaws.com",
     "адрес в параметре класса": "foo.class: https://kafka.example.com/",
+    "адрес в имени обменника": "destination: https://amqp.example.com/",
 }
 
 

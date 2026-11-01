@@ -31,7 +31,7 @@
 #   deploy/staging/namespaces.yaml, имена постоянны: gateway —
 #   приложение, identity — Keycloak и Permify, devices — EMQX,
 #   platform-services — step-ca, data — хранилища и копии,
-#   notifications — SMTP-заглушка staging, telemetry — Kafka (R2.2.1;
+#   notifications — SMTP-заглушка staging и RabbitMQ (R2.4.1), telemetry — Kafka (R2.2.1;
 #   оператор Strimzi — в собственном пространстве имён strimzi). Каждый Secret и ConfigMap
 #   создаётся в пространстве имён того, кто его читает (ns_of ниже).
 #   До запуска в gateway должен быть секрет забора образов registry-pull
@@ -186,6 +186,12 @@ OPENBAO_INIT_FILE="${OPENBAO_INIT_FILE:-$HOME/alveola-ops/openbao-init-${BACKUP_
 # kafka.strimzi.io/v1); кластер, топики и принципалы — deploy/staging/kafka*.yaml.
 STRIMZI_VERSION="1.3.0"
 NS_TELEMETRY=telemetry
+# Очередь уведомлений (R2.4.1, решение Р-12): RabbitMQ Cluster Operator —
+# кластер alveola-rabbitmq, Messaging Topology Operator — обменники,
+# очереди, пользователь и права (deploy/staging/rabbitmq*.yaml); второму
+# нужен cert-manager (сертификат его веб-хука).
+RABBITMQ_OPERATOR_VERSION="2.23.1"
+RABBITMQ_TOPOLOGY_OPERATOR_VERSION="1.20.4"
 
 BACKUP_ENV="${BACKUP_ENV:-staging}"
 BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-https://s3.ru-3.storage.selcloud.ru}"
@@ -237,8 +243,30 @@ ns_of() {
             echo cert-manager ;;
         alveola-app|alveola-migrate|alveola-publisher|alveola-kafka|step-ca-provisioner|load-staging|registry-pull|firmware-signing-keys|flagd-flags|device-pki)
             echo "$NS_GATEWAY" ;;
+        # Пользователь приложения в RabbitMQ (R2.4.1): Secret читает
+        # Messaging Topology Operator (User, importCredentialsSecret).
+        alveola-rabbitmq-app)
+            echo "$NS_NOTIFICATIONS" ;;
         *) echo "ns_of: пространство имён объекта $1 не задано" >&2; return 1 ;;
     esac
+}
+
+# Сертификат веб-хука оператора проверяется по caBundle, который cainjector
+# cert-manager вносит в конфигурацию уже после готовности развёртывания; до
+# этого API-сервер отклоняет запросы к веб-хуку (x509: certificate signed by
+# unknown authority). Число caBundle сверяется с числом веб-хуков: у
+# конфигурации их может быть больше одного.
+wait_webhook_ca() {
+    local cfg i hooks cas
+    for cfg in "$@"; do
+        for i in $(seq 60); do
+            hooks="$(kubectl get "$cfg" -o 'jsonpath={.webhooks[*].name}' | wc -w)"
+            cas="$(kubectl get "$cfg" -o 'jsonpath={.webhooks[*].clientConfig.caBundle}' | wc -w)"
+            [[ "$hooks" -gt 0 && "$hooks" -eq "$cas" ]] && break
+            [[ "$i" -lt 60 ]] || { log "$cfg: caBundle не появился за 5 минут"; return 1; }
+            sleep 5
+        done
+    done
 }
 
 # --- 0. Пространства имён (R2.1.1) ------------------------------------------
@@ -261,6 +289,17 @@ if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
     kubectl apply -f \
         "https://github.com/cert-manager/cert-manager/releases/download/v${CERT_MANAGER_VERSION}/cert-manager.yaml"
     kubectl -n cert-manager rollout status deployment/cert-manager-webhook --timeout=300s
+    wait_webhook_ca validatingwebhookconfiguration/cert-manager-webhook mutatingwebhookconfiguration/cert-manager-webhook
+
+    log "RabbitMQ Cluster Operator $RABBITMQ_OPERATOR_VERSION"
+    kubectl apply -f \
+        "https://github.com/rabbitmq/cluster-operator/releases/download/v${RABBITMQ_OPERATOR_VERSION}/cluster-operator.yml"
+    kubectl -n rabbitmq-system rollout status deployment/rabbitmq-cluster-operator --timeout=300s
+
+    log "RabbitMQ Messaging Topology Operator $RABBITMQ_TOPOLOGY_OPERATOR_VERSION"
+    kubectl apply -f \
+        "https://github.com/rabbitmq/messaging-topology-operator/releases/download/v${RABBITMQ_TOPOLOGY_OPERATOR_VERSION}/messaging-topology-operator-with-certmanager.yaml"
+    kubectl -n rabbitmq-system rollout status deployment/messaging-topology-operator --timeout=300s
 
     log "Barman Cloud Plugin $BARMAN_PLUGIN_VERSION"
     # В пространстве имён оператора (требование плагина); сертификаты ему
@@ -481,7 +520,7 @@ bao_q write auth/kubernetes/role/alveola-app bound_service_account_names=alveola
 bao_q write auth/kubernetes/role/snapshot bound_service_account_names=openbao-snapshot \
     bound_service_account_namespaces="$NS_PLATFORM" audience=openbao token_policies=snapshot \
     token_ttl=10m token_max_ttl=10m >/dev/null
-ESO_NAMESPACES=("$NS_GATEWAY" "$NS_DATA" "$NS_DEVICES" "$NS_IDENTITY" "$NS_PLATFORM" cert-manager)
+ESO_NAMESPACES=("$NS_GATEWAY" "$NS_DATA" "$NS_DEVICES" "$NS_IDENTITY" "$NS_PLATFORM" "$NS_NOTIFICATIONS" cert-manager)
 for ns in "${ESO_NAMESPACES[@]}"; do
     printf 'path "alveola/data/%s/*" { capabilities = ["read"] }\n' "$ns" | bao_in policy write "eso-$ns" - >/dev/null
     bao_q write "auth/kubernetes/role/eso-$ns" bound_service_account_names=openbao-secrets \
@@ -521,11 +560,16 @@ bao_read() {
 secret_exists() { bao_read "$(secret_path "$1")" >/dev/null; }
 # Ключ — как в прежнем jsonpath (точки экранированы): экранирование снимается.
 secret_value() { bao_read -field="${2//\\/}" "$(secret_path "$1")" || true; }
-# external_secret <пространство имён> <имя> [<тип Secret>] — копия записи
-# <пространство имён>/<имя> в Secret того же имени.
+# external_secret <пространство имён> <имя> [<тип Secret>] [<ключ>=<значение>]
+# — копия записи <пространство имён>/<имя> в Secret того же имени; метка
+# задаётся шаблоном: ESO владеет Secret, и метка kubectl label в нём не
+# закреплена бы.
 external_secret() {
-    local ns="$1" name="$2" type="${3:-Opaque}" template=""
-    [[ "$type" == "Opaque" ]] || template=$'\n    template:\n      type: '"$type"
+    local ns="$1" name="$2" type="${3:-Opaque}" label="${4:-}" template=""
+    if [[ "$type" != "Opaque" || -n "$label" ]]; then
+        template=$'\n    template:\n      type: '"$type"
+        [[ -z "$label" ]] || template+=$'\n      metadata:\n        labels:\n          '"${label%%=*}: \"${label#*=}\""
+    fi
     kubectl apply -f - >/dev/null <<YAML
 apiVersion: external-secrets.io/v1
 kind: ExternalSecret
@@ -548,25 +592,27 @@ spec:
         key: ${ns}/${name}
 YAML
 }
-# put_secret <имя> [--namespace=<ns>] [--type=<тип>] [--from-literal=<ключ>=<значение>]...
-#   [--from-file=<ключ>=<файл>]... — запись целиком (новая версия) и ExternalSecret.
+# put_secret <имя> [--namespace=<ns>] [--type=<тип>] [--label=<ключ>=<значение>]
+#   [--from-literal=<ключ>=<значение>]... [--from-file=<ключ>=<файл>]... — запись
+#   целиком (новая версия) и ExternalSecret.
 # ExternalSecret создаётся первым: повторный запуск считает секрет готовым по
 # записи, и обрыв между шагами в обратном порядке оставил бы запись без
 # ExternalSecret навсегда. До появления записи он лишь сообщает об ошибке
 # синхронизации, а Secret не трогает; готовность ждёт конец установки.
 put_secret() {
-    local name="$1" ns type="Opaque" a args=()
+    local name="$1" ns type="Opaque" label="" a args=()
     shift
     ns="$(ns_of "$name")"
     for a in "$@"; do
         case "$a" in
             --namespace=*) ns="${a#--namespace=}" ;;
             --type=*) type="${a#--type=}" ;;
+            --label=*) label="${a#--label=}" ;;
             --from-literal=*|--from-file=*) args+=("$a") ;;
             *) echo "put_secret: неизвестный аргумент $a" >&2; return 2 ;;
         esac
     done
-    external_secret "$ns" "$name" "$type"
+    external_secret "$ns" "$name" "$type" "$label"
     python3 - "${args[@]}" <<'PY' | bao_in kv put -mount=alveola "$ns/$name" - >/dev/null
 import json, sys
 data = {}
@@ -787,6 +833,18 @@ ensure_key alveola-app ALVEOLA_PERMIFY__TOKEN "$(secret_value permify app-key)"
 # kubectl -n gateway get secret alveola-app -o jsonpath='{.data.ALVEOLA_STATUS__WEBHOOK_TOKEN}' | base64 -d
 # (Secret — копия записи OpenBao gateway/alveola-app).
 ensure_key alveola-app ALVEOLA_STATUS__WEBHOOK_TOKEN "$(openssl rand -hex 32)"
+# Пользователь приложения в брокере очереди уведомлений (R2.4.1): пароль
+# создаётся один раз; Messaging Topology Operator заводит пользователя по
+# Secret alveola-rabbitmq-app, приложение получает копию пароля в своём
+# Secret (ALVEOLA_RABBITMQ__PASSWORD; адрес и имя — values чарта). Messaging
+# Topology Operator 1.20 принимает importCredentialsSecret только с меткой
+# rabbitmq.com/topology-operator (веб-хук отвергает User без неё).
+if ! secret_exists alveola-rabbitmq-app; then
+    log "секрет alveola-rabbitmq-app"
+    put_secret alveola-rabbitmq-app --label=rabbitmq.com/topology-operator=true \
+        --from-literal=username=alveola --from-literal=password="$(rand)"
+fi
+ensure_key alveola-app ALVEOLA_RABBITMQ__PASSWORD "$(secret_value alveola-rabbitmq-app password)"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"
@@ -985,6 +1043,28 @@ if ! secret_exists step-ca; then
         --from-file=device-issuing.key="$PKI_DIR/device-issuing.key" \
         --from-file=password="$PKI_DIR/device-issuing.password"
 fi
+# Messaging Topology Operator (R2.4.1) ходит в API управления кластера
+# alveola-rabbitmq по HTTPS (у кластера с TLS — только 15671) и проверяет
+# сертификат брокера по системному набору доверия своего образа: корень
+# центра серверов монтируется в под оператора отдельным файлом каталога
+# /etc/ssl/certs (Go читает все файлы каталога). Патч стратегического
+# слияния идемпотентен; повторная установка манифеста выпуска оператора
+# его снимает — поэтому он выполняется при каждом запуске.
+if kubectl -n rabbitmq-system get deployment messaging-topology-operator >/dev/null 2>&1; then
+    log "корень центра серверов для Messaging Topology Operator"
+    server_root="$(kubectl -n "$NS_GATEWAY" get configmap device-pki -o 'jsonpath={.data.server-root\.crt}')"
+    kubectl -n rabbitmq-system create configmap alveola-server-root \
+        --from-literal=server-root.crt="$server_root" --dry-run=client -o yaml | kubectl apply -f -
+    kubectl -n rabbitmq-system patch deployment messaging-topology-operator --type=strategic -p '{"spec":{"template":{"spec":{
+        "volumes":[{"name":"alveola-server-root","configMap":{"name":"alveola-server-root"}}],
+        "containers":[{"name":"manager","volumeMounts":[{"name":"alveola-server-root",
+            "mountPath":"/etc/ssl/certs/alveola-server-root.pem","subPath":"server-root.crt","readOnly":true}]}]}}}}'
+    kubectl -n rabbitmq-system rollout status deployment/messaging-topology-operator --timeout=300s
+    wait_webhook_ca validatingwebhookconfiguration/cluster-operator-validating-webhook-configuration \
+        mutatingwebhookconfiguration/cluster-operator-mutating-webhook-configuration \
+        validatingwebhookconfiguration/messaging-topology-validating-webhook-configuration \
+        mutatingwebhookconfiguration/messaging-topology-mutating-webhook-configuration
+fi
 # Центр серверов (R1.1.2): ClusterIssuer cert-manager server-ca выпускает
 # от него сертификаты точки входа устройств и брокера (device-endpoint.yaml);
 # Secret — в пространстве имён cert-manager (R2.1.1). Ключ — без пароля
@@ -1064,6 +1144,17 @@ if kubectl -n "$NS_DEVICES" get statefulset emqx -o yaml 2>/dev/null | grep -q '
 fi
 
 log "манифесты ${MANIFESTS#"$ROOT"/}"
+# Веб-хук Messaging Topology Operator отвергает User, пока нет Secret с
+# меткой, а ESO создаёт Secret асинхронно: без ожидания kubectl apply -k
+# первой установки упал бы на этом объекте.
+rabbitmq_label=""
+for _ in $(seq 1 60); do
+    rabbitmq_label="$(kubectl -n "$NS_NOTIFICATIONS" get secret alveola-rabbitmq-app \
+        -o 'jsonpath={.metadata.labels.rabbitmq\.com/topology-operator}' 2>/dev/null || true)"
+    [[ "$rabbitmq_label" == "true" ]] && break
+    sleep 5
+done
+[[ "$rabbitmq_label" == "true" ]] || { echo "Secret alveola-rabbitmq-app не появился (External Secrets)" >&2; exit 1; }
 kubectl apply -k "$MANIFESTS"
 
 # Перезапуск брокера при смене конфигурации: хеш файлов — в аннотации
