@@ -211,6 +211,9 @@ func (b *Bus) Subscribe(s msgbus.Subscription) error {
 	return nil
 }
 
+// DeadLetters — очередь неразобранных шины: таблица из Options.
+func (b *Bus) DeadLetters() msgbus.DeadLetterSink { return b.opts.DeadLetters }
+
 // Publisher возвращает публикатор модуля, пишущий в outbox схемы t, и
 // регистрирует публикатор outbox этой таблицы, передающий события шине.
 // Повторный вызов для той же таблицы возвращает тот же публикатор.

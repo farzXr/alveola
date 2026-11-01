@@ -1,0 +1,72 @@
+{
+  "type": "record",
+  "name": "ActivityRecorded",
+  "namespace": "alveola.admin.v1",
+  "fields": [
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "actor_type",
+      "type": {
+        "type": "enum",
+        "name": "ActivityActorType",
+        "symbols": [
+          "UNKNOWN",
+          "USER",
+          "SYSTEM"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "actor_id",
+      "type": "string",
+      "doc": "USER — идентификатор пользователя; SYSTEM — имя процесса автоматики"
+    },
+    {
+      "name": "action",
+      "type": "string",
+      "doc": "alveola.admin.v1.ActivityAction без префикса: ROLE_GRANTED, RULE_CREATED, …"
+    },
+    {
+      "name": "target_type",
+      "type": "string",
+      "doc": "Перечень ActivityLogEntry.targetType контракта"
+    },
+    {
+      "name": "target_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "site_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Площадка объекта; нет — объект вне площадок либо площадка неизвестна (удаление правила)"
+    },
+    {
+      "name": "reason_code",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Причина отзыва сертификата, основание закрытия тревоги"
+    },
+    {
+      "name": "occurred_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

@@ -46,10 +46,10 @@ type Options struct {
 	TablePrincipals map[outbox.Table]string
 	// ConsumerPrincipal — принципал подписки по имени потребителя.
 	ConsumerPrincipal func(consumer string) (string, bool)
-	// DeadLetters — очередь неразобранных сообщений (R0.2.10):
-	// обязательна. Сюда уходит событие, обработка которого отказала из-за
-	// дефекта данных, и событие, попытки обработки которого исчерпаны; её
-	// же шина очищает по сроку хранения.
+	// DeadLetters — таблица неразобранных сообщений (R0.2.10): обязательна.
+	// Сюда и в топик <топик>.dlq.vN (Put, R2.2.4) уходит событие, обработка
+	// которого отказала из-за дефекта данных, и событие, попытки обработки
+	// которого исчерпаны; таблицу шина очищает по сроку хранения.
 	DeadLetters *msgbus.FailedMessages
 	// MaxAttempts — попыток обработки события до признания отказа (25,
 	// как у внутрипроцессной шины).
@@ -145,6 +145,9 @@ type Bus struct {
 	logger *slog.Logger
 	// schemas — кодирование Avro по реестру; nil — тело JSON (Options.Registry).
 	schemas *schemas
+	// producers — клиенты записи по принципалам: публикаторы outbox и
+	// очереди неразобранных одного принципала делят клиента.
+	producers map[string]*kgo.Client
 	// fatal — отказ, при котором шина не может работать: брокер отверг
 	// права принципала. Run возвращает первую такую ошибку.
 	fatal chan error
@@ -189,6 +192,7 @@ func New(pool *pg.Pool, clk clock.Clock, opts Options) (*Bus, error) {
 		fatal:      make(chan error, 1),
 		consumers:  map[string]bool{},
 		publishers: map[outbox.Table]*tablePublisher{},
+		producers:  map[string]*kgo.Client{},
 	}, nil
 }
 
@@ -293,24 +297,22 @@ func (b *Bus) Run(ctx context.Context) error {
 	}
 	b.mu.Unlock()
 
-	producers := map[string]*kgo.Client{}
 	consumers := make([]*consumer, 0, len(subs))
 	defer func() {
 		for _, c := range consumers {
 			c.cl.CloseAllowingRebalance()
 		}
-		for _, cl := range producers {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		for principal, cl := range b.producers {
 			cl.Close()
+			delete(b.producers, principal)
 		}
 	}()
 	for _, p := range pubs {
-		cl, ok := producers[p.sink.principal]
-		if !ok {
-			var err error
-			if cl, err = b.client(p.sink.principal, b.producerOpts()...); err != nil {
-				return err
-			}
-			producers[p.sink.principal] = cl
+		cl, err := b.producer(p.sink.principal)
+		if err != nil {
+			return err
 		}
 		p.sink.cl = cl
 	}
@@ -350,25 +352,47 @@ func (b *Bus) Run(ctx context.Context) error {
 // (как у внутрипроцессной шины).
 const stopTimeout = 10 * time.Second
 
+// producer возвращает клиента записи принципала principal. Клиентов
+// закрывает Run при завершении; очередь неразобранных вызывается и не из
+// шины (конвейер приёма), поэтому клиент заводится при первой записи.
+func (b *Bus) producer(principal string) (*kgo.Client, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if cl, ok := b.producers[principal]; ok {
+		return cl, nil
+	}
+	cl, err := b.client(principal, producerOpts()...)
+	if err != nil {
+		return nil, err
+	}
+	b.producers[principal] = cl
+	return cl, nil
+}
+
 // client возвращает клиента Kafka принципала principal.
 func (b *Bus) client(principal string, extra ...kgo.Opt) (*kgo.Client, error) {
+	return newClient(b.opts, principal, extra...)
+}
+
+// newClient — клиент Kafka принципала principal по параметрам шины.
+func newClient(o Options, principal string, extra ...kgo.Opt) (*kgo.Client, error) {
 	opts := []kgo.Opt{
-		kgo.SeedBrokers(b.opts.Brokers...),
+		kgo.SeedBrokers(o.Brokers...),
 		kgo.ClientID("alveola." + principal),
 	}
-	if b.opts.TLS != nil {
-		opts = append(opts, kgo.DialTLSConfig(b.opts.TLS.Clone()))
+	if o.TLS != nil {
+		opts = append(opts, kgo.DialTLSConfig(o.TLS.Clone()))
 	}
-	if creds := b.opts.Credentials; creds != nil {
+	if creds := o.Credentials; creds != nil {
 		opts = append(opts, kgo.SASL(scram.Sha512(func(ctx context.Context) (scram.Auth, error) {
 			pass, err := creds(ctx, principal)
 			return scram.Auth{User: principal, Pass: pass}, err
 		})))
 	}
-	if b.opts.AutoCreateTopics {
+	if o.AutoCreateTopics {
 		opts = append(opts, kgo.AllowAutoTopicCreation())
 	}
-	opts = append(opts, b.opts.ClientOptions...)
+	opts = append(opts, o.ClientOptions...)
 	opts = append(opts, extra...)
 	cl, err := kgo.NewClient(opts...)
 	if err != nil {

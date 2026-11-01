@@ -1,0 +1,90 @@
+{
+  "type": "record",
+  "name": "DeadLetterEnvelope",
+  "namespace": "alveola.dlq.v1",
+  "fields": [
+    {
+      "name": "original_topic",
+      "type": "string"
+    },
+    {
+      "name": "original_partition",
+      "type": "int"
+    },
+    {
+      "name": "original_offset",
+      "type": "long"
+    },
+    {
+      "name": "original_key",
+      "type": [
+        "null",
+        "bytes"
+      ],
+      "default": null,
+      "doc": "Ключ как есть, в байтах: он не обязан быть валидной строкой UTF-8"
+    },
+    {
+      "name": "original_payload",
+      "type": "bytes"
+    },
+    {
+      "name": "original_headers",
+      "type": {
+        "type": "map",
+        "values": "bytes"
+      },
+      "doc": "Конверт исходного сообщения целиком (раздел 3.0), включая event_id и traceparent: без него переигранное сообщение теряет идемпотентность и трассировку"
+    },
+    {
+      "name": "failure_class",
+      "type": {
+        "type": "enum",
+        "name": "FailureClass",
+        "symbols": [
+          "UNKNOWN",
+          "SCHEMA_INVALID",
+          "DEVICE_UNKNOWN",
+          "DEVICE_UNBOUND",
+          "DEVICE_BLOCKED",
+          "CERT_REVOKED",
+          "CERT_EXPIRED",
+          "TENANT_BLOCKED",
+          "TENANT_SUSPENDED",
+          "RULE_SET_UNAVAILABLE",
+          "DOWNSTREAM_UNAVAILABLE",
+          "PERSIST_FAILED",
+          "OTHER"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "failure_message",
+      "type": "string",
+      "doc": "Текст для человека. Персональные данные и значения телеметрии сюда не помещаются"
+    },
+    {
+      "name": "replayable",
+      "type": "boolean",
+      "doc": "Выводится из failure_class, но сохраняется явно: оператор при разборе видит решение, а не воспроизводит классификацию"
+    },
+    {
+      "name": "consumer_group",
+      "type": "string",
+      "doc": "Кто именно не смог обработать: у одного топика несколько потребителей"
+    },
+    {
+      "name": "failed_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    },
+    {
+      "name": "retry_count",
+      "type": "int",
+      "default": 0
+    }
+  ]
+}

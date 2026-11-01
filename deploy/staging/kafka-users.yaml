@@ -5,7 +5,10 @@
 # Принципал — ограниченный контекст (06-data-contracts.md, раздел 3;
 # 12-deployment-plan.md, раздел 1.1): у каждого — чтение только тех
 # топиков, потребителем которых он назван, и запись только тех, которых он
-# производитель (NFR-SEC-2: принцип наименьших привилегий). До выделения
+# производитель (NFR-SEC-2: принцип наименьших привилегий). Потребитель
+# топика дополнительно пишет в его очередь неразобранных *.dlq.v1 (R2.2.4),
+# а читает очереди только dlq-replay: содержимое отказа видно не всем
+# потребителям топика. До выделения
 # сервисов (R2.5) все принципалы работают в одном процессе монолита:
 # публикатор каждой исходящей таблицы и каждая подписка подключаются к
 # Kafka своим принципалом (R2.2.2), поэтому граница прав та же, что после
@@ -21,8 +24,7 @@
 # читает telemetry.*.
 #
 # Принципал реестра схем (R2.2.3) — в schema-registry.yaml, рядом с его
-# топиками; Kafka Connect (R2.2.5) добавляется своей задачей; права на
-# *.dlq.v1 — R2.2.4.
+# топиками; Kafka Connect (R2.2.5) добавляется своей задачей.
 ---
 # Telemetry Ingestion: конвейер приёма (telemetry.raw → telemetry.validated),
 # ClickHouse Sink и кэш привязок (группы telemetry.ingestion, ingestion.*).
@@ -57,6 +59,21 @@ spec:
       - resource:
           type: topic
           name: telemetry.validated.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: telemetry.raw.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: telemetry.validated.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.dlq.v1
           patternType: literal
         operations: [Write, Describe]
       - resource:
@@ -121,6 +138,26 @@ spec:
           patternType: literal
         operations: [Write, Describe]
       - resource:
+          type: topic
+          name: device.presence.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: telemetry.validated.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.certificate.revoked.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
           type: group
           name: runtime.
           patternType: prefix
@@ -178,6 +215,31 @@ spec:
           patternType: literal
         operations: [Write, Describe]
       - resource:
+          type: topic
+          name: activity.recorded.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.certificate.revoked.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.command.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
           type: group
           name: device.
           patternType: prefix
@@ -203,6 +265,11 @@ spec:
           name: device.binding.changed.v1
           patternType: literal
         operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
       - resource:
           type: group
           name: provisioning.
@@ -265,6 +332,36 @@ spec:
           patternType: literal
         operations: [Write, Describe]
       - resource:
+          type: topic
+          name: activity.recorded.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: telemetry.validated.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.status.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: rules.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
           type: group
           name: monitoring.
           patternType: prefix
@@ -311,6 +408,31 @@ spec:
           name: usage.threshold.reached.v1
           patternType: literal
         operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: alerts.events.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: notifications.requested.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.member.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: usage.threshold.reached.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
       - resource:
           type: group
           name: notification.
@@ -364,7 +486,17 @@ spec:
         operations: [Write, Describe]
       - resource:
           type: topic
+          name: activity.recorded.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
           name: notifications.requested.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: rules.changed.dlq.v1
           patternType: literal
         operations: [Write, Describe]
       - resource:
@@ -396,6 +528,11 @@ spec:
       - resource:
           type: topic
           name: notifications.requested.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.member.changed.dlq.v1
           patternType: literal
         operations: [Write, Describe]
       - resource:
@@ -439,6 +576,26 @@ spec:
           patternType: literal
         operations: [Read, Describe]
       - resource:
+          type: topic
+          name: tenant.member.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
           type: group
           name: gateway.
           patternType: prefix
@@ -469,7 +626,236 @@ spec:
           patternType: literal
         operations: [Read, Describe]
       - resource:
+          type: topic
+          name: tenant.status.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.data-request.created.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
           type: group
           name: scheduler.
           patternType: prefix
         operations: [Read]
+---
+# Platform Admin & Audit (R2.7.1): журнал действий организации и срок его
+# хранения по тарифу.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: admin
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: activity.recorded.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: activity.recorded.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: group
+          name: admin.
+          patternType: prefix
+        operations: [Read]
+---
+# Переигрывание очереди неразобранных (alveola dlq replay, R2.2.4;
+# 13-runbook.md, раздел 4.10): читает очереди и пишет в исходные топики.
+# Единственный принципал, которому видно содержимое очередей. Читает разделы
+# по смещениям, без группы потребителей, поэтому прав на группу нет.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: dlq-replay
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: telemetry.raw.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: telemetry.validated.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.presence.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.status.changed.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.certificate.revoked.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.command.changed.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: alerts.events.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: rules.changed.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.member.changed.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: tenant.data-request.created.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: usage.threshold.reached.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: activity.recorded.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: notifications.requested.dlq.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: telemetry.raw.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: telemetry.validated.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.presence.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.status.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.certificate.revoked.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.command.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: alerts.events.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: rules.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.status.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.member.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: site.lifecycle.changed.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: tenant.data-request.created.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: usage.threshold.reached.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: activity.recorded.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: notifications.requested.v1
+          patternType: literal
+        operations: [Write, Describe]

@@ -24,6 +24,9 @@ import (
 type EventBus interface {
 	msgbus.Subscriber
 	Publisher(t outbox.Table) (msgbus.Publisher, error)
+	// DeadLetters — очередь неразобранных драйвера для конвейера приёма,
+	// который читает не из шины: таблица либо топики *.dlq.v1 (R2.2.4).
+	DeadLetters() msgbus.DeadLetterSink
 	Run(ctx context.Context) error
 }
 
@@ -33,19 +36,29 @@ func newEventBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.
 	if cfg.Bus.Driver != "kafka" {
 		return inproc.New(pool, clk, inproc.Options{DeadLetters: dlq, Logger: logger, MaxWorkers: cfg.Bus.MaxWorkers})
 	}
+	opts, err := kafkaOptions(cfg)
+	if err != nil {
+		return nil, err
+	}
+	opts.TablePrincipals = kafkaTablePrincipals
+	opts.ConsumerPrincipal = kafkaConsumerPrincipal
+	opts.DeadLetters = dlq
+	opts.Logger = logger
+	return kafka.New(pool, clk, opts)
+}
+
+// kafkaOptions — подключение к Kafka по конфигурации: шина и переигрывание
+// очереди неразобранных (alveola dlq replay).
+func kafkaOptions(cfg config.Config) (kafka.Options, error) {
 	opts := kafka.Options{
-		Brokers:           cfg.Kafka.Brokers,
-		TablePrincipals:   kafkaTablePrincipals,
-		ConsumerPrincipal: kafkaConsumerPrincipal,
-		DeadLetters:       dlq,
-		Producer:          "alveola/" + version,
-		AutoCreateTopics:  cfg.Kafka.AutoCreateTopics,
-		Logger:            logger,
+		Brokers:          cfg.Kafka.Brokers,
+		Producer:         "alveola/" + version,
+		AutoCreateTopics: cfg.Kafka.AutoCreateTopics,
 	}
 	if cfg.Kafka.CAFile != "" {
 		var err error
 		if opts.TLS, err = kafka.TLSConfig(cfg.Kafka.CAFile); err != nil {
-			return nil, err
+			return opts, err
 		}
 	}
 	if cfg.Kafka.CredentialsDir != "" {
@@ -56,11 +69,11 @@ func newEventBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.
 	if cfg.Kafka.SchemaRegistryURL != "" {
 		reg, err := schemareg.New(cfg.Kafka.SchemaRegistryURL, nil)
 		if err != nil {
-			return nil, err
+			return opts, err
 		}
 		opts.Registry = reg
 	}
-	return kafka.New(pool, clk, opts)
+	return opts, nil
 }
 
 // kafkaTablePrincipals — принципал Kafka публикатора исходящей таблицы:
@@ -90,6 +103,7 @@ var kafkaConsumerPrefixes = []struct{ prefix, principal string }{
 	{"identity.", "identity"},
 	{"gateway.", "gateway"},
 	{"scheduler.", "scheduler"},
+	{"admin.", "admin"},
 }
 
 func kafkaConsumerPrincipal(consumer string) (string, bool) {

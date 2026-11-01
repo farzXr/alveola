@@ -138,7 +138,7 @@ func (s *sink) record(ctx context.Context, m outbox.Message) (*kgo.Record, error
 // не RecordDeliveryTimeout: franz-go отсчитывает его от отметки времени
 // записи, а она — момент события, и событие из накопившегося outbox
 // отвергалось бы клиентом, не дойдя до брокера.
-func (b *Bus) producerOpts() []kgo.Opt {
+func producerOpts() []kgo.Opt {
 	return []kgo.Opt{
 		kgo.RequiredAcks(kgo.AllISRAcks()),
 		kgo.ProducerBatchCompression(kgo.ZstdCompression(), kgo.NoCompression()),

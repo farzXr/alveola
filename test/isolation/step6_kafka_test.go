@@ -14,6 +14,7 @@ import (
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/testkit"
 )
 
@@ -89,6 +90,17 @@ func TestStep6_KafkaNotificationsCannotReadReadings(t *testing.T) {
 		require.ErrorIs(t, err, kerr.TopicAuthorizationFailed)
 	})
 
+	t.Run("notifications reading the readings dead letters is denied", func(t *testing.T) {
+		// Очередь неразобранных (R2.2.4) несёт исходное тело: права на неё
+		// не шире прав на сам топик.
+		cl := notifications(t, kgo.ConsumePartitions(map[string]map[int32]kgo.Offset{
+			msgbus.DLQTopic(kafkaReadings): {0: kgo.NewOffset().AtStart()},
+		}))
+		recs, err := pollUntil(t, cl, kerr.TopicAuthorizationFailed)
+		require.Empty(t, recs, "принципал notifications получил очередь показаний")
+		require.ErrorIs(t, err, kerr.TopicAuthorizationFailed)
+	})
+
 	t.Run("notifications joining a foreign group is denied", func(t *testing.T) {
 		// Группа Monitoring & Rules: присоединившись к ней, посторонний
 		// принципал забрал бы её разделы.
@@ -140,8 +152,10 @@ func TestStep6_KafkaReadingsPrincipals(t *testing.T) {
 	for _, tp := range testkit.KafkaTopics(t, kafkaTopicsManifest) {
 		topics[tp.Name] = true
 	}
-	readers := map[string]bool{"telemetry-ingestion": true, "device-runtime": true, "monitoring-rules": true}
-	writers := map[string]bool{"telemetry-ingestion": true}
+	// dlq-replay (R2.2.4) читает очереди и возвращает записи в исходные
+	// топики; остальные читатели показаний пишут только в их очереди.
+	readers := map[string]bool{"telemetry-ingestion": true, "device-runtime": true, "monitoring-rules": true, "dlq-replay": true}
+	writers := map[string]bool{"telemetry-ingestion": true, "dlq-replay": true}
 	for _, u := range users {
 		for _, a := range u.ACLs {
 			if kind := strings.ToLower(a.Type); kind != "" && kind != "allow" {
@@ -162,7 +176,8 @@ func TestStep6_KafkaReadingsPrincipals(t *testing.T) {
 				case "read", "all":
 					assert.True(t, readers[u.Name], "%s читает %s", u.Name, a.Resource.Name)
 				case "write":
-					assert.True(t, writers[u.Name], "%s пишет в %s", u.Name, a.Resource.Name)
+					assert.True(t, writers[u.Name] || strings.Contains(a.Resource.Name, ".dlq.") && readers[u.Name],
+						"%s пишет в %s", u.Name, a.Resource.Name)
 				}
 			}
 		}

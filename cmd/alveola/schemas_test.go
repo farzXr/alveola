@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	adminport "alveola/internal/admin/port"
 	identityport "alveola/internal/device/identity/port"
 	provisioningport "alveola/internal/device/provisioning/port"
 	runtimeport "alveola/internal/device/runtime/port"
@@ -61,6 +62,7 @@ func producedEvents() map[string][]any {
 		tenantport.TopicTenantStatusChanged:   both(tenantport.TenantStatusChanged{}),
 		tenantport.TopicUsageThresholdReached: both(tenantport.UsageThresholdReached{}),
 		tenantport.TopicDataRequestCreated:    both(tenantport.DataRequestCreated{}),
+		adminport.TopicActivityRecorded:       both(adminport.ActivityRecorded{}),
 		// Получатель — объединение записей RecipientUser | RecipientAddress
 		// (06, раздел 3.7): у структуры поля обоих вариантов, заполняется
 		// один.
@@ -78,6 +80,9 @@ func TestEventBodiesMatchAvroSchemas(t *testing.T) {
 	require.NoError(t, err)
 	events := producedEvents()
 	for _, topic := range catalog.Topics() {
+		if strings.Contains(topic, ".dlq.") {
+			continue // тело очереди — конверт шины (msgbus/kafka, TestEnvelope_AvroRoundTrip)
+		}
 		_, produced := events[topic]
 		assert.True(t, produced || externalTopics[topic], "у топика %s со схемой нет образцов тел и он не внешний", topic)
 	}

@@ -245,7 +245,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	cache := newResolutionCache(rdb)
 	validator, err := newIngestionValidator(devices, cache, tel)
 	require.NoError(t, err)
-	ingestion, err := newIngestion(cfg, pool, bus, chConn, validator, cache, rdb, dlq, newClock(), tel)
+	ingestion, err := newIngestion(cfg, pool, bus, chConn, validator, cache, rdb, newClock(), tel)
 	require.NoError(t, err)
 	hook, err := newBrokerAuthz(validator, tel)
 	require.NoError(t, err)

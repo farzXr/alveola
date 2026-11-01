@@ -34,10 +34,10 @@ type ActivityRecorded struct {
 	ActorID    string            `json:"actor_id"`
 	Action     ActivityAction    `json:"action"`
 	TargetType ActivityTarget    `json:"target_type"`
-	TargetID   string            `json:"target_id,omitempty"`
+	TargetID   string            `json:"target_id"`
 	// SiteID — площадка объекта; nil — вне площадок.
-	SiteID     *uuid.UUID    `json:"site_id,omitempty"`
-	ReasonCode string        `json:"reason_code,omitempty"`
+	SiteID     *uuid.UUID    `json:"site_id"`
+	ReasonCode string        `json:"reason_code"`
 	OccurredAt msgbus.Millis `json:"occurred_at"`
 }
 

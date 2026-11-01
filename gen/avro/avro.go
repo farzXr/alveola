@@ -2,7 +2,7 @@
 
 // Package avro — Avro-схемы топиков Kafka из 06-data-contracts.md,
 // раздел 3 (R2.2.3): файл <топик>.avsc на каждый топик со схемой в
-// контракте. Разбор и кодек — internal/platform/msgbus/avro.
+// контракте, включая очереди неразобранных (раздел 3.8, R2.2.4). Разбор и кодек — internal/platform/msgbus/avro.
 package avro
 
 import "embed"

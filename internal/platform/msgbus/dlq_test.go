@@ -67,3 +67,20 @@ func TestDeadLetterID(t *testing.T) {
 	assert.NotEqual(t, DeadLetterID("c1", ev), DeadLetterID("c2", ev))
 	assert.NotEqual(t, DeadLetterID("c1", ev), DeadLetterID("c1", uuid.New()))
 }
+
+// Имя очереди выводится из входного топика (06-data-contracts.md, раздел
+// 3.8): имена временных топиков тестов — без версии.
+func TestDLQTopic(t *testing.T) {
+	for in, want := range map[string]string{
+		"telemetry.raw.v1":               "telemetry.raw.dlq.v1",
+		"tenant.data-request.created.v1": "tenant.data-request.created.dlq.v1",
+		"alerts.events.v12":              "alerts.events.dlq.v12",
+		"telemetry.validated.a1b2":       "telemetry.validated.a1b2.dlq",
+		"telemetry":                      "telemetry.dlq",
+		"topic.v":                        "topic.v.dlq",
+	} {
+		assert.Equal(t, want, DLQTopic(in), in)
+	}
+	assert.True(t, NoDLQ("device.heartbeat.v1"))
+	assert.False(t, NoDLQ("device.presence.v1"))
+}

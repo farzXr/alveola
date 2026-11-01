@@ -374,10 +374,18 @@ func (p *partition) process(rec *kgo.Record) bool {
 	defer p.setBackoff(false)
 	ev, perr := eventOf(rec)
 
+	// Переигранная запись (R2.2.4) предназначена одному потребителю:
+	// остальные её уже обработали либо записали свой отказ.
+	replayFor := header(rec, headerReplayConsumer)
+	if replayFor != "" && replayFor != c.sub.Consumer {
+		b.m.handled.Add(p.ctx, 1, b.m.attrs(c.sub.Consumer, "duplicate"))
+		return true
+	}
+
 	if perr == nil && c.group {
 		var dup bool
 		if !p.retry("журнал доставок", func(ctx context.Context) (err error) {
-			dup, err = b.delivered(ctx, c.sub.Consumer, ev.ID)
+			dup, err = b.delivered(ctx, c.sub.Consumer, ev.ID, replayFor != "")
 			return err
 		}) {
 			return false
@@ -412,11 +420,12 @@ func (p *partition) process(rec *kgo.Record) bool {
 		}
 
 		// Сначала очередь неразобранных, затем отметка доставки: отказ
-		// записи в очередь — повтор, запись не теряется. Повторная запись
-		// того же отказа попадает в ту же строку (msgbus.DeadLetterID).
+		// записи в очередь — повтор с остановкой раздела (10b/11,
+		// ErrDLQUnavailable), запись не теряется. Повторная запись того же
+		// отказа попадает в ту же строку (msgbus.DeadLetterID).
 		replayable := cls.Class.Replayable() || !cls.Defect
-		dl := deadLetter(c.sub.Consumer, rec, ev, cls.Class, replayable, attempt-1, herr)
-		if !p.retry("очередь неразобранных", func(ctx context.Context) error { return b.opts.DeadLetters.Put(ctx, dl) }) {
+		dl := deadLetter(c.sub.Consumer, rec, ev, cls.Class, replayable, attempt-1+priorRetries(rec), herr)
+		if !p.retry("очередь неразобранных", func(ctx context.Context) error { return b.Put(ctx, dl) }) {
 			return false
 		}
 		if c.group && !p.retry("журнал доставок", func(ctx context.Context) error {
@@ -527,14 +536,17 @@ func (b *Bus) backoff(attempt int) time.Duration {
 
 // delivered — доставка события потребителю уже завершена (обработана или
 // записана в очередь неразобранных): повтор публикатора outbox или
-// повторное чтение после перебалансировки.
-func (b *Bus) delivered(ctx context.Context, consumer string, eventID uuid.UUID) (bool, error) {
+// повторное чтение после перебалансировки. Для переигранной записи
+// завершённой считается только обработанная доставка: отказ — та самая
+// причина, по которой запись вернули (R2.2.4).
+func (b *Bus) delivered(ctx context.Context, consumer string, eventID uuid.UUID, replay bool) (bool, error) {
 	var found bool
 	err := b.pool.InPlatformTx(ctx, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 			SELECT EXISTS (SELECT 1 FROM platform.bus_deliveries
-			               WHERE consumer = $1 AND event_id = $2 AND status <> 'PENDING')`,
-			consumer, eventID).Scan(&found)
+			               WHERE consumer = $1 AND event_id = $2 AND status <> 'PENDING'
+			                 AND (NOT $3 OR status = 'PROCESSED'))`,
+			consumer, eventID, replay).Scan(&found)
 	})
 	if err != nil {
 		return false, fmt.Errorf("msgbus/kafka: журнал доставок: %w", err)
@@ -544,13 +556,15 @@ func (b *Bus) delivered(ctx context.Context, consumer string, eventID uuid.UUID)
 
 // finish отмечает завершение доставки. Строка уже есть — доставку
 // завершила другая реплика (перебалансировка во время обработки): отметка
-// не меняется.
+// не меняется, кроме перехода FAILED → PROCESSED после переигрывания.
 func (b *Bus) finish(ctx context.Context, consumer string, rec *kgo.Record, ev msgbus.Event, status string) error {
 	err := b.pool.InPlatformTx(ctx, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			INSERT INTO platform.bus_deliveries (consumer, event_id, topic, partition_key, status, finished_at)
 			VALUES ($1, $2, $3, $4, $5, now())
-			ON CONFLICT (consumer, event_id) DO NOTHING`,
+			ON CONFLICT (consumer, event_id) DO UPDATE
+			SET status = excluded.status, finished_at = excluded.finished_at
+			WHERE platform.bus_deliveries.status = 'FAILED' AND excluded.status = 'PROCESSED'`,
 			consumer, ev.ID, rec.Topic, string(rec.Key), status)
 		return err
 	})

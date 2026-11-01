@@ -1,7 +1,7 @@
 # Data Contracts — Kafka-схемы, модель данных и определение AQI
 
 **Проект:** Alveola
-**Версия документа:** 1.7
+**Версия документа:** 1.8
 **Связанные документы:** SA (`docs/SA/`), `03-srs.md`, `13a-technology-stack.md`, `docs/diagrams/09-c4-container/09b-data-messaging-observability.puml`, `docs/diagrams/11-c4-code/00-cross-cutting/tenant-isolation.md`
 
 ---
@@ -973,9 +973,10 @@ Management — приглашение, место пользователя (`ten
 | `device.presence.v1` | `device.presence.dlq.v1` | Device Runtime |
 | `device.heartbeat.v1` | — | Device Runtime: потеря отдельного признака живости безвредна — следующий придёт через 30 с; очередь неразобранных для потока такой частоты сама стала бы нагрузкой |
 | `device.status.changed.v1` | `device.status.changed.dlq.v1` | Monitoring & Rules |
+| `device.command.changed.v1` | `device.command.changed.dlq.v1` | Device Identity |
 | `device.binding.changed.v1` | `device.binding.changed.dlq.v1` | Telemetry Ingestion, Device Runtime, Monitoring & Rules |
 | `device.certificate.revoked.v1` | `device.certificate.revoked.dlq.v1` | Device Runtime, Device Identity (R1.6.2) |
-| `tenant.status.changed.v1` | `tenant.status.changed.dlq.v1` | Device Identity, Scheduler, Notifications |
+| `tenant.status.changed.v1` | `tenant.status.changed.dlq.v1` | Device Identity, Scheduler, Notifications, Platform Admin & Audit |
 | `alerts.events.v1` | `alerts.events.dlq.v1` | Notifications |
 | `rules.changed.v1` | `rules.changed.dlq.v1` | Tenant Management. Для Monitoring & Rules очередь не нужна — потеря сообщения инвалидации ограничена временем жизни записи кэша; для Tenant Management она означает расхождение счётчика правил площадки, то есть ложный отказ либо ложное разрешение удаления площадки (FR-59), и требует разбора |
 | `site.lifecycle.changed.v1` | `site.lifecycle.changed.dlq.v1` | Device Identity, Monitoring & Rules |
@@ -983,6 +984,7 @@ Management — приглашение, место пользователя (`ten
 | `notifications.requested.v1` | `notifications.requested.dlq.v1` | Notifications |
 | `tenant.data-request.created.v1` | `tenant.data-request.created.dlq.v1` | Scheduler. Заявка с событием в очереди неразобранных не теряется: задание планировщика `data-request-scan` раз в 15 минут ставит задания заявок, ждущих в `PENDING` дольше 10 минут (R1.5.2) |
 | `usage.threshold.reached.v1` | `usage.threshold.reached.dlq.v1` | Notifications (R1.6.5) |
+| `activity.recorded.v1` | `activity.recorded.dlq.v1` | Platform Admin & Audit (R2.7.1) |
 
 Прежний перечень («каждый топик имеет DLQ», но названы четыре из шести) и
 использование несуществующего `alerts.dlq` в диаграммах уровня 3
@@ -1027,6 +1029,20 @@ Management — приглашение, место пользователя (`ten
   ]
 }
 ```
+
+Тело записи топика `*.dlq.v1` — этот конверт в формате Avro, темы реестра
+`<топик DLQ>-value`, заголовки — раздел 3.0 (`event_id` — детерминированный
+идентификатор отказа, `event_type` — `alveola.dlq.v1.DeadLetterEnvelope`).
+`original_payload` — тело исходной записи как есть, поэтому переигрывание
+возвращает в исходный топик те же байты. Срок хранения — 14 суток.
+Читает очереди только принципал `dlq-replay`.
+
+Переигрывание — `alveola dlq replay` (`13-runbook.md`, раздел 4.10): записи
+с `replayable = true` за явно указанное окно возвращаются в исходный топик с
+заголовками `dlq_replay_consumer` (обрабатывает только этот потребитель,
+остальные пропускают запись) и `dlq_retry_count` (значение попадёт в
+`retry_count`, если запись снова откажет). Журнал доставок не считает
+переигранную запись повтором, если прежняя доставка завершилась отказом.
 
 Перечень `FailureClass` — **единый** для всех сервисов; частные наборы в
 `device-identity.proto` и в диаграммах уровня 4 приведены к нему.
@@ -1560,8 +1576,9 @@ Monitoring & Rules публикуют события привязки и тре�
 применения и реконсиляцию, —
 `docs/diagrams/11-c4-code/00-cross-cutting/transactional-outbox.puml`.
 
-**`platform.FAILED_MESSAGES`** (R0–R1, где DLQ реализован таблицей, а не
-топиком) — та же структура, что `DeadLetterEnvelope` (раздел 3.8), плюс
+**`platform.FAILED_MESSAGES`** (R0–R1 — сама очередь неразобранных; на R2 —
+запись об отказе для консоли поддержки и удаления данных организации,
+очередь — топики `*.dlq.v1`, раздел 3.8) — та же структура, что `DeadLetterEnvelope` (раздел 3.8), плюс
 `id` (первичный ключ; детерминирован из потребителя и `event_id`, поэтому
 повторная запись того же отказа не создаёт второй строки) и `tenant_id`
 (может быть `NULL`). `original_headers` — `jsonb`-объект строк,
@@ -2598,3 +2615,4 @@ CO₂, температуре и влажности не существует, �
 | 1.5 | 2026-10-25. Решения этапа R2.0 — R2.0.3: ограничение частоты устройства — 1 сообщение/с без всплеска как значение, а не отклонение; ключи слушателя `ssl` (раздел 2.3) |
 | 1.6 | 2026-10-26. R2.1.3 (раздел 4.4): целевая схема ClickHouse во всех окружениях — кластер 2 × 2 в `staging` и `prod`, одноузловой кластер с Keeper в dev и тестах; путь реплики `{database}/{table}`, `currentDatabase()` в распределённых таблицах; запись приёмника в `readings_dist` синхронно и с дедупликацией в представлениях; чтение — только `*_dist`; пересчёт агрегатов заменой партиции (`chquery.RebuildAggregates`) |
 | 1.7 | 2026-11-01. R2.2.3 (раздел 6.1): элементы контейнеров занимают байты |
+| 1.8 | 2026-11-01. R2.2.4: очереди неразобранных на топиках `*.dlq.v1` — запись конверта, переигрывание (раздел 3.8); добавлена очередь `device.command.changed.dlq.v1`: топик потребляется (R1.2.3), а в перечне его не было; таблица `FAILED_MESSAGES` на R2 (раздел 4.1) |

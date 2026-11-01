@@ -400,11 +400,11 @@ func TestBus_AvroBodiesWithRegistry(t *testing.T) {
 	t.Parallel()
 	broker := testkit.Kafka(t)
 	topic := broker.Topic(t, "alerts.events")
-	broker.CreateTopics(t, 1, topic)
+	broker.CreateTopics(t, 1, topic, msgbus.DLQTopic(topic))
 	d := newDB(t)
 	metrics := sdkmetric.NewManualReader()
 	opts, reg := withRegistry(t, Options{MeterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(metrics))},
-		map[string]string{topic: "alerts.events.v1"})
+		map[string]string{topic: "alerts.events.v1", msgbus.DLQTopic(topic): "alerts.events.dlq.v1"})
 	r := d.replica(t, broker, opts)
 	got := make(chan msgbus.Event, 10)
 	require.NoError(t, r.bus.Subscribe(msgbus.Subscription{
@@ -572,7 +572,7 @@ func TestBus_TC_NFR_REL2_01_DefectToDeadLetters(t *testing.T) {
 	t.Parallel()
 	broker := testkit.Kafka(t)
 	topic := broker.Topic(t, "telemetry.validated")
-	broker.CreateTopics(t, 1, topic)
+	broker.CreateTopics(t, 1, topic, msgbus.DLQTopic(topic))
 	d := newDB(t)
 	r := d.replica(t, broker, Options{})
 	tenant, device := uuid.New(), uuid.New()
@@ -662,6 +662,22 @@ func TestBus_TC_NFR_REL2_01_DefectToDeadLetters(t *testing.T) {
 	require.NoError(t, d.admin.QueryRow(t.Context(), `
 		SELECT status FROM platform.bus_deliveries WHERE consumer = 'test.monitoring' AND event_id = $1`, broken.ID).Scan(&status))
 	assert.Equal(t, statusFailed, status)
+
+	// R2.2.4: та же запись — в топике очереди, с ключом исходной записи.
+	rec := pollOne(t, superClient(t, broker, kgo.ConsumeTopics(msgbus.DLQTopic(topic)),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart())))
+	assert.Equal(t, broken.Key, string(rec.Key), "ключ исходной записи")
+	var env envelope
+	require.NoError(t, json.Unmarshal(rec.Value, &env))
+	assert.Equal(t, topic, env.OriginalTopic)
+	assert.Equal(t, int64(0), env.OriginalOffset)
+	assert.Equal(t, "SCHEMA_INVALID", env.FailureClass)
+	assert.False(t, env.Replayable)
+	assert.Equal(t, "test.monitoring", env.ConsumerGroup)
+	assert.JSONEq(t, `"не объект"`, string(env.OriginalPayload))
+	assert.Equal(t, broken.ID.String(), string(env.OriginalHeaders["event_id"]))
+	assert.Equal(t, id.String(), header(rec, headerEventID), "идентификатор отказа — как у строки таблицы")
+	assert.Equal(t, tenant.String(), header(rec, headerTenantID))
 }
 
 // Исчерпанные попытки временного отказа не держат раздел вечно: событие
@@ -671,7 +687,7 @@ func TestBus_ExhaustedAttemptsReleasePartition(t *testing.T) {
 	t.Parallel()
 	broker := testkit.Kafka(t)
 	topic := broker.Topic(t, "telemetry.validated")
-	broker.CreateTopics(t, 1, topic)
+	broker.CreateTopics(t, 1, topic, msgbus.DLQTopic(topic))
 	d := newDB(t)
 	r := d.replica(t, broker, Options{MaxAttempts: 3})
 	tenant, device := uuid.New(), uuid.New()
@@ -716,7 +732,7 @@ func TestBus_RecordWithoutEnvelopeToDeadLetters(t *testing.T) {
 	t.Parallel()
 	broker := testkit.Kafka(t)
 	topic := broker.Topic(t, "telemetry.validated")
-	broker.CreateTopics(t, 1, topic)
+	broker.CreateTopics(t, 1, topic, msgbus.DLQTopic(topic))
 	d := newDB(t)
 	r := d.replica(t, broker, Options{})
 	processed := make(chan uuid.UUID, 10)
@@ -937,6 +953,50 @@ func TestBus_SASLPrincipalsAndAuthorization(t *testing.T) {
 		err := <-done
 		require.Error(t, err)
 		assert.True(t, authError(err), "отказ в правах: %v", err)
+	})
+
+	t.Run("dead letter queues", func(t *testing.T) {
+		// Потребитель пишет в очередь своего топика своим принципалом;
+		// Notifications очередь показаний не читает; переигрывает dlq-replay.
+		const topic = "telemetry.validated.v1"
+		r := d.replica(t, broker, Options{
+			Brokers: broker.SASLBrokers, Credentials: creds, MaxAttempts: 1,
+			ConsumerPrincipal: func(string) (string, bool) { return "monitoring-rules", true },
+			TablePrincipals:   map[outbox.Table]string{table: "monitoring-rules"},
+		})
+		require.NoError(t, r.bus.Subscribe(msgbus.Subscription{
+			Topic: topic, Consumer: "monitoring.readings.dlq",
+			Handler: func(context.Context, msgbus.Event) error {
+				return apperr.New(apperr.Unavailable, "зависимость недоступна")
+			},
+		}))
+		from := time.Now().Add(-time.Minute)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- r.bus.Run(ctx) }()
+		t.Cleanup(func() { cancel(); <-done })
+		waitAssigned(t, broker, topic, "monitoring.readings.dlq", 1)
+		id := uuid.Must(uuid.NewV7())
+		require.NoError(t, superClient(t, broker).ProduceSync(t.Context(), &kgo.Record{
+			Topic: topic, Key: []byte("k"), Value: []byte(`{}`),
+			Headers: []kgo.RecordHeader{{Key: "event_id", Value: []byte(id.String())}, {Key: "event_type", Value: []byte("t")}},
+		}).FirstErr())
+		queue := msgbus.DLQTopic(topic)
+		rec := pollOne(t, superClient(t, broker, kgo.ConsumeTopics(queue), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart())))
+		assert.Equal(t, "k", string(rec.Key))
+
+		foreign := broker.Client(t, "notifications", passwords["notifications"],
+			kgo.ConsumeTopics(queue), kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()))
+		pollCtx, stop := context.WithTimeout(t.Context(), 30*time.Second)
+		defer stop()
+		assert.ErrorIs(t, foreign.PollFetches(pollCtx).Err0(), kerr.TopicAuthorizationFailed, "Notifications не читает очередь показаний")
+
+		res, err := Replay(t.Context(), ReplayOptions{
+			Connection: Options{Brokers: broker.SASLBrokers, Credentials: creds},
+			Topic:      topic, From: from, To: time.Now().Add(time.Minute), Apply: true,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 1, res.Replayed, "dlq-replay читает очередь и пишет в исходный топик")
 	})
 
 	t.Run("no principal", func(t *testing.T) {

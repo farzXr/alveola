@@ -8,6 +8,7 @@
 //	alveola migrate [clickhouse] up|down|status  миграции PostgreSQL либо ClickHouse
 //	alveola migrate permify          схема отношений движка авторизации (R1.3.1)
 //	alveola migrate schemas          Avro-схемы топиков в реестре схем (R2.2.3)
+//	alveola dlq replay               переигрывание очереди неразобранных (R2.2.4)
 //	alveola tenant create|show       служебные операции над организациями (R0.3.1)
 //	alveola device import|register|resolve|token  служебные операции над устройствами (R0.3.2, R0.3.3, R0.5.1)
 //	alveola webpush keys             пара ключей VAPID канала Web Push (R0.8.6)
@@ -77,6 +78,8 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return outboxPublisherCmd(ctx, args, stdout)
 	case "data":
 		return dataCmd(ctx, args, stdout)
+	case "dlq":
+		return dlq(ctx, args, stdout)
 	case "status":
 		return statusCmd(ctx, args, stdout)
 	case "version":

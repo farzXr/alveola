@@ -8,14 +8,20 @@
 # min.insync.replicas=2, zstd; 12 разделов у телеметрии, 6 — у alerts.events
 # и device.*. Решение реализации: у прочих доменных событий
 # (tenant.*, rules.changed, site.lifecycle.changed, notifications.requested,
-# usage.threshold.reached) — 3 раздела, потому что их поток — единицы
+# usage.threshold.reached, activity.recorded) — 3 раздела, потому что их поток — единицы
 # событий в минуту на всю платформу, а порядок внутри организации
 # обеспечивает ключ, а не число разделов; разделов не меньше числа узлов —
 # лидеры распределены по всем трём. Число разделов только растёт
 # (увеличение меняет раздел ключа — порядок нарушается на время перехода),
 # поэтому начальное значение взято с запасом там, где поток велик.
 #
-# Очереди неразобранных сообщений *.dlq.v1 — R2.2.4.
+# Очереди неразобранных сообщений *.dlq.v1 (R2.2.4; 06-data-contracts.md,
+# раздел 3.8) — в конце файла: у каждого топика, кроме device.heartbeat.v1,
+# своя. Срок хранения — 14 суток (13a-technology-stack.md, раздел 4.1.1).
+# Решение реализации: 3 раздела у всех очередей, потому что поток очереди по
+# определению мал (порог AL-DLQ-RATE — 0,1 %), а порядок в ней не важен:
+# переигрывание возвращает запись в исходный топик с её ключом, и раздел
+# выбирается там. Разделов не меньше числа узлов, как у прочих топиков.
 ---
 # Сырые показания из MQTT (мост MQTT → Kafka, R2.2.5) → Telemetry Ingestion.
 apiVersion: kafka.strimzi.io/v1
@@ -259,6 +265,23 @@ spec:
     compression.type: zstd
     retention.ms: 604800000
 ---
+# Действия организаций (Tenant, Device Identity, Monitoring & Rules) → Platform
+# Admin & Audit (R2.7.1).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: activity.recorded.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 604800000
+---
 # Системные письма (Tenant Management, Identity) → Notifications.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
@@ -274,3 +297,245 @@ spec:
     min.insync.replicas: 2
     compression.type: zstd
     retention.ms: 604800000
+---
+# Очереди неразобранных сообщений: пишет потребитель исходного топика, читает
+# принципал dlq-replay (kafka-users.yaml).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: telemetry.raw.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: telemetry.validated.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.presence.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.status.changed.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.binding.changed.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.certificate.revoked.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: device.command.changed.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: alerts.events.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: rules.changed.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: tenant.status.changed.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: tenant.member.changed.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: site.lifecycle.changed.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: tenant.data-request.created.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: usage.threshold.reached.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: activity.recorded.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: notifications.requested.dlq.v1
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 3
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    compression.type: zstd
+    retention.ms: 1209600000

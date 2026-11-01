@@ -74,7 +74,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	rawConsumer, err := newIngestion(cfg, pool, eventBus, conn, validator, resolutions, universalClient, failedMessages, clock, telemetry)
+	rawConsumer, err := newIngestion(cfg, pool, eventBus, conn, validator, resolutions, universalClient, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()

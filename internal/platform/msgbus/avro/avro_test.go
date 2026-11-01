@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,13 +21,22 @@ func TestEmbedded_CatalogAndRules(t *testing.T) {
 	t.Parallel()
 	c, err := Embedded()
 	require.NoError(t, err)
+	var events, queues []string
+	for _, topic := range c.Topics() {
+		if strings.Contains(topic, ".dlq.") {
+			queues = append(queues, topic)
+		} else {
+			events = append(events, topic)
+		}
+	}
 	assert.Equal(t, []string{
-		"alerts.events.v1", "device.binding.changed.v1", "device.certificate.revoked.v1",
+		"activity.recorded.v1", "alerts.events.v1", "device.binding.changed.v1", "device.certificate.revoked.v1",
 		"device.command.changed.v1", "device.heartbeat.v1", "device.presence.v1",
 		"device.status.changed.v1", "notifications.requested.v1", "telemetry.raw.v1",
 		"telemetry.validated.v1", "tenant.data-request.created.v1", "tenant.member.changed.v1",
 		"tenant.status.changed.v1", "usage.threshold.reached.v1",
-	}, c.Topics())
+	}, events)
+	assert.Len(t, queues, 16, "очереди неразобранных: таблица 06-data-contracts.md, раздел 3.8")
 	for _, topic := range c.Topics() {
 		s, _ := c.Schema(topic)
 		assert.Empty(t, CheckRules(s), topic)

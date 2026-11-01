@@ -949,7 +949,7 @@ func newBrokerAuthz(v *validate.Validator, tel *otel.Telemetry) (*brokerauthz.Ha
 // разрешения сбрасывается подписчиком device.binding.changed (R0.6.3);
 // позиция в шине — счётчик в Redis (R0.6.4).
 func newIngestion(cfg config.Config, pool *pg.Pool, bus EventBus, chConn driver.Conn, v *validate.Validator,
-	cache *ingestioncache.Resolutions, rdb redis.UniversalClient, dlq *msgbus.FailedMessages, clk clock.Clock,
+	cache *ingestioncache.Resolutions, rdb redis.UniversalClient, clk clock.Clock,
 	tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
 	sink, err := chsink.New(chConn, clk, tel.MeterProvider)
 	if err != nil {
@@ -965,7 +965,7 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus EventBus, chConn driver.
 	if err != nil {
 		return nil, err
 	}
-	p, err := pipeline.New(ingestionmqtt.Decoder{}, v, pool, events, dlq,
+	p, err := pipeline.New(ingestionmqtt.Decoder{}, v, pool, events, bus.DeadLetters(),
 		ingestioncache.NewUnknownDevices(rdb, tel.Logger), tel.MeterProvider)
 	if err != nil {
 		return nil, err

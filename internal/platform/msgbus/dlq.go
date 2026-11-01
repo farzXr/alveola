@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -156,10 +157,40 @@ type DeadLetter struct {
 	RetryCount int
 }
 
+// DLQTopic — имя очереди неразобранных по имени входного топика
+// (06-data-contracts.md, раздел 3.8): telemetry.raw.v1 →
+// telemetry.raw.dlq.v1. Имя выводится из входного топика, а не задаётся
+// одно на всех: иначе топик для переигрывания пришлось бы узнавать разбором
+// каждой записи (C4 L4 10b/11-dlq-producer.puml).
+func DLQTopic(topic string) string {
+	if i := strings.LastIndexByte(topic, '.'); i >= 0 && isVersion(topic[i+1:]) {
+		return topic[:i] + ".dlq" + topic[i:]
+	}
+	return topic + ".dlq"
+}
+
+func isVersion(s string) bool {
+	if len(s) < 2 || s[0] != 'v' {
+		return false
+	}
+	for _, c := range s[1:] {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// NoDLQ сообщает, что у топика нет очереди неразобранных по контракту
+// (06-data-contracts.md, раздел 3.8): потеря отдельного признака живости
+// безвредна, а очередь для потока такой частоты сама стала бы нагрузкой.
+func NoDLQ(topic string) bool { return topic == "device.heartbeat.v1" }
+
 // DeadLetterSink — очередь неразобранных сообщений (C4 L4
 // 10b/11-dlq-producer.puml): на R0–R1 — таблица platform.failed_messages
-// (FailedMessages), на R2 — топик <топик>.dlq. Одна абстракция на оба
-// релиза: требование NFR-REL-2 и тест-кейс TC-NFR-REL2-01 те же.
+// (FailedMessages), на R2 — топик <топик>.dlq.vN (kafka.Bus, R2.2.4). Одна
+// абстракция на оба релиза: требование NFR-REL-2 и тест-кейс
+// TC-NFR-REL2-01 те же.
 //
 // Ошибка Put означает, что сообщение НЕ сохранено, и вызывающий не должен
 // считать его обработанным: обработка ключа останавливается до
@@ -181,6 +212,14 @@ var deadLetterNamespace = uuid.MustParse("6f1c7a52-9d0e-4a7b-8f43-2e0c9b6d1a35")
 
 // maxFailureMessage — предел длины failure_message в символах.
 const maxFailureMessage = 1000
+
+// TrimFailureMessage ограничивает failure_message пределом в символах.
+func TrimFailureMessage(msg string) string {
+	if utf8.RuneCountInString(msg) > maxFailureMessage {
+		return string([]rune(msg)[:maxFailureMessage])
+	}
+	return msg
+}
 
 // FailedMessages — DeadLetterSink поверх таблицы platform.failed_messages
 // (строка И-7 tenant-isolation.md).
@@ -244,19 +283,17 @@ func (f *FailedMessages) Put(ctx context.Context, d DeadLetter) error {
 	if d.TenantID != uuid.Nil {
 		tenant = &d.TenantID
 	}
-	msg := d.FailureMessage
-	if utf8.RuneCountInString(msg) > maxFailureMessage {
-		msg = string([]rune(msg)[:maxFailureMessage])
-	}
+	msg := TrimFailureMessage(d.FailureMessage)
 
 	// И-7 tenant-isolation.md: запись в очередь неразобранных сообщений,
 	// организация которых может быть не определена.
+	var inserted int64
 	err = f.pool.InSystemTx(ctx, pg.RoleDLQWriter, func(tx pgx.Tx) error {
 		// ON CONFLICT DO NOTHING без указания колонок: с указанием
 		// ((id)) PostgreSQL требует права SELECT на колонку, а роли записи
 		// чтение не выдано. Единственное ограничение уникальности таблицы —
 		// первичный ключ, так что смысл тот же.
-		_, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			INSERT INTO platform.failed_messages (id, tenant_id, original_topic, original_partition,
 			    original_offset, original_key, original_payload, original_headers, failure_class,
 			    failure_message, replayable, consumer_group, failed_at, retry_count)
@@ -265,16 +302,21 @@ func (f *FailedMessages) Put(ctx context.Context, d DeadLetter) error {
 			d.ID, tenant, d.OriginalTopic, d.OriginalPartition, d.OriginalOffset, d.OriginalKey,
 			payload, headers, string(d.FailureClass), msg, d.Replayable, d.ConsumerGroup,
 			d.FailedAt.UTC(), d.RetryCount)
+		inserted = tag.RowsAffected()
 		return err
 	})
 	if err != nil {
 		return fmt.Errorf("msgbus: запись в platform.failed_messages: %w", err)
 	}
-	f.messages.Add(ctx, 1, metric.WithAttributes(
-		attribute.String("topic", d.OriginalTopic),
-		attribute.String("consumer", d.ConsumerGroup),
-		attribute.String("failure_class", string(d.FailureClass)),
-	))
+	// Считается отказ, а не попытка записи: при очереди на Kafka строка
+	// пишется заново, когда не удалась запись в топик (R2.2.4).
+	if inserted > 0 {
+		f.messages.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("topic", d.OriginalTopic),
+			attribute.String("consumer", d.ConsumerGroup),
+			attribute.String("failure_class", string(d.FailureClass)),
+		))
+	}
 	return nil
 }
 
