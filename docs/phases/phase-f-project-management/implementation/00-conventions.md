@@ -293,7 +293,7 @@ diplom/
 | OpenBao | 2.7.1 (`quay.io/openbao/openbao`; в тестах — тот же образ, сервер `-dev`, `testkit.OpenBao`) | Секреты окружения (хранилище `alveola`) и ключи организаций (`alveola-keys`): три узла raft, seal `static`, снимок каждые 5 минут (`deploy/staging/openbao.yaml`), R2.1.4 |
 | External Secrets Operator | чарт `external-secrets/external-secrets` 2.14.0 | Копии записей OpenBao в Secret: `SecretStore` на namespace, `ExternalSecret` создаёт `install.sh` (`put_secret`), R2.1.4 |
 | Traefik | чарт `traefik/traefik` 41.6.1 (Traefik 3.7) | Ingress-контроллер prod, класс `traefik`; сертификаты — cert-manager, `ClusterIssuer letsencrypt` (R0.10.5); провайдер CRD — для `IngressRouteTCP` и `ServersTransportTCP` точки входа устройств (пропуск TLS, PROXY v2; сертификат сервера — `Issuer server-ca` от центра серверов PKI устройств, R1.1.2) |
-| RabbitMQ Cluster Operator и Messaging Topology Operator | 2.23.1 (`ghcr.io/rabbitmq/cluster-operator`) и 1.20.4 (`ghcr.io/rabbitmq/messaging-topology-operator`, требует cert-manager) — манифесты выпусков | Брокер очереди уведомлений (решение Р-12, R2.4.1): `RabbitmqCluster` из трёх узлов в разных зонах, TLS от `ClusterIssuer server-ca`; топология (`Vhost`, `Exchange`, `Queue`, `Binding`, `User`, `Permission`) — `deploy/staging/rabbitmq-topology.yaml`, генерируется из `internal/notification/adapter/amqp/topology.go` |
+| RabbitMQ Cluster Operator и Messaging Topology Operator | 2.23.1 (`ghcr.io/rabbitmq/cluster-operator`) и 1.20.4 (`ghcr.io/rabbitmq/messaging-topology-operator`, требует cert-manager) — манифесты выпусков | Брокер очереди уведомлений (решение Р-12, R2.4.1): `RabbitmqCluster` из трёх узлов в разных зонах, TLS от `ClusterIssuer server-ca`; топология (`Vhost`, `Exchange`, `Queue`, `Binding`, `User`, `Permission`) — `deploy/staging/rabbitmq-topology.yaml`, сверяется с `internal/notification/adapter/amqp/topology.go` тестом `TestTopology_MatchesManifest` |
 
 ### 3.6 Новые бюллетени уязвимостей
 
@@ -861,6 +861,14 @@ type Clock interface{ Now() time.Time }
   Сброс процессного кэша на каждой реплике — подписка с
   `Broadcast: true` (без группы, чтение с конца; внутрипроцессная шина
   доставляет её один раз).
+- Очереди неразобранных на Kafka (R2.2.4) — топики `<топик>.dlq.vN`
+  рядом со строкой `platform.failed_messages`; обе записи делает
+  `DeadLetterSink` шины (`bus.DeadLetters()`, конвейеру приёма — тоже он).
+  Новый топик получает очередь и строку таблицы `06`, раздел 3.8, ресурс
+  `KafkaTopic` очереди и право записи читателям топика в
+  `kafka-users.yaml`, читать очередь может только `dlq-replay`
+  (`alveola dlq replay`, `13-runbook.md`, раздел 4.10). Сверка —
+  `TestDeadLetterManifests`.
 
 ## 12. Тесты
 
