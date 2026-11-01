@@ -1,0 +1,80 @@
+{
+  "type": "record",
+  "name": "DeviceBindingChanged",
+  "namespace": "alveola.device.v1",
+  "fields": [
+    {
+      "name": "device_id",
+      "type": "string"
+    },
+    {
+      "name": "change_kind",
+      "type": {
+        "type": "enum",
+        "name": "BindingChangeKind",
+        "symbols": [
+          "UNKNOWN",
+          "BOUND",
+          "UNBOUND",
+          "FORCE_REBOUND",
+          "SITE_ASSIGNED",
+          "SITE_DETACHED",
+          "SITE_CHANGED"
+        ],
+        "default": "UNKNOWN"
+      },
+      "doc": "Потребители реагируют по-разному, но кэш разрешения устройства сбрасывается при любом виде смены, включая смену площадки: запись кэша несёт site_id, а вид, добавленный позже, обязан инвалидировать без ветвления (10b/05). Смена площадки требует и инвалидации кэша области действия"
+    },
+    {
+      "name": "previous_tenant_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "current_tenant_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "null = устройство отвязано"
+    },
+    {
+      "name": "previous_site_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "current_site_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "binding_generation",
+      "type": "long",
+      "doc": "Монотонный счётчик привязок устройства. Кэш валидации принимает запись только с generation не меньше текущей; инвалидация оставляет маркер с номером из события — без этого потерянное или задержанное событие оставляет в кэше чужую организацию, см. 10b/04"
+    },
+    {
+      "name": "certificate_revoked",
+      "type": "boolean",
+      "default": false,
+      "doc": "Смена привязки отзывает сертификаты устройства: отвязка (UNBOUND) и принудительная перепривязка (FORCE_REBOUND) — true. Отзыв выполняет Device Provisioning, получив событие (потребитель provisioning.revocations): событие фиксируется в одной транзакции с отвязкой и доставляется хотя бы раз, поэтому true означает «отзыв обязательно выполнится», а не «уже выполнен» (10f/08, outboxForRevocationRule; R1.1.5)"
+    },
+    {
+      "name": "changed_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

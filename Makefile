@@ -284,7 +284,7 @@ observability-up: ## Prometheus (:9091) и Grafana (:3000) с правилами
 # --- Кодогенерация -----------------------------------------------------
 
 .PHONY: gen
-gen: gen-api gen-proto gen-ts gen-wire gen-db gen-mocks gen-monitoring ## Вся кодогенерация (повторный запуск не даёт диффа)
+gen: gen-api gen-proto gen-avro gen-ts gen-wire gen-db gen-mocks gen-monitoring ## Вся кодогенерация (повторный запуск не даёт диффа)
 
 .PHONY: gen-api
 gen-api: ## Go-сервер из OpenAPI → api/api.gen.go (oapi-codegen) и заглушки нереализованных операций Gateway
@@ -307,6 +307,10 @@ gen-wire: ## Граф зависимостей Wire → cmd/alveola/wire_gen.go
 .PHONY: gen-db
 gen-db: ## Модели Bob из схемы после миграций во временном PostgreSQL (нужен Docker)
 	bash scripts/gen-db.sh
+
+.PHONY: gen-avro
+gen-avro: ## Avro-схемы топиков из 06-data-contracts.md (раздел 3) → gen/avro/ (после gen-proto: тот очищает gen/)
+	python3 scripts/gen-avro.py
 
 .PHONY: gen-monitoring
 gen-monitoring: ## Записи Prometheus HTTP по модулям ядра из путей OpenAPI → deploy/monitoring/prometheus/modules.rules.yaml
@@ -701,6 +705,12 @@ test-contract: ## Шаг 4: Schemathesis против реализации Gatew
 proto-breaking: ## buf breaking против $(BASE_REF)
 	$(GO) tool buf breaking $(PROTO_DIR) --against '.git#ref=$(BASE_REF),subdir=$(PROTO_DIR)'
 
+# --- Шаг 5. Schema check -----------------------------------------------
+
+.PHONY: schema-check
+schema-check: ## Шаг 5: Avro-схемы gen/avro — правила 06 (раздел 6.1) и FULL_TRANSITIVE против всех версий из истории git в Apicurio (testcontainers; нужны Docker и полная история)
+	$(GO) test -count=1 -tags=schema ./test/schema/...
+
 # --- Шаг 6. Migration lint ---------------------------------------------
 
 .PHONY: migrations-lint
@@ -711,7 +721,8 @@ migrations-lint: ## Шаг 6: squawk по миграциям; применённ
 
 .PHONY: vuln
 vuln: ## Шаг 7: govulncheck и osv-scanner (порог CVSS 7.0)
-	govulncheck ./...
+	python3 scripts/test-govuln-gate.py
+	python3 scripts/govuln-gate.py ./...
 	@mkdir -p $(DIST_DIR)
 	osv-scanner scan source --format json --output-file $(DIST_DIR)/osv.json --recursive . || true
 	python3 scripts/osv-gate.py $(DIST_DIR)/osv.json
@@ -909,7 +920,7 @@ commits-check: ## Сообщения коммитов $(BASE_REF)..HEAD (и PR_T
 # --- Всё сразу ---------------------------------------------------------
 
 .PHONY: ci
-ci: lint secrets test fuzz contracts-check test-contract migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation clients ## Локальный прогон шагов CI в порядке конвейера
+ci: lint secrets test fuzz contracts-check test-contract schema-check migrations-lint vuln build sbom sec test-integration test-isolation mutate-isolation clients ## Локальный прогон шагов CI в порядке конвейера
 
 .PHONY: clean
 clean: ## Удалить собранные файлы и отчёты

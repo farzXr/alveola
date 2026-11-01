@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,7 +21,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/attribute"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	"go.opentelemetry.io/otel/trace"
 
 	"alveola/internal/platform/apperr"
@@ -26,6 +31,7 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/msgbus/avro"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
@@ -80,7 +86,9 @@ func (d *db) replica(t *testing.T, broker testkit.KafkaBroker, opts Options) *re
 		opts.MinBackoff = 10 * time.Millisecond
 		opts.MaxBackoff = 100 * time.Millisecond
 	}
-	opts.MeterProvider = sdkmetric.NewMeterProvider()
+	if opts.MeterProvider == nil {
+		opts.MeterProvider = sdkmetric.NewMeterProvider()
+	}
 	opts.DeadLetters = d.dlq
 	b, err := New(d.pool, clock.System{}, opts)
 	require.NoError(t, err)
@@ -274,7 +282,7 @@ func TestBus_IdempotentByEventID(t *testing.T) {
 	first, second := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
 	s := &sink{bus: r.bus}
 	msg := func(id uuid.UUID) *kgo.Record {
-		return s.record(outbox.Message{
+		return mustRecord(t, s, outbox.Message{
 			ID: id, TenantID: uuid.New(), Key: "alert-1", Kind: outbox.KindDomainEvent,
 			Topic: topic, EventType: "alveola.alert.v1.AlertTriggered",
 			Payload: json.RawMessage(`{}`), CreatedAt: time.Now().UTC(),
@@ -295,22 +303,60 @@ func TestBus_IdempotentByEventID(t *testing.T) {
 // конверта (06-data-contracts.md, раздел 3.0) — event_id, event_type,
 // traceparent, tenant_id, producer; ключ записи — ключ партиционирования,
 // отметка времени — момент события. Заголовок schema_id — R2.2.3.
+// alertTriggered — тело AlertEvent (вариант AlertTriggered) по схеме
+// alerts.events.v1 (06-data-contracts.md, раздел 3.5).
+func alertTriggered(tenant, device uuid.UUID) string {
+	return fmt.Sprintf(`{"alert_id":"%s","tenant_id":"%s","seq":1,"occurred_at":1759492800000,`+
+		`"payload":{"device_id":"%s","site_id":null,"rule_id":null,"kind":"THRESHOLD_BREACH","severity":"WARNING",`+
+		`"metric":"CO2_PPM","value":1450.5,"threshold":1000,"dedup_key":"k","repeat_index":0,"offline_reason":null}}`,
+		uuid.New(), tenant, device)
+}
+
+// withRegistry — шина с реестром схем (R2.2.3): каталог сопоставляет
+// топикам теста (уникальным именам) схемы каталога gen/avro, и каждая
+// регистрируется в реестре пакета под темой топика теста.
+func withRegistry(t *testing.T, opts Options, topics map[string]string) (Options, testkit.SchemaRegistry) {
+	t.Helper()
+	reg := testkit.Apicurio(t)
+	embedded, err := avro.Embedded()
+	require.NoError(t, err)
+	files := fstest.MapFS{}
+	cl := reg.Client(t)
+	for testTopic, topic := range topics {
+		s, ok := embedded.Schema(topic)
+		require.True(t, ok, topic)
+		files[testTopic+".avsc"] = &fstest.MapFile{Data: []byte(s.Text())}
+		_, err := cl.Register(t.Context(), avro.Subject(testTopic), s.Text())
+		require.NoError(t, err)
+	}
+	catalog, err := avro.Load(files)
+	require.NoError(t, err)
+	opts.Registry, opts.Catalog = cl, catalog
+	return opts, reg
+}
+
+// TC-NFR-REL2-03: запись адаптера несёт все заголовки конверта (06,
+// раздел 3.0), включая schema_id (идентификатор схемы в реестре, R2.2.3);
+// тело — Avro в формате Confluent с тем же идентификатором, ключ —
+// ключ партиционирования, отметка времени — момент события.
 func TestBus_TC_NFR_REL2_03_EnvelopeHeaders(t *testing.T) {
 	t.Parallel()
 	broker := testkit.Kafka(t)
 	topic := broker.Topic(t, "alerts.events")
 	broker.CreateTopics(t, 1, topic)
 	d := newDB(t)
-	r := d.replica(t, broker, Options{Producer: "alveola/test"})
+	opts, reg := withRegistry(t, Options{Producer: "alveola/test"}, map[string]string{topic: "alerts.events.v1"})
+	r := d.replica(t, broker, opts)
 	r.start(t)
 
 	tenant, device := uuid.New(), uuid.New()
 	id := uuid.Must(uuid.NewV7())
 	occurred := time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC)
 	const traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	body := alertTriggered(tenant, device)
 	d.publish(t, r.pub, tenant, msgbus.Event{
 		ID: id, Topic: topic, Type: "alveola.alert.v1.AlertTriggered", TenantID: tenant,
-		Key: msgbus.PartitionKey(tenant, device), Payload: json.RawMessage(`{"alert_id":"a"}`),
+		Key: msgbus.PartitionKey(tenant, device), Payload: json.RawMessage(body),
 		OccurredAt: occurred, Traceparent: traceparent,
 	})
 
@@ -324,20 +370,144 @@ func TestBus_TC_NFR_REL2_03_EnvelopeHeaders(t *testing.T) {
 		assert.False(t, dup, "заголовок %s повторён", h.Key)
 		headers[h.Key] = string(h.Value)
 	}
+	schemaText, _ := opts.Catalog.Schema(topic)
+	schemaID, err := reg.Client(t).Lookup(t.Context(), avro.Subject(topic), schemaText.Text())
+	require.NoError(t, err)
 	assert.Equal(t, map[string]string{
 		"event_id":    id.String(),
 		"event_type":  "alveola.alert.v1.AlertTriggered",
 		"tenant_id":   tenant.String(),
 		"traceparent": traceparent,
+		"schema_id":   strconv.Itoa(int(schemaID)),
 		"producer":    "alveola/test",
 	}, headers)
 	assert.Equal(t, msgbus.PartitionKey(tenant, device), string(rec.Key))
-	assert.JSONEq(t, `{"alert_id":"a"}`, string(rec.Value))
 	assert.True(t, rec.Timestamp.Equal(occurred), "отметка времени — момент события: %s", rec.Timestamp)
+
+	framedID, avroBody, framed := avro.Unframe(rec.Value)
+	require.True(t, framed, "тело — формат Confluent")
+	assert.Equal(t, schemaID, framedID, "префикс тела и schema_id совпадают")
+	decoded, err := avro.Decode(schemaText, schemaText, avroBody)
+	require.NoError(t, err)
+	assert.JSONEq(t, body, string(decoded))
 }
 
-// Событие уходит всем подписчикам топика; поля конверта и трасса
-// производителя доходят до обработчика.
+// Тело Avro доходит до обработчика тем же JSON, что опубликован; запись
+// JSON (R2.2.2, dev) читается и с реестром; запись с идентификатором
+// схемы, которого нет в реестре, — в очередь неразобранных как
+// SCHEMA_INVALID, и раздел идёт дальше.
+func TestBus_AvroBodiesWithRegistry(t *testing.T) {
+	t.Parallel()
+	broker := testkit.Kafka(t)
+	topic := broker.Topic(t, "alerts.events")
+	broker.CreateTopics(t, 1, topic)
+	d := newDB(t)
+	metrics := sdkmetric.NewManualReader()
+	opts, reg := withRegistry(t, Options{MeterProvider: sdkmetric.NewMeterProvider(sdkmetric.WithReader(metrics))},
+		map[string]string{topic: "alerts.events.v1"})
+	r := d.replica(t, broker, opts)
+	got := make(chan msgbus.Event, 10)
+	require.NoError(t, r.bus.Subscribe(msgbus.Subscription{
+		Topic: topic, Consumer: "test.avro",
+		Handler: func(_ context.Context, ev msgbus.Event) error {
+			got <- ev
+			return nil
+		},
+	}))
+	r.start(t)
+
+	tenant, device := uuid.New(), uuid.New()
+	viaOutbox := alertTriggered(tenant, device)
+	d.publish(t, r.pub, tenant, msgbus.Event{
+		Topic: topic, Type: "alveola.alert.v1.AlertTriggered", TenantID: tenant,
+		Key: msgbus.PartitionKey(tenant, device), Payload: json.RawMessage(viaOutbox),
+	})
+	select {
+	case ev := <-got:
+		assert.JSONEq(t, viaOutbox, string(ev.Payload))
+	case <-time.After(60 * time.Second):
+		t.Fatal("событие через outbox не обработано")
+	}
+
+	legacy := uuid.Must(uuid.NewV7())
+	unknown := uuid.Must(uuid.NewV7())
+	envelope := func(id uuid.UUID) []kgo.RecordHeader {
+		return []kgo.RecordHeader{{Key: "event_id", Value: []byte(id.String())}, {Key: "event_type", Value: []byte("t")}}
+	}
+	cl := superClient(t, broker)
+	require.NoError(t, cl.ProduceSync(t.Context(),
+		&kgo.Record{Topic: topic, Key: []byte("k"), Value: avro.Frame(1<<30, []byte{2, 'a'}), Headers: envelope(unknown)},
+		&kgo.Record{Topic: topic, Key: []byte("k"), Value: []byte(`{"legacy":true}`), Headers: envelope(legacy)},
+	).FirstErr())
+	select {
+	case ev := <-got:
+		assert.Equal(t, legacy, ev.ID, "запись с неизвестной схемой обработчику не передана")
+		assert.JSONEq(t, `{"legacy":true}`, string(ev.Payload))
+	case <-time.After(60 * time.Second):
+		t.Fatal("запись JSON не обработана")
+	}
+	var class string
+	var replayable bool
+	require.NoError(t, d.admin.QueryRow(t.Context(), `
+		SELECT failure_class, replayable FROM platform.failed_messages WHERE consumer_group = 'test.avro'`).
+		Scan(&class, &replayable))
+	assert.Equal(t, "SCHEMA_INVALID", class)
+	assert.False(t, replayable)
+
+	// Производитель новее: в AlertSeverity добавлен символ (совместимое
+	// изменение, 06, раздел 6.1). Потребитель получает UNKNOWN, событие не
+	// теряется, замена — в счётчике alveola_msgbus_unknown_enum.
+	embedded, err := avro.Embedded()
+	require.NoError(t, err)
+	current, _ := embedded.Schema("alerts.events.v1")
+	newerText := strings.Replace(current.Text(), `"CRITICAL"`, `"CRITICAL",
+                  "EMERGENCY"`, 1)
+	require.NotEqual(t, current.Text(), newerText)
+	newer, err := avro.Parse(newerText)
+	require.NoError(t, err)
+	newerID, err := reg.Client(t).Register(t.Context(), avro.Subject("newer-"+topic), newerText)
+	require.NoError(t, err)
+	body, err := newer.Encode([]byte(strings.Replace(alertTriggered(tenant, device), `"WARNING"`, `"EMERGENCY"`, 1)))
+	require.NoError(t, err)
+	fromNewer := uuid.Must(uuid.NewV7())
+	require.NoError(t, cl.ProduceSync(t.Context(),
+		&kgo.Record{Topic: topic, Key: []byte("k"), Value: avro.Frame(newerID, body), Headers: envelope(fromNewer)}).FirstErr())
+	select {
+	case ev := <-got:
+		assert.Equal(t, fromNewer, ev.ID)
+		assert.Contains(t, string(ev.Payload), `"severity":"UNKNOWN"`)
+	case <-time.After(60 * time.Second):
+		t.Fatal("запись производителя новее не обработана")
+	}
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, metrics.Collect(t.Context(), &rm))
+	assert.Equal(t, int64(1), counterValue(rm, "alveola_msgbus_unknown_enum",
+		attribute.String("consumer", "test.avro"), attribute.String("enum", "alveola.alert.v1.AlertSeverity")))
+}
+
+// counterValue — сумма счётчика name по точкам с атрибутами attrs.
+func counterValue(rm metricdata.ResourceMetrics, name string, attrs ...attribute.KeyValue) int64 {
+	var total int64
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			sum, ok := m.Data.(metricdata.Sum[int64])
+			if m.Name != name || !ok {
+				continue
+			}
+		points:
+			for _, dp := range sum.DataPoints {
+				for _, a := range attrs {
+					if v, found := dp.Attributes.Value(a.Key); !found || v != a.Value {
+						continue points
+					}
+				}
+				total += dp.Value
+			}
+		}
+	}
+	return total
+}
+
 func TestBus_FanOutAndEnvelope(t *testing.T) {
 	t.Parallel()
 	broker := testkit.Kafka(t)

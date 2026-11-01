@@ -144,8 +144,26 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: make commits-check BASE_REF="$BASE_REF"
 
-  # Шаг 5 (Schema check: совместимость схем Avro против реестра в режиме
-  # FULL_TRANSITIVE) появляется вместе с реестром схем — задача R2.2.3.
+  schemas:
+    name: 5. Schema check
+    # Совместимость Avro-схем топиков в режиме FULL_TRANSITIVE
+    # (06-data-contracts.md, раздел 6.1; R2.2.3): все версии каждой схемы
+    # gen/avro из истории git и версия запроса на слияние регистрируются
+    # по порядку в Apicurio Registry (контейнер, правила кластера) —
+    # несовместимая отвергается, и запрос не сливается. Совпадение
+    # gen/avro с контрактом 06 проверяет шаг 4 (make gen-check).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Прежние версии схем — из истории: неполная история скрыла бы
+          # их, и проверка свелась бы к сравнению с самой собой.
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: FULL_TRANSITIVE против истории версий в Apicurio
+        run: make schema-check
 
   migrations:
     name: 6. Migration lint
@@ -305,7 +323,7 @@ jobs:
     # Единственная обязательная проверка в правиле защиты ветки:
     # проваленное или пропущенное задание из needs делает её красной.
     if: always()
-    needs: [lint, secrets, test, contracts, migrations, deps, image, admission, security, integration, isolation, clients, commits]
+    needs: [lint, secrets, test, contracts, schemas, migrations, deps, image, admission, security, integration, isolation, clients, commits]
     runs-on: ubuntu-24.04
     steps:
       - name: Все шаги конвейера успешны

@@ -1,0 +1,52 @@
+{
+  "type": "record",
+  "name": "UsageThresholdReached",
+  "namespace": "alveola.usage.v1",
+  "fields": [
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "resource",
+      "type": {
+        "type": "enum",
+        "name": "UsageResource",
+        "symbols": [
+          "UNKNOWN",
+          "DEVICES",
+          "RULES",
+          "USERS"
+        ],
+        "default": "UNKNOWN"
+      },
+      "doc": "На R0–R1 (JSON) — строкой в нижнем регистре, как ресурс QuotaProblem: devices, rules, users"
+    },
+    {
+      "name": "current",
+      "type": "int",
+      "doc": "Занятое после создания"
+    },
+    {
+      "name": "limit",
+      "type": "int",
+      "doc": "Эффективный предел (тариф с неистёкшим расширением)"
+    },
+    {
+      "name": "device_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Устройство предела правил (resource = rules)"
+    },
+    {
+      "name": "reached_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

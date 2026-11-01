@@ -194,6 +194,8 @@ spec:
             - {name: ALVEOLA_KAFKA__BROKERS, value: {{ join "," $root.Values.kafka.brokers | quote }}}
             - {name: ALVEOLA_KAFKA__CA_FILE, value: /etc/alveola/kafka/ca.crt}
             - {name: ALVEOLA_KAFKA__CREDENTIALS_DIR, value: /etc/alveola/kafka}
+            # Реестр схем (R2.2.3): тело событий в Kafka — Avro.
+            - {name: ALVEOLA_KAFKA__SCHEMA_REGISTRY_URL, value: {{ required "kafka.schemaRegistryURL обязателен при kafka.enabled" $root.Values.kafka.schemaRegistryURL | quote }}}
             {{- end }}
           envFrom:
             # ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD, ALVEOLA_MQTT__PASSWORD,

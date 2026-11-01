@@ -10,23 +10,33 @@ import (
 	"alveola/internal/platform/authz/permify"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/msgbus/avro"
+	"alveola/internal/platform/schemareg"
 	chmigrations "alveola/migrations/clickhouse"
 	pgmigrations "alveola/migrations/postgres"
 )
 
 // migrateUsage — справка подкоманды migrate.
-const migrateUsage = "использование: alveola migrate up|down|status (PostgreSQL) | alveola migrate clickhouse up|down|status | alveola migrate permify"
+const migrateUsage = "использование: alveola migrate up|down|status (PostgreSQL) | alveola migrate clickhouse up|down|status | alveola migrate permify | alveola migrate schemas"
 
 // migrate выполняет миграции:
 //
 //	alveola migrate up|down|status             PostgreSQL от владельца схем (pg.migrate_dsn)
 //	alveola migrate clickhouse up|down|status  ClickHouse (раздел ch, R0.3.4)
 //	alveola migrate permify                    схема отношений в Permify (раздел permify, R1.3.1)
+//	alveola migrate schemas                    Avro-схемы топиков в реестре (kafka.schema_registry_url, R2.2.3)
 //
 // Хранилища мигрируются отдельными вызовами: у каждого своя таблица
 // версий, а откат (down) осмыслен только для одного из них. make migrate и
 // задача Kubernetes до выката (R0.3.9) выполняют все три.
 func migrate(ctx context.Context, args []string, stdout io.Writer) error {
+	if len(args) == 1 && args[0] == "schemas" {
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		return migrateSchemas(ctx, cfg.Kafka, stdout)
+	}
 	if len(args) == 1 && args[0] == "permify" {
 		cfg, err := config.Load()
 		if err != nil {
@@ -101,4 +111,58 @@ func migratePermify(ctx context.Context, cfg config.Permify, stdout io.Writer) e
 	}
 	_, err = fmt.Fprintf(stdout, "permify: арендатор %s, версия схемы %s\n", c.Tenant(), version)
 	return err
+}
+
+// migrateSchemas регистрирует Avro-схемы топиков (gen/avro — из
+// 06-data-contracts.md, раздел 3) в реестре до выката кода, который ими
+// пишет: шина ищет идентификатор своей схемы и не регистрирует её сама
+// (R2.2.3). Реестр проверяет каждую схему правилом FULL_TRANSITIVE против
+// всех прежних версий темы (06, раздел 6.1): несовместимая схема —
+// ошибка, задача миграций отказывает, и выкат останавливается. Повтор
+// безопасен: схема, уже зарегистрированная под темой, новой версии не
+// создаёт.
+//
+// Перед регистрацией — режим совместимости реестра: реестр без правила
+// FULL_TRANSITIVE принял бы любую схему, и защита контракта была бы мнимой.
+// Отвергнутые схемы перечисляются все, а не первая.
+func migrateSchemas(ctx context.Context, cfg config.Kafka, stdout io.Writer) error {
+	if cfg.SchemaRegistryURL == "" {
+		return errors.New("kafka.schema_registry_url не задан: схемы регистрируются в реестре схем")
+	}
+	reg, err := schemareg.New(cfg.SchemaRegistryURL, nil)
+	if err != nil {
+		return err
+	}
+	mode, err := reg.Compatibility(ctx)
+	if err != nil {
+		return err
+	}
+	if mode != schemareg.FullTransitive {
+		return fmt.Errorf("реестр схем: режим совместимости %q, требуется %s (06-data-contracts.md, раздел 6.1)",
+			mode, schemareg.FullTransitive)
+	}
+	catalog, err := avro.Embedded()
+	if err != nil {
+		return err
+	}
+	var failed []error
+	for _, topic := range catalog.Topics() {
+		s, _ := catalog.Schema(topic)
+		if errs := avro.CheckRules(s); len(errs) > 0 {
+			failed = append(failed, fmt.Errorf("%s: %w", topic, errors.Join(errs...)))
+			continue
+		}
+		id, err := reg.Register(ctx, avro.Subject(topic), s.Text())
+		if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", topic, err))
+			continue
+		}
+		if _, err := fmt.Fprintf(stdout, "schemas: %s — схема %d\n", avro.Subject(topic), id); err != nil {
+			return err
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("реестр схем отверг схемы: %w", errors.Join(failed...))
+	}
+	return nil
 }

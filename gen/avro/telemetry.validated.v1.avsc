@@ -1,0 +1,101 @@
+{
+  "type": "record",
+  "name": "TelemetryValidated",
+  "namespace": "alveola.telemetry.v1",
+  "doc": "Показание, для которого подтверждена принадлежность организации и рассчитан AQI.",
+  "fields": [
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "device_id",
+      "type": "string"
+    },
+    {
+      "name": "site_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Площадка устройства на момент приёма; null — устройство нераспределено (FR-54)"
+    },
+    {
+      "name": "room",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Свободная подпись помещения внутри площадки — деталь отображения, не единица разграничения доступа"
+    },
+    {
+      "name": "observed_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "Опорное время: = received_at исходного сообщения. По нему ведутся правила, группировка и TTL"
+    },
+    {
+      "name": "measured_at",
+      "type": [
+        "null",
+        {
+          "type": "long",
+          "logicalType": "timestamp-millis"
+        }
+      ],
+      "default": null,
+      "doc": "Время по часам устройства, если оно его передало. Сохраняется для восстановления хода накопленных показаний и для оценки расхождения часов; в правилах, группировке и TTL НЕ участвует — недоверенные часы иначе управляли бы сроком хранения"
+    },
+    {
+      "name": "co2_ppm",
+      "type": "float"
+    },
+    {
+      "name": "temperature_c",
+      "type": "float"
+    },
+    {
+      "name": "humidity_pct",
+      "type": "float"
+    },
+    {
+      "name": "aqi",
+      "type": "int",
+      "doc": "Сводный индекс 0..500, см. раздел 5"
+    },
+    {
+      "name": "aqi_dominant_metric",
+      "type": {
+        "type": "enum",
+        "name": "Metric",
+        "symbols": [
+          "UNKNOWN",
+          "CO2_PPM",
+          "TEMPERATURE_C",
+          "HUMIDITY_PCT"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "aqi_formula_version",
+      "type": "int",
+      "default": 1,
+      "doc": "Версия методики расчёта — см. 5.4"
+    },
+    {
+      "name": "retention_days",
+      "type": "int",
+      "doc": "Срок хранения по тарифу организации на момент приёма. Передаётся именно здесь: TTL ClickHouse вычисляется по колонке строки (решение Р-7), и без этого поля в колонку попал бы 0, то есть вся телеметрия удалялась бы при первом же слиянии"
+    },
+    {
+      "name": "buffered",
+      "type": "boolean",
+      "default": false
+    }
+  ]
+}

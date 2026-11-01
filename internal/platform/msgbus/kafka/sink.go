@@ -73,10 +73,16 @@ func (s *sink) Publish(ctx context.Context, msgs []outbox.Message) error {
 			// Как в inproc: отношения движка авторизации шина не передаёт.
 			return fmt.Errorf("msgbus/kafka: запись %s вида %s не является доменным событием", m.ID, m.Kind)
 		}
-		recs = append(recs, s.record(m))
 	}
 	ctx, cancel := context.WithTimeout(ctx, s.bus.opts.DeliveryTimeout)
 	defer cancel()
+	for _, m := range msgs {
+		rec, err := s.record(ctx, m)
+		if err != nil {
+			return fmt.Errorf("msgbus/kafka: событие %s outbox %s: %w", m.ID, s.table, err)
+		}
+		recs = append(recs, rec)
+	}
 	err := s.cl.ProduceSync(ctx, recs...).FirstErr()
 	if err == nil {
 		return nil
@@ -89,8 +95,18 @@ func (s *sink) Publish(ctx context.Context, msgs []outbox.Message) error {
 }
 
 // record — запись Kafka события outbox: ключ партиционирования, тело,
-// заголовки конверта; отметка времени записи — момент события.
-func (s *sink) record(m outbox.Message) *kgo.Record {
+// заголовки конверта; отметка времени записи — момент события. С реестром
+// схем тело — Avro в формате Confluent и заголовок schema_id (R2.2.3).
+func (s *sink) record(ctx context.Context, m outbox.Message) (*kgo.Record, error) {
+	value := []byte(m.Payload)
+	var schemaID []byte
+	if s.bus.schemas != nil {
+		v, id, err := s.bus.schemas.encode(ctx, m.Topic, m.Payload)
+		if err != nil {
+			return nil, err
+		}
+		value, schemaID = v, schemaIDHeader(id)
+	}
 	h := []kgo.RecordHeader{
 		{Key: headerEventID, Value: []byte(m.ID.String())},
 		{Key: headerEventType, Value: []byte(m.EventType)},
@@ -101,14 +117,17 @@ func (s *sink) record(m outbox.Message) *kgo.Record {
 	if m.Traceparent != "" {
 		h = append(h, kgo.RecordHeader{Key: headerTraceparent, Value: []byte(m.Traceparent)})
 	}
+	if schemaID != nil {
+		h = append(h, kgo.RecordHeader{Key: headerSchemaID, Value: schemaID})
+	}
 	h = append(h, kgo.RecordHeader{Key: headerProducer, Value: []byte(s.bus.opts.Producer)})
 	return &kgo.Record{
 		Topic:     m.Topic,
 		Key:       []byte(m.Key),
-		Value:     m.Payload,
+		Value:     value,
 		Headers:   h,
 		Timestamp: m.CreatedAt,
-	}
+	}, nil
 }
 
 // producerOpts — параметры клиентов-производителей: подтверждение всех

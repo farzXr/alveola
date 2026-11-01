@@ -313,6 +313,25 @@ services:
       timeout: 10s
       retries: 30
 
+  schema-registry:
+    # Реестр схем dev (R2.2.3): профиль kafka вместе с брокером. Хранилище в
+    # памяти (перезапуск — пустой реестр, схемы заново регистрирует
+    # alveola migrate schemas), правила — как в кластере
+    # (deploy/staging/schema-registry.yaml). Образ — тот же, что у тестов
+    # (testkit.ApicurioImage). Без реестра шина Kafka в dev пишет тела JSON.
+    image: apicurio/apicurio-registry:3.0.15
+    profiles: [kafka]
+    environment:
+      APICURIO_RULES_GLOBAL_COMPATIBILITY: FULL_TRANSITIVE
+      APICURIO_RULES_GLOBAL_VALIDITY: FULL
+    ports:
+      - "127.0.0.1:${DEV_SCHEMA_REGISTRY_PORT:-8085}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/health/ready >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
   prometheus:
     # Стек наблюдаемости dev (R1.7.1): профиль observability, запуск — make
     # observability-up (make up его не поднимает). Правила

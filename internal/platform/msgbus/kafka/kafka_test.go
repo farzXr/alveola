@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,8 +24,17 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 
 	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/msgbus/avro"
 	"alveola/internal/platform/outbox"
+	"alveola/internal/platform/schemareg"
 )
+
+func mustRecord(t *testing.T, s *sink, m outbox.Message) *kgo.Record {
+	t.Helper()
+	rec, err := s.record(t.Context(), m)
+	require.NoError(t, err)
+	return rec
+}
 
 // Заголовок tenant_id отсутствует у события без организации
 // (06-data-contracts.md, раздел 3.0), traceparent — у события без трассы;
@@ -32,7 +42,7 @@ import (
 func TestSinkRecord_OptionalHeaders(t *testing.T) {
 	t.Parallel()
 	s := &sink{bus: &Bus{opts: Options{Producer: "alveola/1.0"}}}
-	rec := s.record(outbox.Message{
+	rec := mustRecord(t, s, outbox.Message{
 		ID: uuid.Must(uuid.NewV7()), Key: "device-1", Kind: outbox.KindDomainEvent,
 		Topic: "device.binding.changed.v1", EventType: "alveola.device.v1.DeviceBindingChanged",
 		Payload: json.RawMessage(`{}`), CreatedAt: time.Now(),
@@ -55,7 +65,7 @@ func TestEventOf_RoundTrip(t *testing.T) {
 		Traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
 		CreatedAt:   time.Date(2026, 10, 3, 12, 0, 0, 0, time.UTC),
 	}
-	ev, err := eventOf(s.record(m))
+	ev, err := eventOf(mustRecord(t, s, m))
 	require.NoError(t, err)
 	assert.Equal(t, msgbus.Event{
 		ID: m.ID, Topic: m.Topic, Type: m.EventType, TenantID: m.TenantID, Key: m.Key,
@@ -220,4 +230,135 @@ func tlsHandshake(t *testing.T, cert tls.Certificate, cfg *tls.Config, serverNam
 	conn := tls.Client(raw, client)
 	defer conn.Close() //nolint:errcheck // соединение теста
 	return conn.HandshakeContext(ctx)
+}
+
+// fakeRegistry — реестр схем теста: тема → идентификатор, идентификатор →
+// текст; errByID — отказ чтения схемы по идентификатору.
+type fakeRegistry struct {
+	ids     map[string]int32
+	texts   map[int32]string
+	errByID error
+	lookups int
+}
+
+func (r *fakeRegistry) Lookup(_ context.Context, subject, text string) (int32, error) {
+	r.lookups++
+	id, ok := r.ids[subject]
+	if !ok || r.texts[id] != text {
+		return 0, schemareg.ErrNotFound
+	}
+	return id, nil
+}
+
+func (r *fakeRegistry) SchemaByID(_ context.Context, id int32) (string, error) {
+	if r.errByID != nil {
+		return "", r.errByID
+	}
+	text, ok := r.texts[id]
+	if !ok {
+		return "", &schemareg.Error{Status: 404, Code: 40403, Message: "No content"}
+	}
+	return text, nil
+}
+
+const (
+	testSchemaV1 = `{"type":"record","name":"E","namespace":"t","fields":[{"name":"id","type":"string"},` +
+		`{"name":"kind","type":{"type":"enum","name":"K","symbols":["UNKNOWN","A"],"default":"UNKNOWN"}}]}`
+	testSchemaV2 = `{"type":"record","name":"E","namespace":"t","fields":[{"name":"id","type":"string"},` +
+		`{"name":"kind","type":{"type":"enum","name":"K","symbols":["UNKNOWN","A","B"],"default":"UNKNOWN"}},` +
+		`{"name":"note","type":["null","string"],"default":null}]}`
+)
+
+func testSchemas(t *testing.T) (*schemas, *fakeRegistry) {
+	t.Helper()
+	catalog, err := avro.Load(fstest.MapFS{"t.v1.avsc": {Data: []byte(testSchemaV1)}})
+	require.NoError(t, err)
+	reg := &fakeRegistry{
+		ids:   map[string]int32{"t.v1-value": 5},
+		texts: map[int32]string{5: testSchemaV1, 6: testSchemaV2},
+	}
+	return newSchemas(catalog, reg), reg
+}
+
+// С реестром тело записи — Avro в формате Confluent, заголовок schema_id —
+// идентификатор схемы топика; чтение возвращает тот же JSON.
+func TestSchemas_RecordAvroAndBack(t *testing.T) {
+	t.Parallel()
+	sc, reg := testSchemas(t)
+	s := &sink{bus: &Bus{opts: Options{Producer: "alveola"}, schemas: sc}}
+	m := outbox.Message{
+		ID: uuid.Must(uuid.NewV7()), Key: "k", Kind: outbox.KindDomainEvent, Topic: "t.v1",
+		EventType: "t.E", Payload: json.RawMessage(`{"id":"a","kind":"A"}`), CreatedAt: time.Now(),
+	}
+	rec := mustRecord(t, s, m)
+	_ = mustRecord(t, s, m)
+	assert.Equal(t, 1, reg.lookups, "идентификатор схемы кэшируется")
+	id, _, framed := avro.Unframe(rec.Value)
+	require.True(t, framed)
+	assert.Equal(t, int32(5), id)
+	headers := map[string]string{}
+	for _, h := range rec.Headers {
+		headers[h.Key] = string(h.Value)
+	}
+	assert.Equal(t, "5", headers["schema_id"])
+
+	out, _, err := sc.decode(t.Context(), "t.v1", rec.Value)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":"a","kind":"A"}`, string(out))
+}
+
+// Запись по более новой схеме (идентификатор 6) читается схемой каталога:
+// новый символ — UNKNOWN, новое поле отброшено.
+func TestSchemas_DecodeNewerWriter(t *testing.T) {
+	t.Parallel()
+	sc, _ := testSchemas(t)
+	v2, err := avro.Parse(testSchemaV2)
+	require.NoError(t, err)
+	body, err := v2.Encode([]byte(`{"id":"a","kind":"B","note":"n"}`))
+	require.NoError(t, err)
+	out, unknown, err := sc.decode(t.Context(), "t.v1", avro.Frame(6, body))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":"a","kind":"UNKNOWN"}`, string(out))
+	assert.Equal(t, []string{"t.K"}, unknown, "замена символа — в счётчик потребителя")
+}
+
+func TestSchemas_Errors(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	sc, reg := testSchemas(t)
+
+	_, _, err := sc.encode(ctx, "other.v1", []byte(`{}`))
+	require.ErrorContains(t, err, "нет Avro-схемы в каталоге")
+	_, _, err = sc.encode(ctx, "t.v1", []byte(`{"id":"a","kind":"Z"}`))
+	require.ErrorContains(t, err, "не соответствует схеме")
+
+	// JSON (dev, записи R2.2.2) передаётся как есть.
+	out, _, err := sc.decode(ctx, "t.v1", []byte(`{"id":"a"}`))
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":"a"}`, string(out))
+
+	// Неизвестный реестру идентификатор и мусор в теле — дефект.
+	_, _, err = sc.decode(ctx, "t.v1", avro.Frame(99, []byte{1}))
+	assert.True(t, msgbus.Classify(err).Defect, "неизвестный идентификатор схемы")
+	assert.Equal(t, msgbus.FailureSchemaInvalid, msgbus.Classify(err).Class)
+	_, _, err = sc.decode(ctx, "t.v1", avro.Frame(5, []byte{0x7f}))
+	assert.True(t, msgbus.Classify(err).Defect, "тело не читается схемой")
+
+	// Реестр недоступен — повтор, не дефект.
+	sc2, reg2 := testSchemas(t)
+	reg2.errByID = &schemareg.Error{Status: 503, Message: "unavailable"}
+	_, _, err = sc2.decode(ctx, "t.v1", avro.Frame(5, []byte{2, 'a', 2}))
+	require.Error(t, err)
+	assert.False(t, msgbus.Classify(err).Defect)
+
+	// Схема топика не зарегистрирована — запись не выполняется.
+	delete(reg.ids, "t.v1-value")
+	sc3 := newSchemas(sc.catalog, reg)
+	_, _, err = sc3.encode(ctx, "t.v1", []byte(`{"id":"a","kind":"A"}`))
+	require.ErrorContains(t, err, "не зарегистрирована в реестре")
+
+	// Без реестра тело Avro не читается — дефект.
+	var none *schemas
+	_, _, err = none.decode(ctx, "t.v1", avro.Frame(5, []byte{2, 'a', 2}))
+	assert.True(t, msgbus.Classify(err).Defect)
 }

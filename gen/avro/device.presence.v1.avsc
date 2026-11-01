@@ -1,0 +1,42 @@
+{
+  "type": "record",
+  "name": "DevicePresence",
+  "namespace": "alveola.device.v1",
+  "fields": [
+    {
+      "name": "device_id",
+      "type": "string",
+      "doc": "clientid сессии = CN сертификата"
+    },
+    {
+      "name": "event",
+      "type": {
+        "type": "enum",
+        "name": "PresenceEvent",
+        "symbols": [
+          "UNKNOWN",
+          "CONNECTED",
+          "DISCONNECTED_CLEAN",
+          "DISCONNECTED_ABNORMAL"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "occurred_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    },
+    {
+      "name": "node",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Узел кластера брокера — для разбора инцидентов"
+    }
+  ]
+}

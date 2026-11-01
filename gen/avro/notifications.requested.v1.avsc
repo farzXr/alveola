@@ -1,0 +1,90 @@
+{
+  "type": "record",
+  "name": "NotificationRequested",
+  "namespace": "alveola.notification.v1",
+  "fields": [
+    {
+      "name": "request_id",
+      "type": "string",
+      "doc": "Ключ идемпотентности доставки"
+    },
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "template",
+      "type": {
+        "type": "enum",
+        "name": "SystemTemplate",
+        "symbols": [
+          "UNKNOWN",
+          "INVITATION",
+          "PAYMENT_FAILED",
+          "SUBSCRIPTION_SUSPENDED",
+          "CHANNEL_VERIFICATION",
+          "DATA_EXPORT_READY",
+          "RETENTION_DOWNGRADE_WARNING",
+          "SUSPENSION_WARNING",
+          "QUOTA_WARNING"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "recipient",
+      "type": [
+        {
+          "type": "record",
+          "name": "RecipientUser",
+          "fields": [
+            {
+              "name": "user_id",
+              "type": "string"
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "RecipientAddress",
+          "fields": [
+            {
+              "name": "channel",
+              "type": {
+                "type": "enum",
+                "name": "ChannelKind",
+                "symbols": [
+                  "UNKNOWN",
+                  "EMAIL",
+                  "SMS",
+                  "PUSH"
+                ],
+                "default": "UNKNOWN"
+              }
+            },
+            {
+              "name": "address",
+              "type": "string",
+              "doc": "Адрес в открытом виде — для приглашения, у которого получателя ещё нет в системе"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "params",
+      "type": {
+        "type": "map",
+        "values": "string"
+      },
+      "doc": "Подстановки шаблона. Персональные данные сверх адреса сюда не помещаются"
+    },
+    {
+      "name": "requested_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

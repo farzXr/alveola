@@ -13,6 +13,7 @@ import (
 	otelapi "go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
@@ -439,7 +440,20 @@ func (p *partition) handle(rec *kgo.Record, ev msgbus.Event) error {
 	if ev.TenantID != uuid.Nil {
 		ctx = otel.WithTenantID(ctx, ev.TenantID)
 	}
-	err := p.c.sub.Handler(ctx, ev)
+	// Тело Avro — в JSON полей схемы (R2.2.3): обработчик получает тот же
+	// вид тела, что от внутрипроцессной шины. Ошибка уже классифицирована:
+	// реестр недоступен — повтор, тело вне схемы — дефект SCHEMA_INVALID.
+	// Символ перечисления новее схемы читателя заменён UNKNOWN: событие
+	// идёт обработчику (он решает, нужен ли DLQ), замена — в счётчик.
+	payload, unknown, err := p.c.b.schemas.decode(ctx, rec.Topic, rec.Value)
+	for _, enum := range unknown {
+		p.c.b.m.unknownEnum.Add(ctx, 1, metric.WithAttributes(
+			attribute.String("consumer", p.c.sub.Consumer), attribute.String("topic", rec.Topic), attribute.String("enum", enum)))
+	}
+	if err == nil {
+		ev.Payload = payload
+		err = p.c.sub.Handler(ctx, ev)
+	}
 	if err != nil {
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "обработчик вернул ошибку")

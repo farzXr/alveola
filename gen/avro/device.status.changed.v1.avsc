@@ -1,0 +1,73 @@
+{
+  "type": "record",
+  "name": "DeviceStatusChanged",
+  "namespace": "alveola.device.v1",
+  "fields": [
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "device_id",
+      "type": "string"
+    },
+    {
+      "name": "site_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Площадка устройства на момент смены статуса. Без неё тревога о потере связи создаётся без площадки, и Operator площадки её не получает (FR-58)"
+    },
+    {
+      "name": "status",
+      "type": {
+        "type": "enum",
+        "name": "DeviceStatus",
+        "symbols": [
+          "UNKNOWN",
+          "ONLINE",
+          "OFFLINE",
+          "SENSOR_SILENT"
+        ],
+        "default": "UNKNOWN"
+      },
+      "doc": "UNKNOWN — сведений нет (устройство привязано, признаков живости ещё не приходило); SENSOR_SILENT — связь есть, показания не приходят дольше трёх интервалов передачи"
+    },
+    {
+      "name": "reason",
+      "type": {
+        "type": "enum",
+        "name": "StatusReason",
+        "symbols": [
+          "UNKNOWN",
+          "HEARTBEAT_TIMEOUT",
+          "CLEAN_DISCONNECT",
+          "NOT_RETURNED_AFTER_MAINTENANCE",
+          "RECONNECT",
+          "CERTIFICATE_REVOKED",
+          "DEVICE_UNBOUND",
+          "TENANT_SUSPENDED",
+          "SENSOR_TIMEOUT"
+        ],
+        "default": "UNKNOWN"
+      },
+      "doc": "NOT_RETURNED_AFTER_MAINTENANCE — устройство отключилось штатно и не вернулось к ожидаемому сроку: без этой причины штатно отключённое и отказавшее устройство не порождало тревоги никогда"
+    },
+    {
+      "name": "last_seen_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    },
+    {
+      "name": "changed_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

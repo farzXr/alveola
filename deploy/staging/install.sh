@@ -1155,11 +1155,24 @@ done
 [[ -n "$cluster_ca" ]] || { echo "нет сертификатов в $NS_TELEMETRY/alveola-cluster-ca-cert" >&2; exit 1; }
 kafka_args=(--from-literal=ca.crt="$cluster_ca")
 for user in $(kubectl -n "$NS_TELEMETRY" get kafkauser.kafka.strimzi.io -o 'jsonpath={.items[*].metadata.name}'); do
+    # Принципал реестра схем (R2.2.3) — не приложения: его пароль
+    # приложению не выдаётся (NFR-SEC-2).
+    [[ "$user" == schema-registry ]] && continue
     kafka_args+=(--from-literal="$user=$(kubectl -n "$NS_TELEMETRY" get secret "$user" -o 'jsonpath={.data.password}' | base64 -d)")
 done
 log "секрет alveola-kafka: CA кластера Kafka и пароли принципалов"
 kubectl -n "$(ns_of alveola-kafka)" create secret generic alveola-kafka "${kafka_args[@]}" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Реестр схем (R2.2.3): перезапуск при смене его конфигурации и CA
+# кластера Kafka — клиент Kafka читает CA только при запуске, а install.sh
+# повторяют после продления CA (выше). Хеш — в аннотации шаблона пода, как
+# у брокера MQTT; тот же хеш изменений не вызывает. Задача миграций выката
+# регистрирует схемы в реестре, поэтому он готов раньше выката приложения.
+registry_sha="$( (kubectl -n "$NS_TELEMETRY" get secret alveola-cluster-ca-cert -o 'jsonpath={.data.ca\.crt}'; \
+    kubectl -n "$NS_TELEMETRY" get configmap schema-registry -o 'jsonpath={.data}') | openssl dgst -sha256 | awk '{print $NF}')"
+kubectl -n "$NS_TELEMETRY" patch deployment schema-registry --type merge \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${registry_sha}\"}}}}}"
+kubectl -n "$NS_TELEMETRY" rollout status deployment/schema-registry --timeout=600s
 kubectl -n "$NS_DATA" rollout status statefulset/redis --timeout=300s
 kubectl -n "$NS_PLATFORM" rollout status statefulset/openbao --timeout=300s
 kubectl -n "$NS_IDENTITY" wait gateway/waypoint --for=condition=Programmed --timeout=300s

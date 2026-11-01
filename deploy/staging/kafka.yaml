@@ -95,8 +95,9 @@ spec:
           type: scram-sha-512
         # Входящие на слушатель клиентов (политику генерирует оператор):
         # поды приложения в gateway (до выделения сервисов R2.5 — один
-        # монолит). Межузловые порты 9090/9091 оператор открывает только
-        # узлам Kafka, entity operator и самому оператору.
+        # монолит) и реестр схем (R2.2.3, schema-registry.yaml). Межузловые
+        # порты 9090/9091 оператор открывает только узлам Kafka, entity
+        # operator и самому оператору.
         networkPolicyPeers:
           - namespaceSelector:
               matchLabels:
@@ -104,6 +105,9 @@ spec:
             podSelector:
               matchLabels:
                 app.kubernetes.io/name: alveola
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: schema-registry
     authorization:
       type: simple
     config:

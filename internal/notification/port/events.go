@@ -55,10 +55,16 @@ const (
 // схемы. Задано ровно одно: UserID — получатель — пользователь
 // платформы; Channel и Address — получатель задан адресом (приглашённый,
 // у которого учётной записи в организации ещё нет).
+//
+// Поля с omitempty — исключение из правила «необязательное поле — null
+// явно» (00-conventions.md, раздел 11.1): это не необязательные поля, а
+// поля разных вариантов объединения записей, и в JSON присутствуют только
+// поля заданного варианта. Кодек Avro шины Kafka выбирает вариант по
+// составу полей (R2.2.3); с явными null объект не подходил бы ни одному.
 type Recipient struct {
-	UserID  *uuid.UUID   `json:"user_id"`
-	Channel *ChannelKind `json:"channel"`
-	Address *string      `json:"address"`
+	UserID  *uuid.UUID   `json:"user_id,omitempty"`
+	Channel *ChannelKind `json:"channel,omitempty"`
+	Address *string      `json:"address,omitempty"`
 }
 
 // NotificationRequested — тело события notifications.requested.

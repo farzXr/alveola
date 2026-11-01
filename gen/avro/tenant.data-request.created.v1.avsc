@@ -1,0 +1,42 @@
+{
+  "type": "record",
+  "name": "DataRequestCreated",
+  "namespace": "alveola.tenant.v1",
+  "fields": [
+    {
+      "name": "request_id",
+      "type": "string"
+    },
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "kind",
+      "type": {
+        "type": "enum",
+        "name": "DataRequestKind",
+        "symbols": [
+          "UNKNOWN",
+          "EXPORT",
+          "DELETION"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "requested_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    },
+    {
+      "name": "due_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

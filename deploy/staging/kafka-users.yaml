@@ -20,8 +20,9 @@
 # этот файл к брокеру testcontainers и проверяет отказ: Notifications не
 # читает telemetry.*.
 #
-# Принципалы реестра схем (R2.2.3) и Kafka Connect (R2.2.5) добавляются
-# своими задачами; права на *.dlq.v1 — R2.2.4.
+# Принципал реестра схем (R2.2.3) — в schema-registry.yaml, рядом с его
+# топиками; Kafka Connect (R2.2.5) добавляется своей задачей; права на
+# *.dlq.v1 — R2.2.4.
 ---
 # Telemetry Ingestion: конвейер приёма (telemetry.raw → telemetry.validated),
 # ClickHouse Sink и кэш привязок (группы telemetry.ingestion, ingestion.*).

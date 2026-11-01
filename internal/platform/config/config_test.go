@@ -173,6 +173,10 @@ func TestLoad_FailFast(t *testing.T) {
 		{"адрес брокера Kafka без порта", []string{"ALVEOLA_BUS__DRIVER=kafka", "ALVEOLA_KAFKA__BROKERS=kafka"}, true, "kafka.brokers[0]: ожидается адрес вида host:port"},
 		{"шина Kafka без TLS и SASL вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_SESSION__COOKIE_NAME=sid",
 			"ALVEOLA_BUS__DRIVER=kafka", "ALVEOLA_KAFKA__BROKERS=kafka:9093"}, true, "kafka.ca_file, kafka.credentials_dir: обязательны вне dev"},
+		{"шина Kafka без реестра схем вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_SESSION__COOKIE_NAME=sid",
+			"ALVEOLA_BUS__DRIVER=kafka", "ALVEOLA_KAFKA__BROKERS=kafka:9093", "ALVEOLA_KAFKA__CA_FILE=/ca.crt",
+			"ALVEOLA_KAFKA__CREDENTIALS_DIR=/creds"}, true, "kafka.schema_registry_url: обязательно вне dev"},
+		{"адрес реестра схем не http", []string{"ALVEOLA_KAFKA__SCHEMA_REGISTRY_URL=registry:8080"}, true, "kafka.schema_registry_url"},
 		{"автосоздание топиков вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_SESSION__COOKIE_NAME=sid",
 			"ALVEOLA_KAFKA__AUTO_CREATE_TOPICS=true"}, true, "kafka.auto_create_topics: только dev"},
 		{"издатель OIDC не URL", []string{"ALVEOLA_OIDC__ISSUER_URL=keycloak/realms/alveola", "ALVEOLA_OIDC__CLIENT_ID=alveola-bff"}, true, "oidc.issuer_url: ожидается абсолютный URL"},
@@ -280,6 +284,12 @@ func TestLoad_KafkaDev(t *testing.T) {
 	assert.Equal(t, []string{"localhost:9092", "localhost:9192"}, cfg.Kafka.Brokers)
 	assert.Empty(t, cfg.Kafka.CAFile)
 	assert.Empty(t, cfg.Kafka.CredentialsDir)
+	assert.Empty(t, cfg.Kafka.SchemaRegistryURL)
+
+	cfg, err = load(environ("ALVEOLA_BUS__DRIVER=kafka", "ALVEOLA_KAFKA__BROKERS=localhost:9092",
+		"ALVEOLA_KAFKA__SCHEMA_REGISTRY_URL=http://localhost:8081"))
+	require.NoError(t, err)
+	assert.Equal(t, "http://localhost:8081", cfg.Kafka.SchemaRegistryURL)
 }
 
 // Все нарушения перечисляются одной ошибкой.

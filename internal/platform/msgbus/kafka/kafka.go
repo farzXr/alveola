@@ -21,6 +21,7 @@ import (
 
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/msgbus/avro"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 )
@@ -75,6 +76,15 @@ type Options struct {
 	Producer string
 	// Outbox — параметры публикаторов outbox, которые запускает шина.
 	Outbox outbox.PublisherOptions
+	// Registry — реестр схем (R2.2.3): тело события пишется в Kafka
+	// двоичным Avro в формате Confluent с заголовком schema_id, читается по
+	// схеме записавшего. nil — тело JSON без schema_id (dev и тесты без
+	// реестра; вне dev конфигурация требует реестр). Читаются оба вида тела
+	// при любом значении: записи R2.2.2 и dev — JSON.
+	Registry Registry
+	// Catalog — Avro-схемы топиков; nil — каталог gen/avro, встроенный в
+	// бинарь. Используется только с Registry.
+	Catalog *avro.Catalog
 	// AutoCreateTopics — создавать недостающие топики (только dev: брокер
 	// compose с одним узлом). В кластере топики — ресурсы KafkaTopic
 	// (deploy/staging/kafka-topics.yaml), и недостающий топик подписки —
@@ -133,6 +143,8 @@ type Bus struct {
 	opts   Options
 	m      busMetrics
 	logger *slog.Logger
+	// schemas — кодирование Avro по реестру; nil — тело JSON (Options.Registry).
+	schemas *schemas
 	// fatal — отказ, при котором шина не может работать: брокер отверг
 	// права принципала. Run возвращает первую такую ошибку.
 	fatal chan error
@@ -157,7 +169,18 @@ func New(pool *pg.Pool, clk clock.Clock, opts Options) (*Bus, error) {
 	if err != nil {
 		return nil, err
 	}
+	var sc *schemas
+	if opts.Registry != nil {
+		catalog := opts.Catalog
+		if catalog == nil {
+			if catalog, err = avro.Embedded(); err != nil {
+				return nil, err
+			}
+		}
+		sc = newSchemas(catalog, opts.Registry)
+	}
 	return &Bus{
+		schemas:    sc,
 		pool:       pool,
 		clock:      clk,
 		opts:       opts,
@@ -412,17 +435,29 @@ func (b *Bus) cleanup(ctx context.Context) error {
 // busMetrics — показатели шины: те же имя и метки, что у внутрипроцессной
 // шины (alveola_msgbus_deliveries: consumer, outcome), — правила
 // deploy/monitoring/prometheus/bus.rules.yaml не меняются.
+//
+// alveola_msgbus_unknown_enum (consumer, topic, enum) — event_unknown_enum_total
+// 06-data-contracts.md, раздел 6.1, с префиксом показателей платформы
+// (00-conventions.md, раздел 13): символы перечислений, неизвестные схеме
+// читателя и заменённые UNKNOWN (R2.2.3).
 type busMetrics struct {
-	handled metric.Int64Counter
+	handled     metric.Int64Counter
+	unknownEnum metric.Int64Counter
 }
 
 func newBusMetrics(mp metric.MeterProvider) (busMetrics, error) {
-	handled, err := mp.Meter("alveola/internal/platform/msgbus").Int64Counter("alveola_msgbus_deliveries",
+	meter := mp.Meter("alveola/internal/platform/msgbus")
+	handled, err := meter.Int64Counter("alveola_msgbus_deliveries",
 		metric.WithDescription("Выполнения доставок событий подписчикам по исходу: processed, retry, failed, duplicate"))
 	if err != nil {
 		return busMetrics{}, err
 	}
-	return busMetrics{handled: handled}, nil
+	unknownEnum, err := meter.Int64Counter("alveola_msgbus_unknown_enum",
+		metric.WithDescription("Символы перечислений Avro, неизвестные схеме потребителя и заменённые UNKNOWN"))
+	if err != nil {
+		return busMetrics{}, err
+	}
+	return busMetrics{handled: handled, unknownEnum: unknownEnum}, nil
 }
 
 func (busMetrics) attrs(consumer, outcome string) metric.AddOption {

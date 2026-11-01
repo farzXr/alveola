@@ -1,0 +1,55 @@
+{
+  "type": "record",
+  "name": "DeviceCertificateRevoked",
+  "namespace": "alveola.device.v1",
+  "fields": [
+    {
+      "name": "device_id",
+      "type": "string"
+    },
+    {
+      "name": "tenant_id",
+      "type": "string",
+      "doc": "Организация, отозвавшая сертификат: устройство ей принадлежит"
+    },
+    {
+      "name": "reason",
+      "type": {
+        "type": "enum",
+        "name": "RevocationReason",
+        "symbols": [
+          "UNKNOWN",
+          "COMPROMISED",
+          "LOST",
+          "DECOMMISSIONED"
+        ],
+        "default": "UNKNOWN"
+      },
+      "doc": "COMPROMISED — устройство блокируется (BLOCKED, без организации) и его заводской сертификат запрещается: без этого устройство с похищенным заводским ключом прошло бы первичный выпуск заново (T-18c)"
+    },
+    {
+      "name": "revoked_serials",
+      "type": {
+        "type": "array",
+        "items": "string"
+      },
+      "doc": "Серийные номера отозванных сертификатов (hex)"
+    },
+    {
+      "name": "requested_by_user_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Пользователь организации, запросивший отзыв (актор USER): по событию журнал действий организации (ACTIVITY_LOG) запишет действие (R2.7.1)"
+    },
+    {
+      "name": "revoked_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

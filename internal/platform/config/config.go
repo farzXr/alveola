@@ -426,6 +426,12 @@ type Kafka struct {
 	// AutoCreateTopics — создавать недостающие топики (только dev: брокер
 	// compose). В кластере топики — ресурсы KafkaTopic (R2.2.1).
 	AutoCreateTopics bool `koanf:"auto_create_topics"`
+	// SchemaRegistryURL — реестр схем Apicurio Registry (R2.2.3;
+	// http://schema-registry.telemetry.svc:8080 в кластере): тело
+	// события в Kafka — Avro с заголовком schema_id; задача миграций
+	// регистрирует по нему схемы (alveola migrate schemas). Пусто — тело
+	// JSON без schema_id (только dev и тесты).
+	SchemaRegistryURL string `koanf:"schema_registry_url" validate:"omitempty,http_url"`
 }
 
 // RateLimit — ограничение частоты клиентского API Gateway (R1.3.11;

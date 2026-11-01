@@ -14,6 +14,7 @@ import (
 	"alveola/internal/platform/msgbus/kafka"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
+	"alveola/internal/platform/schemareg"
 )
 
 // EventBus — шина событий процесса serve: внутрипроцессная (R0.2.9) или
@@ -49,6 +50,15 @@ func newEventBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.
 	}
 	if cfg.Kafka.CredentialsDir != "" {
 		opts.Credentials = kafka.FileCredentials(cfg.Kafka.CredentialsDir)
+	}
+	// Реестр схем (R2.2.3): тело события — Avro с заголовком schema_id;
+	// схемы регистрирует задача миграций (alveola migrate schemas).
+	if cfg.Kafka.SchemaRegistryURL != "" {
+		reg, err := schemareg.New(cfg.Kafka.SchemaRegistryURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		opts.Registry = reg
 	}
 	return kafka.New(pool, clk, opts)
 }

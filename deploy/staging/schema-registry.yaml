@@ -1,0 +1,332 @@
+# Реестр схем (R2.2.3): Apicurio Registry 3.0.x (13a-technology-stack.md,
+# раздел 2), пространство имён telemetry (12-deployment-plan.md, раздел
+# 1.1), 2 экземпляра (там же, раздел 2: 100m/256Mi, предел 500m/512Mi).
+#
+# Хранилище — KafkaSQL: журнал изменений в топике kafkasql-journal
+# кластера alveola, у каждого экземпляра — копия состояния в памяти,
+# собранная чтением журнала с начала (своя группа потребителя на
+# экземпляр). Отдельной базы нет, экземпляры равноправны: отказ одного не
+# останавливает ни чтение, ни регистрацию. Восстановление — из журнала
+# (RF=3) и из репозитория: схемы — gen/avro, их регистрирует задача
+# миграций каждого выката (alveola migrate schemas; 04-sla.md, раздел 5).
+#
+# Глобальные правила — FULL_TRANSITIVE и VALIDITY=FULL (06-data-contracts.md,
+# раздел 6.1): реестр отвергает регистрацию схемы, несовместимой хотя бы с
+# одной прежней версией темы (угроза T-42, мера M-40). Те же правила — у
+# реестра шага 5 конвейера (testkit.Apicurio, make schema-check).
+#
+# Решение реализации: реестр без аутентификации, доступ ограничен сетевой
+# политикой (ниже) подами приложения — процесс serve только читает схемы,
+# регистрирует их только задача миграций, потому что шина не вызывает
+# регистрацию (internal/platform/msgbus/kafka/schema.go), а OIDC-клиент
+# реестра в Keycloak добавил бы в цепочку выката зависимость от Keycloak
+# ради разделения ролей между двумя видами подов одного выпуска. Удаление
+# артефактов через API у Apicurio 3.0 выключено по умолчанию.
+#
+# Подключение к Kafka — слушатель tls (9093) принципалом schema-registry
+# (SCRAM-SHA-512, пароль — Secret одноимённого KafkaUser, его пишет user
+# operator в этом же пространстве имён) с доверием CA кластера
+# (alveola-cluster-ca-cert). Параметры клиента Kafka задаёт файл
+# kafkasql.properties (ConfigMap ниже) с префиксом apicurio.kafka.common.:
+# встроенная настройка SASL реестра рассчитана только на OAUTHBEARER.
+# Клиент Kafka читает CA при запуске: после продления CA кластера
+# экземпляры перезапускает install.sh (хеш CA в аннотации шаблона пода
+# изменился), его и так повторяют после продления — ради копии CA
+# приложения (alveola-kafka).
+#
+# Метка istio.io/dataplane-mode: none не нужна: приложение обращается к
+# реестру по HTTP внутри кластера, а соединения с Kafka — TLS самого
+# клиента. Реестр в сетке, поэтому в его правилах вместе с портом
+# приложения открыт HBONE 15008: без него сетка рвёт соединение пода
+# приложения, и задача миграций падает с EOF.
+---
+# Журнал KafkaSQL: события изменений реестра, состояние — их полное
+# чтение, поэтому записи хранятся бессрочно (retention.ms=-1) и без
+# уплотнения (cleanup.policy=delete: ключи журнала — не идентификаторы
+# схем, уплотнение по ним теряло бы события). Один раздел — порядок
+# событий общий для всех тем.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: kafkasql-journal
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 1
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    cleanup.policy: delete
+    retention.ms: -1
+---
+# Снимки состояния KafkaSQL (apicurio.kafkasql.snapshots.topic): ссылки на
+# снимок ускоряют запуск экземпляра при длинном журнале.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: kafkasql-snapshots
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 1
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    cleanup.policy: delete
+    retention.ms: -1
+---
+# События реестра: Apicurio 3.0 в режиме KafkaSQL при каждом изменении
+# (регистрация схемы) пишет запись в топик registry-events, отключить это
+# настройкой нельзя, а отказ записи — ответ 500 на регистрацию (найдено на
+# k3d: testkit.Apicurio хранит всё в памяти и этого пути не проходит).
+# Читателей у топика нет, поэтому сутки хранения и один раздел.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: registry-events
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 1
+  replicas: 3
+  config:
+    min.insync.replicas: 2
+    retention.ms: 86400000
+---
+# Принципал реестра: журнал и снимки — чтение и запись; события реестра —
+# только запись; группы потребителей — префикс schema-registry- (у каждого
+# экземпляра своя группа: apicurio.kafkasql.consumer.group.id ниже). Других
+# топиков реестр не видит.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: schema-registry
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: kafkasql-journal
+          patternType: literal
+        operations: [Read, Write, Describe]
+      - resource:
+          type: topic
+          name: kafkasql-snapshots
+          patternType: literal
+        operations: [Read, Write, Describe]
+      - resource:
+          type: topic
+          name: registry-events
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: group
+          name: schema-registry-
+          patternType: prefix
+        operations: [Read]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: schema-registry
+  namespace: telemetry
+  labels:
+    app.kubernetes.io/name: schema-registry
+data:
+  # Подключается через QUARKUS_CONFIG_LOCATIONS. ${KAFKA_JAAS} — строка
+  # JAAS из Secret принципала (ключ sasl.jaas.config), подставляется из
+  # окружения при запуске. max.poll.interval.ms — срок ребаланса группы:
+  # Apicurio при запуске оставляет открытым консьюмер снимков в той же
+  # группе, что и журнал, и журнал ждёт его снятия. С пятью минутами по
+  # умолчанию выкат двух экземпляров не укладывается в 600 с install.sh.
+  kafkasql.properties: |
+    apicurio.kafka.common.security.protocol=SASL_SSL
+    apicurio.kafka.common.sasl.mechanism=SCRAM-SHA-512
+    apicurio.kafka.common.sasl.jaas.config=${KAFKA_JAAS}
+    apicurio.kafka.common.ssl.truststore.type=PEM
+    apicurio.kafka.common.ssl.truststore.location=/etc/kafka-ca/ca.crt
+    apicurio.kafka.common.ssl.endpoint.identification.algorithm=https
+    apicurio.kafkasql.consumer.group.id=schema-registry-${quarkus.uuid}
+    apicurio.kafkasql.consumer.max.poll.interval.ms=30000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: schema-registry
+  namespace: telemetry
+  labels:
+    app.kubernetes.io/name: schema-registry
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: schema-registry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: schema-registry
+      # Аннотацию alveola.ru/config-sha256 (хеш CA кластера Kafka и
+      # ConfigMap) ставит install.sh, её нет здесь: повторное применение
+      # файла её не сбрасывает и лишнего перезапуска не вызывает.
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      # Экземпляры на разных узлах: отказ узла не останавливает реестр.
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: schema-registry
+      containers:
+        - name: registry
+          image: apicurio/apicurio-registry:3.0.15
+          env:
+            - {name: APICURIO_STORAGE_KIND, value: kafkasql}
+            - {name: APICURIO_KAFKASQL_BOOTSTRAP_SERVERS, value: "alveola-kafka-bootstrap.telemetry.svc:9093"}
+            # Топики журнала — ресурсы KafkaTopic выше (автосоздание у
+            # брокеров выключено, и у принципала нет права Create).
+            - {name: APICURIO_KAFKASQL_TOPIC_AUTO_CREATE, value: "false"}
+            - {name: APICURIO_RULES_GLOBAL_COMPATIBILITY, value: FULL_TRANSITIVE}
+            - {name: APICURIO_RULES_GLOBAL_VALIDITY, value: FULL}
+            - {name: QUARKUS_CONFIG_LOCATIONS, value: /etc/apicurio/kafkasql.properties}
+            - name: KAFKA_JAAS
+              valueFrom: {secretKeyRef: {name: schema-registry, key: sasl.jaas.config}}
+            # Куча — половина предела памяти контейнера (run-java.sh).
+            - {name: JAVA_MAX_MEM_RATIO, value: "50"}
+          ports:
+            - {name: http, containerPort: 8080}
+          # Запуск JVM с пределом 500m и чтение журнала KafkaSQL — минуты, а
+          # не секунды, а ответ проверки под нагрузкой GC — дольше секунды
+          # по умолчанию: с пробами по умолчанию экземпляр перезапускался
+          # раньше, чем был готов (найдено на k3d). Проба запуска — до 10
+          # минут, живость — 2 минуты без ответа.
+          startupProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+          # Адрес снятого пода исчезает из правил Service с задержкой, а Quarkus
+          # по SIGTERM закрывает порт сразу: без паузы при выводе экземпляра
+          # часть запросов через Service обрывалась (4 из 60 на k3d).
+          lifecycle:
+            preStop:
+              exec:
+                command: [sleep, "10"]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/apicurio, readOnly: true}
+            - {name: kafka-ca, mountPath: /etc/kafka-ca, readOnly: true}
+            # Временные файлы Quarkus и снимков KafkaSQL.
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: schema-registry}
+        - name: kafka-ca
+          secret:
+            secretName: alveola-cluster-ca-cert
+            items:
+              - {key: ca.crt, path: ca.crt}
+        - name: tmp
+          emptyDir: {sizeLimit: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: schema-registry
+  namespace: telemetry
+  labels:
+    app.kubernetes.io/name: schema-registry
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: schema-registry
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: schema-registry
+  namespace: telemetry
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: schema-registry
+---
+# Входящие — только поды приложения (gateway): serve читает схемы, задача
+# миграций их регистрирует. Исходящие — DNS и слушатель tls Kafka (его
+# networkPolicyPeers пускают реестр, kafka.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: schema-registry
+  namespace: telemetry
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: schema-registry
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 8080
+        - port: 15008
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/kind: Kafka
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9093

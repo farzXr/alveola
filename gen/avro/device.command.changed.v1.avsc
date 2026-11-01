@@ -1,0 +1,70 @@
+{
+  "type": "record",
+  "name": "DeviceCommandChanged",
+  "namespace": "alveola.device.v1",
+  "fields": [
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "device_id",
+      "type": "string"
+    },
+    {
+      "name": "command_id",
+      "type": "string"
+    },
+    {
+      "name": "kind",
+      "type": {
+        "type": "enum",
+        "name": "CommandKind",
+        "symbols": [
+          "UNKNOWN",
+          "SET_TELEMETRY_INTERVAL",
+          "REQUEST_DIAGNOSTICS",
+          "REBOOT"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "state",
+      "type": {
+        "type": "enum",
+        "name": "CommandState",
+        "symbols": [
+          "UNKNOWN",
+          "ACCEPTED",
+          "PUBLISHED",
+          "APPLIED",
+          "FAILED",
+          "EXPIRED"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "telemetry_interval_sec",
+      "type": "int",
+      "doc": "Запрошенное (ACCEPTED) либо применённое устройством (APPLIED) значение"
+    },
+    {
+      "name": "failure_reason",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "SUPERSEDED, NOT_ACKNOWLEDGED либо код отказа устройства"
+    },
+    {
+      "name": "changed_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

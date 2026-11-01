@@ -170,6 +170,11 @@ func (c Config) crossRules() []string {
 		if c.App.Env != "dev" && (c.Kafka.CAFile == "" || c.Kafka.CredentialsDir == "") {
 			problems = append(problems, "kafka.ca_file, kafka.credentials_dir: обязательны вне dev при bus.driver=kafka")
 		}
+		// Тело события вне dev — Avro по реестру (R2.2.3): без реестра
+		// продюсер писал бы JSON без schema_id, мимо проверки схемы.
+		if c.App.Env != "dev" && c.Kafka.SchemaRegistryURL == "" {
+			problems = append(problems, "kafka.schema_registry_url: обязательно вне dev при bus.driver=kafka")
+		}
 	}
 	if c.Kafka.AutoCreateTopics && c.App.Env != "dev" {
 		problems = append(problems, "kafka.auto_create_topics: только dev — топики кластера задаёт kafka-topics.yaml")

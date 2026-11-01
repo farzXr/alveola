@@ -1,0 +1,72 @@
+{
+  "type": "record",
+  "name": "TelemetryRaw",
+  "namespace": "alveola.telemetry.v1",
+  "doc": "Сырое показание, как оно пришло с устройства. tenant_id отсутствует намеренно — см. раздел 2.1.",
+  "fields": [
+    {
+      "name": "device_id",
+      "type": "string",
+      "doc": "CN операционного сертификата, проставляется EMQX"
+    },
+    {
+      "name": "mqtt_client_id",
+      "type": "string"
+    },
+    {
+      "name": "received_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "Время приёма брокером — доверенное"
+    },
+    {
+      "name": "measured_at",
+      "type": [
+        "null",
+        {
+          "type": "long",
+          "logicalType": "timestamp-millis"
+        }
+      ],
+      "default": null,
+      "doc": "Время по часам устройства — недоверенное, может расходиться; null — часы устройства ещё не синхронизированы"
+    },
+    {
+      "name": "co2_ppm",
+      "type": "float"
+    },
+    {
+      "name": "temperature_c",
+      "type": "float"
+    },
+    {
+      "name": "humidity_pct",
+      "type": "float"
+    },
+    {
+      "name": "firmware_version",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "certificate_serial_hex",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Серийный номер клиентского сертификата, проставляется EMQX как user property. Нужен ResolveDevice для проверки, что предъявлен действующий сертификат, а не отозванный ранее. null допустим только в R0, где mTLS ещё не включён"
+    },
+    {
+      "name": "buffered",
+      "type": "boolean",
+      "default": false,
+      "doc": "true — показание выгружено из буфера устройства после потери связи (BR-22); используется, чтобы не порождать тревогу по устаревшему значению"
+    }
+  ]
+}

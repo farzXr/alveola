@@ -1,0 +1,210 @@
+{
+  "type": "record",
+  "name": "AlertEvent",
+  "namespace": "alveola.alert.v1",
+  "doc": "alert_id присваивается Monitoring & Rules и далее не переприсваивается (FR-22c).",
+  "fields": [
+    {
+      "name": "alert_id",
+      "type": "string"
+    },
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "seq",
+      "type": "long",
+      "doc": "Монотонный номер события внутри тревоги. Потребитель отбрасывает сообщение с seq не больше уже обработанного: равный номер — повторная доставка, меньший — переигранное старое событие (защита от переупорядочивания при переигрывании DLQ)"
+    },
+    {
+      "name": "occurred_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "AlertTriggered — момент срабатывания тревоги, у напоминаний тот же (получатель видит время тревоги, а не время напоминания; момент публикации — в конверте); AlertStateChanged — момент перехода"
+    },
+    {
+      "name": "payload",
+      "type": [
+        {
+          "type": "record",
+          "name": "AlertTriggered",
+          "fields": [
+            {
+              "name": "device_id",
+              "type": "string"
+            },
+            {
+              "name": "site_id",
+              "type": [
+                "null",
+                "string"
+              ],
+              "default": null,
+              "doc": "Площадка устройства на момент срабатывания — снимок (FR-57). Отбор получателей выполняется по ТЕКУЩЕЙ площадке устройства, см. authorization-model.md, раздел 1.1"
+            },
+            {
+              "name": "rule_id",
+              "type": [
+                "null",
+                "string"
+              ],
+              "default": null,
+              "doc": "null для системных тревог (потеря связи), у которых нет пользовательского правила"
+            },
+            {
+              "name": "kind",
+              "type": {
+                "type": "enum",
+                "name": "AlertKind",
+                "symbols": [
+                  "UNKNOWN",
+                  "THRESHOLD_BREACH",
+                  "DEVICE_OFFLINE"
+                ],
+                "default": "UNKNOWN"
+              }
+            },
+            {
+              "name": "severity",
+              "type": {
+                "type": "enum",
+                "name": "AlertSeverity",
+                "symbols": [
+                  "UNKNOWN",
+                  "INFO",
+                  "WARNING",
+                  "CRITICAL"
+                ],
+                "default": "UNKNOWN"
+              }
+            },
+            {
+              "name": "metric",
+              "type": [
+                "null",
+                {
+                  "type": "enum",
+                  "name": "AlertMetric",
+                  "symbols": [
+                    "UNKNOWN",
+                    "CO2_PPM",
+                    "TEMPERATURE_C",
+                    "HUMIDITY_PCT",
+                    "AQI"
+                  ],
+                  "default": "UNKNOWN"
+                }
+              ],
+              "default": null
+            },
+            {
+              "name": "value",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null
+            },
+            {
+              "name": "threshold",
+              "type": [
+                "null",
+                "double"
+              ],
+              "default": null,
+              "doc": "Порог правила на момент срабатывания — снимок: правило может быть изменено или удалено позже"
+            },
+            {
+              "name": "dedup_key",
+              "type": "string",
+              "doc": "tenant_id:device_id:rule_id:kind — ключ подавления ПОВТОРНОЙ ТРЕВОГИ внутри Monitoring & Rules. Ключом идемпотентности Notifications НЕ является: он одинаков у всех напоминаний одной тревоги и у нового инцидента после RESOLVED"
+            },
+            {
+              "name": "repeat_index",
+              "type": "int",
+              "default": 0,
+              "doc": "0 — первичное оповещение, >0 — напоминание по неподтверждённой тревоге"
+            },
+            {
+              "name": "offline_reason",
+              "type": [
+                "null",
+                "string"
+              ],
+              "default": null,
+              "doc": "Причина тревоги о потере связи (R1.2.5) — StatusReason события device.status.changed, на котором тревога создана: HEARTBEAT_TIMEOUT или NOT_RETURNED_AFTER_MAINTENANCE; null у тревоги по правилу"
+            }
+          ]
+        },
+        {
+          "type": "record",
+          "name": "AlertStateChanged",
+          "fields": [
+            {
+              "name": "state",
+              "type": {
+                "type": "enum",
+                "name": "AlertState",
+                "symbols": [
+                  "UNKNOWN",
+                  "FIRING",
+                  "ACKNOWLEDGED",
+                  "RESOLVED"
+                ],
+                "default": "UNKNOWN"
+              }
+            },
+            {
+              "name": "resolution",
+              "type": [
+                "null",
+                {
+                  "type": "enum",
+                  "name": "AlertResolution",
+                  "symbols": [
+                    "UNKNOWN",
+                    "RECOVERY_CONFIRMED",
+                    "MANUAL",
+                    "DEVICE_ONLINE",
+                    "DEVICE_UNBOUND",
+                    "RULE_DELETED"
+                  ],
+                  "default": "UNKNOWN"
+                }
+              ],
+              "default": null,
+              "doc": "Заполняется при переходе в RESOLVED"
+            },
+            {
+              "name": "actor_type",
+              "type": {
+                "type": "enum",
+                "name": "ActorType",
+                "symbols": [
+                  "UNKNOWN",
+                  "PLATFORM_OPERATOR",
+                  "USER",
+                  "SYSTEM"
+                ],
+                "default": "UNKNOWN"
+              },
+              "doc": "Кто выполнил переход. Пара actor_type + actor_id — то же описание актора, что в журнале аудита и в контрактах gRPC: одно понятие под одним именем"
+            },
+            {
+              "name": "actor_id",
+              "type": [
+                "null",
+                "string"
+              ],
+              "default": null,
+              "doc": "Не заполняется при actor_type = SYSTEM: переход выполнен автоматикой, и идентификатора пользователя за ним нет"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

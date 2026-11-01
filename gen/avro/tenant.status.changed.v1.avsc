@@ -1,0 +1,55 @@
+{
+  "type": "record",
+  "name": "TenantStatusChanged",
+  "namespace": "alveola.tenant.v1",
+  "fields": [
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "status",
+      "type": {
+        "type": "enum",
+        "name": "TenantStatus",
+        "symbols": [
+          "UNKNOWN",
+          "PENDING_VERIFICATION",
+          "TRIAL",
+          "ACTIVE",
+          "PENDING_PAYMENT",
+          "SUSPENDED_NONPAYMENT",
+          "BLOCKED_ADMIN",
+          "PENDING_DELETION"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "previous_status",
+      "type": "TenantStatus"
+    },
+    {
+      "name": "plan",
+      "type": {
+        "type": "enum",
+        "name": "Plan",
+        "symbols": [
+          "UNKNOWN",
+          "TRIAL",
+          "BASIC",
+          "PRO",
+          "ENTERPRISE"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "changed_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

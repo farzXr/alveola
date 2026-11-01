@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/twmb/franz-go/pkg/kgo"
 
+	"alveola/internal/platform/msgbus/avro"
 	"alveola/internal/platform/testkit"
 )
 
@@ -29,6 +31,11 @@ import (
 // telemetry.validated.v1 (outbox ingestion, принципал telemetry-ingestion),
 // тревога — alerts.events.v1 (outbox rules, принципал monitoring-rules),
 // письмо — подписка notification.alerts (принципал notifications).
+//
+// R2.2.3: схемы регистрирует alveola migrate schemas в реестре с правилами
+// кластера (FULL_TRANSITIVE), тела событий в Kafka — Avro в формате
+// Confluent с заголовком schema_id; потребители получают тот же JSON.
+// Тела реальных производителей (ingestion, rules) проходят схему контракта.
 func TestServe_KafkaBusEndToEnd(t *testing.T) {
 	a := setEnv(t)
 	broker := testkit.Kafka(t)
@@ -45,9 +52,14 @@ func TestServe_KafkaBusEndToEnd(t *testing.T) {
 	t.Setenv("ALVEOLA_BUS__DRIVER", "kafka")
 	t.Setenv("ALVEOLA_KAFKA__BROKERS", strings.Join(broker.SASLBrokers, ","))
 	t.Setenv("ALVEOLA_KAFKA__CREDENTIALS_DIR", creds)
+	t.Setenv("ALVEOLA_KAFKA__SCHEMA_REGISTRY_URL", testkit.Apicurio(t).URL)
 
 	ctx := context.Background()
 	var out strings.Builder
+	require.NoError(t, run(ctx, []string{"migrate", "schemas"}, &out))
+	assert.Contains(t, out.String(), "schemas: alerts.events.v1-value — схема ")
+	assert.Contains(t, out.String(), "schemas: telemetry.validated.v1-value — схема ")
+	out.Reset()
 	require.NoError(t, run(ctx, []string{"migrate", "clickhouse", "up"}, &out))
 	out.Reset()
 	require.NoError(t, run(ctx, []string{"tenant", "create", "--name", "Школа"}, &out))
@@ -103,6 +115,7 @@ func TestServe_KafkaBusEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	defer cl.Close()
 	headers := map[string]string{}
+	var value []byte
 	pctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	for headers["event_id"] != eventID && pctx.Err() == nil {
@@ -112,7 +125,7 @@ func TestServe_KafkaBusEndToEnd(t *testing.T) {
 				h[x.Key] = string(x.Value)
 			}
 			if h["event_id"] == eventID {
-				headers = h
+				headers, value = h, r.Value
 			}
 		})
 	}
@@ -120,6 +133,9 @@ func TestServe_KafkaBusEndToEnd(t *testing.T) {
 	assert.Equal(t, "alveola.alert.v1.AlertTriggered", headers["event_type"])
 	assert.Equal(t, tenantID, headers["tenant_id"])
 	assert.Equal(t, "alveola/"+version, headers["producer"])
+	id, _, framed := avro.Unframe(value)
+	require.True(t, framed, "тело — Avro в формате Confluent")
+	assert.Equal(t, strconv.Itoa(int(id)), headers["schema_id"], "schema_id — префикс тела")
 
 	// Показание тоже прошло через Kafka: доставка monitoring.readings.
 	var readings int

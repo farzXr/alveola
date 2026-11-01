@@ -1,0 +1,57 @@
+{
+  "type": "record",
+  "name": "DeviceHeartbeat",
+  "namespace": "alveola.device.v1",
+  "doc": "Отдельный признак живости с постоянным периодом 30 секунд (FR-18a). tenant_id отсутствует по той же причине, что в telemetry.raw: сертификат выдаётся до привязки.",
+  "fields": [
+    {
+      "name": "device_id",
+      "type": "string",
+      "doc": "CN операционного сертификата, проставляется EMQX"
+    },
+    {
+      "name": "sent_at",
+      "type": [
+        "null",
+        {
+          "type": "long",
+          "logicalType": "timestamp-millis"
+        }
+      ],
+      "default": null,
+      "doc": "Время по часам устройства — справочно; null — часы устройства ещё не синхронизированы"
+    },
+    {
+      "name": "received_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      },
+      "doc": "Опорное время: именно по нему вычисляется срок, после которого устройство считается потерявшим связь"
+    },
+    {
+      "name": "firmware_version",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
+    },
+    {
+      "name": "uptime_sec",
+      "type": [
+        "null",
+        "long"
+      ],
+      "default": null
+    },
+    {
+      "name": "rssi_dbm",
+      "type": [
+        "null",
+        "int"
+      ],
+      "default": null
+    }
+  ]
+}

@@ -368,7 +368,7 @@ spec:
 ---
 # --- gateway ---------------------------------------------------------------
 # Задача миграций чарта (хук pre-install, pre-upgrade; в ArgoCD — PreSync):
-# DNS, PostgreSQL, Permify (схема), ClickHouse. Политика подов приложения
+# DNS, PostgreSQL, Permify (схема), ClickHouse, реестр схем (R2.2.3). Политика подов приложения
 # из чарта (templates/networkpolicy.yaml) — обычный ресурс выпуска: при
 # первой установке она создаётся после хуков, и без этого разрешения
 # задача миграций упиралась бы в запрет исходящих, не разрешив даже имя
@@ -431,6 +431,16 @@ spec:
               clickhouse.altinity.com/chi: alveola
       ports:
         - port: 9000
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: schema-registry
+      ports:
+        - port: 8080
+        - port: 15008
 ---
 # Решатель ACME HTTP-01 (cert-manager, ClusterIssuer letsencrypt): под
 # cm-acme-http-solver-* создаётся в пространстве имён Ingress (gateway —
