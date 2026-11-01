@@ -32,7 +32,7 @@ make down              # остановить и удалить данные (т
 | PostgreSQL 17 | `postgres:17-alpine` | `localhost:5432`, база `alveola` | `postgres` / `DEV_PG_SUPERUSER_PASSWORD`; `alveola_owner` / `DEV_PG_OWNER_PASSWORD`; `alveola` / `DEV_PG_APP_PASSWORD` |
 | ClickHouse 25.3 | `clickhouse/clickhouse-server:25.3` | HTTP `localhost:8123`, native `localhost:9000`, база `telemetry` (таблицы — `make migrate`) | `DEV_CH_USER` / `DEV_CH_PASSWORD` |
 | Redis 8 | `redis:8-alpine` | `localhost:6379` | без пароля |
-| EMQX 5.8.6 | `emqx/emqx:5.8.6` | MQTT устройств `mqtts://localhost:8883` (только mTLS, R1.1.4), MQTT сервисов `localhost:1884`, панель <http://localhost:18083> | панель: `admin` / `DEV_EMQX_DASHBOARD_PASSWORD`; устройства — операционный сертификат (`go run ./test/devicesim`, `deploy/emqx/README.md`); сервисы — `deploy/emqx/auth-bootstrap.csv` |
+| EMQX 5.8.9 | `emqx/emqx:5.8.9` | MQTT устройств `mqtts://localhost:8883` (только mTLS, R1.1.4), MQTT сервисов `localhost:1884`, панель <http://localhost:18083> | панель: `admin` / `DEV_EMQX_DASHBOARD_PASSWORD`; устройства — операционный сертификат (`go run ./test/devicesim`, `deploy/emqx/README.md`); сервисы — `deploy/emqx/auth-bootstrap.csv` |
 | step-ca 0.30.2 | `smallstep/step-ca:0.30.2` | API <https://localhost:9443> (R1.1.1) | провизионер `alveola-provisioning`, ключ — `deploy/compose/pki/provisioner.key.json` |
 | Permify 1.7.4 | `ghcr.io/permify/permify:v1.7.4` | HTTP API <http://localhost:3476> (R1.3.1), хранилище — база `permify` того же PostgreSQL | ключ `DEV_PERMIFY_TOKEN`; владелец базы `permify` / `DEV_PERMIFY_DB_PASSWORD` |
 | Keycloak 26.3 | `quay.io/keycloak/keycloak:26.3` | <http://localhost:8180> | `DEV_KC_ADMIN_USER` / `DEV_KC_ADMIN_PASSWORD` |

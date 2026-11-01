@@ -565,6 +565,10 @@ test-integration: ## Шаг 11: модульные и интеграционны
 
 # --- Шаг 12. Tenant isolation -----------------------------------------
 
+.PHONY: test-emqx-cluster
+test-emqx-cluster: ## Тесты брокера deploy/emqx на кластере из трёх узлов (R2.3.1, нужен Docker)
+	ALVEOLA_TEST_EMQX_NODES=3 $(GO) test -tags=integration -count=1 -timeout 20m ./deploy/emqx/...
+
 .PHONY: test-isolation
 test-isolation: ## Шаг 12: обязательный набор изоляции тенантов (testcontainers, нужен Docker)
 	$(GO) test -race -tags=isolation ./test/isolation/...

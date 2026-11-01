@@ -1052,6 +1052,17 @@ if [[ "$(kubectl -n "$NS_DATA" get statefulset redis -o jsonpath='{.spec.service
     log "Redis: пересоздание StatefulSet для Sentinel (том data-redis-0 сохраняется)"
     kubectl -n "$NS_DATA" delete statefulset redis --wait=true
 fi
+
+# Переход с одного узла на кластер (R2.3.1): узел хранит своё имя в томе data,
+# с новым именем он с этим томом не запустится, а podManagementPolicy
+# StatefulSet неизменяем. Ценного в томе нет: учётные записи и ключи — из файлов
+# при старте, запреты живут минуты.
+if kubectl -n "$NS_DEVICES" get statefulset emqx -o yaml 2>/dev/null | grep -q 'emqx@127.0.0.1'; then
+    log "брокер: переход с одного узла на кластер"
+    kubectl -n "$NS_DEVICES" delete statefulset emqx --wait=true
+    kubectl -n "$NS_DEVICES" delete pvc data-emqx-0 --ignore-not-found
+fi
+
 log "манифесты ${MANIFESTS#"$ROOT"/}"
 kubectl apply -k "$MANIFESTS"
 

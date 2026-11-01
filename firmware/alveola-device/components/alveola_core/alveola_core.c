@@ -150,3 +150,8 @@ int alveola_heartbeat_json(char *buf, size_t size, int64_t sent_at_ms, const cha
     ok = ok && appendf(buf, size, &pos, "}");
     return ok ? (int)pos : -1;
 }
+
+bool alveola_connack_temporary(unsigned reason_code)
+{
+    return reason_code == 0x89U;
+}

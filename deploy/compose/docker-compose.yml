@@ -92,7 +92,7 @@ services:
     # (учётные записи встроенной базы, R0.3.3). Сертификат сервера
     # localhost и доверие к сертификатам устройств — PKI dev
     # (deploy/compose/pki, make dev-pki).
-    image: emqx/emqx:5.8.6
+    image: emqx/emqx:5.8.9@sha256:35b46f7aa7a0d51f3959e4344221ac5ec7f948b03e43099286b6c40a07bb393b
     environment:
       EMQX_NODE__NAME: emqx@127.0.0.1
       EMQX_DASHBOARD__DEFAULT_USERNAME: admin

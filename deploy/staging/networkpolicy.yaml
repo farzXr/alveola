@@ -735,6 +735,36 @@ spec:
       ports:
         - port: 18083
 ---
+# Кластер EMQX (R2.3.1): Erlang 4370 и RPC 5369 — только между узлами брокера.
+# Хранилища исключены из service mesh (ОВ-7), поэтому граница здесь: снаружи
+# этих портов не видно, а с cookie на них можно выполнить код на узле.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-emqx-cluster
+  namespace: devices
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: emqx
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: emqx
+      ports:
+        - port: 4370
+        - port: 5369
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: emqx
+      ports:
+        - port: 4370
+        - port: 5369
+---
 # EMQX: DNS; служебный слушатель приложения (gateway, порт ops 9090) —
 # авторизационный hook (R0.6.1), вебхук присутствия (R1.2.5) и список
 # отзыва сертификатов устройств http://alveola:9090/pki/device.crl

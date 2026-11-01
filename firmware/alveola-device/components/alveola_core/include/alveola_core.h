@@ -310,6 +310,11 @@ void alveola_buffer_pop(alveola_buffer_t *b);
 
 size_t alveola_buffer_count(const alveola_buffer_t *b);
 
+/* Код причины CONNACK временного отказа: 0x89 (сервер занят) — EMQX с 5.8.8
+ * отвечает им на повторное подключение, пока завершает прежнюю регистрацию
+ * клиента. Не отзыв: устройство подключается снова. 0x8A — запрет. */
+bool alveola_connack_temporary(unsigned reason_code);
+
 #ifdef __cplusplus
 }
 #endif

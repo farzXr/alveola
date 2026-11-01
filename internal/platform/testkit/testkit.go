@@ -17,13 +17,19 @@ const (
 	PostgresImage   = "postgres:17-alpine"
 	ClickHouseImage = "clickhouse/clickhouse-server:25.3"
 	RedisImage      = "redis:8-alpine"
-	EMQXImage       = "emqx/emqx:5.8.6"
-	KeycloakImage   = "quay.io/keycloak/keycloak:26.3"
-	MailpitImage    = "axllent/mailpit:latest"
+	// EMQXImage — по digest (R2.0.3): тот же образ в deploy/compose и
+	// deploy/staging/emqx.yaml, сверяет deploy/emqx/manifest_test.go.
+	EMQXImage     = "emqx/emqx:5.8.9@sha256:35b46f7aa7a0d51f3959e4344221ac5ec7f948b03e43099286b6c40a07bb393b"
+	KeycloakImage = "quay.io/keycloak/keycloak:26.3"
+	MailpitImage  = "axllent/mailpit:latest"
 	// RustFSImage — S3-совместимое хранилище dev и тестов (R1.2.1; тот же
 	// образ — в deploy/compose и учебном восстановлении R0.10.4).
 	RustFSImage = "rustfs/rustfs:1.0.1"
 )
+
+// EMQXVersion — версия брокера по решению ОВ-8 (R2.0.3): последняя сборка под
+// Apache 2.0, с 5.9 кластер требует лицензии.
+const EMQXVersion = "5.8.9"
 
 // startTimeout ограничивает запуск одного контейнера вместе с загрузкой
 // образа: первый прогон на чистой машине тянет образы по сети.

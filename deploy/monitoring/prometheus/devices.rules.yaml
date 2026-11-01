@@ -4,7 +4,7 @@
 # Источники:
 #   alveola_device_crl_age_seconds — возраст списка отзыва, который
 #     отдаёт точка публикации приложения (R1.1.5; crl.Publisher получает его
-#     у step-ca раз в 10 с). Возраст кэша самого EMQX 5.8.6 не публикует, а
+#     у step-ca раз в 10 с). Возраст кэша самого EMQX 5.8.9 не публикует, а
 #     кэш обновляется не чаще раза в минуту (13-runbook.md, 4.31);
 #   alveola_device_ca_expiry_timestamp_seconds{ca},
 #   alveola_device_certificates_active и _expiring — сроки центров набора

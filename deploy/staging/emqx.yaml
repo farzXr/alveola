@@ -1,13 +1,14 @@
-# EMQX staging — один узел (решение ОВ-8: 5.8.6), конфигурация — тот же
-# deploy/emqx, что в dev и тестах: слушатель устройств 8883 — только по
-# сертификату (R1.1.4: ACL, ограничение частоты) и слушатель сервисов 1884
-# (R0.3.3).
+# EMQX — кластер из трёх узлов (R2.3.1; решение ОВ-8, R2.0.3: 5.8.9, последняя
+# сборка под Apache 2.0, по digest), конфигурация — тот же deploy/emqx, что в
+# dev и тестах: слушатель устройств 8883 — только по сертификату (R1.1.4: ACL,
+# ограничение частоты) и слушатель сервисов 1884 (R0.3.3).
 #
 # Почему не официальный чарт emqx/emqx: он кладёт переменные emqxConfig в
 # ConfigMap (пароль панели оказался бы в ConfigMap — дефект по
 # 11-cicd-and-environments.md, раздел 5.1), а его Service не публикует
-# слушатель сервисов 1884. Кластер из трёх узлов
-# (R2.0.x) — EMQX Operator.
+# слушатель сервисов 1884. Почему не EMQX Operator: второй оператор ради трёх
+# переменных окружения и DNS-обнаружения; StatefulSet даёт устойчивые имена
+# узлов сам, а проверку версии делает deploy/emqx/manifest_test.go.
 #
 # ConfigMap emqx-config (emqx.conf, acl.conf) создаёт install.sh из
 # deploy/emqx; Secret emqx — тоже он. Сертификаты (R1.1.4): доверие к
@@ -23,7 +24,12 @@ metadata:
     app.kubernetes.io/name: emqx
 spec:
   serviceName: emqx-headless
-  replicas: 1
+  # Число узлов фиксировано (12-deployment-plan.md, раздел 3): расширение —
+  # ручное. Parallel: узел становится готовым, только войдя в кластер, а для
+  # этого соседи должны быть запущены; при OrderedReady первый ждал бы
+  # остальных, а они его.
+  replicas: 3
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app.kubernetes.io/name: emqx
@@ -36,6 +42,15 @@ spec:
         istio.io/dataplane-mode: none
     spec:
       automountServiceAccountToken: false
+      # Узлы — по зонам доступности: модель надёжности считает MQTT-звено
+      # как «1 из 3» (09-reliability-model.md).
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: emqx
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -45,15 +60,26 @@ spec:
           type: RuntimeDefault
       containers:
         - name: emqx
-          image: emqx/emqx:5.8.6
+          image: emqx/emqx:5.8.9@sha256:35b46f7aa7a0d51f3959e4344221ac5ec7f948b03e43099286b6c40a07bb393b
           env:
-            # Имя узла и cookie — для одного узла; с кластером (R2.0.x)
-            # имя выводится из DNS пода.
+            # Имя узла — из DNS пода: оно не меняется при пересоздании пода,
+            # а брокер хранит по нему своё состояние в томе data. Cookie —
+            # один на кластер, без него узел не войдёт.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
             - name: EMQX_NODE__NAME
-              value: emqx@127.0.0.1
+              value: emqx@$(POD_NAME).emqx-headless.devices.svc.cluster.local
             - name: EMQX_NODE__COOKIE
               valueFrom:
                 secretKeyRef: {name: emqx, key: node-cookie}
+            # Узлы находят друг друга по записям SRV сервиса emqx-headless.
+            - name: EMQX_CLUSTER__DISCOVERY_STRATEGY
+              value: dns
+            - name: EMQX_CLUSTER__DNS__NAME
+              value: emqx-headless.devices.svc.cluster.local
+            - name: EMQX_CLUSTER__DNS__RECORD_TYPE
+              value: srv
             - name: EMQX_DASHBOARD__DEFAULT_USERNAME
               value: admin
             - name: EMQX_DASHBOARD__DEFAULT_PASSWORD
@@ -84,16 +110,30 @@ spec:
             - {name: mqtts, containerPort: 8883}
             - {name: mqtt-internal, containerPort: 1884}
             - {name: dashboard, containerPort: 18083}
-          readinessProbe:
-            tcpSocket: {port: mqtt-internal}
+            - {name: ekka, containerPort: 4370}
+            - {name: rpc, containerPort: 5369}
+          # /status отвечает 200, когда приложения брокера запущены: порты
+          # MQTT открываются раньше, и балансировщик направил бы устройство на
+          # узел, который ещё не вошёл в кластер.
+          # Срок ответа 5 с вместо 1 с по умолчанию: при насыщении ЦП проба
+          # живости не должна перезапускать узел со всеми его сессиями.
+          startupProbe:
+            httpGet: {path: /status, port: dashboard}
             periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /status, port: dashboard}
+            periodSeconds: 5
+            timeoutSeconds: 5
           livenessProbe:
             httpGet: {path: /status, port: dashboard}
-            initialDelaySeconds: 30
             periodSeconds: 15
+            timeoutSeconds: 5
+          # 12-deployment-plan.md, раздел 3.
           resources:
-            requests: {cpu: 250m, memory: 512Mi}
-            limits: {cpu: "1", memory: 1Gi}
+            requests: {cpu: "1", memory: 2Gi}
+            limits: {cpu: "2", memory: 4Gi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -169,10 +209,29 @@ metadata:
     app.kubernetes.io/name: emqx
 spec:
   clusterIP: None
+  # Узел ищет соседей до того, как сам станет готовым.
+  publishNotReadyAddresses: true
   selector:
     app.kubernetes.io/name: emqx
   ports:
     - {name: mqtts, port: 8883}
+    - {name: ekka, port: 4370}
+    - {name: rpc, port: 5369}
+---
+# Обслуживание узла не должно оставлять брокер без кворума и уводить сразу два
+# узла из трёх.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: emqx
+  namespace: devices
+  labels:
+    app.kubernetes.io/name: emqx
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: emqx
 ---
 # Слушатель устройств 8883 — наружу, балансировщиком уровня 4 с пропуском
 # TLS без терминации (12-deployment-plan.md, раздел 1.2): сертификат

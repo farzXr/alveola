@@ -5,7 +5,7 @@
 // deploy/emqx/api-keys.bootstrap).
 //
 // Принудительного обновления кэша списка отзыва (BrokerControl.
-// RefreshCRLCache) у EMQX 5.8.6 нет — ни в HTTP API, ни в CLI; кэш
+// RefreshCRLCache) у EMQX 5.8.9 нет — ни в HTTP API, ни в CLI; кэш
 // обновляется по расписанию не чаще раза в минуту (deploy/emqx/emqx.conf).
 // Поэтому окно до обновления закрывает запрет идентификатора клиента со
 // сроком больше периода обновления: именно он, а не список, делает
@@ -121,7 +121,7 @@ func (c *Client) Online(ctx context.Context, clientID string) (bool, error) {
 
 // Kick разрывает активную сессию клиента clientID (DELETE
 // /clients/{clientid}). false — сессии не было (404 CLIENTID_NOT_FOUND):
-// не ошибка (10f/04, BrokerControl.Terminate). EMQX 5.8.6 разрывает сессию
+// не ошибка (10f/04, BrokerControl.Terminate). EMQX 5.8.9 разрывает сессию
 // уже при создании запрета (Ban), поэтому после запрета Kick обычно
 // отвечает false; он остаётся шагом 4 последовательности на случай, когда
 // запрет сессию не закрыл (другая версия брокера, гонка с

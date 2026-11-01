@@ -253,11 +253,18 @@ static void mqtt_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         break;
     case MQTT_EVENT_ERROR:
         /* Отказ — CONNACK с кодом причины (MQTT 5): 0x8A — идентификатор
-         * запрещён (сертификат отозван при отвязке, R1.1.5); отказ TLS
+         * запрещён (сертификат отозван при отвязке, R1.1.5); 0x89 — брокер
+         * ещё завершает прежнюю регистрацию клиента (EMQX с 5.8.8, R2.3.1):
+         * это не отзыв, клиент повторит подключение сам. Отказ TLS
          * «revoked certificate» — ошибка транспорта. */
         if (ev->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED) {
-            ESP_LOGE(TAG, "MQTT: брокер отверг подключение, код 0x%x — устройство отвязано либо сертификат отозван",
-                     ev->error_handle->connect_return_code);
+            if (alveola_connack_temporary((unsigned)ev->error_handle->connect_return_code)) {
+                ESP_LOGW(TAG, "MQTT: брокер временно занят, код 0x%x — подключение будет повторено",
+                         ev->error_handle->connect_return_code);
+            } else {
+                ESP_LOGE(TAG, "MQTT: брокер отверг подключение, код 0x%x — устройство отвязано либо сертификат отозван",
+                         ev->error_handle->connect_return_code);
+            }
         } else {
             ESP_LOGE(TAG, "MQTT: ошибка транспорта (TLS: сертификат отозван или истёк?)");
         }

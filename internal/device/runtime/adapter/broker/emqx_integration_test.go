@@ -18,7 +18,7 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(testkit.Main(m)) }
 
-// HTTP API EMQX 5.8.6 (R1.2.3): у топика без подписчика публикация
+// HTTP API EMQX 5.8.9 (R1.2.3): у топика без подписчика публикация
 // отвечает 202 с кодом 16 — «не доставлено»; после подписки устройства по
 // mTLS — 200, и устройство получает тело команды (QoS 1, без retain).
 func TestPublisher_DeliveredOnlyToSubscribedDevice(t *testing.T) {

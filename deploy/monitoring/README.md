@@ -162,11 +162,19 @@ scrape_configs:
       - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
         regex: alveola(-preview)?;ops
         action: keep
-  # Брокер: счётчик правила telemetry_received (deploy/emqx/emqx.conf).
+  # Брокер: счётчик правила telemetry_received (deploy/emqx/emqx.conf). С
+  # кластером (R2.3.1) опрашивается каждый узел, а не Service: счётчики у
+  # каждого узла свои, правила их суммируют, а через Service опрос попадал бы
+  # на случайный узел.
   - job_name: emqx
     metrics_path: /api/v5/prometheus/data_integration
-    static_configs:
-      - targets: ["emqx.devices.svc:18083"]
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [devices]}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: emqx;dashboard
+        action: keep
   # PostgreSQL: менеджер экземпляра CloudNativePG, порт metrics (9187) —
   # в том числе время последней копии Barman Cloud Plugin (AL-BACKUP-AGE).
   - job_name: cnpg
@@ -187,8 +195,13 @@ scrape_configs:
 ```yaml
   - job_name: emqx-stats
     metrics_path: /api/v5/prometheus/stats
-    static_configs:
-      - targets: ["emqx.devices.svc:18083"]
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [devices]}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: emqx;dashboard
+        action: keep
   - job_name: keycloak
     kubernetes_sd_configs:
       - role: pod

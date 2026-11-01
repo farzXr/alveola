@@ -122,6 +122,17 @@ static void test_heartbeat_json(void)
     CHECK(n > 0 && strcmp(buf, "{\"uptime_sec\":5}") == 0);
 }
 
+/* 0x89 — временный отказ (EMQX завершает прежнюю регистрацию клиента, R2.3.1):
+ * устройство подключается снова; 0x8A — запрет, 0x86 — неверные учётные
+ * данные: отказ по существу. */
+static void test_connack_temporary(void)
+{
+    CHECK(alveola_connack_temporary(0x89U));
+    CHECK(!alveola_connack_temporary(0x8AU));
+    CHECK(!alveola_connack_temporary(0x86U));
+    CHECK(!alveola_connack_temporary(0x00U));
+}
+
 /* Тесты выпуска и ротации — enroll_test.c (R1.1.7); обновления по
  * воздуху — ota_test.c (R1.2.2). */
 int enroll_tests(void);
@@ -138,6 +149,7 @@ int main(void)
     test_data_ready();
     test_telemetry_json();
     test_heartbeat_json();
+    test_connack_temporary();
     failures += enroll_tests();
     failures += ota_tests();
     failures += command_tests();

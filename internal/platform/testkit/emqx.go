@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse/paho.golang/paho"
 	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -202,22 +203,90 @@ func EMQX(t testing.TB) EMQXBroker {
 }
 
 func startEMQX() (EMQXBroker, error) {
+	if n := emqxNodes(); n > 1 {
+		c, err := startEMQXCluster(n)
+		if err != nil {
+			return EMQXBroker{}, err
+		}
+		return c.Nodes[0], nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	p, err := pkiOnce()
+	shared, err := newEMQXShared()
 	if err != nil {
 		return EMQXBroker{}, err
+	}
+	b, _, err := runEMQX(ctx, shared, map[string]string{"EMQX_NODE__NAME": "emqx@127.0.0.1"})
+	if err != nil {
+		return EMQXBroker{}, err
+	}
+	return b, waitEMQXService(ctx, b)
+}
+
+// waitEMQXService ждёт, пока слушатель 1884 примет учётную запись сервиса:
+// /status и открытый порт приходят раньше загрузки auth-bootstrap.csv, и
+// подключение в этот промежуток получает 0x87 «не авторизован».
+func waitEMQXService(ctx context.Context, b EMQXBroker) error {
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		err := emqxServiceLogin(ctx, b)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("брокер не принял учётную запись сервиса: %w", errors.Join(ctx.Err(), err))
+		case <-tick.C:
+		}
+	}
+}
+
+func emqxServiceLogin(ctx context.Context, b EMQXBroker) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", b.InternalAddr)
+	if err != nil {
+		return err
+	}
+	c := paho.NewClient(paho.ClientConfig{Conn: conn})
+	_, err = c.Connect(ctx, &paho.Connect{ClientID: "testkit-probe", CleanStart: true, KeepAlive: 30,
+		UsernameFlag: true, Username: b.ServiceUsername, PasswordFlag: true, Password: []byte(b.ServicePassword)})
+	if err != nil {
+		return errors.Join(err, conn.Close())
+	}
+	return c.Disconnect(&paho.Disconnect{})
+}
+
+// emqxShared — общее у узлов одного брокера: hook на машине теста.
+type emqxShared struct {
+	hook *authzHook
+	port int
+}
+
+func newEMQXShared() (*emqxShared, error) {
+	hook := &authzHook{}
+	port, err := startHook(hook)
+	if err != nil {
+		return nil, err
+	}
+	return &emqxShared{hook: hook, port: port}, nil
+}
+
+// runEMQX запускает контейнер брокера с конфигурацией deploy/emqx. env —
+// имя узла и обнаружение кластера, opts — сеть контейнера.
+func runEMQX(ctx context.Context, shared *emqxShared, env map[string]string,
+	opts ...testcontainers.ContainerCustomizer) (EMQXBroker, testcontainers.Container, error) {
+	p, err := pkiOnce()
+	if err != nil {
+		return EMQXBroker{}, nil, err
 	}
 
 	root, err := repoRoot()
 	if err != nil {
-		return EMQXBroker{}, err
+		return EMQXBroker{}, nil, err
 	}
-	hook := &authzHook{}
-	hookPort, err := startHook(hook)
-	if err != nil {
-		return EMQXBroker{}, err
-	}
+	hook, hookPort := shared.hook, shared.port
 	file := func(name string) testcontainers.ContainerFile {
 		return testcontainers.ContainerFile{
 			HostFilePath:      filepath.Join(root, "deploy", "emqx", name),
@@ -228,10 +297,10 @@ func startEMQX() (EMQXBroker, error) {
 	cert := func(name string) testcontainers.ContainerFile {
 		return testcontainers.ContainerFile{HostFilePath: p.File(name), ContainerFilePath: "/opt/emqx/etc/certs/" + name, FileMode: 0o644}
 	}
-	c, err := testcontainers.Run(ctx, EMQXImage,
+	customizers := append([]testcontainers.ContainerCustomizer{
 		testcontainers.WithExposedPorts("8883/tcp", "1884/tcp", "18083/tcp"),
+		testcontainers.WithEnv(env),
 		testcontainers.WithEnv(map[string]string{
-			"EMQX_NODE__NAME": "emqx@127.0.0.1",
 			// Авторизационный hook (R0.6.1) — сервер теста на машине, где
 			// запущен тест; адрес переопределяет значение dev из emqx.conf.
 			"EMQX_AUTHORIZATION__SOURCES__1__URL": "http://host.docker.internal:" + strconv.Itoa(hookPort) + "/broker/authz",
@@ -249,21 +318,24 @@ func startEMQX() (EMQXBroker, error) {
 		testcontainers.WithFiles(cert(PKIFileDeviceCA), cert(PKIFileServerCert), cert(PKIFileServerKey)),
 		// /status отвечает 200, когда узел запущен и принимает
 		// подключения; порты MQTT открываются раньше полной готовности.
-		testcontainers.WithWaitStrategy(
-			wait.ForHTTP("/status").WithPort("18083/tcp"),
-			wait.ForListeningPort("8883/tcp"),
-			wait.ForListeningPort("1884/tcp"),
+		// Узел кластера готов только после входа в него: приложения брокера
+		// перезапускаются. Срок — у контекста запуска, а не 60 с по умолчанию.
+		testcontainers.WithWaitStrategyAndDeadline(emqxClusterTimeout,
+			wait.ForHTTP("/status").WithPort("18083/tcp").WithStartupTimeout(emqxClusterTimeout),
+			wait.ForListeningPort("8883/tcp").WithStartupTimeout(emqxClusterTimeout),
+			wait.ForListeningPort("1884/tcp").WithStartupTimeout(emqxClusterTimeout),
 		),
-	)
+	}, opts...)
+	c, err := testcontainers.Run(ctx, EMQXImage, customizers...)
 	if c != nil {
 		registerStop(func(context.Context) error { return testcontainers.TerminateContainer(c) })
 	}
 	if err != nil {
-		return EMQXBroker{}, fmt.Errorf("контейнер %s: %w", EMQXImage, err)
+		return EMQXBroker{}, nil, fmt.Errorf("контейнер %s: %w", EMQXImage, err)
 	}
 	host, err := c.Host(ctx)
 	if err != nil {
-		return EMQXBroker{}, err
+		return EMQXBroker{}, nil, err
 	}
 	// Имя localhost — в сертификате сервера брокера (PKI теста).
 	if host == "127.0.0.1" {
@@ -278,15 +350,15 @@ func startEMQX() (EMQXBroker, error) {
 	}
 	device, err := addr("8883/tcp")
 	if err != nil {
-		return EMQXBroker{}, err
+		return EMQXBroker{}, nil, err
 	}
 	internal, err := addr("1884/tcp")
 	if err != nil {
-		return EMQXBroker{}, err
+		return EMQXBroker{}, nil, err
 	}
 	api, err := addr("18083/tcp")
 	if err != nil {
-		return EMQXBroker{}, err
+		return EMQXBroker{}, nil, err
 	}
 	return EMQXBroker{
 		BrokerURL:       "mqtts://" + device,
@@ -300,5 +372,5 @@ func startEMQX() (EMQXBroker, error) {
 		APISecret:       emqxAPISecret,
 		hook:            hook,
 		pki:             p,
-	}, nil
+	}, c, nil
 }
