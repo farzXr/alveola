@@ -1,0 +1,23 @@
+# Настройка gitleaks. Правила — стандартные. Исключения перечислены по файлам,
+# остальное дерево проверяется.
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "учебные и тестовые значения, настоящих секретов здесь нет"
+paths = [
+  # Документы задач: в выводах команд дословно приведены значения стенда
+  # разработки (admin:admin, токены localhost) и дайджест открытого ключа.
+  '''^docs/phases/phase\-f\-project\-management/implementation/R0\-mvp/R0\.1\-foundation/R0\.1\.4\-dev\-compose\.md$''',
+  '''^docs/phases/phase\-f\-project\-management/implementation/R0\-mvp/R0\.3\-walking\-skeleton/R0\.3\.3\-emqx\-token\-auth\.md$''',
+  '''^docs/phases/phase\-f\-project\-management/implementation/R1\-tech\-pilot/R1\.1\-pki\-mtls/R1\.1\.5\-revocation\-crl\.md$''',
+  '''^docs/phases/phase\-f\-project\-management/implementation/R1\-tech\-pilot/R1\.3\-authz\-sites/R1\.3\.1\-permify\-deploy\.md$''',
+  '''^docs/phases/phase\-f\-project\-management/implementation/R1\-tech\-pilot/R1\.3\-authz\-sites/R1\.3\.2\-outbox\-publishers\.md$''',
+  '''^docs/phases/phase\-f\-project\-management/implementation/R1\-tech\-pilot/R1\.3\-authz\-sites/R1\.3\.4\-authz\-drift\-metric\.md$''',
+  '''^docs/phases/phase\-f\-project\-management/implementation/R1\-tech\-pilot/R1\.7\-observability/R1\.7\.1\-grafana\-dashboard\.md$''',
+  '''^docs/phases/phase\-f\-project\-management/implementation/R1\-tech\-pilot/R1\.8\-supply\-chain\-release/R1\.8\.5\-ota\-pilot\-rollout\.md$''',
+  # Открытый ключ VAPID в тесте и учётные данные локального S3 тестового стенда.
+  '''^apps/web/src/pwa/resubscribe\.test\.ts$''',
+  '''^scripts/test-observability\.sh$''',
+]
