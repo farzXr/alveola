@@ -1,0 +1,133 @@
+# Модульные тесты правил моста (promtool test rules, make lint-alerts): оповещения
+# срабатывают при отказе и молчат в штатном потоке и там, где моста нет.
+rule_files:
+  - kafka-connect.rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # Штатная работа: всё RUNNING, отставания нет.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '0+100x20'
+      - series: 'kafka_connect_connector_status{connector="mqtt-bridge",status="running"}'
+        values: '1x20'
+      - series: 'kafka_connect_connector_task_status{connector="mqtt-bridge",task="0",status="running"}'
+        values: '1x20'
+      - series: 'kafka_consumergroup_lag{consumergroup="telemetry.ingestion",topic="telemetry.raw.v1",partition="0"}'
+        values: '10x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-CONNECT-STATE
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: AL-INGEST-LAG
+        exp_alerts: []
+
+  # R0–R1: Kafka нет, рядов моста нет — не инцидент.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-CONNECT-STATE
+        exp_alerts: []
+
+  # Задача упала: errors.tolerance none останавливает её, и она в FAILED.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_connect_connector_task_status{connector="mqtt-bridge",task="0",status="failed"}'
+        values: '1x20'
+      - series: 'kafka_connect_connector_task_status{connector="mqtt-bridge",task="1",status="running"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: AL-CONNECT-STATE
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: AL-CONNECT-STATE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: degraded
+              incident_severity: sev1
+            exp_annotations:
+              summary: Коннектор MQTT → Kafka не работает
+              description: 'Коннектор или его задача не в состоянии RUNNING, либо нет ни одной работающей задачи: показания не доходят до шины, а потеря на мосту непереигрываема (NFR-REL-1).'
+              runbook: "13-runbook.md, 4.7 «Kafka Connect: отказ воркера»"
+              public_summary: Приём показаний устройств нарушен. Ведутся работы по восстановлению.
+
+  # Коннектор на паузе: задачи при этом тоже не running.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_connect_connector_status{connector="mqtt-bridge",status="paused"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AL-CONNECT-STATE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: degraded
+              incident_severity: sev1
+            exp_annotations:
+              summary: Коннектор MQTT → Kafka не работает
+              description: 'Коннектор или его задача не в состоянии RUNNING, либо нет ни одной работающей задачи: показания не доходят до шины, а потеря на мосту непереигрываема (NFR-REL-1).'
+              runbook: "13-runbook.md, 4.7 «Kafka Connect: отказ воркера»"
+              public_summary: Приём показаний устройств нарушен. Ведутся работы по восстановлению.
+
+  # Все воркеры погибли: рядов моста нет, шина есть.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '0+100x20'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AL-CONNECT-STATE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: degraded
+              incident_severity: sev1
+            exp_annotations:
+              summary: Коннектор MQTT → Kafka не работает
+              description: 'Коннектор или его задача не в состоянии RUNNING, либо нет ни одной работающей задачи: показания не доходят до шины, а потеря на мосту непереигрываема (NFR-REL-1).'
+              runbook: "13-runbook.md, 4.7 «Kafka Connect: отказ воркера»"
+              public_summary: Приём показаний устройств нарушен. Ведутся работы по восстановлению.
+
+  # Отставание 1000 — порог не превышен; 1500 по двум разделам — оповещение
+  # после пяти минут.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag{consumergroup="telemetry.ingestion",topic="telemetry.raw.v1",partition="0"}'
+        values: '500x20'
+      - series: 'kafka_consumergroup_lag{consumergroup="telemetry.ingestion",topic="telemetry.raw.v1",partition="1"}'
+        values: '500x10 1000x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AL-INGEST-LAG
+        exp_alerts: []
+      - eval_time: 13m
+        alertname: AL-INGEST-LAG
+        exp_alerts: []
+      - eval_time: 17m
+        alertname: AL-INGEST-LAG
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Отставание конвейера приёма
+              description: 'Группа telemetry.ingestion отстаёт на 1500 сообщений (порог 1000): показания доходят до правил и истории с задержкой.'
+              runbook: 13-runbook.md, 4.20 «Отставание конвейера приёма»
+
+  # Другая группа той же темы не считается.
+  - interval: 1m
+    input_series:
+      - series: 'kafka_consumergroup_lag{consumergroup="other",topic="telemetry.raw.v1",partition="0"}'
+        values: '5000x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-INGEST-LAG
+        exp_alerts: []

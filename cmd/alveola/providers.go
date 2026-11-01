@@ -33,6 +33,7 @@ import (
 	"alveola/internal/device/runtime/adapter/brokerpresence"
 	runtimebus "alveola/internal/device/runtime/adapter/bus"
 	runtimecache "alveola/internal/device/runtime/adapter/cache"
+	"alveola/internal/device/runtime/adapter/heartbeats"
 	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
 	runtimerepo "alveola/internal/device/runtime/adapter/repo"
 	runtimeapp "alveola/internal/device/runtime/app"
@@ -105,6 +106,7 @@ import (
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
+	"alveola/internal/platform/msgbus/kafka"
 	"alveola/internal/platform/openbao"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/outbox"
@@ -123,6 +125,7 @@ import (
 	ingestioncache "alveola/internal/telemetry/ingestion/adapter/cache"
 	"alveola/internal/telemetry/ingestion/adapter/chsink"
 	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
+	"alveola/internal/telemetry/ingestion/adapter/rawkafka"
 	"alveola/internal/telemetry/ingestion/app/pipeline"
 	"alveola/internal/telemetry/ingestion/app/validate"
 	tenantjobs "alveola/internal/tenant/adapter/jobs"
@@ -827,9 +830,7 @@ func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus EventBus, store *run
 	if err := bus.Subscribe(runtimebus.NewRevocations(tracker).Subscription()); err != nil {
 		return nil, err
 	}
-	heartbeats, err := runtimemqtt.New(cfg.MQTT, tracker, runtimemqtt.Options{
-		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: logger,
-	})
+	heartbeats, err := newHeartbeats(cfg, tracker, clk, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -970,6 +971,13 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus EventBus, chConn driver.
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Bus.Driver == kafkaDriver {
+		// Показания приходят через мост (R2.2.5): позиция в шине — реальное
+		// смещение telemetry.raw.v1, счётчик в Redis не нужен.
+		return ingestionbus.NewRawConsumer(rawkafka.NewSource(func() (rawkafka.Reader, error) {
+			return openReader(cfg, "telemetry-ingestion", rawkafka.Topic, rawkafka.Group, false)
+		}), p, ingestionbus.DefaultRetry, tel.Logger), nil
+	}
 	// Позиция в шине для сверки с брокером (R0.6.4, AL-INGEST-LOSS).
 	position, err := ingestioncache.NewPosition(rdb, tel.MeterProvider, tel.Logger)
 	if err != nil {
@@ -983,6 +991,29 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus EventBus, chConn driver.
 		return nil, err
 	}
 	return ingestionbus.NewRawConsumer(src, p, ingestionbus.DefaultRetry, tel.Logger), nil
+}
+
+// newHeartbeats — подписчик признаков живости по bus.driver: подписчик MQTT
+// в процессе либо топик моста (R2.2.5).
+func newHeartbeats(cfg config.Config, tracker *liveness.Tracker, clk clock.Clock,
+	logger *slog.Logger) (interface{ Run(context.Context) error }, error) {
+	if cfg.Bus.Driver == kafkaDriver {
+		return heartbeats.New(func() (heartbeats.Reader, error) {
+			return openReader(cfg, "device-runtime", heartbeats.Topic, heartbeats.Group, true)
+		}, tracker, clk, logger), nil
+	}
+	return runtimemqtt.New(cfg.MQTT, tracker, runtimemqtt.Options{
+		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: logger,
+	})
+}
+
+// openReader — чтение топика моста MQTT → Kafka принципалом контекста.
+func openReader(cfg config.Config, principal, topic, group string, startAtEnd bool) (*kafka.Reader, error) {
+	opts, err := kafkaOptions(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return kafka.NewReader(opts, principal, topic, group, startAtEnd)
 }
 
 // rulesOutbox — исходящая таблица модуля monitoring (0030501_rules_schema.sql).

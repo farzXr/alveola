@@ -23,8 +23,8 @@
 # этот файл к брокеру testcontainers и проверяет отказ: Notifications не
 # читает telemetry.*.
 #
-# Принципал реестра схем (R2.2.3) — в schema-registry.yaml, рядом с его
-# топиками; Kafka Connect (R2.2.5) добавляется своей задачей.
+# Принципал реестра схем (R2.2.3) — в schema-registry.yaml, принципал моста
+# MQTT → Kafka (R2.2.5) — в kafka-connect.yaml: рядом со служебными топиками.
 ---
 # Telemetry Ingestion: конвейер приёма (telemetry.raw → telemetry.validated),
 # ClickHouse Sink и кэш привязок (группы telemetry.ingestion, ingestion.*).

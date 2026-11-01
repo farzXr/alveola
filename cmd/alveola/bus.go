@@ -17,6 +17,10 @@ import (
 	"alveola/internal/platform/schemareg"
 )
 
+// kafkaDriver — значение bus.driver: шина на Kafka (R2.2.2), входные потоки —
+// топики моста MQTT → Kafka (R2.2.5).
+const kafkaDriver = "kafka"
+
 // EventBus — шина событий процесса serve: внутрипроцессная (R0.2.9) или
 // Kafka (R2.2.2), по bus.driver. Модули получают из неё публикатор своей
 // исходящей таблицы и регистрируют подписки — объявления портов в app от
@@ -33,7 +37,7 @@ type EventBus interface {
 // newEventBus — шина по bus.driver.
 func newEventBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.FailedMessages,
 	logger *slog.Logger) (EventBus, error) {
-	if cfg.Bus.Driver != "kafka" {
+	if cfg.Bus.Driver != kafkaDriver {
 		return inproc.New(pool, clk, inproc.Options{DeadLetters: dlq, Logger: logger, MaxWorkers: cfg.Bus.MaxWorkers})
 	}
 	opts, err := kafkaOptions(cfg)

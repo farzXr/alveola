@@ -1,0 +1,50 @@
+# Правила моста MQTT → Kafka и конвейера приёма на Kafka (R2.2.5;
+# 07-slo-catalog.md, разделы 2.3 и 10).
+#
+# AL-CONNECT-STATE: состояние коннектора или задачи не RUNNING. Третье условие —
+# у шины Kafka нет ни одной работающей задачи: отказавшие воркеры не отдают
+# рядов, и первые два условия молчат как раз при полной остановке моста. Смещение
+# telemetry.raw здесь — признак того, что шина Kafka вообще развёрнута: на R0–R1
+# моста нет, и молчание рядов моста не инцидент. for: 2m — переходное состояние
+# на время перераспределения задач (на отказе воркера — до 30 с,
+# scheduled.rebalance.max.delay.ms) не тревога.
+#
+# AL-INGEST-LAG: отставание группы конвейера приёма выше 1000 сообщений
+# (раздел 10). for: 5m — короткий всплеск после перезапуска реплик конвейер
+# догоняет сам.
+groups:
+  - name: alveola-kafka-connect
+    interval: 1m
+    rules:
+      - alert: AL-CONNECT-STATE
+        expr: |
+          sum(kafka_connect_connector_status{status!="running"}) > 0
+            or sum(kafka_connect_connector_task_status{status!="running"}) > 0
+            or (
+              count(kafka_topic_partition_current_offset{topic="telemetry.raw.v1"}) > 0
+                unless on () count(kafka_connect_connector_task_status{status="running"}) > 0
+            )
+        for: 2m
+        labels:
+          severity: critical
+          status_page: degraded
+          incident_severity: sev1
+        annotations:
+          summary: Коннектор MQTT → Kafka не работает
+          description: >-
+            Коннектор или его задача не в состоянии RUNNING, либо нет ни одной
+            работающей задачи: показания не доходят до шины, а потеря на мосту
+            непереигрываема (NFR-REL-1).
+          runbook: "13-runbook.md, 4.7 «Kafka Connect: отказ воркера»"
+          public_summary: Приём показаний устройств нарушен. Ведутся работы по восстановлению.
+      - alert: AL-INGEST-LAG
+        expr: sum(kafka_consumergroup_lag{consumergroup="telemetry.ingestion",topic="telemetry.raw.v1"}) > 1000
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Отставание конвейера приёма
+          description: >-
+            Группа telemetry.ingestion отстаёт на {{ $value }} сообщений (порог
+            1000): показания доходят до правил и истории с задержкой.
+          runbook: 13-runbook.md, 4.20 «Отставание конвейера приёма»

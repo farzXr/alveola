@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eclipse/paho.golang/paho"
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,6 +27,7 @@ import (
 // каталога, как в кластере. Запуск проходит проверку прав всех подписок
 // монолита (отказ брокера — ошибка запуска), затем сквозной путь
 // «показание → тревога → письмо» идёт через Kafka: показание —
+// telemetry.raw.v1 (группа telemetry.ingestion, R2.2.5), затем
 // telemetry.validated.v1 (outbox ingestion, принципал telemetry-ingestion),
 // тревога — alerts.events.v1 (outbox rules, принципал monitoring-rules),
 // письмо — подписка notification.alerts (принципал notifications).
@@ -80,17 +80,17 @@ func TestServe_KafkaBusEndToEnd(t *testing.T) {
 	}()
 	time.Sleep(2 * time.Second)
 
-	client := paho.NewClient(paho.ClientConfig{Conn: testkit.EMQX(t).DialDevice(t, deviceID)})
-	ack, err := client.Connect(t.Context(), &paho.Connect{ClientID: deviceID, CleanStart: true, KeepAlive: 30})
-	require.NoError(t, err)
-	require.Equal(t, byte(0), ack.ReasonCode)
-	defer func() { assert.NoError(t, client.Disconnect(&paho.Disconnect{})) }()
 	token := adminWithCO2Rule(t, a, tenantID, deviceID)
 	require.NotEmpty(t, token)
-	resp, err := client.Publish(t.Context(), &paho.Publish{Topic: "devices/" + deviceID + "/telemetry", QoS: 1,
-		Payload: []byte(`{"co2_ppm":1200,"temperature_c":22,"humidity_pct":50}`)})
+	// R2.2.5: при шине Kafka приложение не подписано на брокер MQTT, показание
+	// приходит записью моста — ключ топик MQTT, тело байты устройства (сам мост
+	// проверяет deploy/kafka-connect/bridge_integration_test.go).
+	bridge, err := kgo.NewClient(kgo.SeedBrokers(broker.Brokers...))
 	require.NoError(t, err)
-	require.Equal(t, byte(0), resp.ReasonCode)
+	defer bridge.Close()
+	require.NoError(t, bridge.ProduceSync(t.Context(), &kgo.Record{Topic: "telemetry.raw.v1",
+		Key:   []byte("devices/" + deviceID + "/telemetry"),
+		Value: []byte(`{"co2_ppm":1200,"temperature_c":22,"humidity_pct":50}`)}).FirstErr())
 
 	msgs := a.mail.WaitFor(t, memberEmail(t, a, tenantID), 1, 60*time.Second)
 	assert.Equal(t, "[Alveola] Предупреждение: CO₂ 1200 ppm — порог 1000 ppm", msgs[0].Subject)

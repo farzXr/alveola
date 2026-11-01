@@ -95,9 +95,10 @@ spec:
           type: scram-sha-512
         # Входящие на слушатель клиентов (политику генерирует оператор):
         # поды приложения в gateway (до выделения сервисов R2.5 — один
-        # монолит) и реестр схем (R2.2.3, schema-registry.yaml). Межузловые
-        # порты 9090/9091 оператор открывает только узлам Kafka, entity
-        # operator и самому оператору.
+        # монолит), реестр схем (R2.2.3, schema-registry.yaml) и воркеры
+        # моста MQTT → Kafka (R2.2.5, чарт deploy/helm/kafka-connect).
+        # Межузловые порты 9090/9091 оператор открывает только узлам Kafka,
+        # entity operator, экспортёру и самому оператору.
         networkPolicyPeers:
           - namespaceSelector:
               matchLabels:
@@ -108,6 +109,10 @@ spec:
           - podSelector:
               matchLabels:
                 app.kubernetes.io/name: schema-registry
+          - podSelector:
+              matchLabels:
+                strimzi.io/cluster: mqtt-bridge
+                strimzi.io/kind: KafkaConnect
     authorization:
       type: simple
     config:
@@ -128,6 +133,21 @@ spec:
       # Потребитель читает с реплики своей зоны (client.rack), а не только
       # с лидера: межзонный трафик дороже внутризонного.
       replica.selector.class: org.apache.kafka.common.replica.RackAwareReplicaSelector
+  # Экспортёр смещений и отставания (R2.2.5): прирост смещения telemetry.raw —
+  # «в шине» сверки US-403 (kafka_topic_partition_current_offset,
+  # AL-INGEST-LOSS), отставание группы конвейера — AL-INGEST-LAG. Только
+  # эти ряды: число рядов экспортёра растёт с числом разделов и групп.
+  kafkaExporter:
+    topicRegex: telemetry\.raw\.v1
+    groupRegex: telemetry\.ingestion
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {memory: 128Mi}
+    template:
+      pod:
+        metadata:
+          labels:
+            istio.io/dataplane-mode: none
   entityOperator:
     # Топики — ресурсы KafkaTopic, принципалы — KafkaUser; оба
     # оператора следят за пространством имён кластера (telemetry).
@@ -221,3 +241,42 @@ spec:
     - ports:
         - port: 443
         - port: 6443
+---
+# Экспортёр (R2.2.5): исходящие — DNS и порт репликации 9091 (входящие на него
+# открывает политика оператора); входящие — опрос Prometheus, порт 9404.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-kafka-exporter
+  namespace: telemetry
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/cluster: alveola
+      strimzi.io/name: alveola-kafka-exporter
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+      ports:
+        - port: 9404
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9091

@@ -720,6 +720,18 @@ spec:
       ports:
         - port: 1884
         - port: 18083
+    # Слушатель сервисов — воркеры моста MQTT → Kafka (R2.2.5): при шине
+    # Kafka подписчик телеметрии и признаков живости — они, а не приложение.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: mqtt-bridge
+              strimzi.io/kind: KafkaConnect
+      ports:
+        - port: 1884
     # Слушатель устройств (mTLS, R1.1.4) — от балансировщика; источники
     # ограничены на самом балансировщике (loadBalancerSourceRanges), здесь
     # адрес клиента после балансировщика неизвестен заранее.

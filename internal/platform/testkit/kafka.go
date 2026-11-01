@@ -35,6 +35,7 @@ const (
 	kafkaPlainPort      = "9092/tcp" // PLAINTEXT, суперпользователь ANONYMOUS
 	kafkaSASLPort       = "9094/tcp" // SASL_PLAINTEXT, SCRAM-SHA-512, проверка ACL
 	kafkaControllerPort = "9093"     // контроллер KRaft, только внутри контейнера
+	kafkaContainerPort  = "9095/tcp" // PLAINTEXT для других контейнеров (Kafka Connect, R2.2.5)
 )
 
 // KafkaBroker — брокер Kafka, общий для всех тестов пакета. Логического
@@ -54,6 +55,10 @@ type KafkaBroker struct {
 	Brokers []string
 	// SASLBrokers — адреса слушателя SCRAM-SHA-512, host:port.
 	SASLBrokers []string
+	// ContainerBrokers — адреса слушателя без аутентификации для контейнеров:
+	// брокер объявляет клиентам адрес, а localhost машины теста из другого
+	// контейнера недоступен (host.docker.internal:port).
+	ContainerBrokers []string
 }
 
 // Admin возвращает административный клиент суперпользователя (слушатель
@@ -111,6 +116,22 @@ func (b KafkaBroker) CreateTopics(t testing.TB, partitions int32, topics ...stri
 	}
 }
 
+// CreateCompactedTopics создаёт топики с уплотнением журнала: топики
+// конфигурации Kafka Connect. Автосоздания у брокера нет.
+func (b KafkaBroker) CreateCompactedTopics(t testing.TB, topics ...string) {
+	t.Helper()
+	compact := "compact"
+	resp, err := b.Admin(t).CreateTopics(t.Context(), 1, 1, map[string]*string{"cleanup.policy": &compact}, topics...)
+	if err != nil {
+		t.Fatalf("testkit: создание топиков %v: %v", topics, err)
+	}
+	for _, r := range resp {
+		if r.Err != nil && !strings.Contains(r.Err.Error(), "TOPIC_ALREADY_EXISTS") {
+			t.Fatalf("testkit: создание топика %s: %v", r.Topic, r.Err)
+		}
+	}
+}
+
 var kafkaStart = sync.OnceValues(startKafka)
 
 // Kafka возвращает брокер Kafka пакета, запуская его при первом вызове.
@@ -136,7 +157,7 @@ func startKafka() (KafkaBroker, error) {
 	defer cancel()
 
 	c, err := testcontainers.Run(ctx, KafkaImage,
-		testcontainers.WithExposedPorts(kafkaPlainPort, kafkaSASLPort),
+		testcontainers.WithExposedPorts(kafkaPlainPort, kafkaSASLPort, kafkaContainerPort),
 		testcontainers.WithEntrypoint("sh", "-c"),
 		testcontainers.WithCmd(kafkaStarter),
 		testcontainers.WithEnv(map[string]string{
@@ -147,8 +168,8 @@ func startKafka() (KafkaBroker, error) {
 			"KAFKA_CONTROLLER_QUORUM_VOTERS":       "1@localhost:" + kafkaControllerPort,
 			"KAFKA_CONTROLLER_LISTENER_NAMES":      "CONTROLLER",
 			"KAFKA_INTER_BROKER_LISTENER_NAME":     "PLAINTEXT",
-			"KAFKA_LISTENERS":                      "PLAINTEXT://:9092,CONTROLLER://:" + kafkaControllerPort + ",SASL://:9094",
-			"KAFKA_LISTENER_SECURITY_PROTOCOL_MAP": "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,SASL:SASL_PLAINTEXT",
+			"KAFKA_LISTENERS":                      "PLAINTEXT://:9092,CONTROLLER://:" + kafkaControllerPort + ",SASL://:9094,CONTAINER://:9095",
+			"KAFKA_LISTENER_SECURITY_PROTOCOL_MAP": "PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,SASL:SASL_PLAINTEXT,CONTAINER:PLAINTEXT",
 			"KAFKA_SASL_ENABLED_MECHANISMS":        "SCRAM-SHA-512",
 			// listener.name.sasl.scram-sha-512.sasl.jaas.config: в образе
 			// «___» переменной — дефис имени параметра, «_» — точка.
@@ -187,7 +208,21 @@ func startKafka() (KafkaBroker, error) {
 	if err != nil {
 		return KafkaBroker{}, err
 	}
-	return KafkaBroker{Brokers: []string{plain}, SASLBrokers: []string{sasl}}, nil
+	other, err := containerAddr(ctx, c)
+	if err != nil {
+		return KafkaBroker{}, err
+	}
+	return KafkaBroker{Brokers: []string{plain}, SASLBrokers: []string{sasl}, ContainerBrokers: []string{other}}, nil
+}
+
+// containerAddr — адрес слушателя для других контейнеров: порт, опубликованный
+// на машине, по имени машины из контейнера.
+func containerAddr(ctx context.Context, c testcontainers.Container) (string, error) {
+	p, err := c.MappedPort(ctx, kafkaContainerPort)
+	if err != nil {
+		return "", err
+	}
+	return "host.docker.internal:" + p.Port(), nil
 }
 
 // advertiseKafka записывает в контейнер адреса слушателей, по которым
@@ -202,7 +237,11 @@ func advertiseKafka(ctx context.Context, c testcontainers.Container) error {
 	if err != nil {
 		return err
 	}
-	advertised := "PLAINTEXT://" + plain + ",SASL://" + sasl
+	other, err := containerAddr(ctx, c)
+	if err != nil {
+		return err
+	}
+	advertised := "PLAINTEXT://" + plain + ",SASL://" + sasl + ",CONTAINER://" + other
 	return c.CopyToContainer(ctx, []byte(advertised), "/tmp/advertised", 0o644)
 }
 

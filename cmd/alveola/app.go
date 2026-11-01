@@ -55,7 +55,9 @@ type NotificationJobs struct{ *jobs.Client }
 // подписчик признаков живости и обход индекса присутствия с засевом.
 // Подписка на device.binding.changed — у шины.
 type DeviceRuntime struct {
-	Heartbeats *runtimemqtt.Subscriber
+	// Heartbeats — подписчик признаков живости: MQTT в процессе либо топик
+	// device.heartbeat.v1 моста при bus.driver=kafka (R2.2.5).
+	Heartbeats interface{ Run(context.Context) error }
 	// Acks — подписчик подтверждений команд (R1.2.3).
 	Acks    *runtimemqtt.AckSubscriber
 	Sweeper *liveness.Sweeper

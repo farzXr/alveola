@@ -1,0 +1,2 @@
+# Профиль prod: значения по умолчанию чарта, файл нужен install.sh (BACKUP_ENV).
+environment: prod

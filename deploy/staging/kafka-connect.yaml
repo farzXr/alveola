@@ -1,0 +1,100 @@
+# Мост MQTT → Kafka (R2.2.5): служебные топики и принципал Kafka Connect. Воркеры
+# и коннекторы — чарт deploy/helm/kafka-connect (его ставит install.sh: образ и
+# число воркеров зависят от окружения).
+#
+# Топики работы воркеров — конфигурация, смещения, состояние: поэтому при
+# отказе воркера оставшиеся забирают его задачи. Connect требует уплотнения
+# (cleanup.policy=compact) и сам такие топики не создаёт: автосоздание у
+# брокеров выключено, а права Create принципалу не нужны. Разделов — как в
+# значениях Connect по умолчанию: один у конфигурации (порядок записей важен),
+# 25 у смещений, 5 у состояния. RF=3 и min.insync.replicas=2 — как у шины.
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: connect.configs
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 1
+  replicas: 3
+  config:
+    cleanup.policy: compact
+    min.insync.replicas: 2
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: connect.offsets
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 25
+  replicas: 3
+  config:
+    cleanup.policy: compact
+    min.insync.replicas: 2
+---
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata:
+  name: connect.status
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  partitions: 5
+  replicas: 3
+  config:
+    cleanup.policy: compact
+    min.insync.replicas: 2
+---
+# Запись только в топики, которые наполняет мост: читать показания ему незачем
+# (NFR-SEC-2). Пароль — Secret одноимённого принципала; приложению он не
+# выдаётся (install.sh, Secret alveola-kafka). Шаг 6 набора изоляции читает этот
+# файл вместе с kafka-users.yaml.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaUser
+metadata:
+  name: kafka-connect
+  namespace: telemetry
+  labels:
+    strimzi.io/cluster: alveola
+spec:
+  authentication:
+    type: scram-sha-512
+  authorization:
+    type: simple
+    acls:
+      - resource:
+          type: topic
+          name: telemetry.raw.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.heartbeat.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: connect.configs
+          patternType: literal
+        operations: [Read, Write, Describe, DescribeConfigs]
+      - resource:
+          type: topic
+          name: connect.offsets
+          patternType: literal
+        operations: [Read, Write, Describe, DescribeConfigs]
+      - resource:
+          type: topic
+          name: connect.status
+          patternType: literal
+        operations: [Read, Write, Describe, DescribeConfigs]
+      - resource:
+          type: group
+          name: kafka-connect
+          patternType: literal
+        operations: [Read]

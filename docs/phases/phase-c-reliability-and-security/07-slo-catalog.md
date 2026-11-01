@@ -1,7 +1,7 @@
 # Каталог SLO по сервисам
 
 **Проект:** Alveola
-**Версия документа:** 1.8
+**Версия документа:** 1.9
 **Связанные документы:** `04-sla.md`, `03-srs.md` (NFR-PERF, NFR-AVAIL, NFR-REL, NFR-SEC-7), `09-reliability-model.md`, `13-runbook.md`
 
 ---
@@ -107,8 +107,7 @@ Prometheus с именем не из реестра, с меткой `severity`,
 аннотацией `runbook`, называющей другой плейбук, — дефект. Обратная
 полнота проверяется с R1.7.3: у каждого идентификатора реестра — правило в
 `deploy/monitoring/prometheus`, кроме оповещений компонентов, которых на
-R0–R1 нет (`AL-INGEST-LAG`, `AL-CONNECT-STATE`, `AL-CH-SINK-LAG` — Kafka и
-Kafka Connect; `AL-KAFKA-*`; `AL-RMQ-QUORUM`; `AL-BAO-SEALED`); у каждого плейбука — строка таблицы 3.1 (оповещение либо
+R0–R1 нет (`AL-CH-SINK-LAG` — Kafka; `AL-KAFKA-*`; `AL-RMQ-QUORUM`; `AL-BAO-SEALED`); у каждого плейбука — строка таблицы 3.1 (оповещение либо
 решение человека). Источники R0–R1 — в комментариях файлов правил и в
 вариантах R0–R1 плейбуков.
 
@@ -322,7 +321,7 @@ Rules (решение Р-11), Tenant отдаёт только числовой 
 |---|---|---|---|
 | Задержка обработки сообщения (от `telemetry.raw` до публикации `telemetry.validated`) P95 | `histogram_quantile(0.95, ingestion_process_seconds_bucket)` | ≤ 1 с | Первое звено пути тревоги |
 | Доступность | `avg_over_time(up{job="ingestion"}[30d])` | ≥ 99,95 % | Последовательное звено пути тревоги |
-| Отставание группы потребителей `telemetry.raw` | `kafka_consumergroup_lag{group="ingestion"}` | ≤ 1000 сообщений | Прямой признак отставания конвейера |
+| Отставание группы потребителей `telemetry.raw` | `kafka_consumergroup_lag{consumergroup="telemetry.ingestion"}` | ≤ 1000 сообщений | Прямой признак отставания конвейера |
 | Доля сообщений, попавших в DLQ | `rate(dlq_produced_total) / rate(messages_consumed_total)` | < 0,1 % | — |
 | Полнота DLQ: ни одно отклонённое сообщение не теряется молча | `rate(rejected_total) == rate(dlq_produced_total)` | равенство | NFR-REL-2 |
 | Коэффициент попаданий кэша `ResolveDevice` | `rate(cache_hit_total)/(rate(cache_hit_total)+rate(cache_miss_total))` | ≥ 99 % | Иначе Device Identity получает нагрузку, равную потоку телеметрии |
@@ -773,3 +772,4 @@ P95 записи в ClickHouse 0,94 с и P95 чтения интерфейса 
 | 1.6 | 2026-10-25. R1.8.2: реестр — `AL-WAL-ARCHIVE` (свежесть архива журнала предзаписи PostgreSQL); раздел 17 — показатель архива в строке «Резервное копирование»; раздел 17.1 — первый показатель RPO заявлен: источник `cnpg_pg_stat_archiver_seconds_since_last_archival` и очередь `cnpg_collector_pg_wal_archive_status{value="ready"}`, `archive_timeout` 5 мин, порог оповещения 30 мин, право экспортёра метрик (миграция 1070301) |
 | 1.7 | 2026-10-25. Решения этапа R2.0 — R2.0.4: SLO PostgreSQL 99,96 % и произведение показателей (разделы 17, 18.5) — по пересчёту `09` (ОВ-9) |
 | 1.8 | 2026-10-25. R2.1.2: реестр — `AL-PG-SYNC` (главный экземпляр PostgreSQL без синхронной реплики: при `dataDurability: required` запись остановлена); раздел 17 — оповещение в строке PostgreSQL |
+| 1.9 | 2026-11-01. R2.2.5: `AL-INGEST-LAG` и `AL-CONNECT-STATE` получили правила (`deploy/monitoring/prometheus/kafka-connect.rules.yaml`); группа конвейера приёма — `telemetry.ingestion`, как в манифестах, метка группы у экспортёра — `consumergroup` |

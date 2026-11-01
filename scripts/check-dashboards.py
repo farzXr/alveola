@@ -79,7 +79,11 @@ TARGET_INFO_LABELS = {"service_name", "service_version", "service_instance_id", 
 
 # Ряды внешних источников (задания опроса — deploy/monitoring/README.md):
 # метки не проверяются — их задаёт чужой код.
-EXTERNAL = ("emqx_", "kube_", "barman_cloud_", "cnpg_", "keycloak_", "go_", "process_", "up")
+EXTERNAL = (
+    "emqx_", "kube_", "barman_cloud_", "cnpg_", "keycloak_", "go_", "process_", "up",
+    # Экспортёр Kafka и метрики воркеров Connect (R2.2.5).
+    "kafka_topic_", "kafka_consumergroup_", "kafka_connect_",
+)
 
 # Агрегации пишутся и как «sum by (…) (…)» — без скобки сразу за именем.
 AGGREGATIONS = {"sum", "min", "max", "avg", "group", "stddev", "stdvar", "count", "count_values", "bottomk",

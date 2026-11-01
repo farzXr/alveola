@@ -36,6 +36,9 @@ resources:
   - kafka-users.yaml
   # Реестр схем (R2.2.3): Apicurio Registry с журналом в Kafka.
   - schema-registry.yaml
+  # Мост MQTT → Kafka (R2.2.5): топики и принципал Kafka Connect, воркеры и
+  # коннекторы — чарт deploy/helm/kafka-connect.
+  - kafka-connect.yaml
 # Скрипты заданий резервного копирования (R0.10.4). Суффикс хеша в имени
 # ConfigMap меняется вместе с содержимым, и kustomize переписывает ссылки
 # на него в заданиях: правка скрипта доходит до следующего запуска.

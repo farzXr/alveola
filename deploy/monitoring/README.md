@@ -212,6 +212,29 @@ scrape_configs:
         action: keep
 ```
 
+С R2.2.5 — ещё два задания: экспортёр кластера Kafka (прирост смещения
+`telemetry.raw.v1` для `AL-INGEST-LOSS`, отставание группы для `AL-INGEST-LAG`)
+и воркеры моста (`AL-CONNECT-STATE`):
+
+```yaml
+  - job_name: kafka-exporter
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [telemetry]}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_strimzi_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: alveola-kafka-exporter;tcp-prometheus
+        action: keep
+  - job_name: kafka-connect
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces: {names: [telemetry]}
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_strimzi_io_cluster, __meta_kubernetes_pod_label_strimzi_io_kind, __meta_kubernetes_pod_container_port_name]
+        regex: mqtt-bridge;KafkaConnect;tcp-prometheus
+        action: keep
+```
+
 Время последней суточной копии ClickHouse — состояние CronJob
 `clickhouse-backup` из kube-state-metrics (метрика
 `kube_cronjob_status_last_successful_time`), который входит в кластерный
@@ -221,7 +244,9 @@ scrape_configs:
 `networkPolicy.metricsFrom` чарта; Prometheus → порт 18083 брокера —
 `deploy/staging/networkpolicy.yaml` (`allow-emqx`); Prometheus → порт 9187
 PostgreSQL — там же (`allow-alveola-to-postgres`); Prometheus → порт 9000
-Keycloak — там же (`allow-keycloak`, R1.7.3).
+Keycloak — там же (`allow-keycloak`, R1.7.3); Prometheus → порт 9404
+экспортёра Kafka — `deploy/staging/kafka.yaml` (`allow-kafka-exporter`) и воркеров
+моста — политика чарта `deploy/helm/kafka-connect`.
 
 Локально (`deploy/compose`, приложение — `make run`) оба источника
 читаются напрямую:

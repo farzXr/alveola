@@ -1,7 +1,7 @@
 # Data Contracts — Kafka-схемы, модель данных и определение AQI
 
 **Проект:** Alveola
-**Версия документа:** 1.8
+**Версия документа:** 1.9
 **Связанные документы:** SA (`docs/SA/`), `03-srs.md`, `13a-technology-stack.md`, `docs/diagrams/09-c4-container/09b-data-messaging-observability.puml`, `docs/diagrams/11-c4-code/00-cross-cutting/tenant-isolation.md`
 
 ---
@@ -70,7 +70,7 @@
 flowchart LR
     D["Устройство<br/>(mTLS, device_id)"] -->|"MQTT: devices/{device_id}/telemetry"| M[EMQX]
     M --> KC["Kafka Connect<br/>(MQTT Source)"]
-    KC -->|"key = device_id"| T1["telemetry.raw<br/>БЕЗ tenant_id"]
+    KC -->|"key = топик MQTT"| T1["telemetry.raw<br/>БЕЗ tenant_id"]
     T1 --> TI["Telemetry Ingestion"]
     TI -.->|"ResolveDevice<br/>(кэш в Redis)"| DI["Device Identity"]
     TI -->|"key = tenant_id+device_id"| T2["telemetry.validated<br/>tenant_id + site_id + AQI"]
@@ -79,7 +79,7 @@ flowchart LR
     SNK -->|"запись, затем commit offset"| CH[(ClickHouse)]
     T2 --> DR["Device Runtime<br/>(работа датчика)"]
     D -->|"MQTT: devices/{device_id}/heartbeat"| M
-    KC -->|"key = device_id"| HB["device.heartbeat<br/>БЕЗ tenant_id"]
+    KC -->|"key = топик MQTT"| HB["device.heartbeat<br/>БЕЗ tenant_id"]
     HB --> DR
     TI -->|"дефект данных"| DLQ["telemetry.raw.dlq"]
 ```
@@ -192,10 +192,10 @@ NFR-PERF-4). Меньше 1 сообщения/с EMQX 5.8 не исполняе
 
 | Топик | Ключ партиционирования | Producer | Consumer(s) |
 |---|---|---|---|
-| `telemetry.raw.v1` | `device_id` | Kafka Connect (MQTT Source) | Telemetry Ingestion |
+| `telemetry.raw.v1` | топик MQTT `devices/{device_id}/telemetry` (раздел 3.1) | Kafka Connect (MQTT Source) | Telemetry Ingestion |
 | `telemetry.validated.v1` | `tenant_id` + `device_id` | Telemetry Ingestion | Monitoring & Rules; ClickHouse Sink; Device Runtime (признак живости) |
-| `device.presence.v1` | `device_id` | EMQX (webhook подключения и отключения) | Device Runtime |
-| `device.heartbeat.v1` | `device_id` | Kafka Connect (MQTT Source, топик `devices/+/heartbeat`) | Device Runtime |
+| `device.presence.v1` | `device_id` | EMQX (webhook подключения и отключения; на R2 остаётся вебхуком в приложение, в топик не пишется) | Device Runtime |
+| `device.heartbeat.v1` | топик MQTT `devices/{device_id}/heartbeat` (раздел 3.3a) | Kafka Connect (MQTT Source, топик `devices/+/heartbeat`) | Device Runtime |
 | `device.status.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Monitoring & Rules |
 | `device.command.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Device Identity (запрошенный и подтверждённый интервал в карточке устройства; R1.2.3) |
 | `device.binding.changed.v1` | `device_id` | Device Identity | Telemetry Ingestion (инвалидация кэша), Device Runtime, Monitoring & Rules |
@@ -398,6 +398,24 @@ Kafka. Даёт те же поля под стандартными именам�
 публикуется в `devices/{device_id}/heartbeat` тем же способом: поля
 `DeviceHeartbeat` (раздел 3.3a) без `device_id` и `received_at`.
 
+**Запись моста (R2.2.5).** Решение реализации: в `telemetry.raw.v1` и
+`device.heartbeat.v1` лежит то, что отправило устройство, а схема Avro
+выше описывает не тело записи, а показание после разбора конвейером.
+Значение записи — байты тела MQTT без изменений, ключ — топик MQTT
+(`devices/{device_id}/telemetry`), отметка времени записи — момент приёма
+мостом (опорный `received_at`). Потому что мост транспортный и обогащения не
+выполняет (раздел 2.1): чтобы заполнить запись Avro, он должен был бы
+разбирать показание и проверять его, а это работа конвейера приёма,
+отказы которой уходят в очередь неразобранных. Ключ — топик, а не
+`device_id`: стандартные преобразования Connect извлекают поле ключа, а не его
+часть, и `device_id` из топика разбирает потребитель тем же кодом, что у
+подписчика MQTT (сообщение устройства проверил ACL брокера). Порядок при этом
+тот же: у одного устройства один топик, значит и один раздел. Полей конверта
+(раздел 3.0) и схемы в реестре у этих двух топиков нет. Запись,
+переигранная из очереди неразобранных, несёт ключ `device_id` и заголовки
+`mqtt_topic`, `received_at` сообщения конвейера: потребитель различает их по
+заголовку.
+
 **Показания из буфера (FR-18b, R1.2.4).** Без связи прошивка копит
 показания в кольце на 240 штук (2 ч при 30 с; при переполнении вытесняются
 самые старые) и после восстановления досылает их в тот же топик с
@@ -536,6 +554,13 @@ Redis — повтор брокером; потерянное событие ш�
   ]
 }
 ```
+
+**Запись моста (R2.2.5).** Как у `telemetry.raw.v1` (раздел 3.1): значение
+— тело признака без изменений, ключ — топик MQTT, момент приёма — отметка
+времени записи. Схема выше — признак после разбора. Группа Device Runtime —
+`runtime.heartbeats`, новая группа читает топик с конца, признак старше порога
+потери связи отбрасывается: после простоя приложения в топике лежат именно
+такие, а устройство за это время могло уйти.
 
 **Зачем отдельный поток, а не приход показаний.** Интервал передачи
 показаний настраивается от 10 до 3600 секунд (FR-18). Если признаком
@@ -2616,3 +2641,4 @@ CO₂, температуре и влажности не существует, �
 | 1.6 | 2026-10-26. R2.1.3 (раздел 4.4): целевая схема ClickHouse во всех окружениях — кластер 2 × 2 в `staging` и `prod`, одноузловой кластер с Keeper в dev и тестах; путь реплики `{database}/{table}`, `currentDatabase()` в распределённых таблицах; запись приёмника в `readings_dist` синхронно и с дедупликацией в представлениях; чтение — только `*_dist`; пересчёт агрегатов заменой партиции (`chquery.RebuildAggregates`) |
 | 1.7 | 2026-11-01. R2.2.3 (раздел 6.1): элементы контейнеров занимают байты |
 | 1.8 | 2026-11-01. R2.2.4: очереди неразобранных на топиках `*.dlq.v1` — запись конверта, переигрывание (раздел 3.8); добавлена очередь `device.command.changed.dlq.v1`: топик потребляется (R1.2.3), а в перечне его не было; таблица `FAILED_MESSAGES` на R2 (раздел 4.1) |
+| 1.9 | 2026-11-01. R2.2.5: фактический формат записей моста MQTT → Kafka — ключ и тело `telemetry.raw.v1`, `device.heartbeat.v1` (разделы 2.2, 3, 3.1, 3.3a); `device.presence` на R2 остаётся вебхуком |

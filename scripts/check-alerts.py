@@ -27,7 +27,7 @@ deploy/monitoring/prometheus/*.rules.yaml:
 
 7.  Каждый идентификатор реестра — правило, кроме оповещений компонентов,
     которых на R0–R1 нет (TARGET_ONLY: реестр описывает целевую систему —
-    Kafka, Kafka Connect, RabbitMQ, OpenBao), и отложенных с указанной
+    Kafka, RabbitMQ, OpenBao), и отложенных с указанной
     причиной (DEFERRED). Перечни закрыты: появилось правило — идентификатор
     из перечня убирается, иначе ошибка.
 8.  Таблица 13-runbook.md, раздел 3.1, и реестр совпадают: строка на
@@ -52,8 +52,6 @@ LEVELS = {"Критический": "critical", "Предупреждение": 
 # Оповещения компонентов целевой системы, которых на R0–R1 нет: правило
 # появляется вместе с компонентом.
 TARGET_ONLY = {
-    "AL-INGEST-LAG": "группа потребителей telemetry.raw в Kafka — R2.2 (на R0–R1 подписчик MQTT в процессе)",
-    "AL-CONNECT-STATE": "коннектор MQTT → Kafka — R2.2.5",
     "AL-CH-SINK-LAG": "отдельный потребитель записи в ClickHouse на Kafka — R2.2 (на R0–R1 запись — подписчик шины, AL-CH-FRESH и AL-DLQ-RATE)",
     "AL-BAO-SEALED": "OpenBao — R2.1.4",
     "AL-KAFKA-DISK": "Kafka — R2.2.1",

@@ -55,8 +55,13 @@ groups:
     rules:
       - record: alveola:telemetry_broker_accepted:increase5m
         expr: sum(increase(emqx_rule_matched{id="telemetry_received"}[5m]))
+      # С шиной Kafka (R2.2.5, US-403) «в шине» — реальный прирост смещения
+      # telemetry.raw.v1 по разделам (экспортёр кластера), без него — позиция
+      # R0–R1.
       - record: alveola:telemetry_bus_appended:increase5m
-        expr: max(increase(alveola_ingestion_bus_position_total[5m]))
+        expr: |
+          sum(increase(kafka_topic_partition_current_offset{topic="telemetry.raw.v1"}[5m]))
+            or max(increase(alveola_ingestion_bus_position_total[5m]))
       - record: alveola:telemetry_loss:ratio5m
         expr: |
           (alveola:telemetry_broker_accepted:increase5m - alveola:telemetry_bus_appended:increase5m)

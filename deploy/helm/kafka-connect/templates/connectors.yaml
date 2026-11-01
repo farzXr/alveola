@@ -1,0 +1,19 @@
+{{- $kcql := list -}}
+{{- range .Values.connector.streams -}}
+{{- $kcql = append $kcql (include "kafka-connect.kcql" .) -}}
+{{- end -}}
+# Один коннектор на оба потока (задача R2.2.5): плагин размножает общую подписку
+# на задачи только при двух и более инструкциях KCQL, с одной инструкцией задача
+# всегда одна, и второй участник подписки не появляется.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnector
+metadata:
+  name: {{ include "kafka-connect.name" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    strimzi.io/cluster: {{ include "kafka-connect.name" . }}
+spec:
+  class: io.lenses.streamreactor.connect.mqtt.source.MqttSourceConnector
+  tasksMax: {{ .Values.connector.tasksMax }}
+  config:
+{{ include "kafka-connect.connector" (dict "c" .Values.connector "mqtt" .Values.mqtt "kcql" $kcql) | indent 4 }}

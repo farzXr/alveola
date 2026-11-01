@@ -168,3 +168,43 @@ tests:
       - eval_time: 32m
         alertname: AL-CH-FRESH
         exp_alerts: []
+
+  # R2.2.5 (US-403): при шине Kafka «в шине» — прирост смещения по разделам.
+  # Брокер принял 100 в минуту, разделы получили по 50 — потери нет, хотя
+  # счётчик R0–R1 отстал бы: он при шине Kafka не растёт.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0+100x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '0+50x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="1"}'
+        values: '0+50x20'
+      - series: 'kafka_topic_partition_current_offset{topic="device.heartbeat.v1",partition="0"}'
+        values: '0+999x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []
+    promql_expr_test:
+      - expr: alveola:telemetry_loss:ratio5m
+        eval_time: 15m
+        exp_samples:
+          - labels: 'alveola:telemetry_loss:ratio5m'
+            value: 0
+
+  # Брокер принял 100 в минуту, в разделы дошло 90: мост теряет.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received"}'
+        values: '0+100x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '0+45x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="1"}'
+        values: '0+45x20'
+    promql_expr_test:
+      - expr: alveola:telemetry_loss:ratio5m
+        eval_time: 15m
+        exp_samples:
+          - labels: 'alveola:telemetry_loss:ratio5m'
+            value: 0.1

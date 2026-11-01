@@ -1166,9 +1166,9 @@ done
 [[ -n "$cluster_ca" ]] || { echo "нет сертификатов в $NS_TELEMETRY/alveola-cluster-ca-cert" >&2; exit 1; }
 kafka_args=(--from-literal=ca.crt="$cluster_ca")
 for user in $(kubectl -n "$NS_TELEMETRY" get kafkauser.kafka.strimzi.io -o 'jsonpath={.items[*].metadata.name}'); do
-    # Принципал реестра схем (R2.2.3) — не приложения: его пароль
-    # приложению не выдаётся (NFR-SEC-2).
-    [[ "$user" == schema-registry ]] && continue
+    # Принципалы реестра схем (R2.2.3) и моста MQTT → Kafka (R2.2.5) — не
+    # приложения: их пароли приложению не выдаются (NFR-SEC-2).
+    [[ "$user" == schema-registry || "$user" == kafka-connect ]] && continue
     kafka_args+=(--from-literal="$user=$(kubectl -n "$NS_TELEMETRY" get secret "$user" -o 'jsonpath={.data.password}' | base64 -d)")
 done
 log "секрет alveola-kafka: CA кластера Kafka и пароли принципалов"
@@ -1184,6 +1184,21 @@ registry_sha="$( (kubectl -n "$NS_TELEMETRY" get secret alveola-cluster-ca-cert 
 kubectl -n "$NS_TELEMETRY" patch deployment schema-registry --type merge \
     -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${registry_sha}\"}}}}}"
 kubectl -n "$NS_TELEMETRY" rollout status deployment/schema-registry --timeout=600s
+# Мост MQTT → Kafka (R2.2.5): воркеры Kafka Connect и коннекторы. Пароль MQTT —
+# учётная запись сервиса брокера; образ воркера — из реестра платформы, поэтому
+# нужна копия секрета забора образов. Ждать RUNNING здесь незачем: условие Ready
+# ресурса KafkaConnector — состояние задач у воркера.
+log "мост MQTT → Kafka: образ ${REGISTRY_URL}/alveola/kafka-connect"
+kubectl -n "$NS_TELEMETRY" create secret generic registry-pull --type=kubernetes.io/dockerconfigjson \
+    --from-literal=.dockerconfigjson="$pull_config" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n "$NS_TELEMETRY" create secret generic kafka-connect-mqtt --from-literal=password="$mqtt_pw" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+helm upgrade --install kafka-connect "$ROOT/deploy/helm/kafka-connect" -n "$NS_TELEMETRY" \
+    -f "$ROOT/deploy/helm/kafka-connect/values-${BACKUP_ENV}.yaml" \
+    --set image.repository="${REGISTRY_URL}/alveola/kafka-connect" \
+    --set mqtt.hosts="tcp://emqx.${NS_DEVICES}.svc:1884"
+kubectl -n "$NS_TELEMETRY" wait kafkaconnect.kafka.strimzi.io/mqtt-bridge --for=condition=Ready --timeout=600s
+kubectl -n "$NS_TELEMETRY" wait kafkaconnector.kafka.strimzi.io --all --for=condition=Ready --timeout=300s
 kubectl -n "$NS_DATA" rollout status statefulset/redis --timeout=300s
 kubectl -n "$NS_PLATFORM" rollout status statefulset/openbao --timeout=300s
 kubectl -n "$NS_IDENTITY" wait gateway/waypoint --for=condition=Programmed --timeout=300s

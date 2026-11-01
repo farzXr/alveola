@@ -1,0 +1,33 @@
+# Метрики воркеров для Prometheus (порт 9404): состояние коннекторов и задач —
+# AL-CONNECT-STATE, число записей — панель моста.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kafka-connect.name" . }}-metrics
+  namespace: {{ .Release.Namespace }}
+data:
+  metrics.yaml: |
+    lowercaseOutputName: true
+    lowercaseOutputLabelNames: true
+    rules:
+      - pattern: 'kafka.connect<type=connector-metrics, connector=(.+)><>status: (.+)'
+        name: kafka_connect_connector_status
+        value: 1
+        labels:
+          connector: "$1"
+          status: "$2"
+      - pattern: 'kafka.connect<type=connector-task-metrics, connector=(.+), task=(.+)><>status: (.+)'
+        name: kafka_connect_connector_task_status
+        value: 1
+        labels:
+          connector: "$1"
+          task: "$2"
+          status: "$3"
+      - pattern: 'kafka.connect<type=source-task-metrics, connector=(.+), task=(.+)><>source-record-write-total'
+        name: kafka_connect_source_record_write_total
+        type: COUNTER
+        labels:
+          connector: "$1"
+          task: "$2"
+      - pattern: 'kafka.connect<type=connect-worker-metrics><>connector-count'
+        name: kafka_connect_worker_connector_count

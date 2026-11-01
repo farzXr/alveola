@@ -22,6 +22,8 @@ import (
 const (
 	kafkaUsersManifest  = "deploy/staging/kafka-users.yaml"
 	kafkaTopicsManifest = "deploy/staging/kafka-topics.yaml"
+	// Принципал моста MQTT → Kafka и его служебные топики (R2.2.5).
+	kafkaConnectManifest = "deploy/staging/kafka-connect.yaml"
 )
 
 // Топики, о которых говорит шаг: показания и тревоги (06-data-contracts.md,
@@ -147,15 +149,16 @@ func TestStep6_KafkaNotificationsCannotReadReadings(t *testing.T) {
 // префиксов) и только на существующие топики.
 func TestStep6_KafkaReadingsPrincipals(t *testing.T) {
 	t.Parallel()
-	users := testkit.KafkaUsers(t, kafkaUsersManifest)
+	users := append(testkit.KafkaUsers(t, kafkaUsersManifest), testkit.KafkaUsers(t, kafkaConnectManifest)...)
 	topics := map[string]bool{}
-	for _, tp := range testkit.KafkaTopics(t, kafkaTopicsManifest) {
+	for _, tp := range append(testkit.KafkaTopics(t, kafkaTopicsManifest), testkit.KafkaTopics(t, kafkaConnectManifest)...) {
 		topics[tp.Name] = true
 	}
 	// dlq-replay (R2.2.4) читает очереди и возвращает записи в исходные
-	// топики; остальные читатели показаний пишут только в их очереди.
+	// топики; остальные читатели показаний пишут только в их очереди. Мост
+	// (R2.2.5) только пишет сырые показания: читателем он не назван.
 	readers := map[string]bool{"telemetry-ingestion": true, "device-runtime": true, "monitoring-rules": true, "dlq-replay": true}
-	writers := map[string]bool{"telemetry-ingestion": true, "dlq-replay": true}
+	writers := map[string]bool{"telemetry-ingestion": true, "dlq-replay": true, "kafka-connect": true}
 	for _, u := range users {
 		for _, a := range u.ACLs {
 			if kind := strings.ToLower(a.Type); kind != "" && kind != "allow" {

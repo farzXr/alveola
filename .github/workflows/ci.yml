@@ -380,6 +380,10 @@ jobs:
           password: ${{ secrets.REGISTRY_PASSWORD }}
       - name: docker push
         run: make push
+      # Образ воркера моста (R2.2.5) зависит только от версий в Dockerfile и
+      # значениях чарта; повторная сборка того же тега ничего не меняет.
+      - name: Образ воркера Kafka Connect
+        run: make build-connect push-connect CONNECT_IMAGE=${{ secrets.REGISTRY_URL }}/alveola/kafka-connect
       # Подписывается дайджест, а не тег: тег в реестре можно перезаписать.
       - name: Дайджест образа
         id: digest

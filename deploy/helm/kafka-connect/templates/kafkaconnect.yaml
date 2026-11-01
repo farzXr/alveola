@@ -1,0 +1,91 @@
+{{- include "kafka-connect.validate" . -}}
+# Воркеры Kafka Connect в режиме distributed: конфигурация, смещения и состояние
+# коннекторов — в топиках Kafka, поэтому при отказе воркера оставшиеся забирают
+# его задачи. Коннекторы — ресурсы KafkaConnector (connectors.yaml).
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaConnect
+metadata:
+  name: {{ include "kafka-connect.name" . }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    strimzi.io/use-connector-resources: "true"
+spec:
+  version: {{ .Chart.AppVersion }}
+  replicas: {{ .Values.replicaCount }}
+  image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
+  bootstrapServers: {{ .Values.kafka.bootstrapServers }}
+  groupId: kafka-connect
+  configStorageTopic: connect.configs
+  offsetStorageTopic: connect.offsets
+  statusStorageTopic: connect.status
+  tls:
+    trustedCertificates:
+      - secretName: {{ .Values.kafka.caSecret }}
+        pattern: "*.crt"
+  authentication:
+    type: scram-sha-512
+    username: {{ .Values.kafka.user }}
+    passwordSecret:
+      secretName: {{ .Values.kafka.user }}
+      password: password
+  config:
+    config.storage.replication.factor: -1
+    offset.storage.replication.factor: -1
+    status.storage.replication.factor: -1
+    key.converter: org.apache.kafka.connect.storage.StringConverter
+    value.converter: org.apache.kafka.connect.converters.ByteArrayConverter
+    scheduled.rebalance.max.delay.ms: {{ .Values.kafka.rebalanceDelayMs }}
+    # Пароль MQTT в конфигурации коннектора — ссылка: значение остаётся в
+    # окружении воркера и не попадает в топик connect.configs.
+    config.providers: env
+    config.providers.env.class: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+  resources:
+{{ toYaml .Values.resources | indent 4 }}
+  jvmOptions:
+{{ toYaml .Values.jvmOptions | indent 4 }}
+  metricsConfig:
+    type: jmxPrometheusExporter
+    valueFrom:
+      configMapKeyRef:
+        name: {{ include "kafka-connect.name" . }}-metrics
+        key: metrics.yaml
+  template:
+    pod:
+      metadata:
+        labels:
+          # Как у узлов Kafka (R2.0.2, раздел «Состав mesh»): соединения с
+          # Kafka защищает TLS самого клиента.
+          istio.io/dataplane-mode: none
+      imagePullSecrets:
+{{ toYaml .Values.imagePullSecrets | indent 8 }}
+      affinity:
+        podAntiAffinity:
+          {{- /* Зон три: четвёртому воркеру зоны не хватит, он допускается рядом. */}}
+          {{- if le (int .Values.replicaCount) 3 }}
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - topologyKey: topology.kubernetes.io/zone
+              labelSelector:
+                matchLabels:
+                  strimzi.io/cluster: {{ include "kafka-connect.name" . }}
+                  strimzi.io/kind: KafkaConnect
+          {{- else }}
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: topology.kubernetes.io/zone
+                labelSelector:
+                  matchLabels:
+                    strimzi.io/cluster: {{ include "kafka-connect.name" . }}
+                    strimzi.io/kind: KafkaConnect
+          {{- end }}
+    # maxUnavailable 1 при двух воркерах — тот же minAvailable: 1 из плана:
+    # плановое обслуживание не останавливает приём.
+    podDisruptionBudget:
+      maxUnavailable: 1
+    connectContainer:
+      env:
+        - name: MQTT_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: {{ .Values.mqtt.passwordSecret }}
+              key: password

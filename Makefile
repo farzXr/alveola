@@ -419,6 +419,15 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-prod.yaml \
 		--set image.tag=lint --set rollout.slots.green.enabled=true \
 		--set rollout.slots.green.digest=sha256:$$(printf '0%.0s' $$(seq 64)) | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+	@# Мост MQTT → Kafka (R2.2.5): оба окружения; один воркер в prod — отказ
+	@# рендеринга, а не предупреждение (12-deployment-plan.md, раздел 3.1).
+	$(HELM) lint deploy/helm/kafka-connect
+	$(HELM) template kafka-connect deploy/helm/kafka-connect -n telemetry | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+	$(HELM) template kafka-connect deploy/helm/kafka-connect -n telemetry -f deploy/helm/kafka-connect/values-staging.yaml \
+		| $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+	@if $(HELM) template kafka-connect deploy/helm/kafka-connect -n telemetry --set replicaCount=1 >/dev/null 2>&1; then \
+		echo "чарт kafka-connect принял replicaCount=1 при environment=prod" >&2; exit 1; \
+	fi
 	kubectl kustomize deploy/staging | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	kubectl kustomize deploy/prod | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/staging/cluster-issuer.yaml
@@ -736,6 +745,19 @@ vuln: ## Шаг 7: govulncheck и osv-scanner (порог CVSS 7.0)
 .PHONY: build
 build: ## Шаг 8: собрать образ $(IMAGE):$(IMAGE_TAG)
 	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE):$(IMAGE_TAG) .
+
+# Образ воркера моста MQTT → Kafka (R2.2.5). Тег — из значений чарта: чарт и
+# реестр называют один образ, а не два номера, разъезжающихся при обновлении.
+CONNECT_IMAGE ?= $(patsubst %/alveola,%/kafka-connect,$(IMAGE))
+CONNECT_TAG   := $(shell awk '/^  tag:/ {print $$2; exit}' deploy/helm/kafka-connect/values.yaml)
+
+.PHONY: build-connect
+build-connect: ## Шаг 8: собрать образ воркера Kafka Connect
+	docker build -t $(CONNECT_IMAGE):$(CONNECT_TAG) deploy/kafka-connect
+
+.PHONY: push-connect
+push-connect: ## Опубликовать образ воркера Kafka Connect (вход — docker login заранее)
+	docker push $(CONNECT_IMAGE):$(CONNECT_TAG)
 
 .PHONY: sbom
 sbom: ## Шаг 8: перечень состава образа (CycloneDX) в dist/

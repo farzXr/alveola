@@ -1,0 +1,66 @@
+# Мост MQTT → Kafka (R2.2.5; 12-deployment-plan.md, раздел 3.1). Значения по
+# умолчанию — профиль prod. Воркеры и коннекторы исполняет оператор Strimzi
+# кластера alveola (deploy/staging/kafka.yaml).
+
+# Окружение: при prod меньше двух воркеров — ошибка рендеринга.
+environment: prod
+
+# Воркеров: модель надёжности считает мост как «1 из 2»; один воркер —
+# единственная точка отказа всего приёма телеметрии.
+replicaCount: 2
+
+# Собирается из deploy/kafka-connect/Dockerfile (make build-connect): тег —
+# версии Kafka и плагина MQTT Source, меняется вместе с ними. Репозиторий
+# install.sh задаёт из REGISTRY_URL.
+image:
+  repository: cr.selcloud.ru/alveola/kafka-connect
+  tag: 4.3.1-mqtt-12.1.2
+
+# Секрет забора образов: install.sh копирует его из gateway.
+imagePullSecrets:
+  - name: registry-pull
+
+# 12-deployment-plan.md, раздел 3.
+resources:
+  requests: {cpu: 500m, memory: 1Gi}
+  limits: {cpu: "1", memory: 2Gi}
+
+jvmOptions:
+  -Xms: 512m
+  -Xmx: 1280m
+
+kafka:
+  bootstrapServers: alveola-kafka-bootstrap:9093
+  caSecret: alveola-cluster-ca-cert
+  # Принципал kafka-connect (deploy/staging/kafka-users.yaml): пароль — Secret
+  # одноимённого KafkaUser.
+  user: kafka-connect
+  # Узел, отказавший без остановки, дольше этого срока держит свои задачи.
+  # По умолчанию у Kafka 5 минут: всё это время половина подписок моста
+  # не работала бы (R2.2.5).
+  rebalanceDelayMs: 30000
+
+mqtt:
+  # Слушатель сервисов брокера (1884): TLS на нём нет, граница — сетевая
+  # политика allow-emqx, как у подписчика MQTT R0–R1.
+  hosts: tcp://emqx.devices.svc:1884
+  username: alveola-ingestion
+  # Secret с паролем учётной записи (install.sh копирует его из Secret emqx).
+  passwordSecret: kafka-connect-mqtt
+
+# Коннектор. tasksMax — по задаче на воркер: подписка общая ($share), каждая задача
+# — участник группы брокера, поэтому при отказе воркера второй участник принимает
+# поток сразу, а не после перераспределения задач (13a, раздел 4.4). Конфигурация
+# проверяется на настоящем воркере: deploy/kafka-connect/bridge_integration_test.go.
+connector:
+  tasksMax: 2
+  # QoS подписки один на коннектор. QoS 1: брокер доставляет показание повторно,
+  # пока подписчик его не подтвердил (NFR-REL-1). Чего не закрывает — 13-runbook.md,
+  # 4.7. Признаки живости устройство публикует с QoS 0, и доставка у них остаётся
+  # QoS 0: потеря отдельного признака безвредна (06, раздел 3.8).
+  qos: 1
+  streams:
+    - topic: telemetry.raw.v1
+      source: $share/connect-telemetry/devices/+/telemetry
+    - topic: device.heartbeat.v1
+      source: $share/connect-heartbeat/devices/+/heartbeat
