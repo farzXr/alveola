@@ -1,0 +1,20 @@
+' ============================================================
+' 2. КОМПОНЕНТЫ (без изменений — модуль администрирования уже есть)
+' ============================================================
+@startuml
+skinparam packageStyle rectangle
+
+title Компоненты системы
+
+package "Модуль аутентификации" as Auth #E8F5E9
+package "Модуль устройств" as Devices #E3F2FD
+package "Модуль уведомлений" as Notifications #FFF3E0
+package "Модуль администрирования" as Admin #FCE4EC
+package "Фоновые процессы" as Background #F3E5F5
+
+Auth -[#hidden]right- Devices
+Devices -[#hidden]right- Notifications
+Notifications -[#hidden]right- Admin
+Admin -[#hidden]right- Background
+
+@enduml

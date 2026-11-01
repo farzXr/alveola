@@ -1,0 +1,26 @@
+' ============================================================
+' 4. DDD - Domain Definition (без изменений)
+' ============================================================
+@startuml
+!include <C4/C4_Context>
+
+LAYOUT_TOP_DOWN()
+
+title DDD - Domain Definition
+
+Enterprise_Boundary(enterprise, "Alveola") {
+
+    System_Boundary(d1, "Domain: Мониторинг качества воздуха") {
+        System(placeholder1, "", $descr="")
+        System(placeholder11, "", $descr="")
+        System(placeholder111, "", $descr="")
+    }
+
+}
+
+' Скрываем плейсхолдеры
+hide placeholder1
+hide placeholder11
+hide placeholder111
+
+@enduml

@@ -1,0 +1,67 @@
+' ============================================================
+' 7. DDD - ContextMap (ИСПРАВЛЕНО)
+' Добавлен контекст Admin Operations и его связи с IAM, Device Identity
+' и Monitoring & Rules — иначе модуль администрирования оставался
+' "осиротевшим" узлом без места на карте контекстов.
+' ============================================================
+@startuml
+!include <C4/C4_Context>
+
+LAYOUT_TOP_DOWN()
+
+title DDD - ContextMap
+
+Enterprise_Boundary(enterprise, "Alveola") {
+
+    System_Boundary(d1, "Subdomain: Пользователи (Generic)") {
+        System(ctx1_1, "Context: Identity & Access Management", "Аутентификация, регистрация, профили, роли")
+    }
+
+    System_Boundary(d2, "Subdomain: Устройства (Supporting)") {
+        System(ctx2_1, "Context: Device Identity", "Регистрация устройств, привязка к пользователю, метаданные")
+
+        System(ctx2_2, "Context: Device Runtime", "Статус (онлайн/оффлайн), пинги, команды")
+    }
+
+    System_Boundary(d3, "Subdomain: Система (Core)") {
+        System(ctx3_1, "Context: Telemetry Recording", "Приём телеметрии, валидация, запись")
+
+        System(ctx3_2, "Context: Telemetry Aggregation", "Агрегация, выдача истории для графиков")
+
+        System(ctx3_3, "Context: Monitoring & Rules", "Расчёт AQI, правила, генерация тревог")
+    }
+
+    System_Boundary(d4, "Subdomain: Уведомления (Supporting)") {
+        System(ctx4_1, "Context: Notifications", "Маршрутизация и отправка уведомлений")
+    }
+
+    System_Boundary(d5, "Subdomain: Администрирование (Generic)") {
+        System(ctx5_1, "Context: Admin Operations", "Управление пользователями, привязка устройств, логи")
+    }
+}
+
+' ==================== СВЯЗИ МЕЖДУ КОНТЕКСТАМИ ====================
+
+' Пользователи → Устройства
+Rel(ctx1_1, ctx2_1, "Пользователь владеет устройством", "Customer-Supplier")
+
+' Устройства → Система
+Rel(ctx2_1, ctx3_1, "Метаданные устройства (валидация device_id)", "Customer-Supplier")
+Rel(ctx2_2, ctx3_1, "Статус устройства (онлайн для приёма)", "Customer-Supplier")
+
+' Внутри Системы (телеметрия)
+Rel(ctx3_1, ctx3_2, "Сырые показания", "Conformist")
+Rel(ctx3_1, ctx3_3, "Поток показаний", "Conformist")
+
+' Мониторинг → Уведомления
+Rel(ctx3_3, ctx4_1, "События тревог", "Customer-Supplier")
+
+' Уведомления → Пользователи (контакты)
+Rel(ctx4_1, ctx1_1, "Запрос контактов пользователя", "Conformist")
+
+' Администрирование → остальные контексты (добавлено)
+Rel(ctx5_1, ctx1_1, "Блокировка / сброс пароля пользователя", "Customer-Supplier")
+Rel(ctx5_1, ctx2_1, "Принудительная привязка / смена владельца устройства", "Customer-Supplier")
+Rel(ctx5_1, ctx3_3, "Просмотр логов ошибок мониторинга", "Conformist")
+
+@enduml

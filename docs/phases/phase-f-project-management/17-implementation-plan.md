@@ -426,7 +426,7 @@ roadmap; технический пилот принят по `02-brd.md`, раз
 | ID | Задача | Результат | Зависит от | Трассировка |
 |---|---|---|---|---|
 | R2.1.1 | Kubernetes в трёх зонах; пространства имён по `12-deployment-plan.md`, раздел 1.1; `staging` с тем же составом пространств имён | Топология соответствует плану | R2.0.1 | `12-deployment-plan.md` |
-| R2.1.2 | PostgreSQL на CloudNativePG (или managed), PITR в объектное хранилище | Отказ узла переживается | R2.0.4 | `12-deployment-plan.md`, раздел 4 |
+| R2.1.2 | PostgreSQL на CloudNativePG, PITR в объектное хранилище | Отказ узла переживается | R2.0.4 | `12-deployment-plan.md`, раздел 4 |
 | R2.1.3 | ClickHouse с репликами, RPO ≤ 15 мин | Подтверждено по `12-deployment-plan.md`, раздел 4.1 | R2.0.4 | `04-sla.md`, раздел 5 |
 | R2.1.4 | Redis Sentinel, OpenBao, mesh | Секреты из OpenBao; mTLS между сервисами | R2.0.2 | `13a`, разделы 11.4, 11.5 |
 

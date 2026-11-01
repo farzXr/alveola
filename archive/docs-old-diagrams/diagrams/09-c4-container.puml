@@ -1,0 +1,124 @@
+@startuml
+!include <C4/C4_Container>
+!include <C4/C4_Context>
+
+LAYOUT_TOP_DOWN()
+
+title C4 (Level 2) - Container diagram
+
+' ================== ЛЮДИ (АКТОРЫ) ==================
+Person(guest, "Гость", "Неавторизованный посетитель")
+Person(user, "Пользователь", "Владелец устройств")
+Person(admin, "Администратор", "Техподдержка")
+
+' ================== ВНЕШНИЕ СИСТЕМЫ ==================
+System_Ext(device, "Устройство ESP32", "Датчик качества воздуха")
+System_Ext(email_system, "Email-сервис", "SMTP сервер")
+System_Ext(push_system, "Firebase Cloud Messaging", "Push-уведомления")
+System_Ext(sms_system, "SMS-шлюз", "Опционально")
+
+' ================== ГРАНИЦА СИСТЕМЫ ==================
+System_Boundary(platform, "Платформа мониторинга качества воздуха") {
+
+    ' ---------- КЛИЕНТСКИЕ ПРИЛОЖЕНИЯ ----------
+    Container(web_app, "Веб-приложение", "React SPA", "Лендинг, регистрация, базовая панель управления")
+    Container(mobile_app, "Мобильное приложение", "React Native", "Основной интерфейс пользователя: дашборд, графики, настройки")
+
+    ' ---------- API ШЛЮЗЫ ----------
+    Container(api_gateway, "API Gateway", "Go / Chi", "Входная точка для веб-клиента. Маршрутизация, аутентификация, rate limiting.")
+    Container(mobile_bff, "Mobile BFF", "Go / Fiber", "Backend for Frontend для мобильного приложения. Агрегирует данные, использует GraphQL.")
+
+    ' ---------- SERVICE DISCOVERY (поднят на уровень выше микросервисов) ----------
+    Container(consul, "Service Discovery", "HashiCorp Consul", "Регистрация сервисов, health checks, Key-Value хранилище конфигураций")
+
+    ' ---------- МИКРОСЕРВИСЫ (БИЗНЕС-ЛОГИКА) ----------
+    Container(iam_svc, "IAM Service", "Go", "Регистрация, аутентификация, профили пользователей, настройки уведомлений")
+    Container(device_identity_svc, "Device Identity", "Go", "Управление устройствами: проверка серийных номеров, привязка к владельцу, метаданные")
+    Container(device_runtime_svc, "Device Runtime", "Go", "Статус онлайн/оффлайн, heartbeat, публикация команд в MQTT, отслеживание выполнения")
+    Container(telemetry_recording_svc, "Telemetry Recording", "Go", "Приём сырой телеметрии через MQTT, валидация, запись в ClickHouse, публикация RawDataReceived")
+    Container(telemetry_aggregation_svc, "Telemetry Aggregation", "Go", "Предоставление агрегированных данных (часовые/дневные статистики) для графиков")
+    Container(monitoring_rules_svc, "Monitoring & Rules", "Go", "Оценка качества воздуха, сравнение с пороговыми правилами, генерация AlertTriggered")
+    Container(notifications_svc, "Notifications", "Go", "Дедупликация тревог, выбор канала, отправка уведомлений (Email/Push/SMS)")
+
+    ' ---------- ИНФРАСТРУКТУРНЫЕ КОНТЕЙНЕРЫ (без Consul) ----------
+    Container(mqtt_broker, "MQTT Broker", "Mosquitto", "Приём телеметрии от ESP32 и доставка команд устройствам")
+    Container(kafka, "Message Bus", "Apache Kafka", "Асинхронная шина событий между микросервисами")
+
+    ' ---------- БАЗЫ ДАННЫХ ----------
+    ContainerDb(postgres_iam, "PostgreSQL (IAM)", "PostgreSQL 16", "Пользователи, роли, профили уведомлений")
+    ContainerDb(postgres_devices, "PostgreSQL (Devices)", "PostgreSQL 16", "Метаданные устройств, пороговые правила")
+    ContainerDb(postgres_alerts, "PostgreSQL (Alerts)", "PostgreSQL 16", "История тревог, логи уведомлений")
+    ContainerDb(clickhouse, "ClickHouse", "ClickHouse", "Сырые измерения и агрегированные временные ряды (CO₂, t, влажность)")
+    ContainerDb(redis, "Redis Sentinel", "Redis", "In‑memory статус устройств (Online/Offline, LastSeen)")
+}
+
+' ================== СВЯЗИ ==================
+
+' Гость
+Rel(guest, web_app, "Просматривает лендинг, регистрируется", "HTTPS")
+
+' Пользователь
+Rel(user, web_app, "Входит в аккаунт", "HTTPS")
+Rel(user, mobile_app, "Использует основной функционал", "HTTPS")
+Rel(web_app, api_gateway, "REST API запросы", "JSON/HTTPS")
+Rel(mobile_app, mobile_bff, "GraphQL запросы", "JSON/HTTPS")
+
+' Администратор
+Rel(admin, web_app, "Входит в админ-панель", "HTTPS")
+
+' API Gateway и BFF -> Сервисы
+Rel(api_gateway, iam_svc, "Аутентификация, профили", "gRPC")
+Rel(api_gateway, device_identity_svc, "Управление устройствами", "gRPC")
+Rel(api_gateway, telemetry_aggregation_svc, "Запрос истории", "gRPC")
+Rel(api_gateway, notifications_svc, "Лог уведомлений", "gRPC")
+
+Rel(mobile_bff, iam_svc, "Данные пользователя", "gRPC")
+Rel(mobile_bff, device_identity_svc, "Список устройств", "gRPC")
+Rel(mobile_bff, device_runtime_svc, "Статус онлайн", "gRPC")
+Rel(mobile_bff, telemetry_aggregation_svc, "Текущие показания и графики", "gRPC")
+Rel(mobile_bff, monitoring_rules_svc, "Пороговые правила пользователя", "gRPC")
+Rel(mobile_bff, notifications_svc, "История тревог", "gRPC")
+
+' Сервисы -> Базы данных
+Rel(iam_svc, postgres_iam, "Чтение/запись пользователей", "SQL/TCP")
+Rel(device_identity_svc, postgres_devices, "CRUD устройств и правил", "SQL/TCP")
+Rel(monitoring_rules_svc, postgres_devices, "Чтение пороговых правил", "SQL/TCP")
+Rel(notifications_svc, postgres_alerts, "Запись тревог и статусов отправки", "SQL/TCP")
+Rel(telemetry_recording_svc, clickhouse, "Пакетная запись сырых измерений", "Native Protocol/TCP")
+Rel(telemetry_aggregation_svc, clickhouse, "Чтение агрегированных представлений", "Native Protocol/TCP")
+Rel(device_runtime_svc, redis, "Обновление LastSeen и статуса", "Redis Protocol")
+Rel(mobile_bff, redis, "Чтение статуса устройств (кеш)", "Redis Protocol")
+
+' MQTT поток
+Rel(device, mqtt_broker, "Публикует телеметрию\nПодписывается на команды", "MQTT/TLS")
+Rel(telemetry_recording_svc, mqtt_broker, "Подписывается на топики телеметрии", "MQTT")
+Rel(device_runtime_svc, mqtt_broker, "Публикует команды устройствам", "MQTT")
+
+' Kafka поток (события)
+Rel(telemetry_recording_svc, kafka, "Публикует RawDataReceived", "Kafka Protocol")
+Rel(device_runtime_svc, kafka, "Публикует DeviceStatusChanged", "Kafka Protocol")
+Rel(monitoring_rules_svc, kafka, "Подписывается на RawDataReceived\nПубликует AlertTriggered", "Kafka Protocol")
+Rel(notifications_svc, kafka, "Подписывается на AlertTriggered и DeviceStatusChanged", "Kafka Protocol")
+
+' Service Discovery
+Rel(api_gateway, consul, "Обнаружение сервисов", "HTTP")
+Rel(mobile_bff, consul, "Обнаружение сервисов", "HTTP")
+Rel_L(iam_svc, consul, "Регистрация", "HTTP")
+Rel_L(device_identity_svc, consul, "Регистрация", "HTTP")
+Rel_L(device_runtime_svc, consul, "Регистрация", "HTTP")
+Rel_L(telemetry_recording_svc, consul, "Регистрация", "HTTP")
+Rel_L(telemetry_aggregation_svc, consul, "Регистрация", "HTTP")
+Rel_L(monitoring_rules_svc, consul, "Регистрация", "HTTP")
+Rel_L(notifications_svc, consul, "Регистрация", "HTTP")
+
+' Уведомления во внешний мир
+Rel(notifications_svc, email_system, "Отправляет письма", "SMTP")
+Rel(notifications_svc, push_system, "Отправляет push", "FCM API")
+Rel(notifications_svc, sms_system, "Отправляет SMS", "SMS API")
+
+' ================== СТИЛИЗАЦИЯ ==================
+UpdateRelStyle(guest, web_app, $lineColor="blue", $textColor="blue")
+UpdateRelStyle(user, mobile_app, $lineColor="blue", $textColor="blue")
+UpdateRelStyle(device, mqtt_broker, $lineColor="green", $textColor="green")
+
+@enduml

@@ -1,0 +1,137 @@
+@startuml
+left to right direction
+skinparam packageStyle rectangle
+skinparam usecaseFontSize 10
+skinparam actorFontSize 10
+title Общая диаграмма вариантов использования (Мониторинг качества воздуха)
+
+' ==== Акторы ====
+actor "Гость" as Guest <<Неавторизованный>>
+actor "Пользователь" as User <<Авторизованный>>
+actor "Администратор" as Admin <<Сотрудник>>
+actor "Устройство" as Device <<Физическое>>
+actor "Система" as System <<Автоматика>>
+actor "Планировщик" as Cron <<Время>>
+
+' ==== Пакеты модулей ====
+package "Модуль аутентификации" #E8F5E9 {
+    usecase "Регистрация" as UC_REG
+    usecase "Вход в систему" as UC_LOGIN
+    usecase "Выход из системы" as UC_LOGOUT
+    usecase "Восстановление пароля" as UC_RESET
+    usecase "Подтверждение email" as UC_VERIFY
+}
+
+package "Модуль устройств" #E3F2FD {
+    usecase "Просмотр дашборда" as UC_DASH
+    usecase "Просмотр графиков истории" as UC_HISTORY
+    usecase "Добавление устройства" as UC_ADD_DEV
+    usecase "Удаление устройства" as UC_DEL_DEV
+    usecase "Настройка порогов тревоги" as UC_THRESH
+    usecase "Регистрация нового\nустройства" as UC_REG_DEV
+    usecase "Отправка телеметрии" as UC_TELEM
+    usecase "Приём команд" as UC_CMD
+}
+
+package "Модуль уведомлений" #FFF3E0 {
+    usecase "Настройка уведомлений" as UC_NOTIF_CONF
+    usecase "Просмотр лога событий" as UC_LOG
+    usecase "Режим \"Не беспокоить\"" as UC_DND
+    usecase "Генерация тревоги" as UC_ALERT
+    usecase "Отправка уведомления\n(Push/Email/SMS)" as UC_SEND
+    usecase "Проверка статуса\nонлайн/оффлайн" as UC_PING
+}
+
+package "Модуль администрирования" #FCE4EC {
+    usecase "Просмотр всех\nпользователей" as UC_ADMIN_USERS
+    usecase "Блокировка пользователя" as UC_BLOCK
+    usecase "Сброс пароля\nпользователя" as UC_ADMIN_RESET
+    usecase "Принудительная\nпривязка устройства" as UC_FORCE_BIND
+    usecase "Смена владельца\nустройства" as UC_CHANGE_OWNER
+    usecase "Мониторинг всех\nустройств" as UC_ADMIN_DASH
+    usecase "Просмотр логов ошибок" as UC_ERR_LOG
+}
+
+package "Фоновые процессы" #F3E5F5 {
+    usecase "Обработка входящей\nтелеметрии" as UC_PROCESS
+    usecase "Retry-механизмы" as UC_RETRY
+    usecase "Очистка старых данных" as UC_CLEAN
+    usecase "Агрегация статистики" as UC_AGG
+}
+
+' ==== Связи акторов с вариантами использования ====
+
+' Аутентификация
+Guest --> UC_REG
+Guest --> UC_RESET
+Guest --> UC_LOGIN
+Guest --> UC_VERIFY
+
+User --> UC_LOGIN
+User --> UC_LOGOUT
+
+Admin --> UC_LOGIN
+Admin --> UC_LOGOUT
+
+' Устройства
+User --> UC_DASH
+User --> UC_HISTORY
+User --> UC_ADD_DEV
+User --> UC_DEL_DEV
+User --> UC_THRESH
+
+Device --> UC_REG_DEV
+Device --> UC_TELEM
+Device --> UC_CMD
+
+' Уведомления
+User --> UC_NOTIF_CONF
+User --> UC_LOG
+User --> UC_DND
+
+System --> UC_ALERT
+System --> UC_SEND
+System --> UC_PING
+
+' Администрирование
+Admin --> UC_ADMIN_USERS
+Admin --> UC_BLOCK
+Admin --> UC_ADMIN_RESET
+Admin --> UC_FORCE_BIND
+Admin --> UC_CHANGE_OWNER
+Admin --> UC_ADMIN_DASH
+Admin --> UC_ERR_LOG
+
+' Фоновые процессы
+System --> UC_PROCESS
+System --> UC_RETRY
+
+Cron --> UC_CLEAN
+Cron --> UC_AGG
+
+' ==== Отношения между вариантами использования ====
+
+' Аутентификация
+UC_REG ..> UC_VERIFY : <<include>>
+UC_RESET ..> UC_VERIFY : <<include>>
+UC_LOGIN ..> UC_VERIFY : <<extend>>
+
+' Устройства
+UC_ADD_DEV ..> UC_REG_DEV : <<include>>
+
+' Уведомления
+UC_ALERT ..> UC_SEND : <<include>>
+UC_PING ..> UC_ALERT : <<trigger>>
+
+' ==== Наследование акторов ====
+User --|> Guest : <<расширение прав>>
+
+' ==== Примечания ====
+note top of Guest : Незарегистрированный посетитель
+note top of User : Владелец одного или\nнескольких устройств
+note top of Admin : Сотрудник техподдержки\nс полным доступом
+note top of Device : Физический анализатор\nвоздуха (MQTT/HTTP)
+note top of System : Реактивная автоматика\n(события в реальном времени)
+note top of Cron : Фоновые задачи\nпо расписанию
+
+@enduml

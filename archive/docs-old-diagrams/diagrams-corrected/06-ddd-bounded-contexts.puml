@@ -1,0 +1,47 @@
+' ============================================================
+' 6. DDD - Bounded Contexts (ИСПРАВЛЕНО)
+' Добавлен Bounded Context "Admin Operations" для Generic Subdomain
+' "Администрирование", чтобы модуль не терялся дальше по цепочке.
+' ============================================================
+@startuml
+!include <C4/C4_Context>
+
+LAYOUT_TOP_DOWN()
+
+title DDD - Bounded Contexts
+
+Enterprise_Boundary(enterprise, "Alveola") {
+
+    System_Boundary(d1, "Subdomain: Пользователи (Generic)") {
+
+        System(ctx1_1, "Context: Identity & Access Management", "Аутентификация, регистрация, профили, роли, восстановление доступа")
+    }
+
+    System_Boundary(d2, "Subdomain: Устройства (Supporting)") {
+
+        System(ctx2_1, "Context: Device Identity", "Регистрация устройств, привязка к пользователю, метаданные (серийник, модель, комната)")
+
+        System(ctx2_2, "Context: Device Runtime", "Статус (онлайн/оффлайн), пинги (LastSeen), отправка команд на устройство")
+    }
+
+    System_Boundary(d3, "Subdomain: Система (Core)") {
+
+        System(ctx3_1, "Context: Telemetry Recording", "Приём телеметрии от ESP32 (MQTT), валидация, запись в ClickHouse")
+
+        System(ctx3_2, "Context: Telemetry Aggregation", "Предрасчёт часовых/дневных статистик, выдача истории для графиков")
+
+        System(ctx3_3, "Context: Monitoring & Rules", "Расчёт AQI (индекса качества), пороговые правила, генерация тревог")
+    }
+
+    System_Boundary(d4, "Subdomain: Уведомления (Supporting)") {
+
+        System(ctx4_1, "Context: Notifications", "Маршрутизация уведомлений, отправка через внешние каналы (Email, Push, SMS), логирование доставки")
+    }
+
+    System_Boundary(d5, "Subdomain: Администрирование (Generic)") {
+
+        System(ctx5_1, "Context: Admin Operations", "Управление пользователями, принудительная привязка/смена владельца устройства, просмотр системных логов и мониторинг устройств")
+    }
+}
+
+@enduml
