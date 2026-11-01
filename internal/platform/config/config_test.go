@@ -101,6 +101,18 @@ func TestLoad_ListAndNumberFromEnv(t *testing.T) {
 	assert.InDelta(t, 0.25, cfg.OTel.SampleRatio, 0)
 }
 
+// Redis Sentinel (R2.1.4): имя главной и узлы Sentinel — вместе.
+func TestLoad_RedisSentinel(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(environ(
+		"ALVEOLA_REDIS__MASTER_NAME=alveola",
+		"ALVEOLA_REDIS__SENTINEL_ADDRS=redis-0.redis.data.svc:26379,redis-1.redis.data.svc:26379",
+	))
+	require.NoError(t, err)
+	assert.Equal(t, "alveola", cfg.Redis.MasterName)
+	assert.Equal(t, []string{"redis-0.redis.data.svc:26379", "redis-1.redis.data.svc:26379"}, cfg.Redis.SentinelAddrs)
+}
+
 // Порядок источников: значения по умолчанию → файл → окружение; каждый
 // следующий перекрывает предыдущий только в тех ключах, которые задаёт.
 func TestLoad_SourcePriority(t *testing.T) {
@@ -172,6 +184,9 @@ func TestLoad_FailFast(t *testing.T) {
 		{"SMTP без шифрования в prod", []string{"ALVEOLA_APP__ENV=prod", "ALVEOLA_SMTP__TLS=none"}, true, "smtp.tls: в prod допустимы starttls и tls"},
 		{"адрес Redis без порта", []string{"ALVEOLA_REDIS__ADDR=redis"}, true, "redis.addr: ожидается адрес вида host:port"},
 		{"номер базы Redis", []string{"ALVEOLA_REDIS__DB=16"}, true, "redis.db: должно быть не больше 15"},
+		{"Sentinel без имени главной", []string{"ALVEOLA_REDIS__SENTINEL_ADDRS=s:26379"}, true, "redis.master_name: обязательное значение, если задано SentinelAddrs"},
+		{"имя главной без Sentinel", []string{"ALVEOLA_REDIS__MASTER_NAME=alveola"}, true, "redis.sentinel_addrs: обязательное значение, если задано MasterName"},
+		{"узел Sentinel без порта", []string{"ALVEOLA_REDIS__MASTER_NAME=alveola", "ALVEOLA_REDIS__SENTINEL_ADDRS=s"}, true, "redis.sentinel_addrs[0]: ожидается адрес вида host:port"},
 		{"срок сессии больше 10 ч", []string{"ALVEOLA_SESSION__TTL=12h"}, true, "session.ttl: должно быть не больше 10h"},
 		{"кука без Secure вне dev", []string{"ALVEOLA_APP__ENV=staging", "ALVEOLA_SESSION__SECURE=false", "ALVEOLA_SESSION__COOKIE_NAME=sid"}, true, "session.secure: false допустимо только в dev"},
 		{"кука __Host- без Secure", []string{"ALVEOLA_SESSION__SECURE=false"}, true, "session.cookie_name: имя с префиксом __Host- требует session.secure=true"},

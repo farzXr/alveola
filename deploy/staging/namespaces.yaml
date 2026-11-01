@@ -20,6 +20,12 @@
 # объявление, чтобы метка kubernetes.io/metadata.name, на которую
 # ссылаются политики, существовала с первого запуска install.sh.
 #
+# Метка istio.io/dataplane-mode: ambient (R2.1.4; 12-deployment-plan.md,
+# раздел 1) — пространство имён в сервисной сетке: пространства имён
+# сервисов (PeerAuthentication STRICT — mesh.yaml) и observability (без
+# STRICT: в него входит трафик извне сетки). data вне сетки. traefik и
+# external-secrets создают их чарты, метку ставит install.sh.
+#
 # Метка alveola.ru/tier — для отбора пространств имён платформы
 # (проект ArgoCD, проверки install.sh), не для сетевых политик: те
 # ссылаются на неизменяемую kubernetes.io/metadata.name.
@@ -29,6 +35,7 @@ metadata:
   name: gateway
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -36,6 +43,7 @@ metadata:
   name: identity
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -43,6 +51,7 @@ metadata:
   name: tenant
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -50,6 +59,7 @@ metadata:
   name: devices
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -57,6 +67,7 @@ metadata:
   name: telemetry
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -64,6 +75,7 @@ metadata:
   name: monitoring-rules
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -71,6 +83,7 @@ metadata:
   name: notifications
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -78,6 +91,7 @@ metadata:
   name: platform-admin
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -85,6 +99,7 @@ metadata:
   name: scheduler
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -92,6 +107,7 @@ metadata:
   name: platform-services
   labels:
     alveola.ru/tier: service
+    istio.io/dataplane-mode: ambient
 ---
 apiVersion: v1
 kind: Namespace
@@ -106,3 +122,4 @@ metadata:
   name: observability
   labels:
     alveola.ru/tier: observability
+    istio.io/dataplane-mode: ambient

@@ -15,8 +15,31 @@ Traefik; селекторы — values: networkPolicy.*. Порт
 в других пространствах имён (R2.1.1: data, identity, devices,
 platform-services) — networkPolicy.dependencies; прочее — перечнем
 networkPolicy.extraEgress окружения (почтовый релей или заглушка, Traefik,
-объектное хранилище, OTel Collector).
+объектное хранилище); OTel Collector — networkPolicy.otelEgress, когда
+задан config.otel.endpoint (R2.1.4).
+
+Сервисная сетка (mesh.enabled, R2.1.4): соединение пода сетки с подом
+сетки идёт на порт HBONE 15008 назначения, а не на порт приложения, —
+к каждому входящему правилу и к исходящим правилам с mesh: true
+добавляется 15008; пробы kubelet приходят с 169.254.7.127 (istio-cni
+подменяет адрес источника) — на служебный порт. Порт приложения в
+правилах остаётся: брокер EMQX вне сетки обращается к служебному порту
+напрямую.
 */ -}}
+{{- define "alveola.egressRules" -}}
+{{- $mesh := .mesh -}}
+{{- range .rules }}
+- ports:
+    {{- toYaml .ports | nindent 4 }}
+    {{- if and $mesh .mesh }}
+    - port: 15008
+    {{- end }}
+  {{- with .to }}
+  to:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+{{- end }}
+{{- end -}}
 {{- if .Values.networkPolicy.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -36,18 +59,27 @@ spec:
         {{- toYaml . | nindent 8 }}
       ports:
         - port: http
+        {{- if $.Values.mesh.enabled }}
+        - port: 15008
+        {{- end }}
     {{- end }}
     {{- with .Values.networkPolicy.metricsFrom }}
     - from:
         {{- toYaml . | nindent 8 }}
       ports:
         - port: ops
+        {{- if $.Values.mesh.enabled }}
+        - port: 15008
+        {{- end }}
     {{- end }}
     {{- with .Values.networkPolicy.brokerHookFrom }}
     - from:
         {{- toYaml . | nindent 8 }}
       ports:
         - port: ops
+        {{- if $.Values.mesh.enabled }}
+        - port: 15008
+        {{- end }}
     {{- end }}
     {{- if .Values.provisioning.enabled }}
     {{- with .Values.networkPolicy.deviceFrom }}
@@ -55,7 +87,17 @@ spec:
         {{- toYaml . | nindent 8 }}
       ports:
         - port: device
+        {{- if $.Values.mesh.enabled }}
+        - port: 15008
+        {{- end }}
     {{- end }}
+    {{- end }}
+    {{- if .Values.mesh.enabled }}
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+      ports:
+        - port: ops
     {{- end }}
   egress:
     - to:
@@ -72,10 +114,9 @@ spec:
           protocol: TCP
     - to:
         - podSelector: {}
-    {{- with .Values.networkPolicy.dependencies }}
-    {{- toYaml . | nindent 4 }}
-    {{- end }}
-    {{- with .Values.networkPolicy.extraEgress }}
-    {{- toYaml . | nindent 4 }}
+    {{- include "alveola.egressRules" (dict "rules" .Values.networkPolicy.dependencies "mesh" .Values.mesh.enabled) | nindent 4 }}
+    {{- include "alveola.egressRules" (dict "rules" .Values.networkPolicy.extraEgress "mesh" .Values.mesh.enabled) | nindent 4 }}
+    {{- if .Values.config.otel.endpoint }}
+    {{- include "alveola.egressRules" (dict "rules" (list .Values.networkPolicy.otelEgress) "mesh" .Values.mesh.enabled) | nindent 4 }}
     {{- end }}
 {{- end }}

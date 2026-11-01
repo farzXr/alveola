@@ -99,12 +99,14 @@ import (
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/baokeys"
 	"alveola/internal/platform/crypto/pgkeys"
 	"alveola/internal/platform/flags"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/msgbus/inproc"
+	"alveola/internal/platform/openbao"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
@@ -254,9 +256,25 @@ func newRuleRegistry(pool *pg.Pool, clk clock.Clock) *monitoringapp.Service {
 // идемпотентности. Входит в проверку готовности: без хранилища сессий
 // веб-клиент не обслуживается.
 func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, func()) {
-	c := redis.NewClient(&redis.Options{Addr: cfg.Redis.Addr, Password: cfg.Redis.Password.Reveal(), DB: cfg.Redis.DB})
+	c := redisClient(cfg.Redis)
 	health.AddCheck("redis", func(ctx context.Context) error { return c.Ping(ctx).Err() })
 	return c, func() { _ = c.Close() } //nolint:errcheck // закрытие при остановке процесса
+}
+
+// redisClient — клиент одного узла либо, при заданном redis.master_name,
+// клиент Sentinel (R2.1.4; 13a-technology-stack.md, раздел 11.5): адрес
+// главной реплики — у Sentinel, после переключения клиент
+// переподключается к новой главной. Пароль Sentinel — тот же, что у
+// узлов Redis. Чтение с ведомых не включается: сессии и коды
+// подтверждения читаются сразу после записи, а репликация асинхронная.
+func redisClient(cfg config.Redis) redis.UniversalClient {
+	if cfg.MasterName != "" {
+		return redis.NewFailoverClient(&redis.FailoverOptions{
+			MasterName: cfg.MasterName, SentinelAddrs: cfg.SentinelAddrs,
+			SentinelPassword: cfg.Password.Reveal(), Password: cfg.Password.Reveal(), DB: cfg.DB,
+		})
+	}
+	return redis.NewClient(&redis.Options{Addr: cfg.Addr, Password: cfg.Password.Reveal(), DB: cfg.DB})
 }
 
 // newTenantModule — модуль tenant процесса serve (R0.4.3): публикатор
@@ -1113,9 +1131,27 @@ func newNotificationSystem(pool *pg.Pool, bus *inproc.Bus, sender *notificatione
 
 // newTenantKeys — ключи организаций (R0.8.1): конвертное шифрование
 // персональных данных организации под мастер-ключом crypto.master_key;
-// обёрнутые ключи — platform.tenant_keys.
-func newTenantKeys(cfg config.Config, pool *pg.Pool) (*crypto.TenantKeys, error) {
+// обёрнутые ключи — platform.tenant_keys, при crypto.keystore = openbao
+// — OpenBao (R2.1.4).
+func newTenantKeys(cfg config.Config, pool *pg.Pool, vault *baokeys.Store) (*crypto.TenantKeys, error) {
+	if vault != nil {
+		return crypto.TenantKeysFromConfig(cfg.Crypto, vault)
+	}
 	return crypto.TenantKeysFromConfig(cfg.Crypto, pgkeys.New(pool))
+}
+
+// newKeyVault — ключи организаций в OpenBao (crypto.keystore = openbao,
+// R2.1.4; G5-19) с чтением ещё не перенесённых из platform.tenant_keys;
+// при postgres — nil.
+func newKeyVault(cfg config.Config, pool *pg.Pool) (*baokeys.Store, error) {
+	if cfg.Crypto.KeyStore != "openbao" {
+		return nil, nil
+	}
+	c, err := openbao.New(cfg.OpenBao)
+	if err != nil {
+		return nil, err
+	}
+	return baokeys.New(c.KV(cfg.OpenBao.KeysMount), pgkeys.New(pool)), nil
 }
 
 // newContactChannels — контактные каналы модуля Notifications (R0.8.1):

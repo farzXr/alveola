@@ -44,7 +44,9 @@ networkPolicy:
   # values.yaml). Документ обнаружения, ключи и обмен кода Keycloak — по
   # внешнему имени auth.alveola.ru, то есть через Traefik (как в staging).
   extraEgress:
-    - to:
+    # Traefik — в сетке (R2.1.4): mesh: true добавляет HBONE 15008.
+    - mesh: true
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: traefik

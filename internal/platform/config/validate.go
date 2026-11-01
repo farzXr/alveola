@@ -191,6 +191,20 @@ func (c Config) crossRules() []string {
 	if c.ObjectStore.Endpoint != "" && !c.ObjectStore.TLS && c.App.Env != "dev" {
 		problems = append(problems, "objectstore.tls: false допустимо только в dev")
 	}
+	// Ключи организаций в OpenBao (R2.1.4): без адреса и без способа входа
+	// процесс не прочитал бы ни одного ключа, а готовый токен вне dev —
+	// долгоживущий секрет в окружении вместо короткого токена роли.
+	if c.Crypto.KeyStore == "openbao" {
+		if c.OpenBao.Addr == "" {
+			problems = append(problems, "openbao.addr: обязательно при crypto.keystore=openbao")
+		}
+		if c.OpenBao.Role == "" && c.OpenBao.Token.Reveal() == "" {
+			problems = append(problems, "openbao.role: обязательно при crypto.keystore=openbao (либо openbao.token в dev)")
+		}
+		if c.OpenBao.Token.Reveal() != "" && c.App.Env != "dev" {
+			problems = append(problems, "openbao.token: допустимо только в dev — в кластере вход по учётной записи (openbao.role)")
+		}
+	}
 	return problems
 }
 

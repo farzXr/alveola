@@ -92,6 +92,22 @@ func (r *AuditRepo) Append(ctx context.Context, e audit.Entry) error {
 // и запись — одна транзакция (уничтожение ключа организации, R1.5.4);
 // после вызова в tx доступна только вставка в журнал.
 func (r *AuditRepo) AppendTx(ctx context.Context, tx pgx.Tx, e audit.Entry) error {
+	return r.appendTx(ctx, tx, e, false)
+}
+
+// AppendTxOnce — AppendTx, пропускающий запись, идентификатор которой
+// (audit_id) уже есть в журнале: повтор действия после сбоя вставляет
+// запись, заготовленную при первой попытке, ровно один раз (уничтожение
+// ключей в OpenBao, R2.1.4: запись журнала — до стирания ключей, и
+// стирание, прерванное сбоем, повторяется с тем же идентификатором).
+// ON CONFLICT DO NOTHING без цели: единственное ограничение уникальности
+// журнала — первичный ключ audit_id; права сверх вставки роли записи не
+// нужны, журнал остаётся недоступным ей для чтения.
+func (r *AuditRepo) AppendTxOnce(ctx context.Context, tx pgx.Tx, e audit.Entry) error {
+	return r.appendTx(ctx, tx, e, true)
+}
+
+func (r *AuditRepo) appendTx(ctx context.Context, tx pgx.Tx, e audit.Entry, once bool) error {
 	if err := e.Validate(); err != nil {
 		return err
 	}
@@ -103,6 +119,9 @@ func (r *AuditRepo) AppendTx(ctx context.Context, tx pgx.Tx, e audit.Entry) erro
 		im.Into(models.AuditLogs.NameAsExpr(), models.AuditLogs.Columns.Names()...),
 		toSetter(e),
 	)
+	if once {
+		insert.Apply(im.OnConflict().DoNothing())
+	}
 	if _, err := insert.Exec(ctx, pg.Bob(tx)); err != nil {
 		r.failed(ctx)
 		return fmt.Errorf("журнал аудита: %w", err)

@@ -31,6 +31,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: emqx
+        # Брокер со своим TLS и аутентификацией — вне сервисной сетки
+        # (R2.0.2): devices в ambient, под исключён меткой.
+        istio.io/dataplane-mode: none
     spec:
       automountServiceAccountToken: false
       securityContext:

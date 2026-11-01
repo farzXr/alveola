@@ -1,6 +1,8 @@
 # Хранилища, брокер, SMTP-заглушка, Keycloak staging (R0.3.9, R0.4.1) и
 # удостоверяющий центр устройств step-ca (R1.1.1); сертификат точки входа
-# устройств (R1.1.2); движок авторизации Permify (R1.3.1).
+# устройств (R1.1.2); движок авторизации Permify (R1.3.1); OpenBao,
+# хранилища секретов External Secrets Operator и политики сервисной сетки
+# Istio (R2.1.4).
 # Ставит администратор кластера скриптом install.sh (он же создаёт
 # секреты, ConfigMap брокера и областей Keycloak), а не конвейер: у
 # учётной записи конвейера нет прав на CRD операторов (R0.0.4, шаг 7).
@@ -23,6 +25,9 @@ resources:
   - step-ca.yaml
   - permify.yaml
   - device-endpoint.yaml
+  - openbao.yaml
+  - external-secrets.yaml
+  - mesh.yaml
   - networkpolicy.yaml
   - backup.yaml
 # Скрипты заданий резервного копирования (R0.10.4). Суффикс хеша в имени
@@ -34,3 +39,8 @@ configMapGenerator:
     files:
       - backup/clickhouse-backup.sh
       - backup/prune.sh
+  # Выгрузка снимков OpenBao (R2.1.4) — задание в platform-services.
+  - name: openbao-scripts
+    namespace: platform-services
+    files:
+      - backup/openbao-snapshot.sh

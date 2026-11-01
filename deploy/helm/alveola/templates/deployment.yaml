@@ -222,15 +222,37 @@ spec:
             {{- toYaml $root.Values.resources | nindent 12 }}
           securityContext:
             {{- include "alveola.containerSecurityContext" $root | nindent 12 }}
-          {{- if $root.Values.provisioning.enabled }}
+          {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled }}
           volumeMounts:
+            {{- if $root.Values.provisioning.enabled }}
             - {name: device-tls, mountPath: /etc/alveola/device-tls, readOnly: true}
             - {name: device-pki, mountPath: /etc/alveola/pki, readOnly: true}
             - {name: provisioner, mountPath: /etc/alveola/provisioner, readOnly: true}
             {{- if $root.Values.firmware.enabled }}
             - {name: firmware-keys, mountPath: /etc/alveola/firmware, readOnly: true}
             {{- end }}
+            {{- end }}
+            {{- if $root.Values.openbao.enabled }}
+            - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+            {{- end }}
+          {{- end }}
+      {{- if or $root.Values.provisioning.enabled $root.Values.openbao.enabled }}
       volumes:
+        {{- if $root.Values.openbao.enabled }}
+        # Токен учётной записи пода для входа в OpenBao (R2.1.4,
+        # config.openbao.jwt_path): с аудиторией openbao и сроком час —
+        # Kubernetes обновляет его сам. Это не токен API Kubernetes
+        # (automountServiceAccountToken: false): API-сервер с аудиторией
+        # openbao его не примет.
+        - name: openbao-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: {{ $root.Values.openbao.audience }}
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- if $root.Values.provisioning.enabled }}
         - name: device-tls
           secret: {secretName: {{ $root.Values.provisioning.tlsSecret }}}
         - name: device-pki
@@ -252,5 +274,6 @@ spec:
             items:
               - {key: signing-keys.pem, path: signing-keys.pem}
         {{- end }}
-          {{- end }}
+        {{- end }}
+      {{- end }}
 {{- end }}

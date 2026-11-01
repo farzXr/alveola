@@ -1,0 +1,369 @@
+# OpenBao — хранилище секретов (13a-technology-stack.md, раздел 11.4;
+# R2.1.4): секреты окружения для External Secrets Operator
+# (external-secrets.yaml; 11-cicd-and-environments.md, раздел 5.2) и ключи
+# организаций — реализация порта crypto.KeyStore (G5-19, internal/
+# platform/crypto/baokeys): ключи хранятся вне копируемой базы (R1.5.4).
+#
+# Три пода по одному на сегмент, встроенное хранилище raft: кворум 2 из 3
+# — отказ сегмента запись не останавливает. Запрос к ведомому узлу
+# пересылается главному (request forwarding), поэтому Service openbao
+# балансирует по всем готовым подам.
+#
+# Распечатывание — статическим ключом (seal "static") из Secret
+# openbao-unseal (install.sh): поды распечатываются сами после
+# перезапуска, без людей с ключами — RTO отказа узла не зависит от
+# дежурного. Цена (решение M-58, 08-threat-model-and-data-protection.md,
+# раздел 1.1): у кого есть чтение Secret пространства имён
+# platform-services и копия тома raft, тот читает хранилище. Компенсация:
+# чтение Secret этого пространства имён — только администратору кластера
+# (у ci-deployer его нет, deploy/ci/ci-deployer.sh), снимки — в бакете
+# копий, ключ распечатывания туда не попадает. Ключи восстановления и
+# корневой токен инициализации — только у администратора (файл
+# OPENBAO_INIT_FILE, install.sh), в кластер не записываются.
+#
+# API — без TLS: под в сервисной сетке (platform-services в ambient,
+# PeerAuthentication STRICT, mesh.yaml) — соединение до пода шифрует и
+# аутентифицирует ztunnel (mTLS SPIFFE), а принимает OpenBao только
+# соединения из сетки. Трафик между узлами raft (порт 8201) шифрует сам
+# OpenBao — TLS кластера с ключами, которые он выпускает себе сам.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openbao
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+---
+# Проверка токенов ServiceAccount при входе kubernetes (TokenReview) —
+# от имени учётной записи OpenBao.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openbao-auth-delegator
+  labels:
+    app.kubernetes.io/name: openbao
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: openbao
+    namespace: platform-services
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: openbao-config
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+data:
+  openbao.hcl: |
+    ui = false
+    # mlock недоступен без CAP_IPC_LOCK; память пода не уходит в своп
+    # (узлы Kubernetes — без свопа).
+    disable_mlock = true
+    listener "tcp" {
+      address         = "[::]:8200"
+      cluster_address = "[::]:8201"
+      tls_disable     = true
+    }
+    storage "raft" {
+      path = "/openbao/data"
+      retry_join {
+        leader_api_addr = "http://openbao-0.openbao-internal.platform-services.svc:8200"
+      }
+      retry_join {
+        leader_api_addr = "http://openbao-1.openbao-internal.platform-services.svc:8200"
+      }
+      retry_join {
+        leader_api_addr = "http://openbao-2.openbao-internal.platform-services.svc:8200"
+      }
+    }
+    seal "static" {
+      current_key_id = "1"
+      current_key    = "file:///openbao/unseal/key"
+    }
+    # Журнал аудита — в stdout пода (журналы кластера): каждое обращение
+    # к секретам и ключам организаций, значения — хешами HMAC. В OpenBao
+    # 2.x устройство аудита задаётся только конфигурацией.
+    audit "file" "stdout" {
+      description = "Журнал аудита в stdout пода"
+      options {
+        file_path = "stdout"
+      }
+    }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: openbao
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  serviceName: openbao-internal
+  replicas: 3
+  # Узлы raft независимы: второй и третий присоединяются к любому
+  # отвечающему (retry_join), порядок запуска не нужен.
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: openbao
+    spec:
+      serviceAccountName: openbao
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: openbao
+              topologyKey: kubernetes.io/hostname
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+      containers:
+        - name: openbao
+          image: quay.io/openbao/openbao:2.7.1
+          args: ["server", "-config=/openbao/config/openbao.hcl"]
+          env:
+            # Точка входа образа ставит CAP_IPC_LOCK бинарю — без прав
+            # root это невозможно, а mlock отключён конфигурацией.
+            - {name: SKIP_SETCAP, value: "true"}
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+            - {name: BAO_ADDR, value: "http://127.0.0.1:8200"}
+            - {name: BAO_API_ADDR, value: "http://$(POD_NAME).openbao-internal.platform-services.svc:8200"}
+            - {name: BAO_CLUSTER_ADDR, value: "https://$(POD_NAME).openbao-internal.platform-services.svc:8201"}
+            - {name: BAO_RAFT_NODE_ID, value: "$(POD_NAME)"}
+          ports:
+            - {name: api, containerPort: 8200}
+            - {name: cluster, containerPort: 8201}
+          # Готов — распечатан и в кластере (главный или ведомый); до
+          # инициализации (install.sh) поды не готовы, и Service openbao
+          # их не отдаёт.
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health?standbyok=true&perfstandbyok=true
+              port: api
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /openbao/data}
+            - {name: config, mountPath: /openbao/config, readOnly: true}
+            - {name: unseal, mountPath: /openbao/unseal, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: openbao-config
+        - name: unseal
+          secret:
+            secretName: openbao-unseal
+            defaultMode: 0400
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 2Gi
+---
+# Адреса узлов raft — и у неготовых подов: до инициализации и
+# присоединения поды не готовы, а retry_join ищет соседей по именам.
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao-internal
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: openbao
+  ports:
+    - {name: api, port: 8200, targetPort: api}
+    - {name: cluster, port: 8201, targetPort: cluster}
+---
+# Точка входа клиентов: приложение (ключи организаций), External Secrets
+# Operator, задание снимков.
+apiVersion: v1
+kind: Service
+metadata:
+  name: openbao
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  selector:
+    app.kubernetes.io/name: openbao
+  ports:
+    - {name: api, port: 8200, targetPort: api}
+---
+# Не больше одного пода вне работы: два оставшихся держат кворум raft.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: openbao
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+---
+# Снимок raft каждые 5 минут в бакет копий (R2.0.1, раздел 1.4: RPO
+# отказа региона для ключей организаций — 5 минут, как у PostgreSQL;
+# бакет — тот же, что у копий PostgreSQL и ClickHouse, BACKUP_S3_*).
+# Снимок снимает контейнер инициализации от имени ServiceAccount
+# openbao-snapshot (роль snapshot входа kubernetes — только чтение
+# sys/storage/raft/snapshot, install.sh), выгружает — aws-cli
+# (backup/openbao-snapshot.sh). Ключ распечатывания в снимок не входит:
+# восстановление — в кластер с тем же Secret openbao-unseal
+# (restore.sh openbao; 13-runbook.md, 4.45).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openbao-snapshot
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao-snapshot
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: openbao-snapshot
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao-snapshot
+spec:
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  # Пропущенный запуск догонять не нужно: следующий — через 5 минут.
+  startingDeadlineSeconds: 240
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 280
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: openbao-snapshot
+        spec:
+          serviceAccountName: openbao-snapshot
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: snapshot
+              image: quay.io/openbao/openbao:2.7.1
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  BAO_TOKEN="$(bao write -field=token auth/kubernetes/login role=snapshot jwt=@/var/run/secrets/openbao/token)"
+                  export BAO_TOKEN
+                  bao operator raft snapshot save /work/openbao.snap
+                  bao token revoke -self
+              env:
+                - {name: BAO_ADDR, value: "http://openbao.platform-services.svc:8200"}
+                - {name: HOME, value: /tmp}
+              resources:
+                requests: {cpu: 10m, memory: 32Mi}
+                limits: {cpu: 200m, memory: 128Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: tmp, mountPath: /tmp}
+                - {name: token, mountPath: /var/run/secrets/openbao, readOnly: true}
+          containers:
+            - name: upload
+              image: amazon/aws-cli:2.37.9
+              command: ["bash", "/scripts/openbao-snapshot.sh"]
+              env:
+                - {name: SNAPSHOT_FILE, value: /work/openbao.snap}
+                - {name: SNAPSHOT_KEEP_DAYS, value: "35"}
+                - {name: HOME, value: /tmp}
+                - {name: AWS_REQUEST_CHECKSUM_CALCULATION, value: when_required}
+                - {name: AWS_RESPONSE_CHECKSUM_VALIDATION, value: when_required}
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef: {name: backup-s3, key: ACCESS_KEY_ID}
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef: {name: backup-s3, key: ACCESS_SECRET_KEY}
+              envFrom:
+                - configMapRef:
+                    name: backup-config
+              resources:
+                requests: {cpu: 20m, memory: 96Mi}
+                limits: {cpu: 500m, memory: 256Mi}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: ["ALL"]}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: work, mountPath: /work, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: scripts
+              configMap:
+                name: openbao-scripts
+            - name: work
+              emptyDir: {}
+            - name: tmp
+              emptyDir: {}
+            # Токен ServiceAccount с аудиторией openbao — только для входа
+            # в OpenBao (роль snapshot), API Kubernetes его не примет.
+            - name: token
+              projected:
+                sources:
+                  - serviceAccountToken:
+                      audience: openbao
+                      expirationSeconds: 600
+                      path: token

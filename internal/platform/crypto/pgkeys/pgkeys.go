@@ -52,6 +52,30 @@ func (s *Store) Version(ctx context.Context, tenantID uuid.UUID, version int32) 
 		WHERE tenant_id = $1 AND version = $2`, tenantID, version)
 }
 
+// All — все версии ключа организации по возрастанию: перенос ключей в
+// OpenBao (R2.1.4, alveola data migrate-keys).
+func (s *Store) All(ctx context.Context, tenantID uuid.UUID) ([]crypto.WrappedKey, error) {
+	var out []crypto.WrappedKey
+	err := s.pool.InTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+			SELECT version, wrapped_key, kek_id FROM platform.tenant_keys
+			WHERE tenant_id = $1 ORDER BY version`, tenantID)
+		if err != nil {
+			return err
+		}
+		out, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (crypto.WrappedKey, error) {
+			var k crypto.WrappedKey
+			err := r.Scan(&k.Version, &k.Wrapped, &k.KEKID)
+			return k, err
+		})
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("platform.tenant_keys: чтение: %w", err)
+	}
+	return out, nil
+}
+
 // Insert сохраняет версию; существующая версия не перезаписывается.
 // Организация строки — из контекста транзакции: политика WITH CHECK
 // сверяет её с тем же значением.
@@ -95,6 +119,21 @@ func Destroy(ctx context.Context, tx pgx.Tx) ([]int32, error) {
 	}
 	slices.Sort(versions)
 	return versions, nil
+}
+
+// Remove удаляет перенесённые в OpenBao версии versions ключа
+// организации из контекста транзакции tx (роль alveola_key_shredder, как
+// у Destroy; R2.1.4, alveola data migrate-keys). Только перечисленные:
+// версия, созданная в базе после чтения переноса, остаётся до следующего
+// запуска, а не теряется.
+func Remove(ctx context.Context, tx pgx.Tx, versions []int32) error {
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM platform.tenant_keys
+		WHERE tenant_id = NULLIF(current_setting('app.tenant_id', true), '')::uuid
+		  AND version = ANY($1)`, versions); err != nil {
+		return fmt.Errorf("platform.tenant_keys: удаление перенесённых: %w", err)
+	}
+	return nil
 }
 
 func (s *Store) one(ctx context.Context, tenantID uuid.UUID, query string, args ...any) (crypto.WrappedKey, bool, error) {

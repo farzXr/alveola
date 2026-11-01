@@ -71,7 +71,9 @@ networkPolicy:
   # Документ обнаружения, ключи и обмен кода Keycloak — по внешнему имени
   # через Traefik staging (порт websecure пода Traefik — 8443).
   extraEgress:
-    - to:
+    # Traefik — в сетке (R2.1.4): mesh: true добавляет HBONE 15008.
+    - mesh: true
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: traefik

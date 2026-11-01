@@ -15,7 +15,9 @@ argocd.argoproj.io/hook записана явно, чтобы переход н�
 
 Хук создаётся раньше остальных ресурсов выпуска (в первой установке —
 раньше ServiceAccount чарта), поэтому учётная запись — default пространства
-имён, без токена в поде.
+имён, без токена в поде. В сетке (mesh.enabled, R2.1.4) — своя учётная
+запись <fullname>-migrate (хук с весом -1, serviceaccount.yaml): по ней
+waypoint движка прав разрешает запись схемы только задаче миграций.
 */ -}}
 apiVersion: batch/v1
 kind: Job
@@ -54,6 +56,9 @@ spec:
       # alveola-pg-rw, alveola), а неизвестный ключ ALVEOLA_* — ошибка
       # загрузки конфигурации (00-conventions.md, раздел 5).
       enableServiceLinks: false
+      {{- if .Values.mesh.enabled }}
+      serviceAccountName: {{ include "alveola.fullname" . }}-migrate
+      {{- end }}
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:

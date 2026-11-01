@@ -21,7 +21,7 @@ require (
 	github.com/eclipse/paho.golang v0.23.0
 	github.com/exaring/otelpgx v0.12.0
 	github.com/felixge/httpsnoop v1.1.0
-	github.com/go-jose/go-jose/v4 v4.1.5
+	github.com/go-jose/go-jose/v4 v4.1.6
 	github.com/go-playground/validator/v10 v10.30.5
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/google/uuid v1.6.0

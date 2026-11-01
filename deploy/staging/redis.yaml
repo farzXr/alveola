@@ -1,8 +1,27 @@
-# Redis staging — один узел из официального образа (решение ОВ-9: без
-# чартов с собственными образами). Нужен с R0.4.2 (сессии BFF) и R0.6.3
-# (кэш разрешения устройства); заведён сейчас, чтобы состав staging
-# совпадал с топологией R0–R1 (14-pricing-model.md, раздел 8.1). Пароль —
-# Secret redis (install.sh). Sentinel (13a, раздел 11.5) — в prod R2.
+# Redis — серверные сессии BFF, кэши, счётчики частоты (13a-technology-
+# stack.md, раздел 11.5) — из официального образа (решение ОВ-9: без
+# чартов с собственными образами). Пароль — Secret redis (install.sh; с
+# R2.1.4 — из OpenBao, external-secrets.yaml).
+#
+# С R2.1.4 — Sentinel (раздел 11.5: главная реплика, две ведомые,
+# автоматическое переключение; не Cluster — шардирование не нужно, а
+# Lua-скрипты смены статуса устройства работают с несколькими ключами).
+# Три пода по одному на сегмент; в каждом — узел Redis и узел Sentinel.
+# Кворум переключения — 2 из 3: отказ одного сегмента переключение не
+# блокирует, а изолированный сегмент в одиночку главную не назначит.
+#
+# Роль пода определяется при каждом запуске (контейнер config): главную
+# называет любой отвечающий Sentinel; не ответил ни один (первый запуск
+# или перезапуск всех подов) — главная redis-0. Адреса — имена подов
+# (redis-N.redis-headless.data.svc.cluster.local), а не IP: IP пода после
+# перезапуска другой, и Sentinel с announce-hostnames раздаёт клиентам
+# имя, которое остаётся верным.
+#
+# Клиенты спрашивают адрес главной у Sentinel через Service redis (порт
+# 26379; ALVEOLA_REDIS__MASTER_NAME, ALVEOLA_REDIS__SENTINEL_ADDRS) и
+# после переключения переподключаются сами. Порта 6379 у Service redis
+# нет: балансировка по трём подам отправляла бы запись в ведомую
+# (READONLY).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -11,8 +30,11 @@ metadata:
   labels:
     app.kubernetes.io/name: redis
 spec:
-  serviceName: redis
-  replicas: 1
+  serviceName: redis-headless
+  replicas: 3
+  # Поды независимы (роль — из Sentinel): параллельный запуск не ждёт
+  # готовности redis-0, которая после переключения уже не главная.
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app.kubernetes.io/name: redis
@@ -20,6 +42,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: redis
+        # Хранилище со своим протоколом и паролем — вне сервисной сетки
+        # (R2.0.2; 12-deployment-plan.md, раздел 1).
+        istio.io/dataplane-mode: none
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -29,14 +54,92 @@ spec:
         fsGroup: 999
         seccompProfile:
           type: RuntimeDefault
-      containers:
-        - name: redis
+      # Узлы — по одному на сегмент: отказ узла или сегмента уносит одну
+      # реплику и один голос Sentinel из трёх.
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: redis
+              topologyKey: kubernetes.io/hostname
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      initContainers:
+        # Конфигурация узла Redis и узла Sentinel пода. Sentinel
+        # переписывает свой файл (известные реплики и узлы Sentinel, эпоха
+        # конфигурации), поэтому файл — в томе пода, а не в ConfigMap.
+        - name: config
           image: redis:8-alpine
-          args: ["--requirepass", "$(REDIS_PASSWORD)", "--appendonly", "yes"]
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              domain="redis-headless.data.svc.cluster.local"
+              self="$(hostname).${domain}"
+              master=""
+              # Сеть только что запущенного пода открывается не сразу: сетевые
+              # политики применяются асинхронно, и запрос отказывает мгновенно.
+              # Без повтора вернувшийся под считал бы главной redis-0, а прежняя
+              # главная запускалась бы главной, пока её не понизит Sentinel.
+              for attempt in 1 2 3 4 5 6 7 8 9 10; do
+                  for i in 0 1 2; do
+                      host="redis-${i}.${domain}"
+                      [ "$host" = "$self" ] && continue
+                      # Ответ — два значения: имя главной и порт.
+                      answer="$(REDISCLI_AUTH="$REDIS_PASSWORD" timeout 3 redis-cli -h "$host" -p 26379 \
+                          sentinel get-master-addr-by-name alveola 2>/dev/null | head -1 || true)"
+                      if [ -n "$answer" ]; then master="$answer"; break; fi
+                  done
+                  [ -z "$master" ] || break
+                  sleep 2
+              done
+              [ -n "$master" ] || master="redis-0.${domain}"
+              {
+                  echo "port 6379"
+                  echo "requirepass ${REDIS_PASSWORD}"
+                  echo "masterauth ${REDIS_PASSWORD}"
+                  echo "appendonly yes"
+                  echo "dir /data"
+                  echo "replica-announce-ip ${self}"
+                  if [ "$master" != "$self" ]; then echo "replicaof ${master} 6379"; fi
+              } > /etc/redis/redis.conf
+              {
+                  echo "port 26379"
+                  echo "dir /tmp"
+                  echo "requirepass ${REDIS_PASSWORD}"
+                  echo "sentinel resolve-hostnames yes"
+                  echo "sentinel announce-hostnames yes"
+                  echo "sentinel announce-ip ${self}"
+                  echo "sentinel monitor alveola ${master} 6379 2"
+                  echo "sentinel auth-pass alveola ${REDIS_PASSWORD}"
+                  echo "sentinel down-after-milliseconds alveola 5000"
+                  echo "sentinel failover-timeout alveola 60000"
+                  echo "sentinel parallel-syncs alveola 1"
+              } > /etc/redis/sentinel.conf
+              echo "под ${self}: главная ${master}"
           env:
             - name: REDIS_PASSWORD
               valueFrom:
                 secretKeyRef: {name: redis, key: password}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 100m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/redis}
+      containers:
+        - name: redis
+          image: redis:8-alpine
+          args: ["/etc/redis/redis.conf"]
           ports:
             - {name: redis, containerPort: 6379}
           readinessProbe:
@@ -51,6 +154,30 @@ spec:
             capabilities: {drop: ["ALL"]}
           volumeMounts:
             - {name: data, mountPath: /data}
+            - {name: config, mountPath: /etc/redis}
+        - name: sentinel
+          image: redis:8-alpine
+          command: ["redis-sentinel", "/etc/redis/sentinel.conf"]
+          ports:
+            - {name: sentinel, containerPort: 26379}
+          readinessProbe:
+            tcpSocket: {port: sentinel}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: config, mountPath: /etc/redis}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
   volumeClaimTemplates:
     - metadata:
         name: data
@@ -60,6 +187,25 @@ spec:
           requests:
             storage: 1Gi
 ---
+# Имена подов для репликации и Sentinel; адреса — и у неготовых подов:
+# Sentinel запускаемого пода должен найти соседей до своей готовности.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-headless
+  namespace: data
+  labels:
+    app.kubernetes.io/name: redis
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - {name: redis, port: 6379, targetPort: redis}
+    - {name: sentinel, port: 26379, targetPort: sentinel}
+---
+# Точка входа клиентов — узлы Sentinel (готовые).
 apiVersion: v1
 kind: Service
 metadata:
@@ -71,4 +217,17 @@ spec:
   selector:
     app.kubernetes.io/name: redis
   ports:
-    - {name: redis, port: 6379, targetPort: redis}
+    - {name: sentinel, port: 26379, targetPort: sentinel}
+---
+# Добровольное вытеснение (обновление узлов) — не больше одного пода:
+# два оставшихся держат кворум Sentinel.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: redis
+  namespace: data
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis

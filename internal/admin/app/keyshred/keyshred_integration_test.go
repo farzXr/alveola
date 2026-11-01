@@ -22,7 +22,9 @@ import (
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
+	"alveola/internal/platform/crypto/baokeys"
 	"alveola/internal/platform/crypto/pgkeys"
+	"alveola/internal/platform/openbao"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/testkit"
 )
@@ -69,7 +71,7 @@ func TestDestroyTenantKeys_US707(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.keys.Seal(ctx, other, []byte("other@example.test"), []byte("email"))
 	require.NoError(t, err)
-	svc := keyshred.New(e.pool, adminrepo.NewAuditRepo(e.pool), e.clock)
+	svc := keyshred.New(e.pool, adminrepo.NewAuditRepo(e.pool), e.clock, nil)
 
 	resp, err := svc.DestroyTenantKeys(ctx, port.DestroyTenantKeysRequest{TenantID: gone, DestroyedBy: port.KeyDestroyerSystem,
 		DestroyedByID: "scheduler.data_deletion", Reason: port.KeyReasonOrganizationDeletion, DataRequestID: request})
@@ -126,6 +128,10 @@ func (failingAudit) AppendTx(context.Context, pgx.Tx, audit.Entry) error {
 	return errors.New("журнал недоступен")
 }
 
+func (failingAudit) AppendTxOnce(context.Context, pgx.Tx, audit.Entry) error {
+	return errors.New("журнал недоступен")
+}
+
 // Уничтожение и запись журнала — одна транзакция: журнал отказал — ключ
 // цел (уничтожения без записи не бывает).
 func TestDestroyTenantKeys_AtomicWithAudit(t *testing.T) {
@@ -134,9 +140,81 @@ func TestDestroyTenantKeys_AtomicWithAudit(t *testing.T) {
 	tenant := uuid.New()
 	_, err := e.keys.Seal(t.Context(), tenant, []byte("x"), nil)
 	require.NoError(t, err)
-	_, err = keyshred.New(e.pool, failingAudit{}, e.clock).DestroyTenantKeys(t.Context(), port.DestroyTenantKeysRequest{
+	_, err = keyshred.New(e.pool, failingAudit{}, e.clock, nil).DestroyTenantKeys(t.Context(), port.DestroyTenantKeysRequest{
 		TenantID: tenant, DestroyedBy: port.KeyDestroyerSystem, DestroyedByID: "scheduler.data_deletion",
 		Reason: port.KeyReasonOrganizationDeletion, DataRequestID: uuid.New()})
 	require.ErrorContains(t, err, "журнал недоступен")
 	assert.Equal(t, 1, e.countKeys(t, tenant), "ключ не уничтожен без записи журнала")
+}
+
+// failingVault — ключи в OpenBao, стирание которых отказывает: сбой между
+// записью журнала и стиранием.
+type failingVault struct{ *baokeys.Store }
+
+func (failingVault) Destroy(context.Context, uuid.UUID) error {
+	return errors.New("OpenBao недоступен")
+}
+
+// TC-KEYS-03. Ключи в OpenBao (R2.1.4): у организации версия 1 ещё в
+// platform.tenant_keys (до переноса) и версия 2 — в OpenBao. Журнал
+// отказал — не уничтожено ничего. Сбой стирания после записи журнала —
+// запись одна, повтор шага стирает обе версии под той же записью;
+// шифротексты обеих версий нечитаемы; третий вызов — пустой ответ.
+func TestDestroyTenantKeys_OpenBaoRetryWritesOnce(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	baoCfg := testkit.OpenBao(t)
+	bao, err := openbao.New(baoCfg)
+	require.NoError(t, err)
+	vault := baokeys.New(bao.KV(baoCfg.KeysMount), pgkeys.New(e.pool))
+	tenant, request := uuid.New(), uuid.New()
+	v1, err := e.keys.Seal(ctx, tenant, []byte("owner@example.test"), []byte("email"))
+	require.NoError(t, err)
+	keys, err := crypto.NewTenantKeys(testkit.TestMasterKey, vault)
+	require.NoError(t, err)
+	version, err := keys.Rotate(ctx, tenant)
+	require.NoError(t, err)
+	require.Equal(t, int32(2), version)
+	v2, err := keys.Seal(ctx, tenant, []byte("owner@example.test"), []byte("email"))
+	require.NoError(t, err)
+	req := port.DestroyTenantKeysRequest{TenantID: tenant, DestroyedBy: port.KeyDestroyerSystem,
+		DestroyedByID: "scheduler.data_deletion", Reason: port.KeyReasonOrganizationDeletion, DataRequestID: request}
+	entries := func() (n int) {
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT count(*) FROM audit.audit_log WHERE tenant_id = $1`, tenant).Scan(&n))
+		return n
+	}
+
+	_, err = keyshred.New(e.pool, failingAudit{}, e.clock, vault).DestroyTenantKeys(ctx, req)
+	require.ErrorContains(t, err, "журнал недоступен")
+	assert.Equal(t, 1, e.countKeys(t, tenant), "версия в базе цела")
+	vs, err := vault.Versions(ctx, tenant)
+	require.NoError(t, err)
+	assert.Equal(t, []int32{2}, vs, "версия в OpenBao цела")
+
+	repo := adminrepo.NewAuditRepo(e.pool)
+	_, err = keyshred.New(e.pool, repo, e.clock, failingVault{vault}).DestroyTenantKeys(ctx, req)
+	require.ErrorContains(t, err, "OpenBao недоступен")
+	assert.Equal(t, 1, entries(), "запись журнала — до стирания")
+	assert.Zero(t, e.countKeys(t, tenant), "версия в базе уничтожена вместе с записью")
+
+	resp, err := keyshred.New(e.pool, repo, e.clock, vault).DestroyTenantKeys(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, []int32{2}, resp.DestroyedVersions)
+	assert.Equal(t, 1, entries(), "повтор — под той же записью")
+	var recorded uuid.UUID
+	require.NoError(t, e.admin.QueryRow(ctx, `SELECT audit_id FROM audit.audit_log WHERE tenant_id = $1`, tenant).Scan(&recorded))
+	assert.Equal(t, recorded, resp.AuditID)
+	vs, err = vault.Versions(ctx, tenant)
+	require.NoError(t, err)
+	assert.Empty(t, vs)
+	for _, sealed := range [][]byte{v1, v2} {
+		_, err = keys.Open(ctx, tenant, sealed, []byte("email"))
+		require.ErrorIs(t, err, crypto.ErrKeyUnavailable)
+	}
+
+	again, err := keyshred.New(e.pool, repo, e.clock, vault).DestroyTenantKeys(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, port.DestroyTenantKeysResponse{}, again)
+	assert.Equal(t, 1, entries())
 }

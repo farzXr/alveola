@@ -76,6 +76,9 @@ type Config struct {
 	Status Status `koanf:"status"`
 	// Flags — признаки функциональности по организации (flagd, R1.8.3).
 	Flags Flags `koanf:"flags"`
+	// OpenBao — хранилище ключей организаций (crypto.keystore = openbao,
+	// R2.1.4).
+	OpenBao OpenBao `koanf:"openbao"`
 }
 
 // Flags — служба признаков функциональности (13a-technology-stack.md,
@@ -231,6 +234,39 @@ type Crypto struct {
 	// (crypto.MACFromConfig). Смена ключа делает недействительными все
 	// выпущенные коды — их перевыпуск (ResetClaimCode) обязателен.
 	HMACKey Secret `koanf:"hmac_key" validate:"omitempty,hmac256key"`
+	// KeyStore — хранилище обёрнутых ключей организаций (crypto.KeyStore):
+	// postgres — таблица platform.tenant_keys (R0.8.1; dev и R0–R1);
+	// openbao — OpenBao (раздел openbao, R2.1.4; G5-19): ключи вне
+	// копируемой базы. Ключи, ещё лежащие в platform.tenant_keys, при
+	// openbao читаются оттуда, пока alveola data migrate-keys их не
+	// перенесёт.
+	KeyStore string `koanf:"keystore" validate:"required,oneof=postgres openbao"`
+}
+
+// OpenBao — хранилище секретов (13a-technology-stack.md, раздел 11.4;
+// R2.1.4). Приложение обращается к нему само только за ключами
+// организаций (crypto.keystore = openbao); остальные секреты доставляет
+// в Secret Kubernetes External Secrets Operator.
+type OpenBao struct {
+	// Addr — адрес HTTP API: http://openbao.platform-services.svc:8200.
+	// Открытый HTTP внутри кластера — под mTLS сервисной сетки
+	// (PeerAuthentication STRICT в platform-services).
+	Addr string `koanf:"addr" validate:"omitempty,http_url"`
+	// Role — роль метода входа kubernetes: процесс входит токеном своей
+	// учётной записи (JWTPath) и получает токен OpenBao с политикой роли.
+	Role string `koanf:"role"`
+	// AuthMount — путь метода входа kubernetes.
+	AuthMount string `koanf:"auth_mount" validate:"required"`
+	// JWTPath — файл токена учётной записи пода (Kubernetes обновляет его
+	// сам; читается при каждом входе).
+	JWTPath string `koanf:"jwt_path" validate:"required"`
+	// Token — готовый токен OpenBao вместо входа по учётной записи: dev и
+	// тесты (сервер -dev). При заданном token role не используется.
+	Token Secret `koanf:"token"`
+	// KeysMount — хранилище kv версии 2 ключей организаций.
+	KeysMount string `koanf:"keys_mount" validate:"required"`
+	// Timeout — предельное время одного обращения.
+	Timeout time.Duration `koanf:"timeout" validate:"gt=0,lte=30s"`
 }
 
 // OIDC — области Keycloak, токены которых принимает платформа
@@ -380,13 +416,25 @@ type RateLimit struct {
 }
 
 // Redis — хранилище серверных сессий BFF и ключей идемпотентности
-// (13a-technology-stack.md, раздел 11.5). Режим Sentinel кластера — R2.
+// (13a-technology-stack.md, раздел 11.5). Один узел (addr) — dev и R0–R1;
+// с R2.1.4 в кластере — Sentinel: главная реплика и две ведомые,
+// переключение главной — Sentinel.
 type Redis struct {
-	// Addr — host:port.
-	Addr     string `koanf:"addr" validate:"required,hostname_port"`
+	// Addr — host:port одного узла; при заданном master_name не
+	// используется.
+	Addr string `koanf:"addr" validate:"required,hostname_port"`
+	// Password — пароль узлов Redis и узлов Sentinel (у обоих один:
+	// Secret redis, deploy/staging/redis.yaml).
 	Password Secret `koanf:"password"`
 	// DB — номер логической базы.
 	DB int `koanf:"db" validate:"gte=0,lte=15"`
+	// MasterName — имя главной реплики в Sentinel (R2.1.4). Задано —
+	// адрес главной клиент спрашивает у узлов sentinel_addrs и после
+	// переключения переподключается к новой главной сам.
+	MasterName string `koanf:"master_name" validate:"required_with=SentinelAddrs"`
+	// SentinelAddrs — узлы Sentinel, host:port через запятую; нужен
+	// хотя бы один отвечающий.
+	SentinelAddrs []string `koanf:"sentinel_addrs" validate:"required_with=MasterName,dive,hostname_port"`
 }
 
 // Session — серверная сессия веб-клиента (схема bffSession контракта;
@@ -679,6 +727,13 @@ func defaults() map[string]any {
 		// Оценка признака функциональности (R1.8.3): flagd отвечает за
 		// миллисекунды, 2 с — с запасом на перезапуск пода.
 		"flags.timeout": "2s",
+		// Ключи организаций (R0.8.1) — в базе, пока окружение не
+		// переключено на OpenBao (R2.1.4).
+		"crypto.keystore":    "postgres",
+		"openbao.auth_mount": "kubernetes",
+		"openbao.jwt_path":   "/var/run/secrets/kubernetes.io/serviceaccount/token",
+		"openbao.keys_mount": "alveola-keys",
+		"openbao.timeout":    "5s",
 	}
 }
 

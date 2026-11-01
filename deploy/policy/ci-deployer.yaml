@@ -86,11 +86,12 @@ spec:
         ['registry-pull', 'alveola-app', 'alveola-migrate', 'alveola-publisher',
          'device-endpoint-tls', 'step-ca-provisioner']
     # Учётные записи подов чарта (serviceaccount.yaml, publishers.yaml);
-    # пусто — default у задачи миграций.
+    # пусто — default у задачи миграций без сетки, alveola-migrate — у неё
+    # же в сетке (R2.1.4: по ней waypoint разрешает запись схемы Permify).
     - name: allowedServiceAccounts
       expression: >-
         ['', 'default', 'alveola', 'alveola-tenant-outbox-publisher',
-         'alveola-device-outbox-publisher']
+         'alveola-device-outbox-publisher', 'alveola-migrate']
   validations:
     - expression: >-
         variables.containers.all(c, c.image.startsWith('${POLICY_IMAGE_PREFIX}/'))

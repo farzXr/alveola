@@ -130,7 +130,15 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	tenantKeys, err := newTenantKeys(cfg, pool)
+	store, err := newKeyVault(cfg, pool)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	tenantKeys, err := newTenantKeys(cfg, pool, store)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -327,7 +335,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	deviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
-	keyDestruction := newKeyDestruction(pool, clock)
+	keyDestruction := newKeyDestruction(pool, clock, store)
 	activityLog := newActivityLogPort(activityService)
 	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity, keyDestruction, activityLog)
 	exportBucket, err := newExportBucket(cfg, telemetry)

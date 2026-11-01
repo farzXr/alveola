@@ -1,0 +1,246 @@
+# Сервисная сетка Istio ambient (R2.0.2; R2.1.4; 12-deployment-plan.md,
+# раздел 1; 13a-technology-stack.md, раздел 3.2). Установка — install.sh
+# (чарты base, istiod, cni, ztunnel); здесь — политики.
+#
+# Состав: пространства имён сервисов (namespaces.yaml, метка
+# istio.io/dataplane-mode: ambient) — с PeerAuthentication STRICT ниже;
+# traefik, observability и external-secrets — в сетке без STRICT (в них
+# входит трафик извне сетки: клиенты через балансировщик, kubelet, API
+# Kubernetes к вебхукам). data вне сетки; хранилища и брокер в
+# пространствах имён сервисов (EMQX в devices) исключены меткой пода
+# istio.io/dataplane-mode: none.
+#
+# Исключение STRICT — служебный порт приложения 9090 (ops): брокер EMQX
+# вне сетки обращается к нему напрямую (авторизация публикаций, вебхук
+# присутствия, список отзыва сертификатов, R0.6.1, R1.2.5, R1.1.5).
+# Остальные порты приложения принимают только mTLS.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: gateway
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: alveola-broker-hooks
+  namespace: gateway
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alveola
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    "9090":
+      mode: PERMISSIVE
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: identity
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: tenant
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: devices
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: telemetry
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: monitoring-rules
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: notifications
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: platform-admin
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: scheduler
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: platform-services
+spec:
+  mtls:
+    mode: STRICT
+---
+# --- Запись в движок прав (R2.0.2, раздел 4.14; T-47) ------------------------
+# waypoint пространства имён identity: сервис permify привязан к нему
+# меткой istio.io/use-waypoint (permify.yaml), и запросы к сервису проходят
+# через него — там исполняется политика L7 по путям HTTP API. Две реплики
+# на разных узлах (звено пути проверки прав, 09-reliability-model.md,
+# раздел 3.1) — параметры развёртывания ConfigMap waypoint-params.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: waypoint-params
+  namespace: identity
+data:
+  deployment: |
+    spec:
+      replicas: 2
+      template:
+        spec:
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: DoNotSchedule
+              labelSelector:
+                matchLabels:
+                  gateway.networking.k8s.io/gateway-name: waypoint
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: waypoint
+  namespace: identity
+  labels:
+    istio.io/waypoint-for: service
+spec:
+  gatewayClassName: istio-waypoint
+  infrastructure:
+    parametersRef:
+      group: ""
+      kind: ConfigMap
+      name: waypoint-params
+  listeners:
+    - name: mesh
+      port: 15008
+      protocol: HBONE
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: waypoint
+  namespace: identity
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: waypoint
+---
+# L7: что и кому разрешено на HTTP API движка. До выделения сервисов
+# (R2.5) все вызывающие — в gateway, различаются учётными записями чарта:
+# публикаторы отношений (запись и удаление), serve (удаление — сага
+# удаления организации планировщика работает в нём до R2.5.6), задача
+# миграций (схема). Проверки и чтение отношений — любым пространствам
+# имён сервисов. Прочее, включая создание арендатора
+# (/v1/tenants/create), запрещено.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: permify-api
+  namespace: identity
+spec:
+  targetRefs:
+    - kind: Service
+      group: ""
+      name: permify
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/gateway/sa/alveola-tenant-outbox-publisher
+              - cluster.local/ns/gateway/sa/alveola-device-outbox-publisher
+      to:
+        - operation:
+            methods: ["POST"]
+            paths: ["/v1/tenants/{*}/data/write", "/v1/tenants/{*}/data/delete"]
+    - from:
+        - source:
+            principals: ["cluster.local/ns/gateway/sa/alveola"]
+      to:
+        - operation:
+            methods: ["POST"]
+            paths: ["/v1/tenants/{*}/data/delete"]
+    - from:
+        - source:
+            principals: ["cluster.local/ns/gateway/sa/alveola-migrate"]
+      to:
+        - operation:
+            methods: ["POST"]
+            paths: ["/v1/tenants/{*}/schemas/write"]
+    - from:
+        - source:
+            namespaces: ["gateway", "identity", "tenant", "devices", "telemetry",
+                         "monitoring-rules", "notifications", "platform-admin", "scheduler"]
+      to:
+        - operation:
+            methods: ["POST"]
+            paths: ["/v1/tenants/{*}/permissions/{*}", "/v1/tenants/{*}/data/relationships/read"]
+---
+# L4 на подах движка: только от waypoint и только на HTTP API. Без неё
+# запрос прямо на IP пода или на порт gRPC 3478 обходит waypoint.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: permify-via-waypoint
+  namespace: identity
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: permify
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: ["cluster.local/ns/identity/sa/waypoint"]
+      to:
+        - operation:
+            ports: ["3476"]

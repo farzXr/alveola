@@ -8,7 +8,9 @@
 # проверка защиты на уровне строк восстановленной базы до запуска
 # приложения, с R2.1.3 — кластер ClickHouse из 2 шардов × 2 реплики с
 # Keeper (копия и восстановление по шардам) и повтор показаний после
-# копии (RPO ≤ 15 мин, 12-deployment-plan.md, раздел 4.1); для учебного
+# копии (RPO ≤ 15 мин, 12-deployment-plan.md, раздел 4.1), с R2.1.4 —
+# OpenBao (ключи организаций и секреты окружения) из снимка raft (каждые 5
+# минут, RESTORE_SCOPE=openbao); для учебного
 # восстановления — уничтожение хранилищ staging. Выполняет администратор кластера с административным
 # kubeconfig (как install.sh): конвейеру доступ к копиям не выдаётся
 # (NFR-SEC-3).
@@ -23,7 +25,8 @@
 #             восстановления на момент времени (код выхода 1, если журнал не
 #             архивируется дольше часа при непустой очереди — RPO 1 ч,
 #             R1.8.2), отпечатки мастер-ключа и ключа имитовставки для
-#             сверки с офлайн-копией
+#             сверки с офлайн-копией; с R2.1.4 — последний снимок OpenBao
+#             (код выхода 1, если старше 15 минут — три пропуска подряд)
 #   backup    копия по требованию (то же, что суточная; RESTORE_SCOPE;
 #             clickhouse — только ClickHouse)
 #   archive-now
@@ -78,7 +81,21 @@
 #                   PostgreSQL его не трогают; clickhouse — только
 #                   ClickHouse (R2.1.3: потеря кластера ClickHouse при
 #                   исправном PostgreSQL — копия и повтор показаний после
-#                   неё, 12-deployment-plan.md, раздел 4.1)
+#                   неё, 12-deployment-plan.md, раздел 4.1); openbao —
+#                   только OpenBao (R2.1.4; 13-runbook.md, 4.45): снимок
+#                   raft — последний (RESTORE_TARGET=latest) или последний
+#                   не позже RESTORE_TIME (time); приложение
+#                   останавливается, после запуска — повтор журнала
+#                   уничтожений (ключ, уничтоженный после снимка, снимок
+#                   вернул). Ключи, созданные после снимка, теряются вместе
+#                   с данными, зашифрованными ими (RPO 5 мин, R2.0.1).
+#                   В all не входит: восстановление PostgreSQL на момент
+#                   времени не должно откатывать ключи организаций
+#   OPENBAO_INIT_FILE  для RESTORE_SCOPE=openbao — вывод инициализации
+#                   OpenBao с корневым токеном (install.sh; по умолчанию
+#                   ~/alveola-ops/openbao-init-<BACKUP_ENV>.json). После
+#                   восстановления действуют токены из снимка: в новом
+#                   кластере — корневой токен исходного
 #   ISOLATION_CHECK 1 (по умолчанию) — до запуска приложения проверить
 #                   защиту на уровне строк восстановленной базы запросами
 #                   шага 5 набора изоляции (make verify-isolation через
@@ -111,7 +128,8 @@ NS_IDENTITY=identity
 MANIFESTS="${MANIFESTS:-$ROOT/deploy/staging}"
 RESTORE_TARGET="${RESTORE_TARGET:-latest}"
 RESTORE_SCOPE="${RESTORE_SCOPE:-all}"
-case "$RESTORE_SCOPE" in all|postgres|clickhouse) ;; *) echo "RESTORE_SCOPE: all, postgres или clickhouse" >&2; exit 2 ;; esac
+case "$RESTORE_SCOPE" in all|postgres|clickhouse|openbao) ;; *) echo "RESTORE_SCOPE: all, postgres, clickhouse или openbao" >&2; exit 2 ;; esac
+NS_PLATFORM=platform-services
 PG_CLUSTER="alveola-pg"
 CHI="alveola"
 CHK="alveola"
@@ -246,6 +264,16 @@ cmd_status() {
         age=$(($(now) - $(epoch "$cron")))
         echo "  последняя суточная копия ${cron}, возраст $(human "$age")"
         ((age <= DAY)) || { echo "  RPO 24 ч нарушен: копии ClickHouse больше суток"; rc=1; }
+    fi
+    # Снимок OpenBao (R2.1.4): задание каждые 5 минут, RPO 5 мин (R2.0.1).
+    cron="$(kubectl -n "$NS_PLATFORM" get cronjob openbao-snapshot -o jsonpath='{.status.lastSuccessfulTime}' 2>/dev/null || true)"
+    if [[ -z "$cron" ]]; then
+        echo "OpenBao: задание openbao-snapshot ещё ни разу не завершилось успешно"
+        rc=1
+    else
+        age=$(($(now) - $(epoch "$cron")))
+        echo "OpenBao: последний снимок ${cron}, возраст $((age / 60)) мин"
+        ((age <= 900)) || { echo "  RPO 5 мин нарушен: снимка OpenBao нет больше 15 минут"; rc=1; }
     fi
     # Мастер-ключ и ключ имитовставки в копии не входят (хранятся вне
     # бакета, 13-runbook.md): без них адреса участников и каналов из копии
@@ -621,12 +649,119 @@ replay_deletions() {
     kg exec "$d" -- /alveola data replay-deletions --operator "$RESTORE_OPERATOR"
 }
 
+# --- OpenBao (R2.1.4) --------------------------------------------------------
+# bao_fetch — под выгрузки снимков: aws-cli с ключом и параметрами бакета
+# задания openbao-snapshot (метка — та же: его сетевая политика исходящих).
+bao_fetch() {
+    kubectl -n "$NS_PLATFORM" delete pod openbao-restore-fetch --ignore-not-found --wait=true >/dev/null
+    kubectl -n "$NS_PLATFORM" apply -f - >/dev/null <<'YAML'
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openbao-restore-fetch
+  labels:
+    app.kubernetes.io/name: openbao-snapshot
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: fetch
+      image: amazon/aws-cli:2.37.9
+      command: ["sleep", "3600"]
+      env:
+        - {name: HOME, value: /tmp}
+        - {name: AWS_REQUEST_CHECKSUM_CALCULATION, value: when_required}
+        - {name: AWS_RESPONSE_CHECKSUM_VALIDATION, value: when_required}
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: backup-s3, key: ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: backup-s3, key: ACCESS_SECRET_KEY}}
+      envFrom:
+        - configMapRef: {name: backup-config}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: {drop: ["ALL"]}
+      volumeMounts:
+        - {name: tmp, mountPath: /tmp}
+  volumes:
+    - name: tmp
+      emptyDir: {}
+YAML
+    kubectl -n "$NS_PLATFORM" wait pod openbao-restore-fetch --for=condition=Ready --timeout=300s >/dev/null
+}
+bao_aws() {
+    # shellcheck disable=SC2016
+    kubectl -n "$NS_PLATFORM" exec openbao-restore-fetch -- sh -c \
+        'exec aws --endpoint-url "$BACKUP_S3_ENDPOINT" --region "$BACKUP_S3_REGION" "$@"' aws "$@"
+}
+# bao_active — под главного узла raft OpenBao.
+bao_active() {
+    local p
+    for p in $(kubectl -n "$NS_PLATFORM" get pod -l app.kubernetes.io/name=openbao -o name); do
+        if kubectl -n "$NS_PLATFORM" exec "${p#pod/}" -c openbao -- bao status -format=json 2>/dev/null |
+            python3 -c 'import json, sys; sys.exit(0 if json.load(sys.stdin).get("is_self") else 1)'; then
+            echo "${p#pod/}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+restore_openbao() {
+    local init key keys cutoff tmp active bucket
+    init="${OPENBAO_INIT_FILE:-$HOME/alveola-ops/openbao-init-$(kubectl -n "$NS_PLATFORM" get configmap backup-config -o jsonpath='{.data.BACKUP_ENV}').json}"
+    [[ -s "$init" ]] || die "OPENBAO_INIT_FILE: нет ${init} — корневой токен OpenBao (вывод инициализации, install.sh)"
+    bao_fetch
+    bucket="$(kubectl -n "$NS_PLATFORM" get configmap backup-config -o jsonpath='{.data.BACKUP_S3_BUCKET}')"
+    keys="$(bao_aws s3api list-objects-v2 --bucket "$bucket" --prefix openbao/ --query 'Contents[].Key' --output text | tr '\t' '\n' | grep '\.snap$' | sort)"
+    case "$RESTORE_TARGET" in
+        latest|backup) key="$(tail -1 <<<"$keys")" ;;
+        time)
+            [[ -n "${RESTORE_TIME:-}" ]] || die "RESTORE_TIME обязателен при RESTORE_TARGET=time"
+            # Ключ снимка — openbao/ГГГГ/ММ/ДД/ЧЧММСС.snap (UTC): сравнение строк.
+            cutoff="openbao/$(date -u -d "@$(epoch "$RESTORE_TIME")" +%Y/%m/%d/%H%M%S 2>/dev/null ||
+                date -u -r "$(epoch "$RESTORE_TIME")" +%Y/%m/%d/%H%M%S).snap"
+            key="$(awk -v c="$cutoff" '$0 <= c' <<<"$keys" | tail -1)"
+            ;;
+        *) die "RESTORE_TARGET: latest, backup или time" ;;
+    esac
+    [[ -n "$key" ]] || die "снимков OpenBao в s3://${bucket}/openbao/ нет${cutoff:+ не позже ${cutoff}}"
+    log "OpenBao: снимок s3://${bucket}/${key}"
+    tmp="$(mktemp)"
+    bao_aws s3 cp --no-progress "s3://${bucket}/${key}" /tmp/openbao.snap >/dev/null
+    kubectl -n "$NS_PLATFORM" exec openbao-restore-fetch -- cat /tmp/openbao.snap > "$tmp"
+    kubectl -n "$NS_PLATFORM" delete pod openbao-restore-fetch --wait=false >/dev/null
+    [[ -s "$tmp" ]] || { rm -f "$tmp"; die "снимок не выгружен"; }
+    active="$(bao_active)" || { rm -f "$tmp"; die "нет главного узла OpenBao (bao status)"; }
+    log "OpenBao: восстановление снимка ($(wc -c < "$tmp" | tr -d ' ') байт) через ${active}"
+    { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["root_token"])' "$init"; cat "$tmp"; } |
+        kubectl -n "$NS_PLATFORM" exec -i "$active" -c openbao -- \
+            sh -c 'read -r BAO_TOKEN; export BAO_TOKEN; exec bao operator raft snapshot restore -force /dev/stdin'
+    rm -f "$tmp"
+    kubectl -n "$NS_PLATFORM" wait pod -l app.kubernetes.io/name=openbao --for=condition=Ready --timeout=300s >/dev/null
+    state_set openbaoSnapshot "$key"
+    log "OpenBao восстановлен на ${key#openbao/}; действуют токены снимка"
+}
+
 cmd_restore() {
     local line name id stopped destroyed
     [[ "${RESTORE_OPERATOR:-}" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] ||
         die "RESTORE_OPERATOR: идентификатор учётной записи оператора восстановления (UUID)"
     line="$(last_pg_backup)"
     app_stop
+    if [[ "$RESTORE_SCOPE" == "openbao" ]]; then
+        restore_openbao
+        app_start
+        replay_deletions
+        return 0
+    fi
     if [[ "$RESTORE_SCOPE" != "clickhouse" ]]; then
         restore_postgres
     else

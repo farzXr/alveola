@@ -102,9 +102,11 @@ migrate:
       cpu: 500m
       memory: 256Mi
 
-# Секреты Kubernetes, которые создаёт администратор (R1 — OpenBao и
-# External Secrets Operator, 11-cicd, раздел 5.2). Ключи — имена
-# переменных ALVEOLA_*.
+# Секреты Kubernetes с переменными ALVEOLA_* (ключи — имена переменных).
+# С R2.1.4 их создаёт External Secrets Operator из OpenBao
+# (deploy/staging/external-secrets.yaml; 11-cicd-and-environments.md,
+# раздел 5.2), значения в OpenBao пишет install.sh; чарт только ссылается
+# на Secret по имени.
 secrets:
   # Процесс serve: ALVEOLA_PG__DSN, ALVEOLA_CH__PASSWORD,
   # ALVEOLA_MQTT__PASSWORD, ALVEOLA_CRYPTO__MASTER_KEY,
@@ -179,9 +181,12 @@ config:
     # области alveola-platform (умолчание файла области). Секрет клиента
     # alveola-support — ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET (install.sh).
     platform_redirect_url: http://localhost:8001/api/v1/auth/callback
-  # Хранилище сессий BFF (R0.4.2); пароль — Secret приложения.
+  # Хранилище сессий BFF (R0.4.2); пароль — Secret приложения. С R2.1.4 —
+  # Sentinel (deploy/staging/redis.yaml): адрес главной — у узлов Sentinel
+  # за Service redis; addr не используется.
   redis:
-    addr: redis.data.svc:6379
+    master_name: alveola
+    sentinel_addrs: redis.data.svc:26379
   # Административный API Keycloak (R0.4.3) — внутренний адрес сервиса:
   # токен сервисной учётной записи и её запросы не идут через Ingress.
   keycloak_admin:
@@ -205,6 +210,33 @@ config:
   # OFREP flagd релиза. Без адреса все признаки выключены.
   flags:
     ofrep_url: http://alveola-flagd:8016
+  # Ключи организаций — в OpenBao (R2.1.4; G5-19): вход по токену
+  # учётной записи пода (openbao.audience ниже) в роль alveola-app
+  # (deploy/staging/install.sh). Ключи, ещё лежащие в platform.tenant_keys,
+  # переносит alveola data migrate-keys (13-runbook.md, 4.45).
+  crypto:
+    keystore: openbao
+  openbao:
+    addr: http://openbao.platform-services.svc:8200
+    role: alveola-app
+    jwt_path: /var/run/secrets/openbao/token
+
+# Вход процесса serve в OpenBao (R2.1.4): токен учётной записи пода с
+# аудиторией audience в проецируемом томе (templates/deployment.yaml);
+# роль alveola-app OpenBao принимает только эту аудиторию.
+openbao:
+  enabled: true
+  audience: openbao
+
+# Сервисная сетка Istio ambient (R2.0.2, R2.1.4; 12-deployment-plan.md,
+# раздел 1): пространство имён выпуска — в ambient (метка
+# istio.io/dataplane-mode на пространстве имён, deploy/staging/
+# namespaces.yaml). Трафик между подами сетки входит в под через порт
+# HBONE 15008, а не через порт приложения, и пробы kubelet приходят с
+# 169.254.7.127: сетевая политика при enabled открывает их рядом с портами
+# приложения. Разграничение по портам и путям — политиками Istio.
+mesh:
+  enabled: true
 
 networkPolicy:
   enabled: true
@@ -270,8 +302,12 @@ networkPolicy:
               app.kubernetes.io/name: redis
       ports:
         - port: 6379
+        - port: 26379
     # Административный API Keycloak (R0.4.3) и движок авторизации — identity.
-    - to:
+    # mesh: true — назначение в сетке: при mesh.enabled к портам правила
+    # добавляется 15008 (HBONE).
+    - mesh: true
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: identity
@@ -280,13 +316,22 @@ networkPolicy:
               app.kubernetes.io/name: keycloak
       ports:
         - port: 8080
-    - to:
+    # Запросы к движку в сетке идут через его waypoint (R2.1.4): поды
+    # waypoint пространства имён identity.
+    - mesh: true
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: identity
           podSelector:
             matchLabels:
               app.kubernetes.io/name: permify
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 3476
     # Брокер — devices: слушатель сервисов и HTTP API (отзыв, R1.1.5).
@@ -300,8 +345,10 @@ networkPolicy:
       ports:
         - port: 1884
         - port: 18083
-    # Удостоверяющий центр устройств — platform-services.
-    - to:
+    # Удостоверяющий центр устройств и OpenBao (ключи организаций,
+    # R2.1.4) — platform-services.
+    - mesh: true
+      to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: platform-services
@@ -310,8 +357,32 @@ networkPolicy:
               app.kubernetes.io/name: step-ca
       ports:
         - port: 9000
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-services
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+      ports:
+        - port: 8200
+  # OTel Collector (R2.1.4, G2-52): правило действует, только когда задан
+  # адрес приёмника (config.otel.endpoint) — вместе с коллектором в
+  # кластере. Коллектор — в observability (в сетке без STRICT), OTLP/gRPC.
+  otelEgress:
+    mesh: true
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: observability
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: opentelemetry-collector
+    ports:
+      - port: 4317
   # Исходящие сверх зависимостей — значения окружения (почтовый релей,
-  # Traefik, объектное хранилище, OTel Collector).
+  # Traefik, объектное хранилище).
   extraEgress: []
 
 ingress:

@@ -18,7 +18,18 @@
 # компоненту его зависимости. Ответы на входящие соединения идут по
 # установленным соединениям и политикой исходящих не ограничиваются.
 # Внешние адреса задаются только портом: NetworkPolicy не знает имён
-# (FQDN), — сужение по именам сервисной сеткой (R2.1.4).
+# (FQDN). Сужение по именам сеткой не выполнено — записанное отступление
+# (12-deployment-plan.md, раздел 1.1, R2.1.4): в ambient нет режима
+# «только зарегистрированные назначения», а waypoint исходящих видит лишь
+# адреса, объявленные ServiceEntry.
+#
+# Сервисная сетка (R2.1.4; mesh.yaml): под сетки принимает соединение от
+# пода сетки на порт HBONE 15008, а не на порт приложения, — к правилам,
+# где обе стороны в сетке, добавлен 15008; разграничение по портам и путям
+# внутри сетки — политиками Istio. Пробы kubelet к подам сетки приходят с
+# адреса 169.254.7.127 (istio-cni подменяет источник) — allow-mesh-probes
+# в каждом пространстве имён сетки. Поды вне сетки (data, EMQX) и
+# соединения с ними — без изменений.
 #
 # --- Запрет по умолчанию: все пространства имён платформы ---------------
 # (namespaces.yaml, кроме observability: его политики задаёт кластерный
@@ -222,6 +233,139 @@ spec:
   podSelector: {}
   policyTypes: ["Egress"]
 ---
+# --- Пробы kubelet в пространствах имён сетки (R2.1.4) ---------------------
+# ztunnel пропускает соединения с 169.254.7.127 мимо политик сетки — это
+# адрес, с которого istio-cni отправляет пробы kubelet в под.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: gateway
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: identity
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: tenant
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: devices
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: telemetry
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: monitoring-rules
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: notifications
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: platform-admin
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: scheduler
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: platform-services
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
 # --- gateway ---------------------------------------------------------------
 # Задача миграций чарта (хук pre-install, pre-upgrade; в ArgoCD — PreSync):
 # DNS, PostgreSQL, Permify (схема), ClickHouse. Политика подов приложения
@@ -260,6 +404,8 @@ spec:
               cnpg.io/cluster: alveola-pg
       ports:
         - port: 5432
+    # Схема отношений — через waypoint движка (R2.1.4): соединение пода
+    # сетки — на HBONE 15008 пода waypoint.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -267,8 +413,15 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: permify
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 3476
+        - port: 15008
     - to:
         - namespaceSelector:
             matchLabels:
@@ -303,6 +456,7 @@ spec:
               kubernetes.io/metadata.name: traefik
       ports:
         - port: 8089
+        - port: 15008
 ---
 # --- identity --------------------------------------------------------------
 apiVersion: networking.k8s.io/v1
@@ -322,6 +476,7 @@ spec:
               kubernetes.io/metadata.name: traefik
       ports:
         - port: 8089
+        - port: 15008
 ---
 # Keycloak (R0.4.1): вход пользователей и выдача токенов — через
 # Ingress-контроллер; административный API (keycloak_admin.base_url,
@@ -349,6 +504,7 @@ spec:
               kubernetes.io/metadata.name: traefik
       ports:
         - port: 8080
+        - port: 15008
     # Опрос метрик Keycloak (порт management, R1.7.3) — Prometheus
     # кластерного стека.
     - from:
@@ -357,23 +513,47 @@ spec:
               kubernetes.io/metadata.name: observability
       ports:
         - port: 9000
+        - port: 15008
 ---
 # Движок авторизации (R1.3.1): HTTP API — поды приложения (serve —
 # проверки, задача миграций — схема отношений, публикаторы отношений —
-# запись, R1.3.2; у всех метка app.kubernetes.io/name: alveola). Порт gRPC
-# 3478 не открыт: клиент приложения ходит по HTTP. Запись только от
-# публикаторов (12-deployment-plan.md, раздел 1.1) — политика L7 сетки
-# (R2.1.4): NetworkPolicy пути HTTP не различает.
+# запись, R1.3.2). С R2.1.4 запросы к сервису permify проходят через
+# waypoint identity, и вход в под движка — только от waypoint: политика
+# путей HTTP API (запись — только публикаторам) — на waypoint, а
+# AuthorizationPolicy L4 на подах движка не пускает никого другого
+# (mesh.yaml). Порт gRPC 3478 не открыт.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: allow-alveola-to-permify
+  name: allow-waypoint-to-permify
   namespace: identity
 spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/name: permify
   policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 3476
+        - port: 15008
+---
+# waypoint identity (mesh.yaml): вход — от подов приложения на HBONE
+# 15008; выход — DNS, поды движка (HBONE) и istiod (конфигурация xDS,
+# 15012).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-waypoint
+  namespace: identity
+spec:
+  podSelector:
+    matchLabels:
+      gateway.networking.k8s.io/gateway-name: waypoint
+  policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
         - namespaceSelector:
@@ -383,7 +563,34 @@ spec:
             matchLabels:
               app.kubernetes.io/name: alveola
       ports:
+        - port: 15008
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+      ports:
         - port: 3476
+        - port: 15008
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: istio-system
+          podSelector:
+            matchLabels:
+              app: istiod
+      ports:
+        - port: 15012
 ---
 # Keycloak: DNS; своя база keycloak (data); корпоративные IdP организаций
 # (брокеринг, R1.8.3: метаданные, токены и ключи провайдера по HTTPS —
@@ -443,6 +650,7 @@ spec:
               app.kubernetes.io/name: mailpit
       ports:
         - port: 1025
+        - port: 15008
 ---
 # Permify: DNS и своя база permify (data). Внешних зависимостей нет:
 # Permify без распределённого режима.
@@ -576,6 +784,7 @@ spec:
               app.kubernetes.io/name: alveola
       ports:
         - port: 9000
+        - port: 15008
 ---
 # step-ca: DNS и своя база stepca (data). Внешних зависимостей нет: центр
 # не публикует ни OCSP, ни CRL наружу (список отзыва раздаёт приложение,
@@ -611,6 +820,124 @@ spec:
       ports:
         - port: 5432
 ---
+# OpenBao (R2.1.4, openbao.yaml): API — приложению (ключи организаций),
+# External Secrets Operator (external-secrets) и заданию снимков; узлы
+# raft — друг другу (API для присоединения и пересылки запросов, 8201 —
+# трафик кластера). Все стороны в сетке — с HBONE 15008. Метка
+# app.kubernetes.io/name: openbao у трёх политик OpenBao — install.sh
+# применяет их вместе с OpenBao до остальных манифестов (без них
+# default-deny-egress закрывает узлам DNS, и raft не собирается).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-openbao
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: external-secrets
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao-snapshot
+      ports:
+        - port: 8200
+        - port: 15008
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+      ports:
+        - port: 8200
+        - port: 8201
+        - port: 15008
+---
+# OpenBao: DNS; соседние узлы raft; API Kubernetes — проверка токенов
+# ServiceAccount при входе kubernetes (TokenReview; адрес — только порт,
+# как у оператора PostgreSQL).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-openbao-egress
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+      ports:
+        - port: 8200
+        - port: 8201
+        - port: 15008
+    - ports:
+        - port: 443
+        - port: 6443
+---
+# Задание снимков OpenBao: DNS, API OpenBao, бакет копий (вне кластера —
+# только порт).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-openbao-snapshot-egress
+  namespace: platform-services
+  labels:
+    app.kubernetes.io/name: openbao
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: openbao-snapshot
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+      ports:
+        - port: 8200
+        - port: 15008
+    - ports:
+        - port: 443
+---
 # --- notifications ---------------------------------------------------------
 # SMTP-заглушка staging: письма приложения и областей Keycloak. Исходящих
 # у неё нет.
@@ -640,6 +967,7 @@ spec:
               app.kubernetes.io/name: keycloak
       ports:
         - port: 1025
+        - port: 15008
 ---
 # --- data ------------------------------------------------------------------
 # PostgreSQL: приложение (serve, публикаторы, задача миграций — gateway),
@@ -792,8 +1120,10 @@ spec:
       ports:
         - port: 9444
 ---
-# Redis — сессии BFF, кэш, счётчики частоты: только приложение. Исходящих
-# у Redis нет.
+# Redis — сессии BFF, кэш, счётчики частоты: приложение — к узлам Redis
+# (6379) и Sentinel (26379, адрес главной); с R2.1.4 (Sentinel) — поды
+# Redis между собой: репликация, наблюдение Sentinel за узлами и обмен
+# Sentinel друг с другом.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -814,6 +1144,37 @@ spec:
               app.kubernetes.io/name: alveola
       ports:
         - port: 6379
+        - port: 26379
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - port: 6379
+        - port: 26379
+---
+# Исходящие Redis (R2.1.4): DNS (имена подов) и соседние поды Redis.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-redis-egress
+  namespace: data
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  policyTypes: ["Egress"]
+  egress:
+    - ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - port: 6379
+        - port: 26379
 ---
 # PostgreSQL (CloudNativePG): DNS; реплики между собой и задание
 # присоединения реплики; API Kubernetes — менеджер экземпляра читает

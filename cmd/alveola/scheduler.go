@@ -17,6 +17,7 @@ import (
 	"alveola/internal/platform/authz/permify"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/crypto/baokeys"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/objectstore"
@@ -75,10 +76,16 @@ func newSchedulerSources(tenants tenantport.Tenant, devices deviceport.DeviceReg
 }
 
 // newKeyDestruction — уничтожение ключей организации с записью в журнал
-// аудита в той же транзакции (модуль admin, R1.5.4): шаг tenant_keys саги
-// и alveola data replay-deletions.
-func newKeyDestruction(pool *pg.Pool, clk clock.Clock) adminport.KeyDestruction {
-	return keyshred.New(pool, adminrepo.NewAuditRepo(pool), clk)
+// аудита (модуль admin, R1.5.4; ключи в OpenBao — R2.1.4): шаг
+// tenant_keys саги и alveola data replay-deletions.
+func newKeyDestruction(pool *pg.Pool, clk clock.Clock, vault *baokeys.Store) adminport.KeyDestruction {
+	// Пустой указатель — не пустой интерфейс: без хранилища в OpenBao
+	// keyshred получает nil.
+	var v keyshred.Vault
+	if vault != nil {
+		v = vault
+	}
+	return keyshred.New(pool, adminrepo.NewAuditRepo(pool), clk, v)
 }
 
 // newRelationsPurger — шаг саги «отношения в движке авторизации»

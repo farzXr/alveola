@@ -94,7 +94,8 @@ spec:
             capabilities: {drop: ["ALL"]}
 ---
 # Только внутри кластера: приложение, задача миграций и публикаторы
-# отношений (NetworkPolicy allow-alveola-to-permify).
+# отношений. С R2.1.4 запросы к сервису идут через waypoint identity
+# (метка istio.io/use-waypoint; политика путей HTTP API — mesh.yaml).
 apiVersion: v1
 kind: Service
 metadata:
@@ -102,6 +103,7 @@ metadata:
   namespace: identity
   labels:
     app.kubernetes.io/name: permify
+    istio.io/use-waypoint: waypoint
 spec:
   type: ClusterIP
   selector:

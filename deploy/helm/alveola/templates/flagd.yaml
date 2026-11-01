@@ -125,6 +125,16 @@ spec:
               {{- include "alveola.selectorLabels" . | nindent 14 }}
       ports:
         - port: ofrep
+        {{- if .Values.mesh.enabled }}
+        # Сетка (R2.1.4): вход от пода сетки — на HBONE 15008, пробы
+        # kubelet — с 169.254.7.127 (templates/networkpolicy.yaml).
+        - port: 15008
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+      ports:
+        - port: management
+        {{- end }}
   egress: []
 {{- end }}
 {{- end }}

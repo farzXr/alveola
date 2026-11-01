@@ -9,7 +9,9 @@
 # step-ca (R1.1.1): материал PKI из каталога офлайн-процедуры; движок
 # авторизации Permify (R1.3.1): база и ключи; политика допуска (R1.8.1):
 # Kyverno и политики deploy/policy; пространства имён по
-# 12-deployment-plan.md, раздел 1.1, и ArgoCD (R2.1.1). Выполняет администратор
+# 12-deployment-plan.md, раздел 1.1, и ArgoCD (R2.1.1); сервисная сетка
+# Istio ambient, OpenBao и External Secrets Operator — секреты окружения
+# хранит OpenBao (R2.1.4). Выполняет администратор
 # кластера с административным kubeconfig (R0.0.4, шаг 4) — у конвейера
 # нет прав на CRD и кластерные ресурсы. Повторный запуск безопасен: существующие секреты
 # не перезаписываются, манифесты применяются заново.
@@ -110,6 +112,27 @@
 #   GITHUB_REPOSITORY     <владелец>/<репозиторий> на GitHub: подпись образа —
 #                         от рабочего процесса ci.yml его ветки main (R1.8.1);
 #                         обязателен
+#   OPENBAO_INIT_FILE     файл вывода инициализации OpenBao (R2.1.4): ключи
+#                         восстановления и корневой токен — только у
+#                         администратора, в кластер не записываются (по
+#                         умолчанию ~/alveola-ops/openbao-init-<BACKUP_ENV>.json).
+#                         Первый запуск создаёт его (файла быть не должно),
+#                         следующие читают из него токен
+#   OPENBAO_UNSEAL_FILE   офлайн-копия ключа распечатывания OpenBao (по
+#                         умолчанию <OPENBAO_INIT_FILE без .json>.unseal-key):
+#                         создаётся вместе с Secret openbao-unseal; нет
+#                         Secret, а файл есть — Secret создаётся из файла
+#                         (новый кластер, восстановление снимка, 4.45)
+#   SKIP_MESH=1           не ставить Gateway API, Istio и External Secrets
+#                         Operator (уже стоят; повторная установка тех же
+#                         версий ничего не меняет)
+#   ISTIO_HUB             реестр образов Istio (docker.io/istio; в staging и
+#                         prod — зеркало в cr.selcloud.ru, R2.0.2)
+#   ISTIO_PLATFORM        профиль платформы чарта istio-cni (k3s — в том числе
+#                         для k3d на k3s ≥ 1.31, где каталог плагинов CNI
+#                         /var/lib/rancher/k3s/data/cni: профиль k3d кладёт
+#                         плагин в /bin и узел его не находит; пусто —
+#                         Selectel MKS)
 #   FLAGD_FLAGS_FILE      файл признаков функциональности flagd (R1.8.3) —
 #                         ConfigMap flagd-flags, если его ещё нет (по
 #                         умолчанию deploy/flagd/flags.json: corporate-sso
@@ -145,6 +168,18 @@ KYVERNO_CHART_VERSION="3.9.1"
 # ArgoCD (R2.1.1; 12-deployment-plan.md, раздел 2): чарт argo-cd 10.10.2 —
 # Argo CD v3.5.4; значения — deploy/argocd/values.yaml.
 ARGOCD_CHART_VERSION="10.10.2"
+# Сервисная сетка (R2.0.2, R2.1.4): Istio 1.31.3 в режиме ambient — чарты
+# из архива выпуска (в репозитории чартов Istio на 2026-10-26 только
+# 1.31.0-rc.0), сверка по sha256 архива linux-amd64 (чарты в архивах всех
+# платформ одинаковы); Gateway API — версия, с которой собран Istio 1.31.3
+# (go.mod: sigs.k8s.io/gateway-api v1.6.0). External Secrets Operator —
+# секреты окружения из OpenBao (11-cicd-and-environments.md, раздел 5.2).
+GATEWAY_API_VERSION="v1.6.0"
+ISTIO_VERSION="1.31.3"
+ISTIO_SHA256="b32bba09bc6138d738fd19a09ef6d0fcdd5c5c013efeb72969663c24a2bddd47"
+ISTIO_HUB="${ISTIO_HUB:-docker.io/istio}"
+ESO_CHART_VERSION="2.14.0"
+OPENBAO_INIT_FILE="${OPENBAO_INIT_FILE:-$HOME/alveola-ops/openbao-init-${BACKUP_ENV:-staging}.json}"
 
 BACKUP_ENV="${BACKUP_ENV:-staging}"
 BACKUP_S3_ENDPOINT="${BACKUP_S3_ENDPOINT:-https://s3.ru-3.storage.selcloud.ru}"
@@ -188,7 +223,7 @@ ns_of() {
             echo "$NS_DEVICES" ;;
         keycloak-admin|keycloak-clients|permify|smtp|keycloak-realms|keycloak-theme)
             echo "$NS_IDENTITY" ;;
-        step-ca|step-ca-config|step-ca-templates)
+        step-ca|step-ca-config|step-ca-templates|openbao-unseal)
             echo "$NS_PLATFORM" ;;
         # Центр серверов — Secret ClusterIssuer server-ca: cert-manager
         # читает его из своего пространства имён (device-endpoint.yaml).
@@ -295,56 +330,306 @@ for p in imagevalidatingpolicy/alveola-verify-images validatingpolicy/alveola-ci
     kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true "$p" --timeout=120s
 done
 
+# --- 1б. Сервисная сетка и External Secrets Operator (R2.1.4) -------------
+# Вне SKIP_OPERATORS: повторная установка тех же версий ничего не меняет,
+# а политики сетки (mesh.yaml) и хранилища секретов (external-secrets.yaml)
+# без их CRD не применяются.
+if [[ "${SKIP_MESH:-}" != "1" ]]; then
+    log "Gateway API ${GATEWAY_API_VERSION} (CRD)"
+    kubectl apply --server-side --force-conflicts -f \
+        "https://github.com/kubernetes-sigs/gateway-api/releases/download/${GATEWAY_API_VERSION}/standard-install.yaml" >/dev/null
+
+    log "Istio ${ISTIO_VERSION} ambient (образы ${ISTIO_HUB})"
+    istio_dir="$(mktemp -d)"
+    curl -fsSL -o "$istio_dir/istio.tgz" \
+        "https://github.com/istio/istio/releases/download/${ISTIO_VERSION}/istio-${ISTIO_VERSION}-linux-amd64.tar.gz"
+    istio_sum="$(openssl dgst -sha256 "$istio_dir/istio.tgz" | awk '{print $NF}')"
+    [[ "$istio_sum" == "$ISTIO_SHA256" ]] || \
+        { echo "архив Istio: sha256 ${istio_sum}, ожидается ${ISTIO_SHA256}" >&2; rm -rf "$istio_dir"; exit 1; }
+    tar -xzf "$istio_dir/istio.tgz" -C "$istio_dir" "istio-${ISTIO_VERSION}/manifests/charts"
+    charts="$istio_dir/istio-${ISTIO_VERSION}/manifests/charts"
+    platform=()
+    [[ -z "${ISTIO_PLATFORM:-}" ]] || platform=(--set "global.platform=${ISTIO_PLATFORM}")
+    helm upgrade --install istio-base "$charts/base" -n istio-system --create-namespace --wait --timeout 5m
+    helm upgrade --install istiod "$charts/istio-control/istio-discovery" -n istio-system \
+        --set profile=ambient --set global.hub="$ISTIO_HUB" ${platform[@]+"${platform[@]}"} --wait --timeout 10m
+    helm upgrade --install istio-cni "$charts/istio-cni" -n istio-system \
+        --set profile=ambient --set global.hub="$ISTIO_HUB" ${platform[@]+"${platform[@]}"} --wait --timeout 10m
+    helm upgrade --install ztunnel "$charts/ztunnel" -n istio-system \
+        --set hub="$ISTIO_HUB" ${platform[@]+"${platform[@]}"} --wait --timeout 10m
+    rm -rf "$istio_dir"
+
+    log "External Secrets Operator (чарт ${ESO_CHART_VERSION})"
+    helm upgrade --install external-secrets external-secrets --repo https://charts.external-secrets.io \
+        --version "$ESO_CHART_VERSION" -n external-secrets --create-namespace \
+        --set installCRDs=true --wait --timeout 10m
+fi
+# Пространства имён, которые создают чарты, — в сетку без STRICT
+# (namespaces.yaml, mesh.yaml): Traefik принимает трафик извне сетки,
+# External Secrets Operator обращается к OpenBao (platform-services,
+# STRICT) только из сетки.
+for ns in traefik external-secrets; do
+    kubectl label namespace "$ns" istio.io/dataplane-mode=ambient --overwrite >/dev/null
+done
+
 # --- 2. Секреты ----------------------------------------------------------
 # Пароли создаются здесь и в репозиторий не попадают. Существующий секрет
 # не перезаписывается: смена пароля — отдельная процедура (13-runbook.md).
-secret_exists() { kubectl -n "$(ns_of "$1")" get secret "$1" >/dev/null 2>&1; }
-secret_value() { kubectl -n "$(ns_of "$1")" get secret "$1" -o "jsonpath={.data.$2}" | base64 -d; }
+#
+# С R2.1.4 секреты хранит OpenBao (openbao.yaml): запись
+# <пространство имён>/<имя> хранилища kv alveola, Secret пространства имён
+# — её копия от External Secrets Operator (ExternalSecret, создаётся
+# вместе с записью; external-secrets.yaml). Функции ниже — прежние
+# secret_exists, secret_value, ensure_key, drop_key над OpenBao; запись —
+# put_secret с аргументами kubectl create secret. Секреты, созданные до
+# R2.1.4, переносятся в OpenBao при первом запуске (import_secret), их
+# Secret External Secrets Operator берёт под управление.
+log "OpenBao: ключ распечатывания, узлы raft, хранилища секретов"
+# Ключ распечатывания — 32 байта в шестнадцатеричной записи, без перевода
+# строки (seal "static", openbao.yaml). Он распечатывает само хранилище и
+# в OpenBao быть не может: Secret в кластере и офлайн-копия у
+# администратора рядом с выводом инициализации (OPENBAO_UNSEAL_FILE).
+# Снимок raft восстанавливается только в хранилище с тем же ключом: в
+# новом кластере (отказ региона) Secret создаётся из офлайн-копии.
+OPENBAO_UNSEAL_FILE="${OPENBAO_UNSEAL_FILE:-${OPENBAO_INIT_FILE%.json}.unseal-key}"
+if ! kubectl -n "$(ns_of openbao-unseal)" get secret openbao-unseal >/dev/null 2>&1; then
+    if [[ ! -s "$OPENBAO_UNSEAL_FILE" ]]; then
+        log "ключ распечатывания OpenBao → $OPENBAO_UNSEAL_FILE"
+        mkdir -p "$(dirname "$OPENBAO_UNSEAL_FILE")"
+        (umask 077; openssl rand -hex 32 | tr -d '\n' > "$OPENBAO_UNSEAL_FILE")
+    fi
+    log "секрет openbao-unseal (из $OPENBAO_UNSEAL_FILE)"
+    kubectl -n "$(ns_of openbao-unseal)" create secret generic openbao-unseal \
+        --from-file=key="$OPENBAO_UNSEAL_FILE" >/dev/null
+fi
+# Только OpenBao и хранилища секретов: остальные манифесты — в разделе 4,
+# после секретов, на которые они ссылаются.
+kubectl kustomize "$MANIFESTS" | kubectl apply -l 'app.kubernetes.io/name in (openbao,openbao-secrets)' -f - >/dev/null
+for _ in $(seq 1 120); do
+    running="$(kubectl -n "$NS_PLATFORM" get pod openbao-0 -o jsonpath='{.status.phase}' 2>/dev/null || true)"
+    [[ "$running" == "Running" ]] && break
+    sleep 5
+done
+[[ "$running" == "Running" ]] || { echo "под openbao-0 не запущен" >&2; exit 1; }
+bao_status() { kubectl -n "$NS_PLATFORM" exec openbao-0 -c openbao -- bao status -format=json 2>/dev/null || true; }
+initialized=""
+for _ in $(seq 1 60); do
+    initialized="$(bao_status | python3 -c 'import json,sys; print(str(json.load(sys.stdin)["initialized"]).lower())' 2>/dev/null || true)"
+    [[ -n "$initialized" ]] && break
+    sleep 2
+done
+[[ -n "$initialized" ]] || { echo "OpenBao не отвечает (bao status на openbao-0)" >&2; exit 1; }
+if [[ "$initialized" == "false" ]]; then
+    [[ ! -e "$OPENBAO_INIT_FILE" ]] || \
+        { echo "OpenBao не инициализирован, а $OPENBAO_INIT_FILE уже есть — файл другого хранилища? (13-runbook.md, 4.45)" >&2; exit 2; }
+    log "OpenBao: инициализация, ключи восстановления и корневой токен → $OPENBAO_INIT_FILE"
+    mkdir -p "$(dirname "$OPENBAO_INIT_FILE")"
+    (umask 077; kubectl -n "$NS_PLATFORM" exec openbao-0 -c openbao -- \
+        bao operator init -recovery-shares=5 -recovery-threshold=3 -format=json > "$OPENBAO_INIT_FILE")
+fi
+[[ -s "$OPENBAO_INIT_FILE" ]] || \
+    { echo "OPENBAO_INIT_FILE: нет $OPENBAO_INIT_FILE — корневой токен OpenBao (вывод инициализации)" >&2; exit 2; }
+BAO_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["root_token"])' "$OPENBAO_INIT_FILE")"
+kubectl -n "$NS_PLATFORM" wait pod -l app.kubernetes.io/name=openbao --for=condition=Ready --timeout=600s >/dev/null
+# Команды bao — в поде openbao-0; токен — первой строкой ввода, а не
+# аргументом: аргументы видны в перечне процессов пода.
+bao_q() {
+    printf '%s\n' "$BAO_TOKEN" | kubectl -n "$NS_PLATFORM" exec -i openbao-0 -c openbao -- \
+        sh -c 'read -r BAO_TOKEN; export BAO_TOKEN; exec bao "$@"' bao "$@"
+}
+bao_in() {
+    { printf '%s\n' "$BAO_TOKEN"; cat; } | kubectl -n "$NS_PLATFORM" exec -i openbao-0 -c openbao -- \
+        sh -c 'read -r BAO_TOKEN; export BAO_TOKEN; exec bao "$@"' bao "$@"
+}
+mounts="$(bao_q secrets list -format=json)"
+for m in alveola alveola-keys; do
+    grep -q "\"$m/\"" <<<"$mounts" || bao_q secrets enable -path="$m" -version=2 kv >/dev/null
+done
+grep -q '"kubernetes/"' <<<"$(bao_q auth list -format=json)" || bao_q auth enable kubernetes >/dev/null
+bao_q write auth/kubernetes/config kubernetes_host=https://kubernetes.default.svc >/dev/null
+# Политики: ключи организаций (G5-19) — создание и чтение версий, без
+# изменения (записанная версия неизменна), перечень и стирание (уничтожение
+# ключей, FR-47a); секреты окружения — чтение записей своего пространства
+# имён; снимки — только чтение снимка raft.
+bao_in policy write alveola-app - >/dev/null <<'HCL'
+path "alveola-keys/data/*" { capabilities = ["create", "read"] }
+path "alveola-keys/metadata/*" { capabilities = ["list", "read", "delete"] }
+HCL
+bao_in policy write snapshot - >/dev/null <<'HCL'
+path "sys/storage/raft/snapshot" { capabilities = ["read"] }
+HCL
+bao_q write auth/kubernetes/role/alveola-app bound_service_account_names=alveola \
+    bound_service_account_namespaces="$NS_GATEWAY" audience=openbao token_policies=alveola-app \
+    token_ttl=1h token_max_ttl=24h >/dev/null
+bao_q write auth/kubernetes/role/snapshot bound_service_account_names=openbao-snapshot \
+    bound_service_account_namespaces="$NS_PLATFORM" audience=openbao token_policies=snapshot \
+    token_ttl=10m token_max_ttl=10m >/dev/null
+ESO_NAMESPACES=("$NS_GATEWAY" "$NS_DATA" "$NS_DEVICES" "$NS_IDENTITY" "$NS_PLATFORM" cert-manager)
+for ns in "${ESO_NAMESPACES[@]}"; do
+    printf 'path "alveola/data/%s/*" { capabilities = ["read"] }\n' "$ns" | bao_in policy write "eso-$ns" - >/dev/null
+    bao_q write "auth/kubernetes/role/eso-$ns" bound_service_account_names=openbao-secrets \
+        bound_service_account_namespaces="$ns" audience=openbao token_policies="eso-$ns" \
+        token_ttl=1h token_max_ttl=24h >/dev/null
+done
+
+secret_path() { echo "$(ns_of "$1")/$1"; }
+# bao_read <аргументы bao kv get> — значение на stdout; 3 — записи или поля
+# нет. Код выхода bao один (2) и у «нет записи», и у обрыва связи и отказа в
+# доступе — различает только текст. Сбой, принятый за отсутствие записи,
+# заменил бы настоящий пароль или мастер-ключ новым значением, поэтому
+# после повторов запуск останавливается целиком (kill: exit внутри
+# подстановки команды завершил бы только её).
+bao_read() {
+    local err out rc
+    err="$(mktemp)"
+    for _ in 1 2 3 4 5; do
+        rc=0
+        out="$(bao_q kv get -mount=alveola "$@" 2>"$err")" || rc=$?
+        if ((rc == 0)); then
+            rm -f "$err"
+            printf '%s' "$out"
+            return 0
+        fi
+        if grep -qE 'No value found at|not present in' "$err"; then
+            rm -f "$err"
+            return 3
+        fi
+        sleep 3
+    done
+    echo "OpenBao: чтение ($*) не удалось: $(cat "$err")" >&2
+    rm -f "$err"
+    kill -TERM "$$"
+    exit 1
+}
+secret_exists() { bao_read "$(secret_path "$1")" >/dev/null; }
+# Ключ — как в прежнем jsonpath (точки экранированы): экранирование снимается.
+secret_value() { bao_read -field="${2//\\/}" "$(secret_path "$1")" || true; }
+# external_secret <пространство имён> <имя> [<тип Secret>] — копия записи
+# <пространство имён>/<имя> в Secret того же имени.
+external_secret() {
+    local ns="$1" name="$2" type="${3:-Opaque}" template=""
+    [[ "$type" == "Opaque" ]] || template=$'\n    template:\n      type: '"$type"
+    kubectl apply -f - >/dev/null <<YAML
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: ${name}
+  namespace: ${ns}
+  labels:
+    app.kubernetes.io/part-of: alveola-secrets
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: SecretStore
+    name: openbao
+  target:
+    name: ${name}
+    creationPolicy: Owner
+    deletionPolicy: Retain${template}
+  dataFrom:
+    - extract:
+        key: ${ns}/${name}
+YAML
+}
+# put_secret <имя> [--namespace=<ns>] [--type=<тип>] [--from-literal=<ключ>=<значение>]...
+#   [--from-file=<ключ>=<файл>]... — запись целиком (новая версия) и ExternalSecret.
+# ExternalSecret создаётся первым: повторный запуск считает секрет готовым по
+# записи, и обрыв между шагами в обратном порядке оставил бы запись без
+# ExternalSecret навсегда. До появления записи он лишь сообщает об ошибке
+# синхронизации, а Secret не трогает; готовность ждёт конец установки.
+put_secret() {
+    local name="$1" ns type="Opaque" a args=()
+    shift
+    ns="$(ns_of "$name")"
+    for a in "$@"; do
+        case "$a" in
+            --namespace=*) ns="${a#--namespace=}" ;;
+            --type=*) type="${a#--type=}" ;;
+            --from-literal=*|--from-file=*) args+=("$a") ;;
+            *) echo "put_secret: неизвестный аргумент $a" >&2; return 2 ;;
+        esac
+    done
+    external_secret "$ns" "$name" "$type"
+    python3 - "${args[@]}" <<'PY' | bao_in kv put -mount=alveola "$ns/$name" - >/dev/null
+import json, sys
+data = {}
+for arg in sys.argv[1:]:
+    kind, _, rest = arg.partition("=")
+    key, _, value = rest.partition("=")
+    if kind == "--from-file":
+        with open(value, encoding="utf-8") as f:
+            value = f.read()
+    data[key] = value
+print(json.dumps(data))
+PY
+}
+# import_secret <имя> [<пространство имён>] — перенос Secret, созданного до
+# R2.1.4, в OpenBao (если записи там ещё нет).
+import_secret() {
+    local name="$1" ns="${2:-$(ns_of "$1")}" type
+    bao_read "$ns/$name" >/dev/null && return 0
+    kubectl -n "$ns" get secret "$name" >/dev/null 2>&1 || return 0
+    log "секрет $ns/$name: перенос в OpenBao"
+    type="$(kubectl -n "$ns" get secret "$name" -o 'jsonpath={.type}')"
+    external_secret "$ns" "$name" "$type"
+    kubectl -n "$ns" get secret "$name" -o json | python3 -c '
+import base64, json, sys
+s = json.load(sys.stdin)
+print(json.dumps({k: base64.b64decode(v).decode() for k, v in (s.get("data") or {}).items()}))' \
+        | bao_in kv put -mount=alveola "$ns/$name" - >/dev/null
+}
+for name in alveola-pg-owner alveola-pg-app alveola-ch redis emqx keycloak-db keycloak-admin keycloak-clients \
+    step-ca-db permify-db permify alveola-app alveola-migrate alveola-publisher backup-s3 smtp step-ca \
+    server-ca step-ca-provisioner step-ca-config load-staging; do
+    import_secret "$name"
+done
+import_secret keycloak-db "$NS_IDENTITY"
+json_kv() { python3 -c 'import json,sys; print(json.dumps({sys.argv[1]: None if len(sys.argv) < 3 else sys.argv[2]}))' "$@"; }
 # ensure_key дописывает ключ в существующий секрет, если его там нет:
 # задачи, вводящие новый раздел конфигурации (R0.4.2+), добавляют его
 # приложению без пересоздания секрета (существующие значения не меняются).
 ensure_key() {
     local secret="$1" key="$2" value="$3"
-    if [[ -z "$(kubectl -n "$(ns_of "$secret")" get secret "$secret" -o "jsonpath={.data.${key}}")" ]]; then
+    if [[ -z "$(secret_value "$secret" "$key")" ]]; then
         log "секрет $secret: ключ $key"
-        kubectl -n "$(ns_of "$secret")" patch secret "$secret" --type merge \
-            -p "{\"stringData\":{\"${key}\":\"${value}\"}}"
+        json_kv "$key" "$value" | bao_in kv patch -mount=alveola "$(secret_path "$secret")" - >/dev/null
     fi
 }
 rand() { openssl rand -hex 24; }
-# drop_key удаляет ключ из существующего секрета, если он там есть.
+# drop_key удаляет ключ из существующего секрета, если он там есть
+# (JSON Merge Patch: значение null удаляет ключ записи).
 drop_key() {
     local secret="$1" key="$2"
-    if secret_exists "$secret" && [[ -n "$(kubectl -n "$(ns_of "$secret")" get secret "$secret" -o "jsonpath={.data.${key//./\\.}}")" ]]; then
+    if secret_exists "$secret" && [[ -n "$(secret_value "$secret" "$key")" ]]; then
         log "секрет $secret: удаление ключа $key"
-        kubectl -n "$(ns_of "$secret")" patch secret "$secret" --type json -p "[{\"op\":\"remove\",\"path\":\"/data/${key}\"}]"
+        json_kv "$key" | bao_in kv patch -mount=alveola "$(secret_path "$secret")" - >/dev/null
     fi
 }
 
 if ! secret_exists alveola-pg-owner; then
     log "секрет alveola-pg-owner"
-    kubectl -n "$(ns_of alveola-pg-owner)" create secret generic alveola-pg-owner --type=kubernetes.io/basic-auth \
+    put_secret alveola-pg-owner --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola_owner --from-literal=password="$(rand)"
 fi
 if ! secret_exists alveola-pg-app; then
     log "секрет alveola-pg-app"
-    kubectl -n "$(ns_of alveola-pg-app)" create secret generic alveola-pg-app --type=kubernetes.io/basic-auth \
+    put_secret alveola-pg-app --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola --from-literal=password="$(rand)"
 fi
 if ! secret_exists alveola-ch; then
     log "секрет alveola-ch"
-    kubectl -n "$(ns_of alveola-ch)" create secret generic alveola-ch --from-literal=password="$(rand)"
+    put_secret alveola-ch --from-literal=password="$(rand)"
 fi
 if ! secret_exists redis; then
     log "секрет redis"
-    kubectl -n "$(ns_of redis)" create secret generic redis --from-literal=password="$(rand)"
+    put_secret redis --from-literal=password="$(rand)"
 fi
 if ! secret_exists emqx; then
     log "секрет emqx"
     tmp="$(mktemp)"
     trap 'rm -f "$tmp"' EXIT
     printf 'user_id,password,is_superuser\nalveola-ingestion,%s,false\n' "$(rand)" > "$tmp"
-    kubectl -n "$(ns_of emqx)" create secret generic emqx \
+    put_secret emqx \
         --from-literal=node-cookie="$(rand)" \
         --from-literal=dashboard-password="$(rand)" \
         --from-file=auth-bootstrap.csv="$tmp"
@@ -359,36 +644,35 @@ ensure_key emqx api-keys "alveola-revoker:$(rand):administrator"
 # KC_*_CLIENT_SECRET, deploy/keycloak/README.md).
 if ! secret_exists keycloak-db; then
     log "секрет keycloak-db"
-    kubectl -n "$(ns_of keycloak-db)" create secret generic keycloak-db --type=kubernetes.io/basic-auth \
+    put_secret keycloak-db --type=kubernetes.io/basic-auth \
         --from-literal=username=keycloak --from-literal=password="$(rand)"
 fi
 # Копия для Keycloak (identity): пароль задаётся в одном месте — в data.
-kubectl -n "$NS_IDENTITY" create secret generic keycloak-db --type=kubernetes.io/basic-auth \
+put_secret keycloak-db --namespace="$NS_IDENTITY" --type=kubernetes.io/basic-auth \
     --from-literal=username="$(secret_value keycloak-db username)" \
-    --from-literal=password="$(secret_value keycloak-db password)" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    --from-literal=password="$(secret_value keycloak-db password)"
 if ! secret_exists keycloak-admin; then
     log "секрет keycloak-admin"
-    kubectl -n "$(ns_of keycloak-admin)" create secret generic keycloak-admin \
+    put_secret keycloak-admin \
         --from-literal=username=admin --from-literal=password="$(rand)"
 fi
 if ! secret_exists keycloak-clients; then
     log "секрет keycloak-clients"
-    kubectl -n "$(ns_of keycloak-clients)" create secret generic keycloak-clients \
+    put_secret keycloak-clients \
         --from-literal=bff="$(rand)" --from-literal=support="$(rand)" --from-literal=admin="$(rand)"
 fi
 
 # Владелец базы stepca удостоверяющего центра устройств (R1.1.1).
 if ! secret_exists step-ca-db; then
     log "секрет step-ca-db"
-    kubectl -n "$(ns_of step-ca-db)" create secret generic step-ca-db --type=kubernetes.io/basic-auth \
+    put_secret step-ca-db --type=kubernetes.io/basic-auth \
         --from-literal=username=step_ca --from-literal=password="$(rand)"
 fi
 
 # Владелец базы permify движка авторизации (R1.3.1).
 if ! secret_exists permify-db; then
     log "секрет permify-db"
-    kubectl -n "$(ns_of permify-db)" create secret generic permify-db --type=kubernetes.io/basic-auth \
+    put_secret permify-db --type=kubernetes.io/basic-auth \
         --from-literal=username=permify --from-literal=password="$(rand)"
 fi
 
@@ -407,7 +691,7 @@ if ! secret_exists permify; then
     log "секрет permify"
     permify_app="$(rand)"
     permify_publisher="$(rand)"
-    kubectl -n "$(ns_of permify)" create secret generic permify \
+    put_secret permify \
         --from-literal=database-uri="postgres://permify:$(secret_value permify-db password)@${pg_host}:5432/permify?sslmode=require" \
         --from-literal=app-key="$permify_app" \
         --from-literal=publisher-key="$permify_publisher" \
@@ -416,7 +700,7 @@ fi
 
 if ! secret_exists alveola-app; then
     log "секрет alveola-app"
-    kubectl -n "$(ns_of alveola-app)" create secret generic alveola-app \
+    put_secret alveola-app \
         --from-literal=ALVEOLA_PG__DSN="postgres://alveola:${app_pw}@${pg_host}:5432/alveola?sslmode=require" \
         --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw" \
         --from-literal=ALVEOLA_MQTT__PASSWORD="$mqtt_pw" \
@@ -453,7 +737,7 @@ if [[ -n "${FIRMWARE_S3_ACCESS_KEY:-}" ]]; then
     ensure_key alveola-app ALVEOLA_OBJECTSTORE__ACCESS_KEY "$FIRMWARE_S3_ACCESS_KEY"
     ensure_key alveola-app ALVEOLA_OBJECTSTORE__SECRET_KEY "${FIRMWARE_S3_SECRET_KEY:?FIRMWARE_S3_SECRET_KEY обязателен вместе с FIRMWARE_S3_ACCESS_KEY}"
 fi
-[[ -n "$(kubectl -n "$(ns_of alveola-app)" get secret alveola-app -o 'jsonpath={.data.ALVEOLA_OBJECTSTORE__ACCESS_KEY}')" ]] || \
+[[ -n "$(secret_value alveola-app ALVEOLA_OBJECTSTORE__ACCESS_KEY)" ]] || \
     { echo "FIRMWARE_S3_ACCESS_KEY и FIRMWARE_S3_SECRET_KEY обязательны: ключ бакета образов прошивки (R1.2.1)" >&2; exit 2; }
 if [[ -n "${FIRMWARE_SIGNING_KEYS:-}" ]]; then
     [[ "$(grep -c 'BEGIN PUBLIC KEY' "$FIRMWARE_SIGNING_KEYS")" -ge 1 ]] || \
@@ -483,12 +767,13 @@ ensure_key alveola-app ALVEOLA_PERMIFY__TOKEN "$(secret_value permify app-key)"
 # Ключ вебхука Alertmanager сводки состояния платформы (R1.7.2): его же
 # Alertmanager кластерного стека передаёт в заголовке Authorization
 # (deploy/monitoring/alertmanager/alveola.yaml); значение —
-# kubectl -n gateway get secret alveola-app -o jsonpath='{.data.ALVEOLA_STATUS__WEBHOOK_TOKEN}' | base64 -d.
+# kubectl -n gateway get secret alveola-app -o jsonpath='{.data.ALVEOLA_STATUS__WEBHOOK_TOKEN}' | base64 -d
+# (Secret — копия записи OpenBao gateway/alveola-app).
 ensure_key alveola-app ALVEOLA_STATUS__WEBHOOK_TOKEN "$(openssl rand -hex 32)"
 if ! secret_exists alveola-migrate; then
     log "секрет alveola-migrate"
     owner_dsn="postgres://alveola_owner:${owner_pw}@${pg_host}:5432/alveola?sslmode=require"
-    kubectl -n "$(ns_of alveola-migrate)" create secret generic alveola-migrate \
+    put_secret alveola-migrate \
         --from-literal=ALVEOLA_PG__MIGRATE_DSN="$owner_dsn" \
         --from-literal=ALVEOLA_PG__DSN="$owner_dsn" \
         --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
@@ -499,7 +784,7 @@ fi
 # только для проверки конфигурации (тот же config, что у serve).
 if ! secret_exists alveola-publisher; then
     log "секрет alveola-publisher"
-    kubectl -n "$(ns_of alveola-publisher)" create secret generic alveola-publisher \
+    put_secret alveola-publisher \
         --from-literal=ALVEOLA_PG__DSN="postgres://alveola:${app_pw}@${pg_host}:5432/alveola?sslmode=require" \
         --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
         --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)" \
@@ -537,20 +822,29 @@ if ! secret_exists backup-s3; then
     : "${BACKUP_S3_ACCESS_KEY:?BACKUP_S3_ACCESS_KEY обязателен при первом запуске (ключ alveola-backup)}"
     : "${BACKUP_S3_SECRET_KEY:?BACKUP_S3_SECRET_KEY обязателен при первом запуске}"
     log "секрет backup-s3"
-    kubectl -n "$(ns_of backup-s3)" create secret generic backup-s3 \
+    put_secret backup-s3 \
         --from-literal=ACCESS_KEY_ID="$BACKUP_S3_ACCESS_KEY" \
         --from-literal=ACCESS_SECRET_KEY="$BACKUP_S3_SECRET_KEY" \
         --from-literal=REGION="$BACKUP_S3_REGION"
 fi
-log "ConfigMap backup-config"
-kubectl -n "$(ns_of backup-config)" create configmap backup-config \
-    --from-literal=BACKUP_ENV="$BACKUP_ENV" \
-    --from-literal=BACKUP_S3_BUCKET="$BACKUP_S3_BUCKET" \
-    --from-literal=BACKUP_S3_ENDPOINT="$BACKUP_S3_ENDPOINT" \
-    --from-literal=BACKUP_S3_REGION="$BACKUP_S3_REGION" \
-    --from-literal=BACKUP_S3_FORCE_PATH_STYLE="$BACKUP_S3_FORCE_PATH_STYLE" \
-    --from-literal=BACKUP_S3_SSE="$BACKUP_S3_SSE" \
-    --dry-run=client -o yaml | kubectl apply -f -
+# Копия ключа и параметров бакета — заданию снимков OpenBao в
+# platform-services (openbao.yaml, R2.1.4): под читает Secret и ConfigMap
+# только своего пространства имён.
+put_secret backup-s3 --namespace="$NS_PLATFORM" \
+    --from-literal=ACCESS_KEY_ID="$(secret_value backup-s3 ACCESS_KEY_ID)" \
+    --from-literal=ACCESS_SECRET_KEY="$(secret_value backup-s3 ACCESS_SECRET_KEY)" \
+    --from-literal=REGION="$(secret_value backup-s3 REGION)"
+for ns in "$(ns_of backup-config)" "$NS_PLATFORM"; do
+    log "ConfigMap backup-config ($ns)"
+    kubectl -n "$ns" create configmap backup-config \
+        --from-literal=BACKUP_ENV="$BACKUP_ENV" \
+        --from-literal=BACKUP_S3_BUCKET="$BACKUP_S3_BUCKET" \
+        --from-literal=BACKUP_S3_ENDPOINT="$BACKUP_S3_ENDPOINT" \
+        --from-literal=BACKUP_S3_REGION="$BACKUP_S3_REGION" \
+        --from-literal=BACKUP_S3_FORCE_PATH_STYLE="$BACKUP_S3_FORCE_PATH_STYLE" \
+        --from-literal=BACKUP_S3_SSE="$BACKUP_S3_SSE" \
+        --dry-run=client -o yaml | kubectl apply -f -
+done
 
 # ObjectStore — до манифестов: Cluster ссылается на него с первого запуска,
 # и архиватор WAL без него не работает. Окно восстановления barman — 34
@@ -597,7 +891,7 @@ if [[ -n "${SMTP_PASSWORD:-}" ]]; then
     : "${SMTP_USERNAME:?SMTP_USERNAME обязателен вместе с SMTP_PASSWORD}"
     if ! secret_exists smtp; then
         log "секрет smtp"
-        kubectl -n "$(ns_of smtp)" create secret generic smtp --type=kubernetes.io/basic-auth \
+        put_secret smtp --type=kubernetes.io/basic-auth \
             --from-literal=username="$SMTP_USERNAME" --from-literal=password="$SMTP_PASSWORD"
     fi
     ensure_key alveola-app ALVEOLA_SMTP__USERNAME "$SMTP_USERNAME"
@@ -670,7 +964,7 @@ if ! secret_exists step-ca; then
         [[ -f "$PKI_DIR/$f" ]] || { echo "PKI_DIR: нет $f" >&2; exit 2; }
     done
     log "секрет step-ca"
-    kubectl -n "$(ns_of step-ca)" create secret generic step-ca \
+    put_secret step-ca \
         --from-file=device-issuing.key="$PKI_DIR/device-issuing.key" \
         --from-file=password="$PKI_DIR/device-issuing.password"
 fi
@@ -681,15 +975,15 @@ fi
 if ! secret_exists server-ca; then
     : "${PKI_DIR:?PKI_DIR обязателен при первом запуске: центр серверов (server-ca.crt, server-ca.key)}"
     log "секрет server-ca"
-    kubectl -n "$(ns_of server-ca)" create secret tls server-ca \
-        --cert="$PKI_DIR/server-ca.crt" --key="$PKI_DIR/server-ca.key"
+    put_secret server-ca --type=kubernetes.io/tls \
+        --from-file=tls.crt="$PKI_DIR/server-ca.crt" --from-file=tls.key="$PKI_DIR/server-ca.key"
 fi
 # Ключ провизионера step-ca (R1.1.3): им приложение подписывает
 # одноразовые токены выпуска и отзыва; открытая часть — в ca.json.
 if ! secret_exists step-ca-provisioner; then
     : "${PKI_DIR:?PKI_DIR обязателен при первом запуске: ключ провизионера (provisioner.key.json)}"
     log "секрет step-ca-provisioner"
-    kubectl -n "$(ns_of step-ca-provisioner)" create secret generic step-ca-provisioner \
+    put_secret step-ca-provisioner \
         --from-file=provisioner.key.json="$PKI_DIR/provisioner.key.json"
 fi
 log "ConfigMap step-ca-templates"
@@ -717,10 +1011,30 @@ ca_json="${ca_json//\"@PROVISIONER_KEY@\"/$step_ca_key}"
 # приложения (ExternalName, deploy/staging/emqx.yaml).
 ca_json="${ca_json//@CRL_URL@/http://alveola:9090/pki/device.crl}"
 log "секрет step-ca-config"
-kubectl -n "$(ns_of step-ca-config)" create secret generic step-ca-config --from-literal=ca.json="$ca_json" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+put_secret step-ca-config --from-literal=ca.json="$ca_json"
+
+# Записи OpenBao, изменённые этим запуском (ensure_key, step-ca-config,
+# копии), — в Secret сразу, не дожидаясь часового обновления
+# ExternalSecret; запуск продолжается, когда все копии готовы.
+log "External Secrets Operator: синхронизация Secret с OpenBao"
+kubectl annotate externalsecret -A -l app.kubernetes.io/part-of=alveola-secrets \
+    force-sync="$(date +%s)" --overwrite >/dev/null
+for ns in "${ESO_NAMESPACES[@]}"; do
+    if kubectl -n "$ns" get externalsecret -l app.kubernetes.io/part-of=alveola-secrets -o name | grep -q .; then
+        kubectl -n "$ns" wait externalsecret -l app.kubernetes.io/part-of=alveola-secrets \
+            --for=condition=Ready --timeout=300s >/dev/null
+    fi
+done
 
 # --- 4. Манифесты -------------------------------------------------------
+# Redis на Sentinel (R2.1.4): у прежнего StatefulSet (одна реплика,
+# serviceName redis) неизменяемое поле serviceName другое — StatefulSet
+# пересоздаётся. Том data-redis-0 остаётся и достаётся redis-0, данные
+# сессий сохраняются; без Redis вход недоступен на время пересоздания.
+if [[ "$(kubectl -n "$NS_DATA" get statefulset redis -o jsonpath='{.spec.serviceName}' 2>/dev/null || true)" == "redis" ]]; then
+    log "Redis: пересоздание StatefulSet для Sentinel (том data-redis-0 сохраняется)"
+    kubectl -n "$NS_DATA" delete statefulset redis --wait=true
+fi
 log "манифесты ${MANIFESTS#"$ROOT"/}"
 kubectl apply -k "$MANIFESTS"
 
@@ -739,11 +1053,11 @@ kubectl -n "$NS_DEVICES" patch statefulset emqx --type merge \
 # сертификатов устройств подготовки).
 if [[ "$BACKUP_ENV" == "staging" ]]; then
     log "секрет load-staging"
-    kubectl -n "$(ns_of load-staging)" create secret generic load-staging \
+    put_secret load-staging \
         --from-literal=ALVEOLA_PG__DSN="$(secret_value alveola-app ALVEOLA_PG__DSN)" \
         --from-literal=ALVEOLA_CRYPTO__HMAC_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)" \
-        --from-literal=provisioner.key.json="$(secret_value step-ca-provisioner 'provisioner\.key\.json')" \
-        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+        --from-literal=provisioner.key.json="$(secret_value step-ca-provisioner 'provisioner\.key\.json')"
+    kubectl -n "$(ns_of load-staging)" annotate externalsecret load-staging force-sync="$(date +%s)" --overwrite >/dev/null
 fi
 
 # Перезапуск step-ca при смене конфигурации, шаблона или материала.
@@ -802,6 +1116,8 @@ log "ожидание готовности"
 kubectl -n "$NS_DATA" wait cluster.postgresql.cnpg.io/alveola-pg --for=condition=Ready --timeout=600s
 kubectl -n "$NS_DEVICES" rollout status statefulset/emqx --timeout=300s
 kubectl -n "$NS_DATA" rollout status statefulset/redis --timeout=300s
+kubectl -n "$NS_PLATFORM" rollout status statefulset/openbao --timeout=300s
+kubectl -n "$NS_IDENTITY" wait gateway/waypoint --for=condition=Programmed --timeout=300s
 # SMTP-заглушка — только в staging (в prod её нет, deploy/prod).
 if kubectl -n "$NS_NOTIFICATIONS" get deployment mailpit >/dev/null 2>&1; then
     kubectl -n "$NS_NOTIFICATIONS" rollout status deployment/mailpit --timeout=300s
