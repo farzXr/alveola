@@ -14,6 +14,15 @@
 # служебный порт приложения — networkPolicy.metricsFrom чарта
 # (deploy/helm/alveola), Keycloak, EMQX, PostgreSQL и RabbitMQ —
 # deploy/staging/networkpolicy.yaml.
+#
+# Пространство имён в сетке (namespaces.yaml, mesh.yaml, без STRICT): соединение
+# пода сетки с подом сетки идёт на порт HBONE 15008 назначения, а не на порт
+# приложения, поэтому к правилам, где обе стороны в сетке, добавлен 15008, и в
+# исходящие, и во входящие. Поды вне сетки (EMQX, RabbitMQ, брокеры Kafka,
+# воркеры моста, PostgreSQL) опрашиваются напрямую. Пробы kubelet приходят с
+# 169.254.7.127 (allow-mesh-probes). Сверка задания опроса с этими правилами —
+# scripts/check-scrape.py.
+
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -55,6 +64,21 @@ spec:
         - port: 53
           protocol: TCP
 ---
+# Пробы kubelet к подам сетки: istio-cni подменяет источник на 169.254.7.127
+# (deploy/staging/networkpolicy.yaml, allow-mesh-probes).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-mesh-probes
+  namespace: observability
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+---
 # OTel Collector: OTLP от сервисов платформы (gRPC 4317, HTTP 4318;
 # приложение — gateway, выделяемые на R2.5 сервисы — свои пространства
 # имён), собственные метрики 8888 — Prometheus. Исходящие: Tempo (OTLP
@@ -81,12 +105,14 @@ spec:
       ports:
         - port: 4317
         - port: 4318
+        - port: 15008
     - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: prometheus
       ports:
         - port: 8888
+        - port: 15008
   egress:
     - to:
         - podSelector:
@@ -94,12 +120,14 @@ spec:
               app.kubernetes.io/name: tempo
       ports:
         - port: 4317
+        - port: 15008
     - to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: loki
       ports:
         - port: 3100
+        - port: 15008
     - ports:
         - port: 443
         - port: 6443
@@ -123,12 +151,14 @@ spec:
               app.kubernetes.io/name: opentelemetry-collector
       ports:
         - port: 4317
+        - port: 15008
     - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: grafana
       ports:
         - port: 3200
+        - port: 15008
     - from:
         - podSelector:
             matchLabels:
@@ -136,6 +166,7 @@ spec:
       ports:
         - port: 7946
         - port: 9095
+        - port: 15008
   egress:
     - to:
         - podSelector:
@@ -144,6 +175,7 @@ spec:
       ports:
         - port: 7946
         - port: 9095
+        - port: 15008
     - ports:
         - port: 443
 ---
@@ -166,12 +198,14 @@ spec:
               app.kubernetes.io/name: opentelemetry-collector
       ports:
         - port: 3100
+        - port: 15008
     - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: grafana
       ports:
         - port: 3100
+        - port: 15008
     - from:
         - podSelector:
             matchLabels:
@@ -180,6 +214,7 @@ spec:
         - port: 3100
         - port: 7946
         - port: 9095
+        - port: 15008
   egress:
     - to:
         - podSelector:
@@ -189,6 +224,7 @@ spec:
         - port: 3100
         - port: 7946
         - port: 9095
+        - port: 15008
     - ports:
         - port: 443
 ---
@@ -217,6 +253,7 @@ spec:
               app.kubernetes.io/name: grafana
       ports:
         - port: 9090
+        - port: 15008
   egress:
     - to:
         - namespaceSelector:
@@ -227,6 +264,7 @@ spec:
               app.kubernetes.io/name: alveola
       ports:
         - port: 9090
+        - port: 15008
     - to:
         - namespaceSelector:
             matchLabels:
@@ -236,6 +274,7 @@ spec:
               app.kubernetes.io/name: keycloak
       ports:
         - port: 9000
+        - port: 15008
     - to:
         - namespaceSelector:
             matchLabels:
@@ -289,18 +328,21 @@ spec:
               app.kubernetes.io/name: kube-state-metrics
       ports:
         - port: 8080
+        - port: 15008
     - to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: opentelemetry-collector
       ports:
         - port: 8888
+        - port: 15008
     - to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: alertmanager
       ports:
         - port: 9093
+        - port: 15008
     - ports:
         - port: 443
         - port: 6443
@@ -327,12 +369,14 @@ spec:
               app.kubernetes.io/name: prometheus
       ports:
         - port: 9093
+        - port: 15008
     - from:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: grafana
       ports:
         - port: 9093
+        - port: 15008
   egress:
     - to:
         - namespaceSelector:
@@ -343,6 +387,7 @@ spec:
               app.kubernetes.io/name: alveola
       ports:
         - port: 9090
+        - port: 15008
     - ports:
         - port: 443
 ---
@@ -364,6 +409,7 @@ spec:
               app.kubernetes.io/name: prometheus
       ports:
         - port: 8080
+        - port: 15008
   egress:
     - ports:
         - port: 443
@@ -389,21 +435,25 @@ spec:
               app.kubernetes.io/name: prometheus
       ports:
         - port: 9090
+        - port: 15008
     - to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: tempo
       ports:
         - port: 3200
+        - port: 15008
     - to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: loki
       ports:
         - port: 3100
+        - port: 15008
     - to:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: alertmanager
       ports:
         - port: 9093
+        - port: 15008
