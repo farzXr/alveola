@@ -642,17 +642,26 @@ func TestSchemathesis(t *testing.T) {
 	// возвращает значение запроса. Отказ без версии предупреждения (422),
 	// отзыв каналов при выключении и 409 добавления канала проверяют
 	// интеграционные тесты модуля и процесса serve.
+	// Параметры push (R0.8.6, R2.7.3, с R2.5.2 — от модуля): публичный ключ
+	// VAPID и провайдеры RuStore Push, Web Push и FCM.
+	notifications.EXPECT().GetPushConfig(mock.Anything, mock.Anything).Return(notificationport.GetPushConfigResponse{
+		Providers: []notificationport.PushProvider{notificationport.PushRuStore, notificationport.PushWebPush,
+			notificationport.PushFCM},
+		VAPIDPublicKey: "BIYSftUzj-gIs4oh75VMgXczX-HqmBqa01CSDeN8_2bU3HV02hC1QNhxSQWmH42nNTcmqeYB1cGDmoQl_dqsk-8",
+		CrossBorderNotice: notificationport.PushNotice{Version: notificationport.CrossBorderNoticeVersion,
+			Text: notificationport.CrossBorderNoticeText},
+		OrganizationEnabled: true}, nil).Maybe()
 	notifications.EXPECT().GetPushPolicy(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req notificationport.GetPushPolicyRequest) (notificationport.GetPushPolicyResponse, error) {
 			return notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{TenantID: req.TenantID,
 				Enabled: true, Decided: true, AcceptedNoticeVersion: notificationport.OwnerPushNoticeVersion,
-				ChangedBy: uuid.New(), ChangedAt: channelAt}}, nil
+				ChangedBy: uuid.New(), ChangedAt: channelAt, OwnerNotice: notificationport.PushNotice{Version: notificationport.OwnerPushNoticeVersion, Text: notificationport.OwnerPushNoticeText}}}, nil
 		}).Maybe()
 	notifications.EXPECT().SetPushPolicy(mock.Anything, mock.Anything).RunAndReturn(
 		func(_ context.Context, req notificationport.SetPushPolicyRequest) (notificationport.SetPushPolicyResponse, error) {
 			return notificationport.SetPushPolicyResponse{Policy: notificationport.PushPolicy{TenantID: req.TenantID,
 				Enabled: req.Enabled, Decided: true, AcceptedNoticeVersion: notificationport.OwnerPushNoticeVersion,
-				ChangedBy: req.UserID, ChangedAt: channelAt}}, nil
+				ChangedBy: req.UserID, ChangedAt: channelAt, OwnerNotice: notificationport.PushNotice{Version: notificationport.OwnerPushNoticeVersion, Text: notificationport.OwnerPushNoticeText}}}, nil
 		}).Maybe()
 	// Журнал доставки (R0.8.5): отправленное письмо о тревоге, подавленное
 	// напоминание и приглашение (адресат — не пользователь) на одной
@@ -807,11 +816,6 @@ func TestSchemathesis(t *testing.T) {
 	httpin.Register(mux, httpin.NewServer(httpin.Deps{
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
 		Provisioning: provisioning, Notifications: notifications,
-		// Публичный ключ VAPID (R0.8.6): getPushConfig отдаёт его клиенту.
-		WebPushPublicKey: "BIYSftUzj-gIs4oh75VMgXczX-HqmBqa01CSDeN8_2bU3HV02hC1QNhxSQWmH42nNTcmqeYB1cGDmoQl_dqsk-8",
-		// Провайдеры push (R2.7.3): RuStore Push, Web Push и FCM.
-		PushProviders: []notificationport.PushProvider{notificationport.PushRuStore, notificationport.PushWebPush,
-			notificationport.PushFCM},
 		Authz:    authz.NewEmbedded(roles, authz.Locators{Device: located, Site: sitesLocated}),
 		Sessions: sessions, Confirmer: binder, Identity: identity, Activity: activity,
 	}), pw, logger, httpin.Options{

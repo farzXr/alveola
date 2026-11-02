@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/wire"
 
+	notificationassembly "alveola/internal/notification/adapter/assembly"
 	notificationpush "alveola/internal/notification/adapter/push"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto/keystore"
@@ -29,14 +30,23 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*svc.App, func(), er
 		ratelimit.New,
 		keystore.Vault,
 		keystore.TenantKeys,
+		newCipher,
+		newDeadLetters,
+		newBus,
+		newAuthorizer,
+		notificationassembly.NewEmail,
+		newJobs,
 		notificationpush.NewProviders,
 		newTenants,
 		newChannels,
 		newPreferences,
+		newAssembly,
+		newConsumers,
+		newWorkers,
 		newPort,
 		newGRPCServer,
 		svc.NewOps,
-		wire.Struct(new(svc.App), "Logger", "Health", "Ops", "GRPC"),
+		wire.Struct(new(svc.App), "Logger", "Health", "Ops", "GRPC", "Workers"),
 	)
 	return nil, nil, nil // тело заменяется генератором
 }

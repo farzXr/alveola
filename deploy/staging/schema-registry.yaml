@@ -308,6 +308,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервис Notifications (R2.5.2): схемы тел событий.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
       ports:
         - port: 8080
         - port: 15008

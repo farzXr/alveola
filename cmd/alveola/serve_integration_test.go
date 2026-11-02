@@ -276,8 +276,8 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	// Отбор адресатов по области действия (R1.3.9) — встроенная
 	// реализация порта авторизации.
 	az := authz.NewEmbedded(tenants.RoleSource(), authz.Locators{Site: tenants.SiteLocator()})
-	_, err = newNotifications(pool, bus, notificationJobs, email, push, contacts, newNotificationPreferences(pool, newClock()),
-		newTenants(tenants), az, newClock(), tel)
+	_, err = newNotifications(cfg, newNotificationAssembly(pool, bus, notificationJobs, email, push, contacts,
+		newNotificationPreferences(pool, newClock()), newTenants(tenants), az, cipher, newClock(), tel))
 	require.NoError(t, err)
 	admin, err := newAdmin(pool, keys, newTenants(tenants), newClock(), tel)
 	require.NoError(t, err)

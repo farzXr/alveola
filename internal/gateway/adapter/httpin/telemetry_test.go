@@ -25,7 +25,6 @@ import (
 	"alveola/internal/gateway/app/tenantctx"
 	identitymocks "alveola/internal/identity/port/mocks"
 	monitoringmocks "alveola/internal/monitoring/port/mocks"
-	notificationport "alveola/internal/notification/port"
 	notificationmocks "alveola/internal/notification/port/mocks"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
@@ -83,8 +82,6 @@ func newEnvPlan(t *testing.T, plan tenantport.Plan) *env {
 // envDeps — параметры окружения теста Gateway.
 type envDeps struct {
 	plan tenantport.Plan
-	// pushProviders — подключённые провайдеры push (R2.7.3).
-	pushProviders []notificationport.PushProvider
 }
 
 // newEnvWith — newEnv с параметрами opts.
@@ -129,7 +126,7 @@ func newEnvWith(t *testing.T, opts ...func(*envDeps)) *env {
 		Telemetry: agg, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: rules,
 		Provisioning:  provisioning,
 		Notifications: notifications, Authz: authz.NewEmbedded(roles, authz.Locators{Device: located, Site: located}),
-		Confirmer: binder, Identity: identity, Activity: activity, PushProviders: d.pushProviders,
+		Confirmer: binder, Identity: identity, Activity: activity,
 	}), pw, logger, httpin.Options{
 		Auth:   authn.Middleware(a, pw, authn.RealmClient),
 		Tenant: binder.Middleware(pw),

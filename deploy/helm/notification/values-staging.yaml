@@ -7,3 +7,20 @@ config:
     env: staging
   log:
     level: debug
+  http:
+    public_base_url: https://api.staging.alveola.ru
+  # SMTP-заглушка Mailpit: письма не уходят наружу.
+  smtp:
+    addr: mailpit.notifications.svc:1025
+    from: noreply@staging.alveola.ru
+    tls: none
+
+networkPolicy:
+  extraDependencies:
+    - mesh: true
+      to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mailpit
+      ports:
+        - port: 1025

@@ -29,6 +29,7 @@ const (
 	NotificationsService_RemoveContactChannel_FullMethodName   = "/alveola.notifications.v1.NotificationsService/RemoveContactChannel"
 	NotificationsService_GetPushPolicy_FullMethodName          = "/alveola.notifications.v1.NotificationsService/GetPushPolicy"
 	NotificationsService_SetPushPolicy_FullMethodName          = "/alveola.notifications.v1.NotificationsService/SetPushPolicy"
+	NotificationsService_GetPushConfig_FullMethodName          = "/alveola.notifications.v1.NotificationsService/GetPushConfig"
 	NotificationsService_PurgeTenantData_FullMethodName        = "/alveola.notifications.v1.NotificationsService/PurgeTenantData"
 	NotificationsService_PurgeUserData_FullMethodName          = "/alveola.notifications.v1.NotificationsService/PurgeUserData"
 )
@@ -65,6 +66,11 @@ type NotificationsServiceClient interface {
 	// отзываются. Право (только Owner) проверяет Gateway.
 	GetPushPolicy(ctx context.Context, in *GetPushPolicyRequest, opts ...grpc.CallOption) (*GetPushPolicyResponse, error)
 	SetPushPolicy(ctx context.Context, in *SetPushPolicyRequest, opts ...grpc.CallOption) (*SetPushPolicyResponse, error)
+	// Параметры подписки на push (R2.5.2): подключённые провайдеры,
+	// публичный ключ VAPID и действующий текст предупреждения о
+	// трансграничной передаче. Источник — модуль: версию принятого текста
+	// проверяет он же, поэтому после выделения Gateway их не хранит.
+	GetPushConfig(ctx context.Context, in *GetPushConfigRequest, opts ...grpc.CallOption) (*GetPushConfigResponse, error)
 	// Удаление данных организации (FR-47, R1.5.3): журнал доставки,
 	// контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
 	// планировщик (шаг саги).
@@ -183,6 +189,16 @@ func (c *notificationsServiceClient) SetPushPolicy(ctx context.Context, in *SetP
 	return out, nil
 }
 
+func (c *notificationsServiceClient) GetPushConfig(ctx context.Context, in *GetPushConfigRequest, opts ...grpc.CallOption) (*GetPushConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPushConfigResponse)
+	err := c.cc.Invoke(ctx, NotificationsService_GetPushConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *notificationsServiceClient) PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PurgeTenantDataResponse)
@@ -235,6 +251,11 @@ type NotificationsServiceServer interface {
 	// отзываются. Право (только Owner) проверяет Gateway.
 	GetPushPolicy(context.Context, *GetPushPolicyRequest) (*GetPushPolicyResponse, error)
 	SetPushPolicy(context.Context, *SetPushPolicyRequest) (*SetPushPolicyResponse, error)
+	// Параметры подписки на push (R2.5.2): подключённые провайдеры,
+	// публичный ключ VAPID и действующий текст предупреждения о
+	// трансграничной передаче. Источник — модуль: версию принятого текста
+	// проверяет он же, поэтому после выделения Gateway их не хранит.
+	GetPushConfig(context.Context, *GetPushConfigRequest) (*GetPushConfigResponse, error)
 	// Удаление данных организации (FR-47, R1.5.3): журнал доставки,
 	// контактные каналы, порядок событий тревог. Идемпотентно. Вызывает
 	// планировщик (шаг саги).
@@ -282,6 +303,9 @@ func (UnimplementedNotificationsServiceServer) GetPushPolicy(context.Context, *G
 }
 func (UnimplementedNotificationsServiceServer) SetPushPolicy(context.Context, *SetPushPolicyRequest) (*SetPushPolicyResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetPushPolicy not implemented")
+}
+func (UnimplementedNotificationsServiceServer) GetPushConfig(context.Context, *GetPushConfigRequest) (*GetPushConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPushConfig not implemented")
 }
 func (UnimplementedNotificationsServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
@@ -490,6 +514,24 @@ func _NotificationsService_SetPushPolicy_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _NotificationsService_GetPushConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPushConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NotificationsServiceServer).GetPushConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NotificationsService_GetPushConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NotificationsServiceServer).GetPushConfig(ctx, req.(*GetPushConfigRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _NotificationsService_PurgeTenantData_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PurgeTenantDataRequest)
 	if err := dec(in); err != nil {
@@ -572,6 +614,10 @@ var NotificationsService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetPushPolicy",
 			Handler:    _NotificationsService_SetPushPolicy_Handler,
+		},
+		{
+			MethodName: "GetPushConfig",
+			Handler:    _NotificationsService_GetPushConfig_Handler,
 		},
 		{
 			MethodName: "PurgeTenantData",

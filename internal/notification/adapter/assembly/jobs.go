@@ -1,4 +1,4 @@
-package main
+package assembly
 
 import (
 	"context"
@@ -9,20 +9,20 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	notificationamqp "alveola/internal/notification/adapter/amqp"
-	notificationdelivery "alveola/internal/notification/app/delivery"
+	"alveola/internal/notification/app/delivery"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/pg"
 )
 
-// NotificationJobs — очередь доставки модуля Notifications (схема
+// Jobs — очередь доставки модуля Notifications (схема
 // notifications, R0.8.2): задания доставки оповещений о тревогах. С
 // R2.4.1 при заданном rabbitmq.url доставку выполняют выделенные пулы
 // потребителей очередей RabbitMQ (решение Р-12), а очередь river схемы
 // notifications остаётся исходящей: задание публикации ставится в
 // транзакции записи журнала и публикуется в брокер после фиксации.
-type NotificationJobs struct {
+type Jobs struct {
 	*jobs.Client
 	broker *notificationBroker
 }
@@ -45,19 +45,19 @@ type notificationBroker struct {
 // запас на повторы потребителя.
 const relayChannels = 20
 
-// newNotificationJobs — очередь доставки модуля Notifications в схеме
+// NewJobs — очередь доставки модуля Notifications в схеме
 // notifications (R0.8.2): таблица-очередь оповещений с очередями critical
 // и default. Таблицы — Go-миграция 0080201_notifications_river.go. С
 // R2.4.1 при заданном rabbitmq.url — ещё соединения с RabbitMQ:
 // устанавливаются при первой публикации или подписке, поэтому
 // недоступный брокер не останавливает запуск (задания ждут в исходящей
-// очереди).
-func newNotificationJobs(cfg config.Config, pool *pg.Pool, logger *slog.Logger) (*NotificationJobs, func(), error) {
+// очереди). process — имя процесса в имени соединения.
+func NewJobs(cfg config.Config, process string, pool *pg.Pool, logger *slog.Logger) (*Jobs, func(), error) {
 	c, err := jobs.New(pool, jobs.Config{Schema: "notifications", Logger: logger})
 	if err != nil {
 		return nil, nil, err
 	}
-	q := &NotificationJobs{Client: c}
+	q := &Jobs{Client: c}
 	r := cfg.RabbitMQ
 	if r.URL == "" {
 		return q, func() {}, nil
@@ -65,7 +65,7 @@ func newNotificationJobs(cfg config.Config, pool *pg.Pool, logger *slog.Logger) 
 	dial := func(role string) (*notificationamqp.Conn, error) {
 		return notificationamqp.NewConn(notificationamqp.Config{URL: r.URL, Username: r.Username,
 			Password: r.Password.Reveal(), CAFile: r.CAFile, Declare: r.DeclareTopology,
-			Name: "alveola-" + cfg.App.InstanceID + "-" + role, Logger: logger})
+			Name: process + "-" + cfg.App.InstanceID + "-" + role, Logger: logger})
 	}
 	publish, err := dial("publish")
 	if err != nil {
@@ -88,26 +88,26 @@ func newNotificationJobs(cfg config.Config, pool *pg.Pool, logger *slog.Logger) 
 
 // Queue — порт delivery.Queue: очередь river (R0.8.2) либо исходящая
 // очередь к RabbitMQ (R2.4.1).
-func (q *NotificationJobs) Queue() notificationdelivery.Queue {
+func (q *Jobs) Queue() delivery.Queue {
 	if q.broker == nil {
 		return q.Client
 	}
 	return notificationamqp.NewOutbox(q.Client)
 }
 
-// RegisterBroker регистрирует исполнитель исходящей очереди и собирает
+// registerBroker регистрирует исполнитель исходящей очереди и собирает
 // потребителей очередей RabbitMQ (до запуска очереди); без брокера ничего
 // не делает. Исполнитель river заданий доставки остаётся
 // зарегистрированным и при брокере: он дорабатывает задания, поставленные
 // до включения брокера.
-func (q *NotificationJobs) RegisterBroker(svc *notificationdelivery.Service, clk clock.Clock, mp metric.MeterProvider) error {
+func (q *Jobs) registerBroker(svc *delivery.Service, clk clock.Clock, mp metric.MeterProvider) error {
 	if q.broker == nil {
 		return nil
 	}
 	if err := notificationamqp.RegisterRelay(q.Client, q.broker.pub); err != nil {
 		return err
 	}
-	metrics, err := notificationdelivery.NewMetrics(mp)
+	metrics, err := delivery.NewMetrics(mp)
 	if err != nil {
 		return err
 	}
@@ -119,8 +119,12 @@ func (q *NotificationJobs) RegisterBroker(svc *notificationdelivery.Service, clk
 
 // Run выполняет очередь river и, при брокере, потребителей RabbitMQ до
 // отмены ctx. Недоступный брокер — не отказ: потребители переподключаются
-// сами.
-func (q *NotificationJobs) Run(ctx context.Context) error {
+// сами. nil — очередь не в этом процессе (выделенный сервис): Run сразу
+// возвращается.
+func (q *Jobs) Run(ctx context.Context) error {
+	if q == nil {
+		return nil
+	}
 	if q.broker == nil || q.broker.consumer == nil {
 		return q.Client.Run(ctx)
 	}

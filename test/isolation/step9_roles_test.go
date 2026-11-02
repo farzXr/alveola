@@ -5,6 +5,7 @@ package isolation
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,7 +51,11 @@ func TestStep9_ManagedRolesManifest(t *testing.T) {
 	got := appMemberships(t, e.admin)
 	var granted []string
 	for role := range got {
-		granted = append(granted, role)
+		// Членством в этих ролях управляет migrate service-access (R2.5.2):
+		// в inRoles они вернули бы отозванное.
+		if !slices.Contains(pg.ServiceAccessRoles, role) {
+			granted = append(granted, role)
+		}
 	}
 	assert.ElementsMatch(t, granted, app.InRoles,
 		"inRoles пользователя alveola (deploy/staging/postgres.yaml) — роли, которые выдают миграции")
@@ -77,7 +82,7 @@ func assertOnlyAppInherited(t *testing.T, memberships map[string]bool) {
 	t.Helper()
 	assert.True(t, memberships[pg.AppRole], "alveola наследует %s", pg.AppRole)
 	for role, inherit := range memberships {
-		if role != pg.AppRole {
+		if role != pg.AppRole && role != pg.NotificationsGroup {
 			assert.False(t, inherit, "alveola наследует служебную роль %s", role)
 		}
 	}

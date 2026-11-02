@@ -21,8 +21,26 @@ ports:
 
 # Secret с ALVEOLA_*: ALVEOLA_PG__DSN (пользователь alveola_notifications),
 # ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_CRYPTO__HMAC_KEY,
-# ALVEOLA_REDIS__PASSWORD, ключи провайдеров push. Создаёт install.sh.
+# ALVEOLA_REDIS__PASSWORD, ALVEOLA_PERMIFY__TOKEN,
+# ALVEOLA_RABBITMQ__PASSWORD, ALVEOLA_SMTP__PASSWORD (если релей требует
+# входа), ключи провайдеров push. Создаёт install.sh.
 secret: notification-env
+
+# Файлы процесса: том пода и путь. CA и пароль принципала Kafka — только
+# принципала сервиса; копию создаёт install.sh (Secret читается только в
+# своём пространстве имён). Корень сертификата брокера RabbitMQ —
+# ConfigMap device-pki.
+mounts:
+  - name: kafka
+    path: /etc/alveola/kafka
+    secret:
+      secretName: notification-kafka
+  - name: rabbitmq-ca
+    path: /etc/alveola/rabbitmq
+    configMap:
+      name: device-pki
+      items:
+        - {key: server-root.crt, path: ca.crt}
 
 resources:
   requests:
@@ -30,7 +48,7 @@ resources:
     memory: 128Mi
   limits:
     cpu: 500m
-    memory: 256Mi
+    memory: 512Mi
 
 # Конфигурация без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>.
 config:
@@ -39,9 +57,37 @@ config:
   log:
     level: info
     format: json
+  http:
+    # Ссылки в письмах.
+    public_base_url: https://api.alveola.ru
   pg:
     # Свой пул сервиса: соединения считаются отдельно от монолита.
     max_conns: 10
+  # События приходят из других процессов: шина — только Kafka, принципал
+  # notifications (R2.5.2).
+  bus:
+    driver: kafka
+  kafka:
+    brokers: alveola-kafka-bootstrap.telemetry.svc:9093
+    ca_file: /etc/alveola/kafka/ca.crt
+    credentials_dir: /etc/alveola/kafka
+    schema_registry_url: http://schema-registry.telemetry.svc:8080
+  # Очередь уведомлений (решение Р-12): брокер в пространстве имён сервиса.
+  rabbitmq:
+    url: amqps://alveola-rabbitmq.notifications.svc:5671/alveola
+    username: alveola
+    ca_file: /etc/alveola/rabbitmq/ca.crt
+  smtp:
+    addr: smtp.alveola.ru:587
+    from: noreply@alveola.ru
+    tls: starttls
+  # Адресаты в области действия и проверка перед отправкой. Встроенной
+  # реализации нужны таблицы модуля tenant, поэтому сервису — только движок.
+  authz:
+    engine: permify
+  permify:
+    url: http://permify.identity.svc:3476
+    tenant: t1
   # Адрес главной — у узлов Sentinel (deploy/staging/redis.yaml).
   redis:
     master_name: alveola
@@ -132,6 +178,54 @@ networkPolicy:
               app.kubernetes.io/name: openbao
       ports:
         - port: 8200
+    # Kafka: слушатель tls брокеров, вне сетки (его networkPolicyPeers
+    # пускают под сервиса, deploy/staging/kafka.yaml).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/kind: Kafka
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9093
+    # Реестр схем: тела событий — Avro.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: schema-registry
+      ports:
+        - port: 8080
+    # RabbitMQ: свой TLS, вне сетки.
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola-rabbitmq
+      ports:
+        - port: 5671
+    # Permify — через waypoint движка.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 3476
     # OTel Collector.
     - mesh: true
       to:
@@ -146,3 +240,5 @@ networkPolicy:
     # Провайдеры push (RuStore, FCM, службы Web Push) — вне кластера.
     - ports:
         - port: 443
+  # Почтовый релей — по окружениям.
+  extraDependencies: []

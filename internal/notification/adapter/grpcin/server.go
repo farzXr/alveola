@@ -79,6 +79,13 @@ func (s *Server) SetChannelPreferences(ctx context.Context, in *v1.SetChannelPre
 		s.notifications.SetChannelPreferences, grpcconv.EncSetChannelPreferencesResponse)
 }
 
+// GetPushConfig — RPC.
+func (s *Server) GetPushConfig(ctx context.Context, in *v1.GetPushConfigRequest) (*v1.GetPushConfigResponse, error) {
+	return grpcx.Handle(ctx, in, grpcconv.DecGetPushConfigRequest,
+		func(r port.GetPushConfigRequest) uuid.UUID { return r.TenantID },
+		s.notifications.GetPushConfig, grpcconv.EncGetPushConfigResponse)
+}
+
 // GetPushPolicy — RPC.
 func (s *Server) GetPushPolicy(ctx context.Context, in *v1.GetPushPolicyRequest) (*v1.GetPushPolicyResponse, error) {
 	return grpcx.Handle(ctx, in, grpcconv.DecGetPushPolicyRequest,

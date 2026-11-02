@@ -35,8 +35,31 @@ func (m *Manager) GetPushPolicy(ctx context.Context, req port.GetPushPolicyReque
 	if err != nil {
 		return port.GetPushPolicyResponse{}, err
 	}
-	out.TenantID = req.TenantID
+	out.TenantID, out.OwnerNotice = req.TenantID, ownerNotice
 	return port.GetPushPolicyResponse{Policy: out}, nil
+}
+
+// ownerNotice — действующий текст предупреждения владельцу: его версию
+// проверяет SetPushPolicy, поэтому текст отдаёт модуль, а не Gateway.
+var ownerNotice = port.PushNotice{Version: port.OwnerPushNoticeVersion, Text: port.OwnerPushNoticeText}
+
+// GetPushConfig — port.Notifications (R2.5.2). Провайдеры — подключённые
+// способы доставки канала push; разрешение владельца — настройка
+// организации, как у GetPushPolicy.
+func (m *Manager) GetPushConfig(ctx context.Context, req port.GetPushConfigRequest) (port.GetPushConfigResponse, error) {
+	policy, err := m.GetPushPolicy(ctx, port.GetPushPolicyRequest(req))
+	if err != nil {
+		return port.GetPushConfigResponse{}, err
+	}
+	providers := make([]port.PushProvider, 0, len(m.d.Providers))
+	for key := range m.d.Providers {
+		if key.Channel == domain.ChannelPush {
+			providers = append(providers, key.Push)
+		}
+	}
+	return port.GetPushConfigResponse{Providers: providers, VAPIDPublicKey: m.d.VAPIDPublicKey,
+		CrossBorderNotice:   port.PushNotice{Version: port.CrossBorderNoticeVersion, Text: port.CrossBorderNoticeText},
+		OrganizationEnabled: policy.Policy.Enabled}, nil
 }
 
 // SetPushPolicy — port.Notifications. Под исключительной блокировкой
@@ -86,7 +109,7 @@ func (m *Manager) SetPushPolicy(ctx context.Context, req port.SetPushPolicyReque
 	if err != nil {
 		return port.SetPushPolicyResponse{}, err
 	}
-	out.TenantID = req.TenantID
+	out.TenantID, out.OwnerNotice = req.TenantID, ownerNotice
 	return port.SetPushPolicyResponse{Policy: out, RevokedChannels: int32(revoked)}, nil // #nosec G115 -- подписок организации — сотни
 }
 

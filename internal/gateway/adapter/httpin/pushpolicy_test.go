@@ -31,7 +31,9 @@ func TestPushPolicy_Owner(t *testing.T) {
 	at := time.Date(2026, 10, 25, 9, 0, 0, 0, time.UTC)
 
 	e.notifications.EXPECT().GetPushPolicy(mock.Anything, notificationport.GetPushPolicyRequest{TenantID: tenant}).
-		Return(notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{TenantID: tenant}}, nil).Once()
+		Return(notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{TenantID: tenant,
+			OwnerNotice: notificationport.PushNotice{Version: notificationport.OwnerPushNoticeVersion,
+				Text: notificationport.OwnerPushNoticeText}}}, nil).Once()
 	status, _, body := e.get(t, path, token)
 	require.Equal(t, http.StatusOK, status, string(body))
 	var p struct {
@@ -92,16 +94,14 @@ func TestPushPolicy_OnlyOwner(t *testing.T) {
 // порядке резидентности.
 func TestPushPolicy_ChannelRefused(t *testing.T) {
 	t.Parallel()
-	e := newEnvWith(t, func(d *envDeps) {
-		d.pushProviders = []notificationport.PushProvider{notificationport.PushFCM, notificationport.PushWebPush,
-			notificationport.PushRuStore}
-	})
+	e := newEnv(t)
 	e.role(authz.OrgViewer)
 	tenant, user := uuid.New(), uuid.New()
 	token := e.idp.Token(t, user, tenant)
 	org := "/api/v1/organizations/" + tenant.String() + "/notifications"
-	e.notifications.EXPECT().GetPushPolicy(mock.Anything, notificationport.GetPushPolicyRequest{TenantID: tenant}).
-		Return(notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{}}, nil).Once()
+	e.notifications.EXPECT().GetPushConfig(mock.Anything, notificationport.GetPushConfigRequest{TenantID: tenant}).
+		Return(notificationport.GetPushConfigResponse{Providers: []notificationport.PushProvider{notificationport.PushFCM,
+			notificationport.PushWebPush, notificationport.PushRuStore}}, nil).Once()
 	status, _, body := e.get(t, org+"/push-config", token)
 	require.Equal(t, http.StatusOK, status, string(body))
 	assert.Contains(t, string(body), `"organizationEnabled":false`)

@@ -573,6 +573,14 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервис Notifications (R2.5.2): адресаты в области действия и
+        # проверка перед отправкой.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
       ports:
         - port: 15008
   egress:
@@ -1019,6 +1027,10 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервис Notifications (R2.5.2).
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: identity
@@ -1055,6 +1067,10 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервис Notifications (R2.5.2).
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
       ports:
         - port: 5671
     - from:

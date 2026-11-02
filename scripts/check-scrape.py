@@ -79,6 +79,11 @@ TARGETS = {
         "labels": {"app.kubernetes.io/name": "alveola", "app.kubernetes.io/instance": "alveola"},
         "annotations": {"prometheus.io/scrape": "true"},
     },
+    "alveola-services": {
+        "namespace": "notifications", "port": 9090, "port_name": "ops",
+        "labels": {"app.kubernetes.io/name": "notification", "app.kubernetes.io/instance": "notification"},
+        "annotations": {"prometheus.io/scrape": "true"},
+    },
     "emqx": {
         "namespace": "devices", "port": 18083, "port_name": "dashboard",
         "labels": {"app.kubernetes.io/name": "emqx", NONE_LABEL: "none"},

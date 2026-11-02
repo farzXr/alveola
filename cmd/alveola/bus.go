@@ -14,7 +14,6 @@ import (
 	"alveola/internal/platform/msgbus/kafka"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
-	"alveola/internal/platform/schemareg"
 )
 
 // kafkaDriver — значение bus.driver: шина на Kafka (R2.2.2), входные потоки —
@@ -54,30 +53,7 @@ func newEventBus(cfg config.Config, pool *pg.Pool, clk clock.Clock, dlq *msgbus.
 // kafkaOptions — подключение к Kafka по конфигурации: шина и переигрывание
 // очереди неразобранных (alveola dlq replay).
 func kafkaOptions(cfg config.Config) (kafka.Options, error) {
-	opts := kafka.Options{
-		Brokers:          cfg.Kafka.Brokers,
-		Producer:         "alveola/" + version,
-		AutoCreateTopics: cfg.Kafka.AutoCreateTopics,
-	}
-	if cfg.Kafka.CAFile != "" {
-		var err error
-		if opts.TLS, err = kafka.TLSConfig(cfg.Kafka.CAFile); err != nil {
-			return opts, err
-		}
-	}
-	if cfg.Kafka.CredentialsDir != "" {
-		opts.Credentials = kafka.FileCredentials(cfg.Kafka.CredentialsDir)
-	}
-	// Реестр схем (R2.2.3): тело события — Avro с заголовком schema_id;
-	// схемы регистрирует задача миграций (alveola migrate schemas).
-	if cfg.Kafka.SchemaRegistryURL != "" {
-		reg, err := schemareg.New(cfg.Kafka.SchemaRegistryURL, nil)
-		if err != nil {
-			return opts, err
-		}
-		opts.Registry = reg
-	}
-	return opts, nil
+	return kafka.FromConfig(cfg.Kafka, "alveola/"+version)
 }
 
 // kafkaTablePrincipals — принципал Kafka публикатора исходящей таблицы:

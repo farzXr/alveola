@@ -3,3 +3,9 @@
 config:
   app:
     env: prod
+
+networkPolicy:
+  # Почтовый релей (smtp.alveola.ru:587) — вне кластера.
+  extraDependencies:
+    - ports:
+        - port: 587

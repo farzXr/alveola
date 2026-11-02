@@ -23,7 +23,7 @@ var _ port.Notifications = (*Client)(nil)
 // процедур R1.5). Запись канала и настроек не повторяется: ответ мог
 // потеряться после фиксации.
 var idempotent = []string{
-	"ListContactChannels", "GetNotificationLog", "GetChannelPreferences", "GetPushPolicy",
+	"ListContactChannels", "GetNotificationLog", "GetChannelPreferences", "GetPushPolicy", "GetPushConfig",
 	"PurgeTenantData", "PurgeUserData",
 }
 
@@ -82,6 +82,11 @@ func (c *Client) GetChannelPreferences(ctx context.Context, r port.GetChannelPre
 // SetChannelPreferences — порт.
 func (c *Client) SetChannelPreferences(ctx context.Context, r port.SetChannelPreferencesRequest) (port.SetChannelPreferencesResponse, error) {
 	return grpcx.Invoke(ctx, r.TenantID, r, grpcconv.EncSetChannelPreferencesRequest, c.rpc.SetChannelPreferences, grpcconv.DecSetChannelPreferencesResponse)
+}
+
+// GetPushConfig — порт.
+func (c *Client) GetPushConfig(ctx context.Context, r port.GetPushConfigRequest) (port.GetPushConfigResponse, error) {
+	return grpcx.Invoke(ctx, r.TenantID, r, grpcconv.EncGetPushConfigRequest, c.rpc.GetPushConfig, grpcconv.DecGetPushConfigResponse)
 }
 
 // GetPushPolicy — порт.

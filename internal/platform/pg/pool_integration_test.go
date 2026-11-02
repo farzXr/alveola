@@ -219,7 +219,15 @@ func TestRoles_Membership(t *testing.T) {
 		assert.True(t, m.setRole, "%s — с правом SET ROLE", name)
 		assert.False(t, m.login, "%s — NOLOGIN", name)
 	}
-	assert.Len(t, byRole, len(service)+1, "других членств у alveola нет")
+	// Группа схемы notifications: монолит читает схему, пока модуль в
+	// его процессе. Наследование, как у рабочей роли, и без SET ROLE:
+	// отдельной роли для переключения здесь нет (migrate service-access).
+	group, ok := byRole[NotificationsGroup]
+	require.True(t, ok, "alveola входит в %s, пока модуль не выделен", NotificationsGroup)
+	assert.True(t, group.inherit, "группа схемы — с наследованием")
+	assert.False(t, group.setRole, "группа схемы — без SET ROLE")
+	assert.False(t, group.login)
+	assert.Len(t, byRole, len(service)+2, "других членств у alveola нет")
 }
 
 // 00-conventions.md, раздел 10.1: разрешительная политика служебной

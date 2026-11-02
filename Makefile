@@ -521,8 +521,14 @@ lint-scrape: ## Метрика правила → задание опроса �
 		--set image.tag=lint > $(DIST_DIR)/scrape/alveola.yaml
 	$(HELM) template kafka-connect deploy/helm/kafka-connect -n telemetry \
 		-f deploy/helm/kafka-connect/values-staging.yaml > $(DIST_DIR)/scrape/kafka-connect.yaml
-	python3 scripts/test-check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml
-	python3 scripts/check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml
+	@# Выделенный сервис (R2.5.2): его входящая политика — в чарте сервиса.
+	$(HELM) dependency build deploy/helm/notification >/dev/null
+	$(HELM) template notification deploy/helm/notification -n notifications \
+		-f deploy/helm/notification/values-staging.yaml --set image.tag=lint > $(DIST_DIR)/scrape/notification.yaml
+	python3 scripts/test-check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml \
+		notifications=$(DIST_DIR)/scrape/notification.yaml
+	python3 scripts/check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml \
+		notifications=$(DIST_DIR)/scrape/notification.yaml
 
 .PHONY: lint-dashboards
 lint-dashboards: ## Дашборды Grafana и выражения правил: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил

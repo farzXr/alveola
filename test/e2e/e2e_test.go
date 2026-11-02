@@ -230,6 +230,14 @@ func TestE2E_DeviceReadingAlertEmail(t *testing.T) {
 	require.Equal(t, "email", channels.Items[0]["channel"])
 	owner.json(t, http.MethodGet, orgPath+"/notifications/preferences", "", http.StatusOK, nil)
 	owner.json(t, http.MethodGet, orgPath+"/notifications/log", "", http.StatusOK, nil)
+	// Параметры push — ответ модуля, а не значения Gateway (R2.5.2).
+	var pushConfig struct {
+		CrossBorderNotice struct {
+			Version string `json:"version"`
+		} `json:"crossBorderNotice"`
+	}
+	owner.json(t, http.MethodGet, orgPath+"/notifications/push-config", "", http.StatusOK, &pushConfig)
+	require.NotEmpty(t, pushConfig.CrossBorderNotice.Version)
 
 	// 3. Партия из одного устройства (операция оператора) и привязка по
 	// серийному номеру и коду с корпуса (FR-14).

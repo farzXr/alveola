@@ -90,6 +90,24 @@ spec:
             {{- toYaml .Values.migrate.resources | nindent 12 }}
           securityContext:
             {{- include "alveola.containerSecurityContext" . | nindent 12 }}
+        # Права монолита на схемы выделенных сервисов (R2.5.2): значение
+        # services.notifications задаёт и маршрут вызовов, и права; откат к
+        # модулю в процессе возвращает их этим же шагом. Выполняется до
+        # выката: при первом переключении старые реплики до своей замены
+        # получают отказ на схему, а события ждут повтора.
+        - name: migrate-service-access
+          image: {{ include "alveola.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate", "service-access"]
+          env:
+            {{- include "alveola.configEnv" . | trim | nindent 12 }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.migrate }}
+          resources:
+            {{- toYaml .Values.migrate.resources | nindent 12 }}
+          securityContext:
+            {{- include "alveola.containerSecurityContext" . | nindent 12 }}
         # Схема отношений (R1.3.1): каждая запись — новая версия схемы в
         # Permify, проверки выполняются по последней; ключ —
         # ALVEOLA_PERMIFY__TOKEN секрета задачи миграций.

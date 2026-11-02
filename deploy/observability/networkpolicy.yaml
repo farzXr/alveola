@@ -265,6 +265,17 @@ spec:
       ports:
         - port: 9090
         - port: 15008
+    # Выделенный сервис Notifications (R2.5.2): задание alveola-services.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
+      ports:
+        - port: 9090
+        - port: 15008
     - to:
         - namespaceSelector:
             matchLabels:

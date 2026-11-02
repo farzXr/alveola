@@ -192,7 +192,10 @@ type Deps struct {
 	// Providers — подключённые способы доставки; канал без провайдера
 	// добавить нельзя.
 	Providers map[ProviderKey]Provider
-	Clock     clock.Clock
+	// VAPIDPublicKey — публичный ключ сервера приложения Web Push
+	// (webpush.vapid_public_key): его получает клиент (GetPushConfig).
+	VAPIDPublicKey string
+	Clock          clock.Clock
 	// Preferences — удаление предпочтений оповещений вместе с каналами
 	// пользователя (R1.6.4); nil — предпочтений нет.
 	Preferences PreferenceEraser

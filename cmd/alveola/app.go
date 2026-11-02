@@ -51,9 +51,6 @@ type TenantJobs struct{ *jobs.Client }
 // R0.7.4): напоминания по неподтверждённым тревогам.
 type MonitoringJobs struct{ *jobs.Client }
 
-// NotificationJobs — notifications.go (R2.4.1: очередь уведомлений в
-// RabbitMQ).
-
 // DeviceRuntime — фоновые циклы модуля device/runtime (R0.5.5):
 // подписчик признаков живости и обход индекса присутствия с засевом.
 // Подписка на device.binding.changed — у шины.
@@ -133,7 +130,8 @@ type App struct {
 	TenantJobs *TenantJobs
 	// MonitoringJobs — задания модуля monitoring: напоминания (R0.7.4).
 	MonitoringJobs *MonitoringJobs
-	// NotificationJobs — задания доставки оповещений (R0.8.2).
+	// NotificationJobs — задания доставки оповещений (R0.8.2); nil — модуль
+	// выделен в сервис (R2.5.2). Run с nil сразу возвращается.
 	NotificationJobs *NotificationJobs
 	// SchedulerJobs — задания модуля Scheduler (R1.5.1): периодические
 	// задания лидера river и задания заявок на выгрузку и удаление данных.

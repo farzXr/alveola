@@ -339,15 +339,56 @@ func DecSetChannelPreferencesResponse(in *v1.SetChannelPreferencesResponse) (por
 func pushPolicy(p port.PushPolicy) *v1.PushPolicy {
 	return &v1.PushPolicy{TenantId: grpcx.IDString(p.TenantID), Enabled: p.Enabled, Decided: p.Decided,
 		AcceptedNoticeVersion: p.AcceptedNoticeVersion, ChangedByUserId: grpcx.IDString(p.ChangedBy),
-		ChangedAt: grpcx.Timestamp(p.ChangedAt)}
+		ChangedAt: grpcx.Timestamp(p.ChangedAt), OwnerNotice: pushNotice(p.OwnerNotice)}
+}
+
+func pushNotice(n port.PushNotice) *v1.PushNotice {
+	return &v1.PushNotice{Version: n.Version, Text: n.Text}
+}
+
+func portPushNotice(n *v1.PushNotice) port.PushNotice {
+	return port.PushNotice{Version: n.GetVersion(), Text: n.GetText()}
 }
 
 func portPushPolicy(p *v1.PushPolicy) (port.PushPolicy, error) {
 	out := port.PushPolicy{Enabled: p.GetEnabled(), Decided: p.GetDecided(), AcceptedNoticeVersion: p.GetAcceptedNoticeVersion(),
-		ChangedAt: grpcx.Time(p.GetChangedAt())}
+		ChangedAt: grpcx.Time(p.GetChangedAt()), OwnerNotice: portPushNotice(p.GetOwnerNotice())}
 	err := grpcx.ParseIDs(grpcx.IDField{Value: p.GetTenantId(), Into: &out.TenantID},
 		grpcx.IDField{Value: p.GetChangedByUserId(), Into: &out.ChangedBy})
 	return out, err
+}
+
+// EncGetPushConfigRequest — запрос порта как сообщение.
+func EncGetPushConfigRequest(r port.GetPushConfigRequest) *v1.GetPushConfigRequest {
+	return &v1.GetPushConfigRequest{TenantId: grpcx.IDString(r.TenantID)}
+}
+
+// DecGetPushConfigRequest — сообщение как запрос порта.
+func DecGetPushConfigRequest(in *v1.GetPushConfigRequest) (port.GetPushConfigRequest, error) {
+	var out port.GetPushConfigRequest
+	err := grpcx.ParseIDs(grpcx.IDField{Value: in.GetTenantId(), Into: &out.TenantID})
+	return out, err
+}
+
+// EncGetPushConfigResponse — ответ порта как сообщение.
+func EncGetPushConfigResponse(r port.GetPushConfigResponse) *v1.GetPushConfigResponse {
+	out := &v1.GetPushConfigResponse{VapidPublicKey: r.VAPIDPublicKey, CrossBorderNotice: pushNotice(r.CrossBorderNotice),
+		OrganizationEnabled: r.OrganizationEnabled}
+	for _, p := range r.Providers {
+		out.Providers = append(out.Providers, providers.Wire(p))
+	}
+	return out
+}
+
+// DecGetPushConfigResponse — сообщение как ответ порта.
+func DecGetPushConfigResponse(in *v1.GetPushConfigResponse) (port.GetPushConfigResponse, error) {
+	out := port.GetPushConfigResponse{Providers: make([]port.PushProvider, 0, len(in.GetProviders())),
+		VAPIDPublicKey: in.GetVapidPublicKey(), CrossBorderNotice: portPushNotice(in.GetCrossBorderNotice()),
+		OrganizationEnabled: in.GetOrganizationEnabled()}
+	for _, p := range in.GetProviders() {
+		out.Providers = append(out.Providers, providers.Port(p))
+	}
+	return out, nil
 }
 
 // EncGetPushPolicyRequest — запрос порта как сообщение.

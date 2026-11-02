@@ -1,7 +1,7 @@
 # Deployment Plan (Infrastructure as Code)
 
 **Проект:** Alveola
-**Версия документа:** 1.17
+**Версия документа:** 1.18
 **Связанные документы:** SA (`docs/SA/`), `04-sla.md` (RPO/RTO), `11-cicd-and-environments.md`, `09-reliability-model.md`, `13a-technology-stack.md`, `16-roadmap-backlog.md` (раздел 2.1 — состав по релизам)
 
 > **Изменения в v1.2.** (1) В топологию добавлены Keycloak, движок
@@ -67,6 +67,15 @@ namespace с gRPC-портом 8090, перечень вызывающих — `
 свой, пользователь `alveola_notifications`. Шаблон —
 `deploy/helm/alveola-service`; проверка соответствия чарта шаблону —
 `make lint-services`.
+
+**С R2.5.2** в окружениях с `services.notifications` сервис `notification`
+читает Kafka своим принципалом `notifications` (Secret `notification-kafka`:
+только CA и его пароль), выполняет очередь доставки и пулы потребителей
+RabbitMQ и отправляет почту и push; у монолита этих потоков нет, а права
+пользователя `alveola` на схему `notifications` отозваны шагом
+`migrate service-access` задачи миграций. Брокеры Kafka и RabbitMQ — вне
+сетки, Permify и реестр схем — через сетку, как у монолита. В `prod` всё это
+включается первым выкатом сервиса (`13-runbook.md`, плейбук 4.52).
 
 **С R2.6.1** `observability` развёрнут стеком `deploy/observability`
 (`install.sh`): OTel Collector (contrib, одна реплика — tail sampling
@@ -739,3 +748,4 @@ R0.0.4). Ограничение проверено чек-листом NFR-SEC-3
 | 1.15 | 2026-10-26. R2.6.1: раздел 1.1 — стек `observability` (`deploy/observability`) с запретом по умолчанию; раздел 4 — бакеты журналов и трасс в рабочем пуле, срок хранения — compactor Loki и Tempo |
 | 1.16 | 2026-11-02. R2.1.4: раздел 2 — чтения OpenBao только через главный узел, как смена конфигурации сервера доходит до подов |
 | 1.17 | 2026-11-02. R2.5.1: раздел 1.1 — первый выделенный сервис `notification`: `Rollout`, waypoint, перечень вызывающих, gRPC монолита за политикой ztunnel, свой пользователь базы; контроллер Argo Rollouts |
+| 1.18 | 2026-11-02. R2.5.2: раздел 1.1 — сервис `notification` читает Kafka своим принципалом, выполняет доставку; права монолита на схему отзываются шагом задачи миграций. |

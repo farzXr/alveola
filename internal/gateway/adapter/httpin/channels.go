@@ -146,29 +146,25 @@ func (s *Server) GetPushConfig(ctx context.Context, _ api.GetPushConfigRequestOb
 	if err != nil {
 		return nil, err
 	}
-	policy, err := s.notifications.GetPushPolicy(ctx, notificationport.GetPushPolicyRequest{TenantID: tc.TenantID})
+	cfg, err := s.notifications.GetPushConfig(ctx, notificationport.GetPushConfigRequest{TenantID: tc.TenantID})
 	if err != nil {
 		return nil, err
 	}
-	out := api.PushConfig{OrganizationEnabled: policy.Policy.Enabled, Providers: s.providers()}
-	out.CrossBorderNotice.Version = notificationport.CrossBorderNoticeVersion
-	out.CrossBorderNotice.Text = notificationport.CrossBorderNoticeText
-	if s.webPushKey != "" {
+	out := api.PushConfig{OrganizationEnabled: cfg.OrganizationEnabled, Providers: pushProviders(cfg.Providers)}
+	out.CrossBorderNotice.Version = cfg.CrossBorderNotice.Version
+	out.CrossBorderNotice.Text = cfg.CrossBorderNotice.Text
+	if cfg.VAPIDPublicKey != "" {
 		out.WebPush = &struct {
 			VapidPublicKey string `json:"vapidPublicKey"`
-		}{VapidPublicKey: s.webPushKey}
+		}{VapidPublicKey: cfg.VAPIDPublicKey}
 	}
 	return api.GetPushConfig200JSONResponse(out), nil
 }
 
-// providers — подключённые провайдеры push в типах контракта, в порядке
-// резидентности (domain/push): клиенту безразличен, но ответ стабилен.
-// Перечень не задан — только Web Push, если задан его ключ.
-func (s *Server) providers() []api.PushConfigProviders {
-	list := s.pushProviders
-	if list == nil && s.webPushKey != "" {
-		list = []notificationport.PushProvider{notificationport.PushWebPush}
-	}
+// pushProviders — подключённые провайдеры push в типах контракта, в
+// порядке резидентности (domain/push): клиенту безразличен, но ответ
+// стабилен.
+func pushProviders(list []notificationport.PushProvider) []api.PushConfigProviders {
 	out := make([]api.PushConfigProviders, 0, len(list))
 	for _, p := range []notificationport.PushProvider{notificationport.PushRuStore, notificationport.PushWebPush,
 		notificationport.PushAPNS, notificationport.PushFCM, notificationport.PushHMS} {

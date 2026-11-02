@@ -40,10 +40,6 @@ type Server struct {
 	provisioning provisioningport.DeviceProvisioning
 	// notifications — контактные каналы Notifications (R0.8.1).
 	notifications notificationport.Notifications
-	// webPushKey — публичный ключ VAPID; пусто — push выключен (R0.8.6).
-	webPushKey string
-	// pushProviders — подключённые провайдеры push (R2.7.3).
-	pushProviders []notificationport.PushProvider
 	authz         authz.Authorizer
 	sessions      *session.Manager
 	confirmer     Confirmer
@@ -85,12 +81,6 @@ type Deps struct {
 	Provisioning provisioningport.DeviceProvisioning
 	// Notifications — контактные каналы модуля Notifications (R0.8.1).
 	Notifications notificationport.Notifications
-	// WebPushPublicKey — публичный ключ VAPID сервера приложения Web Push
-	// (webpush.vapid_public_key); пусто — канал push выключен (R0.8.6).
-	WebPushPublicKey string
-	// PushProviders — провайдеры push, подключённые на сервере (R2.7.3):
-	// getPushConfig.providers. nil — только Web Push, если задан его ключ.
-	PushProviders []notificationport.PushProvider
 	// Authz — решения о доступе (platform/authz): право операции из
 	// x-required-permission контракта проверяется на каждый запрос.
 	Authz authz.Authorizer
@@ -116,8 +106,8 @@ type Deps struct {
 // NewServer собирает обработчики над портами модулей.
 func NewServer(d Deps) *Server {
 	s := &Server{telemetry: d.Telemetry, tenants: d.Tenants, devices: d.Devices, runtime: d.Runtime,
-		rules: d.Monitoring, provisioning: d.Provisioning, notifications: d.Notifications, webPushKey: d.WebPushPublicKey,
-		pushProviders: d.PushProviders, authz: d.Authz,
+		rules: d.Monitoring, provisioning: d.Provisioning, notifications: d.Notifications,
+		authz:     d.Authz,
 		sessions:  d.Sessions,
 		confirmer: d.Confirmer, support: d.Support, exportLinks: d.ExportLinks, clock: d.Clock, identity: d.Identity,
 		activity: d.Activity}

@@ -212,12 +212,18 @@ spec:
               drop: ["ALL"]
             seccompProfile:
               type: RuntimeDefault
-          {{- if .Values.openbao.enabled }}
+          {{- if or .Values.openbao.enabled .Values.mounts }}
           volumeMounts:
+            {{- if .Values.openbao.enabled }}
             - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+            {{- end }}
+            {{- range .Values.mounts }}
+            - {name: {{ .name }}, mountPath: {{ .path }}, readOnly: true}
+            {{- end }}
           {{- end }}
-      {{- if .Values.openbao.enabled }}
+      {{- if or .Values.openbao.enabled .Values.mounts }}
       volumes:
+        {{- if .Values.openbao.enabled }}
         # Вход в OpenBao токеном учётной записи с аудиторией openbao (R2.1.4).
         - name: openbao-token
           projected:
@@ -226,6 +232,11 @@ spec:
                   audience: {{ .Values.openbao.audience }}
                   expirationSeconds: 3600
                   path: token
+        {{- end }}
+        {{- range .Values.mounts }}
+        - name: {{ .name }}
+          {{- omit . "name" "path" | toYaml | nindent 10 }}
+        {{- end }}
       {{- end }}
 {{- end -}}
 
@@ -300,7 +311,8 @@ spec:
       ports:
         - {port: 53, protocol: UDP}
         - {port: 53, protocol: TCP}
-    {{- range .Values.networkPolicy.dependencies }}
+    {{- /* extraDependencies — то, что отличается по окружениям: значение-список values заменяется целиком. */ -}}
+    {{- range concat .Values.networkPolicy.dependencies (.Values.networkPolicy.extraDependencies | default list) }}
     - ports:
         {{- toYaml .ports | nindent 8 }}
         {{- if and $mesh .mesh }}

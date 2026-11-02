@@ -106,7 +106,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	notificationJobs, cleanup5, err := newNotificationJobs(cfg, pool, logger)
+	v, cleanup5, err := newNotificationJobs(cfg, pool, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -182,7 +182,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	consumer, err := newNotifications(pool, eventBus, notificationJobs, adapter, providers, manager, preferencesService, tenant, authorizer, clock, telemetry)
+	deps := newNotificationAssembly(pool, eventBus, v, adapter, providers, manager, preferencesService, tenant, authorizer, cipher, clock, telemetry)
+	consumer, err := newNotifications(cfg, deps)
 	if err != nil {
 		cleanup5()
 		cleanup4()
@@ -191,7 +192,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	system, err := newNotificationSystem(pool, eventBus, adapter, cipher, tenant, clock, logger)
+	system, err := newNotificationSystem(cfg, deps)
 	if err != nil {
 		cleanup5()
 		cleanup4()
@@ -200,7 +201,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	members, err := newNotificationMembers(manager, eventBus, logger)
+	members, err := newNotificationMembers(cfg, deps)
 	if err != nil {
 		cleanup5()
 		cleanup4()
@@ -416,7 +417,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	problemWriter := newProblemWriter(logger)
 	exportLinks := newExportLinks(cfg, exportBucket)
 	platformHealth := newPlatformHealth(cfg, pool, clock)
-	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth, activityLog, providers)
+	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth, activityLog)
 	if err != nil {
 		cleanup6()
 		cleanup5()
@@ -498,7 +499,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		AdminActivity:       activity,
 		TenantJobs:          tenantJobs,
 		MonitoringJobs:      monitoringJobs,
-		NotificationJobs:    notificationJobs,
+		NotificationJobs:    v,
 		SchedulerJobs:       schedulerJobs,
 		Recovery:            recoveryService,
 		Runtime:             mainDeviceRuntime,

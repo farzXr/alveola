@@ -106,6 +106,12 @@ spec:
             podSelector:
               matchLabels:
                 app.kubernetes.io/name: alveola
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: notifications
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: notification
           - podSelector:
               matchLabels:
                 app.kubernetes.io/name: schema-registry

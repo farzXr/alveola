@@ -22,6 +22,31 @@ func (e *env) addPush(t *testing.T, provider port.PushProvider, address string) 
 	return resp.Channel, err
 }
 
+// GetPushConfig (R2.5.2): подключённые провайдеры, предупреждение о
+// трансграничной передаче и разрешение владельца — ответ модуля, Gateway их
+// больше не хранит; текст предупреждения владельцу приходит с настройкой.
+func TestPushConfig_FromModule(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	got, err := e.pm.GetPushConfig(t.Context(), port.GetPushConfigRequest{TenantID: e.tenant})
+	require.NoError(t, err)
+	assert.NotEmpty(t, got.Providers)
+	assert.Equal(t, port.CrossBorderNoticeVersion, got.CrossBorderNotice.Version)
+	assert.Equal(t, port.CrossBorderNoticeText, got.CrossBorderNotice.Text)
+	assert.False(t, got.OrganizationEnabled, "владелец не решал")
+
+	set, err := e.pm.SetPushPolicy(t.Context(), port.SetPushPolicyRequest{TenantID: e.tenant, UserID: uuid.New(), Enabled: true,
+		OwnerNoticeVersion: port.OwnerPushNoticeVersion})
+	require.NoError(t, err)
+	assert.Equal(t, port.OwnerPushNoticeVersion, set.Policy.OwnerNotice.Version)
+	policy, err := e.pm.GetPushPolicy(t.Context(), port.GetPushPolicyRequest{TenantID: e.tenant})
+	require.NoError(t, err)
+	assert.Equal(t, port.OwnerPushNoticeText, policy.Policy.OwnerNotice.Text)
+	got, err = e.pm.GetPushConfig(t.Context(), port.GetPushConfigRequest{TenantID: e.tenant})
+	require.NoError(t, err)
+	assert.True(t, got.OrganizationEnabled)
+}
+
 // EN-R2.7c, US-606 (08, раздел 5.7, мера 3; R2.7.3): пока владелец не
 // включил push, первая подписка в организации отклоняется (409 с
 // пояснением); включение требует версии предупреждения владельцу

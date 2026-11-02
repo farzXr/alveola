@@ -7,17 +7,20 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/jackc/pgx/v5"
+
 	"alveola/internal/platform/authz/permify"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/msgbus/avro"
+	"alveola/internal/platform/pg"
 	"alveola/internal/platform/schemareg"
 	chmigrations "alveola/migrations/clickhouse"
 	pgmigrations "alveola/migrations/postgres"
 )
 
 // migrateUsage — справка подкоманды migrate.
-const migrateUsage = "использование: alveola migrate up|down|status (PostgreSQL) | alveola migrate clickhouse up|down|status | alveola migrate permify | alveola migrate schemas"
+const migrateUsage = "использование: alveola migrate up|down|status (PostgreSQL) | alveola migrate clickhouse up|down|status | alveola migrate service-access | alveola migrate permify | alveola migrate schemas"
 
 // migrate выполняет миграции:
 //
@@ -25,6 +28,7 @@ const migrateUsage = "использование: alveola migrate up|down|status
 //	alveola migrate clickhouse up|down|status  ClickHouse (раздел ch, R0.3.4)
 //	alveola migrate permify                    схема отношений в Permify (раздел permify, R1.3.1)
 //	alveola migrate schemas                    Avro-схемы топиков в реестре (kafka.schema_registry_url, R2.2.3)
+//	alveola migrate service-access             права монолита на схемы выделенных сервисов (services.*, R2.5.2)
 //
 // Хранилища мигрируются отдельными вызовами: у каждого своя таблица
 // версий, а откат (down) осмыслен только для одного из них. make migrate и
@@ -43,6 +47,13 @@ func migrate(ctx context.Context, args []string, stdout io.Writer) error {
 			return err
 		}
 		return migratePermify(ctx, cfg.Permify, stdout)
+	}
+	if len(args) == 1 && args[0] == "service-access" {
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		return migrateServiceAccess(ctx, cfg, stdout)
 	}
 	if len(args) == 2 && args[0] == "clickhouse" {
 		cfg, err := config.Load()
@@ -91,6 +102,27 @@ func fieldKeys(c config.Crypto) ([]pgmigrations.Option, error) {
 		return nil, fmt.Errorf("crypto.hmac_key: не base64: %w", err)
 	}
 	return []pgmigrations.Option{pgmigrations.WithFieldKeys(master, mac)}, nil
+}
+
+// migrateServiceAccess приводит права монолита на схемы выделенных сервисов
+// к конфигурации (R2.5.2): задан services.notifications — отзыв, пусто —
+// выдача. Шаг задачи миграций после migrate up: значение одно на маршрут
+// вызовов и на права, и откат возвращает их тем же выкатом.
+func migrateServiceAccess(ctx context.Context, cfg config.Config, stdout io.Writer) error {
+	if cfg.PG.MigrateDSN.Reveal() == "" {
+		return errors.New("pg.migrate_dsn не задан: членством управляет владелец схем alveola_owner")
+	}
+	conn, err := pgx.Connect(ctx, cfg.PG.MigrateDSN.Reveal())
+	if err != nil {
+		return fmt.Errorf("подключение владельца схем: %w", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }() //nolint:errcheck // соединение команды закрывается перед выходом
+	detached := cfg.Services.Notifications != ""
+	if err := pg.ApplyServiceAccess(ctx, conn, detached); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "service-access: notifications detached=%t\n", detached)
+	return err
 }
 
 // migratePermify записывает схему отношений (permify.Schema — копия

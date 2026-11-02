@@ -6,7 +6,6 @@ import (
 	"alveola/internal/notification/app/channels"
 	"alveola/internal/notification/app/delivery"
 	"alveola/internal/notification/domain"
-	"alveola/internal/notification/port"
 	"alveola/internal/platform/config"
 )
 
@@ -90,15 +89,6 @@ func (p *Providers) ChannelProviders() map[channels.ProviderKey]channels.Provide
 	}
 	if p.FCM != nil {
 		out[key(domain.PushFCM)] = p.FCM
-	}
-	return out
-}
-
-// List — подключённые провайдеры (getPushConfig.providers).
-func (p *Providers) List() []port.PushProvider {
-	out := []port.PushProvider{}
-	for pp := range p.senders() {
-		out = append(out, pp)
 	}
 	return out
 }

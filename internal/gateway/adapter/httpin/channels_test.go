@@ -168,8 +168,9 @@ func TestPushConfigAndConsent(t *testing.T) {
 	tenant, user := uuid.New(), uuid.New()
 	token := e.idp.Token(t, user, tenant)
 	org := "/api/v1/organizations/" + tenant.String() + "/notifications"
-	e.notifications.EXPECT().GetPushPolicy(mock.Anything, notificationport.GetPushPolicyRequest{TenantID: tenant}).
-		Return(notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{Enabled: true}}, nil).Once()
+	e.notifications.EXPECT().GetPushConfig(mock.Anything, notificationport.GetPushConfigRequest{TenantID: tenant}).
+		Return(notificationport.GetPushConfigResponse{OrganizationEnabled: true, CrossBorderNotice: notificationport.PushNotice{
+			Version: notificationport.CrossBorderNoticeVersion, Text: notificationport.CrossBorderNoticeText}}, nil).Once()
 
 	status, _, body := e.get(t, org+"/push-config", token)
 	require.Equal(t, http.StatusOK, status, string(body))
@@ -219,8 +220,8 @@ func TestContactChannels_SiteRoleOnly(t *testing.T) {
 	e.roles.EXPECT().Roles(mock.Anything, tenant, noRoles).Return(authz.Roles{}, nil).Maybe()
 	e.notifications.EXPECT().ListContactChannels(mock.Anything, notificationport.ListContactChannelsRequest{
 		TenantID: tenant, UserID: user}).Return(notificationport.ListContactChannelsResponse{}, nil).Once()
-	e.notifications.EXPECT().GetPushPolicy(mock.Anything, notificationport.GetPushPolicyRequest{TenantID: tenant}).
-		Return(notificationport.GetPushPolicyResponse{Policy: notificationport.PushPolicy{Enabled: true}}, nil).Once()
+	e.notifications.EXPECT().GetPushConfig(mock.Anything, notificationport.GetPushConfigRequest{TenantID: tenant}).
+		Return(notificationport.GetPushConfigResponse{OrganizationEnabled: true}, nil).Once()
 	e.notifications.EXPECT().AddContactChannel(mock.Anything, notificationport.AddContactChannelRequest{
 		TenantID: tenant, UserID: user, Channel: notificationport.ChannelPush, PushProvider: notificationport.PushWebPush,
 		Address: "{}", ConsentVersion: notificationport.CrossBorderNoticeVersion,

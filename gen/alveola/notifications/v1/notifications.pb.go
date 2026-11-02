@@ -2396,8 +2396,10 @@ type PushPolicy struct {
 	AcceptedNoticeVersion string                 `protobuf:"bytes,4,opt,name=accepted_notice_version,json=acceptedNoticeVersion,proto3" json:"accepted_notice_version,omitempty"`
 	ChangedByUserId       string                 `protobuf:"bytes,5,opt,name=changed_by_user_id,json=changedByUserId,proto3" json:"changed_by_user_id,omitempty"`
 	ChangedAt             *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=changed_at,json=changedAt,proto3" json:"changed_at,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Действующий текст предупреждения владельцу (R2.5.2).
+	OwnerNotice   *PushNotice `protobuf:"bytes,7,opt,name=owner_notice,json=ownerNotice,proto3" json:"owner_notice,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PushPolicy) Reset() {
@@ -2472,6 +2474,182 @@ func (x *PushPolicy) GetChangedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *PushPolicy) GetOwnerNotice() *PushNotice {
+	if x != nil {
+		return x.OwnerNotice
+	}
+	return nil
+}
+
+// Текст предупреждения и его версия: версию принятого текста клиент
+// возвращает при согласии.
+type PushNotice struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Version       string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
+	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PushNotice) Reset() {
+	*x = PushNotice{}
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PushNotice) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PushNotice) ProtoMessage() {}
+
+func (x *PushNotice) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PushNotice.ProtoReflect.Descriptor instead.
+func (*PushNotice) Descriptor() ([]byte, []int) {
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *PushNotice) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *PushNotice) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type GetPushConfigRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPushConfigRequest) Reset() {
+	*x = GetPushConfigRequest{}
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPushConfigRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPushConfigRequest) ProtoMessage() {}
+
+func (x *GetPushConfigRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPushConfigRequest.ProtoReflect.Descriptor instead.
+func (*GetPushConfigRequest) Descriptor() ([]byte, []int) {
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *GetPushConfigRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+type GetPushConfigResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Провайдеры, подключённые на сервере; порядок не значим.
+	Providers []v1.PushProvider `protobuf:"varint,1,rep,packed,name=providers,proto3,enum=alveola.common.v1.PushProvider" json:"providers,omitempty"`
+	// Пусто — Web Push выключен.
+	VapidPublicKey    string      `protobuf:"bytes,2,opt,name=vapid_public_key,json=vapidPublicKey,proto3" json:"vapid_public_key,omitempty"`
+	CrossBorderNotice *PushNotice `protobuf:"bytes,3,opt,name=cross_border_notice,json=crossBorderNotice,proto3" json:"cross_border_notice,omitempty"`
+	// Владелец организации разрешил push (GetPushPolicy.policy.enabled).
+	OrganizationEnabled bool `protobuf:"varint,4,opt,name=organization_enabled,json=organizationEnabled,proto3" json:"organization_enabled,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *GetPushConfigResponse) Reset() {
+	*x = GetPushConfigResponse{}
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPushConfigResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPushConfigResponse) ProtoMessage() {}
+
+func (x *GetPushConfigResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPushConfigResponse.ProtoReflect.Descriptor instead.
+func (*GetPushConfigResponse) Descriptor() ([]byte, []int) {
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *GetPushConfigResponse) GetProviders() []v1.PushProvider {
+	if x != nil {
+		return x.Providers
+	}
+	return nil
+}
+
+func (x *GetPushConfigResponse) GetVapidPublicKey() string {
+	if x != nil {
+		return x.VapidPublicKey
+	}
+	return ""
+}
+
+func (x *GetPushConfigResponse) GetCrossBorderNotice() *PushNotice {
+	if x != nil {
+		return x.CrossBorderNotice
+	}
+	return nil
+}
+
+func (x *GetPushConfigResponse) GetOrganizationEnabled() bool {
+	if x != nil {
+		return x.OrganizationEnabled
+	}
+	return false
+}
+
 type GetPushPolicyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
@@ -2481,7 +2659,7 @@ type GetPushPolicyRequest struct {
 
 func (x *GetPushPolicyRequest) Reset() {
 	*x = GetPushPolicyRequest{}
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[29]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2493,7 +2671,7 @@ func (x *GetPushPolicyRequest) String() string {
 func (*GetPushPolicyRequest) ProtoMessage() {}
 
 func (x *GetPushPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[29]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2506,7 +2684,7 @@ func (x *GetPushPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPushPolicyRequest.ProtoReflect.Descriptor instead.
 func (*GetPushPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{29}
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetPushPolicyRequest) GetTenantId() string {
@@ -2525,7 +2703,7 @@ type GetPushPolicyResponse struct {
 
 func (x *GetPushPolicyResponse) Reset() {
 	*x = GetPushPolicyResponse{}
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[30]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2537,7 +2715,7 @@ func (x *GetPushPolicyResponse) String() string {
 func (*GetPushPolicyResponse) ProtoMessage() {}
 
 func (x *GetPushPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[30]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2550,7 +2728,7 @@ func (x *GetPushPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPushPolicyResponse.ProtoReflect.Descriptor instead.
 func (*GetPushPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{30}
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *GetPushPolicyResponse) GetPolicy() *PushPolicy {
@@ -2575,7 +2753,7 @@ type SetPushPolicyRequest struct {
 
 func (x *SetPushPolicyRequest) Reset() {
 	*x = SetPushPolicyRequest{}
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[31]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2587,7 +2765,7 @@ func (x *SetPushPolicyRequest) String() string {
 func (*SetPushPolicyRequest) ProtoMessage() {}
 
 func (x *SetPushPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[31]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2600,7 +2778,7 @@ func (x *SetPushPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPushPolicyRequest.ProtoReflect.Descriptor instead.
 func (*SetPushPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{31}
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *SetPushPolicyRequest) GetTenantId() string {
@@ -2649,7 +2827,7 @@ type SetPushPolicyResponse struct {
 
 func (x *SetPushPolicyResponse) Reset() {
 	*x = SetPushPolicyResponse{}
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[32]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2661,7 +2839,7 @@ func (x *SetPushPolicyResponse) String() string {
 func (*SetPushPolicyResponse) ProtoMessage() {}
 
 func (x *SetPushPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[32]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2674,7 +2852,7 @@ func (x *SetPushPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPushPolicyResponse.ProtoReflect.Descriptor instead.
 func (*SetPushPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{32}
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *SetPushPolicyResponse) GetPolicy() *PushPolicy {
@@ -2701,7 +2879,7 @@ type PurgeTenantDataRequest struct {
 
 func (x *PurgeTenantDataRequest) Reset() {
 	*x = PurgeTenantDataRequest{}
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[33]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2713,7 +2891,7 @@ func (x *PurgeTenantDataRequest) String() string {
 func (*PurgeTenantDataRequest) ProtoMessage() {}
 
 func (x *PurgeTenantDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[33]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2726,7 +2904,7 @@ func (x *PurgeTenantDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeTenantDataRequest.ProtoReflect.Descriptor instead.
 func (*PurgeTenantDataRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{33}
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *PurgeTenantDataRequest) GetTenantId() string {
@@ -2753,7 +2931,7 @@ type PurgeTenantDataResponse struct {
 
 func (x *PurgeTenantDataResponse) Reset() {
 	*x = PurgeTenantDataResponse{}
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[34]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2765,7 +2943,7 @@ func (x *PurgeTenantDataResponse) String() string {
 func (*PurgeTenantDataResponse) ProtoMessage() {}
 
 func (x *PurgeTenantDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[34]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2778,7 +2956,7 @@ func (x *PurgeTenantDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeTenantDataResponse.ProtoReflect.Descriptor instead.
 func (*PurgeTenantDataResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{34}
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *PurgeTenantDataResponse) GetDeletedDeliveries() int64 {
@@ -2806,7 +2984,7 @@ type PurgeUserDataRequest struct {
 
 func (x *PurgeUserDataRequest) Reset() {
 	*x = PurgeUserDataRequest{}
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[35]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2818,7 +2996,7 @@ func (x *PurgeUserDataRequest) String() string {
 func (*PurgeUserDataRequest) ProtoMessage() {}
 
 func (x *PurgeUserDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[35]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2831,7 +3009,7 @@ func (x *PurgeUserDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeUserDataRequest.ProtoReflect.Descriptor instead.
 func (*PurgeUserDataRequest) Descriptor() ([]byte, []int) {
-	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{35}
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *PurgeUserDataRequest) GetTenantId() string {
@@ -2864,7 +3042,7 @@ type PurgeUserDataResponse struct {
 
 func (x *PurgeUserDataResponse) Reset() {
 	*x = PurgeUserDataResponse{}
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[36]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2876,7 +3054,7 @@ func (x *PurgeUserDataResponse) String() string {
 func (*PurgeUserDataResponse) ProtoMessage() {}
 
 func (x *PurgeUserDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[36]
+	mi := &file_alveola_notifications_v1_notifications_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2889,7 +3067,7 @@ func (x *PurgeUserDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PurgeUserDataResponse.ProtoReflect.Descriptor instead.
 func (*PurgeUserDataResponse) Descriptor() ([]byte, []int) {
-	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{36}
+	return file_alveola_notifications_v1_notifications_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *PurgeUserDataResponse) GetRevokedChannels() int32 {
@@ -3064,7 +3242,7 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\x1eSendSystemNotificationResponse\x12\x1f\n" +
 	"\vdelivery_id\x18\x01 \x01(\tR\n" +
 	"deliveryId\x12\x1c\n" +
-	"\tduplicate\x18\x02 \x01(\bR\tduplicate\"\xfd\x01\n" +
+	"\tduplicate\x18\x02 \x01(\bR\tduplicate\"\xc6\x02\n" +
 	"\n" +
 	"PushPolicy\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x18\n" +
@@ -3073,7 +3251,19 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\x17accepted_notice_version\x18\x04 \x01(\tR\x15acceptedNoticeVersion\x12+\n" +
 	"\x12changed_by_user_id\x18\x05 \x01(\tR\x0fchangedByUserId\x129\n" +
 	"\n" +
-	"changed_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tchangedAt\"3\n" +
+	"changed_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tchangedAt\x12G\n" +
+	"\fowner_notice\x18\a \x01(\v2$.alveola.notifications.v1.PushNoticeR\vownerNotice\":\n" +
+	"\n" +
+	"PushNotice\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\tR\aversion\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\"3\n" +
+	"\x14GetPushConfigRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"\x89\x02\n" +
+	"\x15GetPushConfigResponse\x12=\n" +
+	"\tproviders\x18\x01 \x03(\x0e2\x1f.alveola.common.v1.PushProviderR\tproviders\x12(\n" +
+	"\x10vapid_public_key\x18\x02 \x01(\tR\x0evapidPublicKey\x12T\n" +
+	"\x13cross_border_notice\x18\x03 \x01(\v2$.alveola.notifications.v1.PushNoticeR\x11crossBorderNotice\x121\n" +
+	"\x14organization_enabled\x18\x04 \x01(\bR\x13organizationEnabled\"3\n" +
 	"\x14GetPushPolicyRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\"U\n" +
 	"\x15GetPushPolicyResponse\x12<\n" +
@@ -3136,7 +3326,7 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"!SYSTEM_TEMPLATE_DATA_EXPORT_READY\x10\x05\x12/\n" +
 	"+SYSTEM_TEMPLATE_RETENTION_DOWNGRADE_WARNING\x10\x06\x12&\n" +
 	"\"SYSTEM_TEMPLATE_SUSPENSION_WARNING\x10\a\x12!\n" +
-	"\x1dSYSTEM_TEMPLATE_QUOTA_WARNING\x10\b2\x9c\f\n" +
+	"\x1dSYSTEM_TEMPLATE_QUOTA_WARNING\x10\b2\x8e\r\n" +
 	"\x14NotificationsService\x12\x8b\x01\n" +
 	"\x16SendSystemNotification\x127.alveola.notifications.v1.SendSystemNotificationRequest\x1a8.alveola.notifications.v1.SendSystemNotificationResponse\x12\x7f\n" +
 	"\x12GetNotificationLog\x123.alveola.notifications.v1.GetNotificationLogRequest\x1a4.alveola.notifications.v1.GetNotificationLogResponse\x12\x88\x01\n" +
@@ -3147,7 +3337,8 @@ const file_alveola_notifications_v1_notifications_proto_rawDesc = "" +
 	"\x13ListContactChannels\x124.alveola.notifications.v1.ListContactChannelsRequest\x1a5.alveola.notifications.v1.ListContactChannelsResponse\x12\x85\x01\n" +
 	"\x14RemoveContactChannel\x125.alveola.notifications.v1.RemoveContactChannelRequest\x1a6.alveola.notifications.v1.RemoveContactChannelResponse\x12p\n" +
 	"\rGetPushPolicy\x12..alveola.notifications.v1.GetPushPolicyRequest\x1a/.alveola.notifications.v1.GetPushPolicyResponse\x12p\n" +
-	"\rSetPushPolicy\x12..alveola.notifications.v1.SetPushPolicyRequest\x1a/.alveola.notifications.v1.SetPushPolicyResponse\x12v\n" +
+	"\rSetPushPolicy\x12..alveola.notifications.v1.SetPushPolicyRequest\x1a/.alveola.notifications.v1.SetPushPolicyResponse\x12p\n" +
+	"\rGetPushConfig\x12..alveola.notifications.v1.GetPushConfigRequest\x1a/.alveola.notifications.v1.GetPushConfigResponse\x12v\n" +
 	"\x0fPurgeTenantData\x120.alveola.notifications.v1.PurgeTenantDataRequest\x1a1.alveola.notifications.v1.PurgeTenantDataResponse\x12p\n" +
 	"\rPurgeUserData\x12..alveola.notifications.v1.PurgeUserDataRequest\x1a/.alveola.notifications.v1.PurgeUserDataResponseB\xea\x01\n" +
 	"\x1ccom.alveola.notifications.v1B\x12NotificationsProtoP\x01Z4alveola/gen/alveola/notifications/v1;notificationsv1\xa2\x02\x03ANX\xaa\x02\x18Alveola.Notifications.V1\xca\x02\x18Alveola\\Notifications\\V1\xe2\x02$Alveola\\Notifications\\V1\\GPBMetadata\xea\x02\x1aAlveola::Notifications::V1b\x06proto3"
@@ -3165,7 +3356,7 @@ func file_alveola_notifications_v1_notifications_proto_rawDescGZIP() []byte {
 }
 
 var file_alveola_notifications_v1_notifications_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_alveola_notifications_v1_notifications_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_alveola_notifications_v1_notifications_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
 var file_alveola_notifications_v1_notifications_proto_goTypes = []any{
 	(PushProvider)(0),                      // 0: alveola.notifications.v1.PushProvider
 	(DeliveryStatus)(0),                    // 1: alveola.notifications.v1.DeliveryStatus
@@ -3201,65 +3392,68 @@ var file_alveola_notifications_v1_notifications_proto_goTypes = []any{
 	(*DirectRecipient)(nil),                // 31: alveola.notifications.v1.DirectRecipient
 	(*SendSystemNotificationResponse)(nil), // 32: alveola.notifications.v1.SendSystemNotificationResponse
 	(*PushPolicy)(nil),                     // 33: alveola.notifications.v1.PushPolicy
-	(*GetPushPolicyRequest)(nil),           // 34: alveola.notifications.v1.GetPushPolicyRequest
-	(*GetPushPolicyResponse)(nil),          // 35: alveola.notifications.v1.GetPushPolicyResponse
-	(*SetPushPolicyRequest)(nil),           // 36: alveola.notifications.v1.SetPushPolicyRequest
-	(*SetPushPolicyResponse)(nil),          // 37: alveola.notifications.v1.SetPushPolicyResponse
-	(*PurgeTenantDataRequest)(nil),         // 38: alveola.notifications.v1.PurgeTenantDataRequest
-	(*PurgeTenantDataResponse)(nil),        // 39: alveola.notifications.v1.PurgeTenantDataResponse
-	(*PurgeUserDataRequest)(nil),           // 40: alveola.notifications.v1.PurgeUserDataRequest
-	(*PurgeUserDataResponse)(nil),          // 41: alveola.notifications.v1.PurgeUserDataResponse
-	nil,                                    // 42: alveola.notifications.v1.SendSystemNotificationRequest.ParamsEntry
-	(v1.AlertKind)(0),                      // 43: alveola.common.v1.AlertKind
-	(v1.Severity)(0),                       // 44: alveola.common.v1.Severity
-	(v1.Metric)(0),                         // 45: alveola.common.v1.Metric
-	(*timestamppb.Timestamp)(nil),          // 46: google.protobuf.Timestamp
-	(v1.Channel)(0),                        // 47: alveola.common.v1.Channel
-	(v1.AlertState)(0),                     // 48: alveola.common.v1.AlertState
-	(v1.PushProvider)(0),                   // 49: alveola.common.v1.PushProvider
-	(*v1.SiteFilter)(nil),                  // 50: alveola.common.v1.SiteFilter
-	(*v1.TimeRange)(nil),                   // 51: alveola.common.v1.TimeRange
-	(*v1.PageRequest)(nil),                 // 52: alveola.common.v1.PageRequest
-	(*v1.PageResponse)(nil),                // 53: alveola.common.v1.PageResponse
-	(*fieldmaskpb.FieldMask)(nil),          // 54: google.protobuf.FieldMask
+	(*PushNotice)(nil),                     // 34: alveola.notifications.v1.PushNotice
+	(*GetPushConfigRequest)(nil),           // 35: alveola.notifications.v1.GetPushConfigRequest
+	(*GetPushConfigResponse)(nil),          // 36: alveola.notifications.v1.GetPushConfigResponse
+	(*GetPushPolicyRequest)(nil),           // 37: alveola.notifications.v1.GetPushPolicyRequest
+	(*GetPushPolicyResponse)(nil),          // 38: alveola.notifications.v1.GetPushPolicyResponse
+	(*SetPushPolicyRequest)(nil),           // 39: alveola.notifications.v1.SetPushPolicyRequest
+	(*SetPushPolicyResponse)(nil),          // 40: alveola.notifications.v1.SetPushPolicyResponse
+	(*PurgeTenantDataRequest)(nil),         // 41: alveola.notifications.v1.PurgeTenantDataRequest
+	(*PurgeTenantDataResponse)(nil),        // 42: alveola.notifications.v1.PurgeTenantDataResponse
+	(*PurgeUserDataRequest)(nil),           // 43: alveola.notifications.v1.PurgeUserDataRequest
+	(*PurgeUserDataResponse)(nil),          // 44: alveola.notifications.v1.PurgeUserDataResponse
+	nil,                                    // 45: alveola.notifications.v1.SendSystemNotificationRequest.ParamsEntry
+	(v1.AlertKind)(0),                      // 46: alveola.common.v1.AlertKind
+	(v1.Severity)(0),                       // 47: alveola.common.v1.Severity
+	(v1.Metric)(0),                         // 48: alveola.common.v1.Metric
+	(*timestamppb.Timestamp)(nil),          // 49: google.protobuf.Timestamp
+	(v1.Channel)(0),                        // 50: alveola.common.v1.Channel
+	(v1.AlertState)(0),                     // 51: alveola.common.v1.AlertState
+	(v1.PushProvider)(0),                   // 52: alveola.common.v1.PushProvider
+	(*v1.SiteFilter)(nil),                  // 53: alveola.common.v1.SiteFilter
+	(*v1.TimeRange)(nil),                   // 54: alveola.common.v1.TimeRange
+	(*v1.PageRequest)(nil),                 // 55: alveola.common.v1.PageRequest
+	(*v1.PageResponse)(nil),                // 56: alveola.common.v1.PageResponse
+	(*fieldmaskpb.FieldMask)(nil),          // 57: google.protobuf.FieldMask
 }
 var file_alveola_notifications_v1_notifications_proto_depIdxs = []int32{
-	43, // 0: alveola.notifications.v1.DispatchAlertRequest.kind:type_name -> alveola.common.v1.AlertKind
-	44, // 1: alveola.notifications.v1.DispatchAlertRequest.severity:type_name -> alveola.common.v1.Severity
-	45, // 2: alveola.notifications.v1.DispatchAlertRequest.metric:type_name -> alveola.common.v1.Metric
-	46, // 3: alveola.notifications.v1.DispatchAlertRequest.triggered_at:type_name -> google.protobuf.Timestamp
+	46, // 0: alveola.notifications.v1.DispatchAlertRequest.kind:type_name -> alveola.common.v1.AlertKind
+	47, // 1: alveola.notifications.v1.DispatchAlertRequest.severity:type_name -> alveola.common.v1.Severity
+	48, // 2: alveola.notifications.v1.DispatchAlertRequest.metric:type_name -> alveola.common.v1.Metric
+	49, // 3: alveola.notifications.v1.DispatchAlertRequest.triggered_at:type_name -> google.protobuf.Timestamp
 	7,  // 4: alveola.notifications.v1.DispatchAlertResponse.attempts:type_name -> alveola.notifications.v1.DeliveryAttempt
-	47, // 5: alveola.notifications.v1.DeliveryAttempt.channel:type_name -> alveola.common.v1.Channel
+	50, // 5: alveola.notifications.v1.DeliveryAttempt.channel:type_name -> alveola.common.v1.Channel
 	1,  // 6: alveola.notifications.v1.DeliveryAttempt.status:type_name -> alveola.notifications.v1.DeliveryStatus
 	3,  // 7: alveola.notifications.v1.DeliveryAttempt.suppression_reason:type_name -> alveola.notifications.v1.SuppressionReason
-	48, // 8: alveola.notifications.v1.AlertLifecycleChangeRequest.state:type_name -> alveola.common.v1.AlertState
-	46, // 9: alveola.notifications.v1.AlertLifecycleChangeRequest.changed_at:type_name -> google.protobuf.Timestamp
-	47, // 10: alveola.notifications.v1.NotificationDelivery.channel:type_name -> alveola.common.v1.Channel
+	51, // 8: alveola.notifications.v1.AlertLifecycleChangeRequest.state:type_name -> alveola.common.v1.AlertState
+	49, // 9: alveola.notifications.v1.AlertLifecycleChangeRequest.changed_at:type_name -> google.protobuf.Timestamp
+	50, // 10: alveola.notifications.v1.NotificationDelivery.channel:type_name -> alveola.common.v1.Channel
 	1,  // 11: alveola.notifications.v1.NotificationDelivery.status:type_name -> alveola.notifications.v1.DeliveryStatus
-	46, // 12: alveola.notifications.v1.NotificationDelivery.sent_at:type_name -> google.protobuf.Timestamp
-	46, // 13: alveola.notifications.v1.NotificationDelivery.delivered_at:type_name -> google.protobuf.Timestamp
+	49, // 12: alveola.notifications.v1.NotificationDelivery.sent_at:type_name -> google.protobuf.Timestamp
+	49, // 13: alveola.notifications.v1.NotificationDelivery.delivered_at:type_name -> google.protobuf.Timestamp
 	3,  // 14: alveola.notifications.v1.NotificationDelivery.suppression_reason:type_name -> alveola.notifications.v1.SuppressionReason
-	49, // 15: alveola.notifications.v1.NotificationDelivery.push_provider:type_name -> alveola.common.v1.PushProvider
-	50, // 16: alveola.notifications.v1.GetNotificationLogRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
-	51, // 17: alveola.notifications.v1.GetNotificationLogRequest.range:type_name -> alveola.common.v1.TimeRange
-	52, // 18: alveola.notifications.v1.GetNotificationLogRequest.page:type_name -> alveola.common.v1.PageRequest
+	52, // 15: alveola.notifications.v1.NotificationDelivery.push_provider:type_name -> alveola.common.v1.PushProvider
+	53, // 16: alveola.notifications.v1.GetNotificationLogRequest.site_filter:type_name -> alveola.common.v1.SiteFilter
+	54, // 17: alveola.notifications.v1.GetNotificationLogRequest.range:type_name -> alveola.common.v1.TimeRange
+	55, // 18: alveola.notifications.v1.GetNotificationLogRequest.page:type_name -> alveola.common.v1.PageRequest
 	10, // 19: alveola.notifications.v1.NotificationLogPage.deliveries:type_name -> alveola.notifications.v1.NotificationDelivery
-	53, // 20: alveola.notifications.v1.NotificationLogPage.page:type_name -> alveola.common.v1.PageResponse
+	56, // 20: alveola.notifications.v1.NotificationLogPage.page:type_name -> alveola.common.v1.PageResponse
 	15, // 21: alveola.notifications.v1.SetChannelPreferencesRequest.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
-	54, // 22: alveola.notifications.v1.SetChannelPreferencesRequest.update_mask:type_name -> google.protobuf.FieldMask
-	47, // 23: alveola.notifications.v1.ChannelPreferences.channels:type_name -> alveola.common.v1.Channel
+	57, // 22: alveola.notifications.v1.SetChannelPreferencesRequest.update_mask:type_name -> google.protobuf.FieldMask
+	50, // 23: alveola.notifications.v1.ChannelPreferences.channels:type_name -> alveola.common.v1.Channel
 	16, // 24: alveola.notifications.v1.ChannelPreferences.do_not_disturb:type_name -> alveola.notifications.v1.DoNotDisturbWindow
-	47, // 25: alveola.notifications.v1.ChannelPreferences.critical_channel_during_dnd:type_name -> alveola.common.v1.Channel
-	47, // 26: alveola.notifications.v1.ContactChannel.channel:type_name -> alveola.common.v1.Channel
+	50, // 25: alveola.notifications.v1.ChannelPreferences.critical_channel_during_dnd:type_name -> alveola.common.v1.Channel
+	50, // 26: alveola.notifications.v1.ContactChannel.channel:type_name -> alveola.common.v1.Channel
 	2,  // 27: alveola.notifications.v1.ContactChannel.verification_status:type_name -> alveola.notifications.v1.VerificationStatus
-	46, // 28: alveola.notifications.v1.ContactChannel.verified_at:type_name -> google.protobuf.Timestamp
-	49, // 29: alveola.notifications.v1.ContactChannel.push_provider:type_name -> alveola.common.v1.PushProvider
-	46, // 30: alveola.notifications.v1.ContactChannel.consent_at:type_name -> google.protobuf.Timestamp
-	47, // 31: alveola.notifications.v1.AddContactChannelRequest.channel:type_name -> alveola.common.v1.Channel
-	49, // 32: alveola.notifications.v1.AddContactChannelRequest.push_provider:type_name -> alveola.common.v1.PushProvider
-	52, // 33: alveola.notifications.v1.ListContactChannelsRequest.page:type_name -> alveola.common.v1.PageRequest
+	49, // 28: alveola.notifications.v1.ContactChannel.verified_at:type_name -> google.protobuf.Timestamp
+	52, // 29: alveola.notifications.v1.ContactChannel.push_provider:type_name -> alveola.common.v1.PushProvider
+	49, // 30: alveola.notifications.v1.ContactChannel.consent_at:type_name -> google.protobuf.Timestamp
+	50, // 31: alveola.notifications.v1.AddContactChannelRequest.channel:type_name -> alveola.common.v1.Channel
+	52, // 32: alveola.notifications.v1.AddContactChannelRequest.push_provider:type_name -> alveola.common.v1.PushProvider
+	55, // 33: alveola.notifications.v1.ListContactChannelsRequest.page:type_name -> alveola.common.v1.PageRequest
 	17, // 34: alveola.notifications.v1.ContactChannelList.channels:type_name -> alveola.notifications.v1.ContactChannel
-	53, // 35: alveola.notifications.v1.ContactChannelList.page:type_name -> alveola.common.v1.PageResponse
+	56, // 35: alveola.notifications.v1.ContactChannelList.page:type_name -> alveola.common.v1.PageResponse
 	12, // 36: alveola.notifications.v1.GetNotificationLogResponse.result:type_name -> alveola.notifications.v1.NotificationLogPage
 	15, // 37: alveola.notifications.v1.GetChannelPreferencesResponse.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
 	15, // 38: alveola.notifications.v1.SetChannelPreferencesResponse.preferences:type_name -> alveola.notifications.v1.ChannelPreferences
@@ -3268,40 +3462,45 @@ var file_alveola_notifications_v1_notifications_proto_depIdxs = []int32{
 	21, // 41: alveola.notifications.v1.ListContactChannelsResponse.result:type_name -> alveola.notifications.v1.ContactChannelList
 	4,  // 42: alveola.notifications.v1.SendSystemNotificationRequest.template:type_name -> alveola.notifications.v1.SystemTemplate
 	31, // 43: alveola.notifications.v1.SendSystemNotificationRequest.direct:type_name -> alveola.notifications.v1.DirectRecipient
-	42, // 44: alveola.notifications.v1.SendSystemNotificationRequest.params:type_name -> alveola.notifications.v1.SendSystemNotificationRequest.ParamsEntry
-	47, // 45: alveola.notifications.v1.DirectRecipient.channel:type_name -> alveola.common.v1.Channel
-	46, // 46: alveola.notifications.v1.PushPolicy.changed_at:type_name -> google.protobuf.Timestamp
-	33, // 47: alveola.notifications.v1.GetPushPolicyResponse.policy:type_name -> alveola.notifications.v1.PushPolicy
-	33, // 48: alveola.notifications.v1.SetPushPolicyResponse.policy:type_name -> alveola.notifications.v1.PushPolicy
-	30, // 49: alveola.notifications.v1.NotificationsService.SendSystemNotification:input_type -> alveola.notifications.v1.SendSystemNotificationRequest
-	11, // 50: alveola.notifications.v1.NotificationsService.GetNotificationLog:input_type -> alveola.notifications.v1.GetNotificationLogRequest
-	13, // 51: alveola.notifications.v1.NotificationsService.GetChannelPreferences:input_type -> alveola.notifications.v1.GetChannelPreferencesRequest
-	14, // 52: alveola.notifications.v1.NotificationsService.SetChannelPreferences:input_type -> alveola.notifications.v1.SetChannelPreferencesRequest
-	18, // 53: alveola.notifications.v1.NotificationsService.AddContactChannel:input_type -> alveola.notifications.v1.AddContactChannelRequest
-	19, // 54: alveola.notifications.v1.NotificationsService.VerifyContactChannel:input_type -> alveola.notifications.v1.VerifyContactChannelRequest
-	20, // 55: alveola.notifications.v1.NotificationsService.ListContactChannels:input_type -> alveola.notifications.v1.ListContactChannelsRequest
-	22, // 56: alveola.notifications.v1.NotificationsService.RemoveContactChannel:input_type -> alveola.notifications.v1.RemoveContactChannelRequest
-	34, // 57: alveola.notifications.v1.NotificationsService.GetPushPolicy:input_type -> alveola.notifications.v1.GetPushPolicyRequest
-	36, // 58: alveola.notifications.v1.NotificationsService.SetPushPolicy:input_type -> alveola.notifications.v1.SetPushPolicyRequest
-	38, // 59: alveola.notifications.v1.NotificationsService.PurgeTenantData:input_type -> alveola.notifications.v1.PurgeTenantDataRequest
-	40, // 60: alveola.notifications.v1.NotificationsService.PurgeUserData:input_type -> alveola.notifications.v1.PurgeUserDataRequest
-	32, // 61: alveola.notifications.v1.NotificationsService.SendSystemNotification:output_type -> alveola.notifications.v1.SendSystemNotificationResponse
-	24, // 62: alveola.notifications.v1.NotificationsService.GetNotificationLog:output_type -> alveola.notifications.v1.GetNotificationLogResponse
-	25, // 63: alveola.notifications.v1.NotificationsService.GetChannelPreferences:output_type -> alveola.notifications.v1.GetChannelPreferencesResponse
-	26, // 64: alveola.notifications.v1.NotificationsService.SetChannelPreferences:output_type -> alveola.notifications.v1.SetChannelPreferencesResponse
-	27, // 65: alveola.notifications.v1.NotificationsService.AddContactChannel:output_type -> alveola.notifications.v1.AddContactChannelResponse
-	28, // 66: alveola.notifications.v1.NotificationsService.VerifyContactChannel:output_type -> alveola.notifications.v1.VerifyContactChannelResponse
-	29, // 67: alveola.notifications.v1.NotificationsService.ListContactChannels:output_type -> alveola.notifications.v1.ListContactChannelsResponse
-	23, // 68: alveola.notifications.v1.NotificationsService.RemoveContactChannel:output_type -> alveola.notifications.v1.RemoveContactChannelResponse
-	35, // 69: alveola.notifications.v1.NotificationsService.GetPushPolicy:output_type -> alveola.notifications.v1.GetPushPolicyResponse
-	37, // 70: alveola.notifications.v1.NotificationsService.SetPushPolicy:output_type -> alveola.notifications.v1.SetPushPolicyResponse
-	39, // 71: alveola.notifications.v1.NotificationsService.PurgeTenantData:output_type -> alveola.notifications.v1.PurgeTenantDataResponse
-	41, // 72: alveola.notifications.v1.NotificationsService.PurgeUserData:output_type -> alveola.notifications.v1.PurgeUserDataResponse
-	61, // [61:73] is the sub-list for method output_type
-	49, // [49:61] is the sub-list for method input_type
-	49, // [49:49] is the sub-list for extension type_name
-	49, // [49:49] is the sub-list for extension extendee
-	0,  // [0:49] is the sub-list for field type_name
+	45, // 44: alveola.notifications.v1.SendSystemNotificationRequest.params:type_name -> alveola.notifications.v1.SendSystemNotificationRequest.ParamsEntry
+	50, // 45: alveola.notifications.v1.DirectRecipient.channel:type_name -> alveola.common.v1.Channel
+	49, // 46: alveola.notifications.v1.PushPolicy.changed_at:type_name -> google.protobuf.Timestamp
+	34, // 47: alveola.notifications.v1.PushPolicy.owner_notice:type_name -> alveola.notifications.v1.PushNotice
+	52, // 48: alveola.notifications.v1.GetPushConfigResponse.providers:type_name -> alveola.common.v1.PushProvider
+	34, // 49: alveola.notifications.v1.GetPushConfigResponse.cross_border_notice:type_name -> alveola.notifications.v1.PushNotice
+	33, // 50: alveola.notifications.v1.GetPushPolicyResponse.policy:type_name -> alveola.notifications.v1.PushPolicy
+	33, // 51: alveola.notifications.v1.SetPushPolicyResponse.policy:type_name -> alveola.notifications.v1.PushPolicy
+	30, // 52: alveola.notifications.v1.NotificationsService.SendSystemNotification:input_type -> alveola.notifications.v1.SendSystemNotificationRequest
+	11, // 53: alveola.notifications.v1.NotificationsService.GetNotificationLog:input_type -> alveola.notifications.v1.GetNotificationLogRequest
+	13, // 54: alveola.notifications.v1.NotificationsService.GetChannelPreferences:input_type -> alveola.notifications.v1.GetChannelPreferencesRequest
+	14, // 55: alveola.notifications.v1.NotificationsService.SetChannelPreferences:input_type -> alveola.notifications.v1.SetChannelPreferencesRequest
+	18, // 56: alveola.notifications.v1.NotificationsService.AddContactChannel:input_type -> alveola.notifications.v1.AddContactChannelRequest
+	19, // 57: alveola.notifications.v1.NotificationsService.VerifyContactChannel:input_type -> alveola.notifications.v1.VerifyContactChannelRequest
+	20, // 58: alveola.notifications.v1.NotificationsService.ListContactChannels:input_type -> alveola.notifications.v1.ListContactChannelsRequest
+	22, // 59: alveola.notifications.v1.NotificationsService.RemoveContactChannel:input_type -> alveola.notifications.v1.RemoveContactChannelRequest
+	37, // 60: alveola.notifications.v1.NotificationsService.GetPushPolicy:input_type -> alveola.notifications.v1.GetPushPolicyRequest
+	39, // 61: alveola.notifications.v1.NotificationsService.SetPushPolicy:input_type -> alveola.notifications.v1.SetPushPolicyRequest
+	35, // 62: alveola.notifications.v1.NotificationsService.GetPushConfig:input_type -> alveola.notifications.v1.GetPushConfigRequest
+	41, // 63: alveola.notifications.v1.NotificationsService.PurgeTenantData:input_type -> alveola.notifications.v1.PurgeTenantDataRequest
+	43, // 64: alveola.notifications.v1.NotificationsService.PurgeUserData:input_type -> alveola.notifications.v1.PurgeUserDataRequest
+	32, // 65: alveola.notifications.v1.NotificationsService.SendSystemNotification:output_type -> alveola.notifications.v1.SendSystemNotificationResponse
+	24, // 66: alveola.notifications.v1.NotificationsService.GetNotificationLog:output_type -> alveola.notifications.v1.GetNotificationLogResponse
+	25, // 67: alveola.notifications.v1.NotificationsService.GetChannelPreferences:output_type -> alveola.notifications.v1.GetChannelPreferencesResponse
+	26, // 68: alveola.notifications.v1.NotificationsService.SetChannelPreferences:output_type -> alveola.notifications.v1.SetChannelPreferencesResponse
+	27, // 69: alveola.notifications.v1.NotificationsService.AddContactChannel:output_type -> alveola.notifications.v1.AddContactChannelResponse
+	28, // 70: alveola.notifications.v1.NotificationsService.VerifyContactChannel:output_type -> alveola.notifications.v1.VerifyContactChannelResponse
+	29, // 71: alveola.notifications.v1.NotificationsService.ListContactChannels:output_type -> alveola.notifications.v1.ListContactChannelsResponse
+	23, // 72: alveola.notifications.v1.NotificationsService.RemoveContactChannel:output_type -> alveola.notifications.v1.RemoveContactChannelResponse
+	38, // 73: alveola.notifications.v1.NotificationsService.GetPushPolicy:output_type -> alveola.notifications.v1.GetPushPolicyResponse
+	40, // 74: alveola.notifications.v1.NotificationsService.SetPushPolicy:output_type -> alveola.notifications.v1.SetPushPolicyResponse
+	36, // 75: alveola.notifications.v1.NotificationsService.GetPushConfig:output_type -> alveola.notifications.v1.GetPushConfigResponse
+	42, // 76: alveola.notifications.v1.NotificationsService.PurgeTenantData:output_type -> alveola.notifications.v1.PurgeTenantDataResponse
+	44, // 77: alveola.notifications.v1.NotificationsService.PurgeUserData:output_type -> alveola.notifications.v1.PurgeUserDataResponse
+	65, // [65:78] is the sub-list for method output_type
+	52, // [52:65] is the sub-list for method input_type
+	52, // [52:52] is the sub-list for extension type_name
+	52, // [52:52] is the sub-list for extension extendee
+	0,  // [0:52] is the sub-list for field type_name
 }
 
 func init() { file_alveola_notifications_v1_notifications_proto_init() }
@@ -3319,7 +3518,7 @@ func file_alveola_notifications_v1_notifications_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_alveola_notifications_v1_notifications_proto_rawDesc), len(file_alveola_notifications_v1_notifications_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   38,
+			NumMessages:   41,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

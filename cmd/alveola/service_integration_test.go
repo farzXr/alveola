@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -22,6 +23,8 @@ import (
 	notificationgrpc "alveola/internal/notification/adapter/grpcclient"
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/config"
+	"alveola/internal/platform/pg"
+	"alveola/internal/platform/testkit"
 	tenantgrpc "alveola/internal/tenant/adapter/grpcclient"
 	tenantport "alveola/internal/tenant/port"
 )
@@ -79,17 +82,57 @@ func (s *notificationService) stop(t *testing.T) {
 	s.cmd = nil
 }
 
-// Результат R2.5.1: монолит с services.notifications обслуживает операции
-// Notifications вызовами сервиса; сервис работает своим пользователем
-// базы, а участников читает у Tenant по gRPC обратно в монолит. Ответы REST
-// те же, что у модуля в процессе: тот же перечень каналов и те же коды
-// ошибок (TestServe_US611_ContactChannels, TestServe_FR30_* — без сервиса).
+// Шина Kafka с принципалами кластера, как в TestServe_KafkaBusEndToEnd, но
+// без реестра схем: Avro проверен там.
+func setServiceKafka(t *testing.T) (brokers, creds string) {
+	t.Helper()
+	broker := testkit.Kafka(t)
+	var topics []string
+	for _, tp := range testkit.KafkaTopics(t, "deploy/staging/kafka-topics.yaml") {
+		topics = append(topics, tp.Name)
+	}
+	broker.CreateTopics(t, 2, topics...)
+	passwords := broker.ApplyUsers(t, testkit.KafkaUsers(t, "deploy/staging/kafka-users.yaml"))
+	creds = t.TempDir()
+	for user, pass := range passwords {
+		require.NoError(t, os.WriteFile(filepath.Join(creds, user), []byte(pass), 0o600))
+	}
+	brokers = strings.Join(broker.SASLBrokers, ",")
+	t.Setenv("ALVEOLA_BUS__DRIVER", "kafka")
+	t.Setenv("ALVEOLA_KAFKA__BROKERS", brokers)
+	t.Setenv("ALVEOLA_KAFKA__CREDENTIALS_DIR", creds)
+	return brokers, creds
+}
+
+// Результат R2.5.1 и R2.5.2: монолит с services.notifications обслуживает
+// операции Notifications вызовами сервиса; сервис работает своим
+// пользователем базы, участников читает у Tenant по gRPC обратно в монолит,
+// а события читает из Kafka своим принципалом. Прав на схему notifications
+// у монолита нет (migrate service-access): всё, что он ещё делал бы со схемой
+// сам, здесь отказало бы. Ответы REST те же, что у модуля в процессе: тот же
+// перечень каналов и те же коды ошибок (TestServe_US611_ContactChannels,
+// TestServe_FR30_* — без сервиса).
 func TestServe_NotificationsService(t *testing.T) {
 	a := setEnv(t)
 	bin := buildNotification(t)
+	brokers, _ := setServiceKafka(t)
+	engine := testkit.Permify(t)
 	monolithGRPC, serviceGRPC := freeAddr(t), freeAddr(t)
 	t.Setenv("ALVEOLA_GRPC__ADDR", monolithGRPC)
 	t.Setenv("ALVEOLA_SERVICES__NOTIFICATIONS", serviceGRPC)
+
+	// Членство — общее для кластера контейнера: возвращается для остальных
+	// тестов пакета, они идут после этого (setEnv: не параллельны).
+	var out strings.Builder
+	require.NoError(t, run(t.Context(), []string{"migrate", "service-access"}, &out))
+	assert.Contains(t, out.String(), "detached=true")
+	t.Cleanup(func() {
+		ctx := context.Background()
+		owner, err := pgx.Connect(ctx, a.db.OwnerDSN)
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, owner.Close(ctx)) }()
+		require.NoError(t, pg.ApplyServiceAccess(ctx, owner, false))
+	})
 
 	svc := &notificationService{bin: bin, grpcAddr: serviceGRPC, opsAddr: freeAddr(t), env: []string{
 		"ALVEOLA_PG__DSN=" + a.db.NotificationsDSN,
@@ -99,10 +142,18 @@ func TestServe_NotificationsService(t *testing.T) {
 		"ALVEOLA_REDIS__DB=" + os.Getenv("ALVEOLA_REDIS__DB"),
 		"ALVEOLA_GRPC__ADDR=" + serviceGRPC,
 		"ALVEOLA_SERVICES__TENANT=" + monolithGRPC,
+		"ALVEOLA_BUS__DRIVER=kafka",
+		"ALVEOLA_KAFKA__BROKERS=" + brokers,
+		"ALVEOLA_KAFKA__CREDENTIALS_DIR=" + os.Getenv("ALVEOLA_KAFKA__CREDENTIALS_DIR"),
+		"ALVEOLA_SMTP__ADDR=" + a.mail.SMTPAddr,
+		"ALVEOLA_SMTP__TLS=none",
+		"ALVEOLA_AUTHZ__ENGINE=permify",
+		"ALVEOLA_PERMIFY__URL=" + engine.URL,
+		"ALVEOLA_PERMIFY__TENANT=" + engine.Tenant,
 		"ALVEOLA_LOG__LEVEL=warn",
 		"ALVEOLA_OTEL__SERVICE_NAME=notification",
 	}}
-	svc.env = append(svc.env, "ALVEOLA_HTTP__OPS_ADDR="+svc.opsAddr)
+	svc.env = append(svc.env, "ALVEOLA_HTTP__OPS_ADDR="+svc.opsAddr, "ALVEOLA_PERMIFY__TOKEN="+engine.Token)
 
 	done := startRun(t, a)
 	t.Cleanup(func() {
@@ -164,6 +215,43 @@ func TestServe_NotificationsService(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	assert.JSONEq(t, `{"items":[]}`, body, "пустой журнал — пустой перечень, а не null")
 
+	// Параметры push и текст предупреждения — от модуля, а не из конфигурации
+	// и констант Gateway (R2.5.2).
+	status, _, body = apiCall(t, http.MethodGet, org+"/notifications/push-config", token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, notificationport.CrossBorderNoticeVersion)
+	assert.Contains(t, body, "Роскомнадзор")
+	status, _, body = apiCall(t, http.MethodGet, org+"/notifications/push-policy", token, "", "")
+	require.Equal(t, http.StatusOK, status, body)
+	assert.Contains(t, body, notificationport.OwnerPushNoticeVersion)
+
+	// Письмо-приглашение: событие monolith → Kafka → подписка сервиса;
+	// токен распечатан ключом платформы сервиса, отправитель — его SMTP.
+	invited := "invited-" + uuid.NewString()[:8] + "@example.test"
+	invite := func(addr string) {
+		status, _, body := apiCall(t, http.MethodPost, org+"/invitations", token, `{"email":"`+addr+`","role":"viewer"}`, "")
+		require.Equal(t, http.StatusCreated, status, body)
+	}
+	invite(invited)
+	msgs := a.mail.WaitFor(t, invited, 1, time.Minute)
+	assert.Contains(t, msgs[0].Subject, "Приглашение")
+
+	// Журнал доставок шины: отметка потребителя сервиса видна его
+	// пользователю, чужие строки — нет.
+	admin, err := pgx.Connect(t.Context(), a.db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
+	service, err := pgx.Connect(t.Context(), a.db.NotificationsDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, service.Close(context.Background())) })
+	var seen, foreign, all int
+	require.NoError(t, service.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE consumer NOT LIKE 'notification.%')
+		FROM platform.bus_deliveries`).Scan(&seen, &foreign))
+	require.NoError(t, admin.QueryRow(t.Context(), `SELECT count(*) FROM platform.bus_deliveries`).Scan(&all))
+	assert.Positive(t, seen)
+	assert.Zero(t, foreign)
+	assert.Greater(t, all, seen, "у других потребителей свои строки")
+
 	// Контракт Tenant монолита: сторона, которую видит только сервис.
 	tenantID := uuid.MustParse(orgID)
 	cfg := config.GRPC{ShutdownTimeout: time.Second, CallTimeout: 5 * time.Second}
@@ -186,9 +274,6 @@ func TestServe_NotificationsService(t *testing.T) {
 	purged, err := client.PurgeTenantData(t.Context(), notificationport.PurgeTenantDataRequest{TenantID: tenantID, DataRequestID: uuid.New()})
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), purged.DeletedChannels)
-	admin, err := pgx.Connect(t.Context(), a.db.AdminDSN)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, admin.Close(context.Background())) })
 	var left int
 	require.NoError(t, admin.QueryRow(t.Context(),
 		`SELECT count(*) FROM notifications.contact_channels WHERE tenant_id = $1`, tenantID).Scan(&left))
@@ -205,9 +290,19 @@ func TestServe_NotificationsService(t *testing.T) {
 	status, _, body = apiCall(t, http.MethodGet, org+"/members", token, "", "")
 	require.Equal(t, http.StatusOK, status, fmt.Sprintf("остальной API работает: %s", body))
 
+	// Пока сервиса нет, письма не уходят: в монолите доставки больше нет, а
+	// событие ждёт в топике.
+	late := "late-" + uuid.NewString()[:8] + "@example.test"
+	invite(late)
+	time.Sleep(3 * time.Second)
+	none, err := a.mail.Search(t.Context(), "to:"+late)
+	require.NoError(t, err)
+	assert.Empty(t, none, "монолит не отправляет письма сам")
+
 	// Сервис вернулся — вызовы снова проходят: соединение восстанавливается
-	// без перезапуска монолита.
+	// без перезапуска монолита, а отложенное письмо уходит.
 	svc.start(t)
+	a.mail.WaitFor(t, late, 1, time.Minute)
 	require.Eventually(t, func() bool {
 		status, _, body = apiCall(t, http.MethodGet, org+"/notifications/log", token, "", "")
 		return status == http.StatusOK

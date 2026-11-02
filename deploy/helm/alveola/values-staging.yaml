@@ -34,13 +34,6 @@ config:
     addr: clickhouse-alveola.data.svc:9000
   mqtt:
     broker_url: mqtt://emqx.devices.svc:1884
-  # SMTP-заглушка Mailpit в пространстве имён notifications
-  # (deploy/staging): письма тестовых тревог не уходят наружу и видны в её
-  # веб-интерфейсе (kubectl -n notifications port-forward svc/mailpit 8025).
-  smtp:
-    addr: mailpit.notifications.svc:1025
-    from: noreply@staging.alveola.ru
-    tls: none
   # Keycloak staging (deploy/staging/keycloak.yaml, R0.4.1). Издатель
   # токена — внешний адрес Keycloak: по нему же уходит браузер при входе,
   # и приложение обращается к нему через Traefik (extraEgress ниже) —
@@ -69,9 +62,11 @@ ingress:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
 
-# Сервис Notifications выделен (R2.5.1, deploy/helm/notification): контракт
-# Tenant для него и его адрес для Gateway и планировщика. prod — вместе с
-# первым выкатом сервиса (13-runbook.md, 4.52).
+# Сервис Notifications выделен (R2.5.1, R2.5.2, deploy/helm/notification):
+# контракт Tenant для него и его адрес для Gateway и планировщика.
+# services.notifications выключает в этом процессе подписки, очередь доставки и
+# отправители и отзывает у alveola права на схему (migrate service-access).
+# prod — вместе с первым выкатом сервиса (13-runbook.md, 4.52).
 grpc:
   enabled: true
 
@@ -102,16 +97,6 @@ networkPolicy:
     # Объектное хранилище Selectel (образы прошивки, R1.2.1) — вне кластера.
     - ports:
         - port: 443
-    # SMTP-заглушка (notifications).
-    - to:
-        - namespaceSelector:
-            matchLabels:
-              kubernetes.io/metadata.name: notifications
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: mailpit
-      ports:
-        - port: 1025
 
 # Точка входа устройств device.staging.alveola.ru (R1.1.2): DNS имени — на внешний адрес
 # Traefik, как у api.
@@ -142,7 +127,8 @@ dataLifecycle:
 kafka:
   enabled: true
 
-# Очередь уведомлений в RabbitMQ (R2.4.1): брокер deploy/staging/
-# rabbitmq.yaml (install.sh ставит операторы, пользователя и пароль).
+# Очередь уведомлений (R2.4.1) с R2.5.2 читает сервис Notifications, значения
+# брокера — у его чарта. Письма — тоже его (Mailpit: values-staging.yaml
+# чарта notification).
 rabbitmq:
-  enabled: true
+  enabled: false

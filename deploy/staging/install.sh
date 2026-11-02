@@ -250,7 +250,7 @@ ns_of() {
         # Пользователь приложения в RabbitMQ (R2.4.1): Secret читает
         # Messaging Topology Operator (User, importCredentialsSecret).
         # Secret сервиса Notifications (R2.5.1): ALVEOLA_* его процесса.
-        alveola-rabbitmq-app|notification-env)
+        alveola-rabbitmq-app|notification-env|notification-kafka)
             echo "$NS_NOTIFICATIONS" ;;
         *) echo "ns_of: пространство имён объекта $1 не задано" >&2; return 1 ;;
     esac
@@ -888,9 +888,14 @@ if ! secret_exists notification-env; then
 fi
 ensure_key notification-env ALVEOLA_CRYPTO__HMAC_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)"
 ensure_key notification-env ALVEOLA_REDIS__PASSWORD "$(secret_value redis password)"
+# R2.5.2: проверки области действия — ключ app движка, как у приложения;
+# очередь уведомлений и почта — у сервиса.
+ensure_key notification-env ALVEOLA_PERMIFY__TOKEN "$(secret_value permify app-key)"
+ensure_key notification-env ALVEOLA_RABBITMQ__PASSWORD "$(secret_value alveola-rabbitmq-app password)"
 # Провайдеры push — если заданы у приложения: канал push добавляет сервис.
 for key in ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY ALVEOLA_WEBPUSH__VAPID_PRIVATE_KEY ALVEOLA_WEBPUSH__SUBJECT \
-    ALVEOLA_RUSTORE_PUSH__PROJECT_ID ALVEOLA_RUSTORE_PUSH__SERVICE_TOKEN ALVEOLA_FCM__SERVICE_ACCOUNT; do
+    ALVEOLA_RUSTORE_PUSH__PROJECT_ID ALVEOLA_RUSTORE_PUSH__SERVICE_TOKEN ALVEOLA_FCM__SERVICE_ACCOUNT \
+    ALVEOLA_SMTP__PASSWORD; do
     value="$(secret_value alveola-app "$key")"
     [[ -z "$value" ]] || ensure_key notification-env "$key" "$value"
 done
@@ -1046,11 +1051,12 @@ kubectl -n "$(ns_of keycloak-theme)" create configmap keycloak-theme \
 # шаблона deploy/step-ca/ca.json при каждом запуске (в нём пароль базы —
 # поэтому Secret step-ca-config).
 #
-# device-pki читают три пространства имён (R2.1.1): gateway (точка входа
+# device-pki читают четыре пространства имён (R2.1.1): gateway (точка входа
 # устройств — factory-ca.pem, отзыв — device-root.crt), devices (брокер —
-# device-ca.pem) и platform-services (step-ca — корень и промежуточный
-# центр); ConfigMap — открытые данные, копия в каждом.
-PKI_NAMESPACES=("$NS_GATEWAY" "$NS_DEVICES" "$NS_PLATFORM")
+# device-ca.pem), platform-services (step-ca — корень и промежуточный
+# центр) и notifications (сервис — server-root.crt брокера RabbitMQ, R2.5.2);
+# ConfigMap — открытые данные, копия в каждом.
+PKI_NAMESPACES=("$NS_GATEWAY" "$NS_DEVICES" "$NS_PLATFORM" "$NS_NOTIFICATIONS")
 if [[ -n "${PKI_DIR:-}" ]]; then
     for f in device-root.crt device-issuing.crt device-ca.pem factory-ca.pem server-root.crt provisioner.pub.json; do
         [[ -f "$PKI_DIR/$f" ]] || { echo "PKI_DIR: нет $f (deploy/pki/pki.sh)" >&2; exit 2; }
@@ -1333,6 +1339,12 @@ for user in $(kubectl -n "$NS_TELEMETRY" get kafkauser.kafka.strimzi.io -o 'json
 done
 log "секрет alveola-kafka: CA кластера Kafka и пароли принципалов"
 kubectl -n "$(ns_of alveola-kafka)" create secret generic alveola-kafka "${kafka_args[@]}" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Сервис Notifications (R2.5.2): тот же CA и пароль только своего принципала.
+log "секрет notification-kafka: CA кластера Kafka и пароль принципала notifications"
+kubectl -n "$(ns_of notification-kafka)" create secret generic notification-kafka \
+    --from-literal=ca.crt="$cluster_ca" \
+    --from-literal=notifications="$(kubectl -n "$NS_TELEMETRY" get secret notifications -o 'jsonpath={.data.password}' | base64 -d)" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 # Реестр схем (R2.2.3): перезапуск при смене его конфигурации и CA
 # кластера Kafka — клиент Kafka читает CA только при запуске, а install.sh

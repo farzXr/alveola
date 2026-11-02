@@ -77,21 +77,17 @@ import (
 	monitoringrepeat "alveola/internal/monitoring/app/repeat"
 	monitoringrules "alveola/internal/monitoring/app/rules"
 	monitoringport "alveola/internal/monitoring/port"
+	notificationassembly "alveola/internal/notification/adapter/assembly"
 	notificationbus "alveola/internal/notification/adapter/bus"
 	notificationcache "alveola/internal/notification/adapter/cache"
 	notificationemail "alveola/internal/notification/adapter/email"
 	notificationgrpc "alveola/internal/notification/adapter/grpcclient"
-	notificationjobs "alveola/internal/notification/adapter/jobs"
 	notificationpush "alveola/internal/notification/adapter/push"
 	notificationrepo "alveola/internal/notification/adapter/repo"
 	notificationapp "alveola/internal/notification/app"
 	notificationchannels "alveola/internal/notification/app/channels"
-	notificationdelivery "alveola/internal/notification/app/delivery"
 	notificationdeliverylog "alveola/internal/notification/app/deliverylog"
 	notificationpreferences "alveola/internal/notification/app/preferences"
-	notificationrecipients "alveola/internal/notification/app/recipients"
-	notificationsystem "alveola/internal/notification/app/system"
-	notificationdomain "alveola/internal/notification/domain"
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
@@ -363,10 +359,6 @@ func newAuthorizer(cfg config.Config, svc *tenantapp.Service, devices *deviceapp
 	return cached, nil
 }
 
-// errNoSubjectLookup — реализация порта авторизации без обратного запроса:
-// отбор получателей по области действия невозможен (дефект сборки).
-var errNoSubjectLookup = errors.New("authz: реализация порта не поддерживает обратный запрос субъектов")
-
 // newDecisionCache — кэш положительных решений о доступе в Redis
 // приложения (10a/07, R1.3.3): общий для реплик, сбрасывается подписками
 // Gateway на смену ролей и привязок.
@@ -580,15 +572,14 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
 	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
 	links httpin.ExportLinks, prov Provisioning, health adminport.PlatformHealth,
-	activity adminport.ActivityLog, push *notificationpush.Providers) (PublicServer, error) {
+	activity adminport.ActivityLog) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
-		Provisioning: prov.Port, Notifications: notifications, WebPushPublicKey: cfg.WebPush.VAPIDPublicKey,
-		PushProviders: push.List(),
-		Authz:         authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links, Identity: identity,
+		Provisioning: prov.Port, Notifications: notifications,
+		Authz: authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links, Identity: identity,
 		Activity: activity,
 	})
 	public := bff.Public()
@@ -1056,89 +1047,61 @@ func newMonitoring(alerts *monitoringalerts.Service, bus EventBus, clk clock.Clo
 	return consumers, nil
 }
 
-// newEmail — канал электронной почты модуля Notifications (R0.3.6): один
-// адаптер на процесс для оповещений о тревогах и системных уведомлений
-// (R0.4.7). Шаблоны писем разбираются здесь: ошибка шаблона — отказ
-// запуска, а не отказ первого оповещения (10d/08).
+// notificationsRemote — модуль Notifications работает выделенным сервисом
+// (services.notifications, R2.5.1): его подписки, очередь доставки и
+// отправители в этом процессе не собираются и не запускаются (R2.5.2), а
+// Gateway и планировщик вызывают сервис. Пустое значение возвращает модуль
+// в процесс: так работают dev и окружения до первого выката сервиса, и так
+// выглядит откат (13-runbook.md, 4.52).
+func notificationsRemote(cfg config.Config) bool { return cfg.Services.Notifications != "" }
+
+// errNotificationsNeedKafka — сервис на внутрипроцессной шине не получил бы
+// ни одного события, и оповещения молча пропали бы.
+var errNotificationsNeedKafka = errors.New("services.notifications: выделенному сервису нужна шина Kafka (bus.driver=kafka)")
+
+// NotificationJobs — очередь доставки модуля Notifications (assembly.Jobs).
+type NotificationJobs = notificationassembly.Jobs
+
+// newNotificationJobs — очередь доставки в процессе; nil при выделенном
+// сервисе: очередь схемы notifications обрабатывает он.
+func newNotificationJobs(cfg config.Config, pool *pg.Pool, logger *slog.Logger) (*NotificationJobs, func(), error) {
+	if notificationsRemote(cfg) {
+		return nil, func() {}, nil
+	}
+	return notificationassembly.NewJobs(cfg, "alveola", pool, logger)
+}
+
+// newEmail — канал электронной почты модуля; nil при выделенном сервисе.
 func newEmail(cfg config.Config, clk clock.Clock) (*notificationemail.Adapter, error) {
-	tmpl, err := notificationemail.ParseTemplates()
-	if err != nil {
-		return nil, err
+	if notificationsRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	relay, err := notificationemail.NewSMTPRelay(cfg.SMTP, clk)
-	if err != nil {
-		return nil, err
-	}
-	return notificationemail.New(relay, tmpl, notificationemail.Config{
-		From: cfg.SMTP.From, BaseURL: cfg.HTTP.PublicBaseURL,
-	}), nil
+	return notificationassembly.NewEmail(cfg, clk)
 }
 
-// newNotifications собирает модуль Notifications (R0.3.6, R0.8.2, R0.8.3):
-// подписка на alerts.events — отбор адресатов по участникам организации
-// (порт модуля tenant) с каналом EMAIL — адресом учётной записи, по
-// записи журнала доставки и заданию очереди notifications на каждый канал
-// в одной транзакции; исполнитель задания расшифровывает адрес канала и
-// отправляет письмо. Подписка и исполнитель регистрируются до запуска
-// шины и очереди. Адресаты — в пределах области действия (R1.3.9):
-// обратный запрос и проверка перед отправкой — тот же порт авторизации,
-// что у Gateway (встроенная реализация либо Permify под кэшем; кэш
-// обратный запрос не кэширует). Каналы адресата — по его предпочтениям и
-// окну «Не беспокоить» (R1.6.4).
-func newNotifications(pool *pg.Pool, bus EventBus, q *NotificationJobs, sender *notificationemail.Adapter,
+// newNotificationAssembly — зависимости потоков модуля Notifications.
+func newNotificationAssembly(pool *pg.Pool, bus EventBus, q *NotificationJobs, sender *notificationemail.Adapter,
 	push *notificationpush.Providers, ch *notificationchannels.Manager, prefs *notificationpreferences.Service,
-	tenants tenantport.Tenant, az authz.Authorizer, clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
-	senders := map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender}
-	if d := push.Dispatcher(); d != nil {
-		// R0.8.6 — подписки браузеров, R2.7.3 — токены приложения: один
-		// отправитель канала, адаптер — по провайдеру записи.
-		senders[notificationdomain.ChannelPush] = d
-	}
-	lookup, ok := az.(authz.SubjectLookup)
-	if !ok {
-		return nil, errNoSubjectLookup
-	}
-	selector, err := notificationrecipients.New(notificationrecipients.Deps{Members: tenants, Channels: ch, Scope: lookup,
-		Preferences: prefs, Clock: clk, MeterProvider: tel.MeterProvider, Logger: tel.Logger})
-	if err != nil {
-		return nil, err
-	}
-	svc := notificationdelivery.New(notificationdelivery.Deps{Pool: pool, Deliveries: notificationrepo.New(),
-		Queue: q.Queue(), Recipients: selector, Addresses: ch, Senders: senders, Access: az,
-		Clock: clk, Logger: tel.Logger})
-	if err := notificationjobs.Register(q.Client, svc, notificationjobs.Options{Clock: clk, Meter: tel.MeterProvider}); err != nil {
-		return nil, err
-	}
-	// Очередь уведомлений в RabbitMQ (R2.4.1): исходящая очередь и
-	// выделенные пулы потребителей; без rabbitmq.url — ничего.
-	if err := q.RegisterBroker(svc, clk, tel.MeterProvider); err != nil {
-		return nil, err
-	}
-	consumer := notificationbus.New(svc)
-	if err := bus.Subscribe(consumer.Subscription()); err != nil {
-		return nil, err
-	}
-	return consumer, nil
+	tenants tenantport.Tenant, az authz.Authorizer, cipher *crypto.Cipher, clk clock.Clock,
+	tel *otel.Telemetry) notificationassembly.Deps {
+	return notificationassembly.Deps{Pool: pool, Bus: bus, Jobs: q, Email: sender, Push: push, Channels: ch,
+		Preferences: prefs, Tenants: tenants, Access: az, Cipher: cipher, Clock: clk, Telemetry: tel}
 }
 
-// newNotificationSystem — второй вход модуля Notifications (R0.4.7):
-// подписка на notifications.requested — письмо-приглашение. Токен
-// приглашения приходит запечатанным ключом платформы и распечатывается
-// тем же ключом. Подписка регистрируется до запуска шины. Здесь же —
-// подписка notification.quota на usage.threshold.reached: письмо
-// владельцам о достижении 80 % предела тарифа (R1.6.5).
-func newNotificationSystem(pool *pg.Pool, bus EventBus, sender *notificationemail.Adapter, cipher *crypto.Cipher,
-	tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) (*notificationbus.System, error) {
-	svc := notificationsystem.New(pool, notificationrepo.New(), sender, clk, logger)
-	svc.SetTenants(tenants)
-	consumer := notificationbus.NewSystem(svc, cipher)
-	if err := bus.Subscribe(consumer.Subscription()); err != nil {
-		return nil, err
+// newNotifications — доставка оповещений о тревогах (assembly.Delivery).
+func newNotifications(cfg config.Config, d notificationassembly.Deps) (*notificationbus.Consumer, error) {
+	if notificationsRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	if err := bus.Subscribe(notificationbus.NewQuota(svc).Subscription()); err != nil {
-		return nil, err
+	return notificationassembly.Delivery(d)
+}
+
+// newNotificationSystem — системные письма (assembly.System).
+func newNotificationSystem(cfg config.Config, d notificationassembly.Deps) (*notificationbus.System, error) {
+	if notificationsRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	return consumer, nil
+	return notificationassembly.System(d)
 }
 
 // newTenantKeys — ключи организаций (keystore.TenantKeys).
@@ -1162,6 +1125,9 @@ func newKeyVault(cfg config.Config, pool *pg.Pool) (*baokeys.Store, error) {
 func newContactChannels(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKeys, rdb redis.UniversalClient,
 	limiter *ratelimit.Limiter, tenants tenantport.Tenant, push *notificationpush.Providers,
 	clk clock.Clock) (*notificationchannels.Manager, error) {
+	if notificationsRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
+	}
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
 	if err != nil {
 		return nil, err
@@ -1169,7 +1135,7 @@ func newContactChannels(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKey
 	return notificationchannels.New(notificationchannels.Deps{
 		Pool: pool, Repo: notificationrepo.NewChannels(), Keys: keys, MAC: mac,
 		Codes: notificationcache.NewCodes(rdb), Attempts: limiter, Members: tenants, Providers: push.ChannelProviders(),
-		Clock: clk, Preferences: notificationrepo.NewPreferences(), Policies: notificationrepo.NewPolicies(),
+		VAPIDPublicKey: cfg.WebPush.VAPIDPublicKey, Clock: clk, Preferences: notificationrepo.NewPreferences(), Policies: notificationrepo.NewPolicies(),
 	}), nil
 }
 
@@ -1194,8 +1160,11 @@ func newPushProviders(cfg config.Config) (*notificationpush.Providers, error) {
 // 503 только его операции, каскада нет.
 func newNotificationPort(cfg config.Config, pool *pg.Pool, ch *notificationchannels.Manager,
 	prefs *notificationpreferences.Service) (notificationport.Notifications, func(), error) {
-	if addr := cfg.Services.Notifications; addr != "" {
-		client, closeConn, err := notificationgrpc.Dial(addr, cfg.GRPC)
+	if notificationsRemote(cfg) {
+		if cfg.Bus.Driver != kafkaDriver {
+			return nil, nil, errNotificationsNeedKafka
+		}
+		client, closeConn, err := notificationgrpc.Dial(cfg.Services.Notifications, cfg.GRPC)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1213,14 +1182,10 @@ func newGRPCServer(cfg config.Config, tenants tenantport.Tenant, logger *slog.Lo
 	return GRPCServer{s}
 }
 
-// newNotificationMembers — подписка модуля Notifications на
-// tenant.member.changed (R0.8.1): канал EMAIL нового участника, отзыв
-// каналов исключённого. Подписка регистрируется до запуска шины.
-func newNotificationMembers(ch *notificationchannels.Manager, bus EventBus,
-	logger *slog.Logger) (*notificationbus.Members, error) {
-	consumer := notificationbus.NewMembers(ch, logger)
-	if err := bus.Subscribe(consumer.Subscription()); err != nil {
-		return nil, err
+// newNotificationMembers — каналы участников (assembly.Members).
+func newNotificationMembers(cfg config.Config, d notificationassembly.Deps) (*notificationbus.Members, error) {
+	if notificationsRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	return consumer, nil
+	return notificationassembly.Members(d)
 }

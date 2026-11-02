@@ -114,6 +114,26 @@ extraScrapeConfigs: |
         target_label: pod
       - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
         target_label: rollouts_pod_template_hash
+  # Выделенные сервисы (R2.5.2): поды Rollout сервиса в его пространстве
+  # имён. С выделением Notifications показатели доставки и потребителей шины
+  # отдаёт сервис, а не монолит. Отдельное задание, а не alveola:
+  # up{job="alveola"} — доступность монолита (slo.rules), target_info того
+  # задания — его выпуски (releases.rules), а у сервиса своя версия.
+  - job_name: alveola-services
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [notifications]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_annotation_prometheus_io_scrape, __meta_kubernetes_pod_container_port_name]
+        regex: notification;true;ops
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+      - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
+        target_label: rollouts_pod_template_hash
   # Брокер: счётчик правила telemetry_received (deploy/emqx/emqx.conf). С
   # кластером (R2.3.1) опрашивается каждый узел, а не Service: счётчик у
   # каждого узла свой, правила их суммируют, а опрос через Service попадал бы

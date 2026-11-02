@@ -71,6 +71,11 @@ type Notifications interface {
 	// организации уже есть действующие push-каналы (подписки до
 	// появления выключателя).
 	GetPushPolicy(ctx context.Context, req GetPushPolicyRequest) (GetPushPolicyResponse, error)
+	// GetPushConfig — параметры подписки на push (R0.8.6, R2.7.3; с R2.5.2
+	// — RPC модуля, Gateway их не хранит): подключённые провайдеры,
+	// публичный ключ VAPID, действующий текст предупреждения о
+	// трансграничной передаче и разрешение владельца организации.
+	GetPushConfig(ctx context.Context, req GetPushConfigRequest) (GetPushConfigResponse, error)
 	// SetPushPolicy включает либо выключает push в организации (только
 	// владелец — право проверяет Gateway). Включение — только с версией
 	// предупреждения владельцу OwnerPushNoticeVersion, иначе
@@ -341,6 +346,32 @@ type PushPolicy struct {
 	// не менялась.
 	ChangedBy uuid.UUID
 	ChangedAt time.Time
+	// OwnerNotice — действующий текст предупреждения владельцу.
+	OwnerNotice PushNotice
+}
+
+// PushNotice — alveola.notifications.v1.PushNotice: текст предупреждения
+// и его версия.
+type PushNotice struct {
+	Version string
+	Text    string
+}
+
+// GetPushConfigRequest — alveola.notifications.v1.GetPushConfigRequest.
+type GetPushConfigRequest struct {
+	TenantID uuid.UUID
+}
+
+// GetPushConfigResponse — alveola.notifications.v1.GetPushConfigResponse.
+type GetPushConfigResponse struct {
+	// Providers — подключённые провайдеры; порядок не значим.
+	Providers []PushProvider
+	// VAPIDPublicKey — публичный ключ сервера приложения Web Push; пусто
+	// — Web Push выключен.
+	VAPIDPublicKey    string
+	CrossBorderNotice PushNotice
+	// OrganizationEnabled — владелец разрешил push (PushPolicy.Enabled).
+	OrganizationEnabled bool
 }
 
 // GetPushPolicyRequest — alveola.notifications.v1.GetPushPolicyRequest.

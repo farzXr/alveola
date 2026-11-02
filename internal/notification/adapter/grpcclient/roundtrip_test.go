@@ -103,6 +103,10 @@ func (e *echo) VerifyContactChannel(_ context.Context, r port.VerifyContactChann
 	return respond[port.VerifyContactChannelRequest, port.VerifyContactChannelResponse](e, r)
 }
 
+func (e *echo) GetPushConfig(_ context.Context, r port.GetPushConfigRequest) (port.GetPushConfigResponse, error) {
+	return respond[port.GetPushConfigRequest, port.GetPushConfigResponse](e, r)
+}
+
 func (e *echo) ListContactChannels(_ context.Context, r port.ListContactChannelsRequest) (port.ListContactChannelsResponse, error) {
 	return respond[port.ListContactChannelsRequest, port.ListContactChannelsResponse](e, r)
 }

@@ -57,8 +57,8 @@ func (s *Server) UpdatePushPolicy(ctx context.Context, req api.UpdatePushPolicyR
 // предупреждения владельцу.
 func pushPolicy(p notificationport.PushPolicy) api.PushPolicy {
 	out := api.PushPolicy{Enabled: p.Enabled, Decided: p.Decided}
-	out.OwnerNotice.Version = notificationport.OwnerPushNoticeVersion
-	out.OwnerNotice.Text = notificationport.OwnerPushNoticeText
+	out.OwnerNotice.Version = p.OwnerNotice.Version
+	out.OwnerNotice.Text = p.OwnerNotice.Text
 	if p.AcceptedNoticeVersion != "" {
 		v := p.AcceptedNoticeVersion
 		out.AcceptedNoticeVersion = &v

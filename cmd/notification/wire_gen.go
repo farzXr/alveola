@@ -7,6 +7,7 @@
 package main
 
 import (
+	"alveola/internal/notification/adapter/assembly"
 	"alveola/internal/notification/adapter/push"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto/keystore"
@@ -82,13 +83,76 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*svc.App, func(), er
 		cleanup()
 		return nil, nil, err
 	}
+	cipher, err := newCipher(cfg)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	failedMessages, err := newDeadLetters(pool, cipher, clock)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	bus, err := newBus(cfg, pool, clock, failedMessages, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	jobs, cleanup5, err := newJobs(cfg, pool, logger)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	adapter, err := assembly.NewEmail(cfg, clock)
+	if err != nil {
+		cleanup5()
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	authorizer, err := newAuthorizer(cfg, telemetry)
+	if err != nil {
+		cleanup5()
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	deps := newAssembly(pool, bus, jobs, adapter, providers, manager, service, client, authorizer, cipher, clock, telemetry)
+	mainConsumers, err := newConsumers(deps)
+	if err != nil {
+		cleanup5()
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	v := newWorkers(mainConsumers, bus, jobs)
 	app := &svc.App{
-		Logger: logger,
-		Health: health,
-		Ops:    server,
-		GRPC:   grpcxServer,
+		Logger:  logger,
+		Health:  health,
+		Ops:     server,
+		GRPC:    grpcxServer,
+		Workers: v,
 	}
 	return app, func() {
+		cleanup5()
 		cleanup4()
 		cleanup3()
 		cleanup2()
