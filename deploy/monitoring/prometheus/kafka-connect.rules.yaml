@@ -12,16 +12,34 @@
 # AL-INGEST-LAG: отставание группы конвейера приёма выше 1000 сообщений
 # (раздел 10). for: 5m — короткий всплеск после перезапуска реплик конвейер
 # догоняет сам.
+#
+# AL-KAFKA-METRICS: метрик шины нет, хотя шина развёрнута. Сравнение с порогом
+# над пустым набором пусто, поэтому AL-INGEST-LAG при пропаже цели молчит, а
+# пропажа цели снимает ряды сразу (маркер устаревания), значит и up той цели:
+# проверять надо наличие рядов, а не значение. Признак развёртывания берётся из
+# kube-state-metrics: сам экспортёр о своём отсутствии сообщить не может.
+#   первая ветвь — экспортёр не видит telemetry.raw.v1: цели нет, опрос отказал,
+#     экспортёр потерял связь с кластером или кластер недоступен;
+#   вторая ветвь — смещение есть и больше нуля, а ряда отставания группы нет:
+#     экспортёр отдаёт ряд, только если группа фиксировала смещения, поэтому на
+#     пустом топике свежего стенда условие ложно.
+# for: 5m покрывает перекат экспортёра и первое чтение группы. AL-CONNECT-STATE
+# берёт тот же признак: при пропаже и экспортёра, и воркеров смещения для
+# сравнения уже нет.
 groups:
   - name: alveola-kafka-connect
     interval: 1m
     rules:
+      - record: alveola:kafka_bus:deployed
+        expr: |
+          count(kube_deployment_created{namespace="telemetry",deployment="alveola-kafka-exporter"}) > 0
+            or count(kafka_topic_partition_current_offset{topic="telemetry.raw.v1"}) > 0
       - alert: AL-CONNECT-STATE
         expr: |
           sum(kafka_connect_connector_status{status!="running"}) > 0
             or sum(kafka_connect_connector_task_status{status!="running"}) > 0
             or (
-              count(kafka_topic_partition_current_offset{topic="telemetry.raw.v1"}) > 0
+              alveola:kafka_bus:deployed
                 unless on () count(kafka_connect_connector_task_status{status="running"}) > 0
             )
         for: 2m
@@ -48,3 +66,24 @@ groups:
             Группа telemetry.ingestion отстаёт на {{ $value }} сообщений (порог
             1000): показания доходят до правил и истории с задержкой.
           runbook: 13-runbook.md, 4.20 «Отставание конвейера приёма»
+      - alert: AL-KAFKA-METRICS
+        expr: |
+          (
+            alveola:kafka_bus:deployed
+              unless on () count(kafka_topic_partition_current_offset{topic="telemetry.raw.v1"}) > 0
+          )
+          or (
+            sum(kafka_topic_partition_current_offset{topic="telemetry.raw.v1"}) > 0
+              unless on () count(kafka_consumergroup_lag{consumergroup="telemetry.ingestion",topic="telemetry.raw.v1"}) > 0
+          )
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Нет метрик шины Kafka
+          description: >-
+            Шина развёрнута, а смещения telemetry.raw.v1 или отставания группы
+            telemetry.ingestion в Prometheus нет: AL-INGEST-LAG молчит и
+            отставание не видно. Причина — экспортёр, его опрос или сам кластер
+            Kafka.
+          runbook: 13-runbook.md, 4.51 «Нет метрик шины Kafka»

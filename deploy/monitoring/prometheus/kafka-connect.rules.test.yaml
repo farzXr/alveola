@@ -131,3 +131,164 @@ tests:
       - eval_time: 15m
         alertname: AL-INGEST-LAG
         exp_alerts: []
+
+  # Экспортёр исчез вместе с воркерами: рядов нет ни у него, ни у моста, а
+  # kube-state-metrics показывает, что шина развёрнута. Прежнее правило молчало.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_created{namespace="telemetry",deployment="alveola-kafka-exporter"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Нет метрик шины Kafka
+              description: 'Шина развёрнута, а смещения telemetry.raw.v1 или отставания группы telemetry.ingestion в Prometheus нет: AL-INGEST-LAG молчит и отставание не видно. Причина — экспортёр, его опрос или сам кластер Kafka.'
+              runbook: 13-runbook.md, 4.51 «Нет метрик шины Kafka»
+      - eval_time: 6m
+        alertname: AL-CONNECT-STATE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: degraded
+              incident_severity: sev1
+            exp_annotations:
+              summary: Коннектор MQTT → Kafka не работает
+              description: 'Коннектор или его задача не в состоянии RUNNING, либо нет ни одной работающей задачи: показания не доходят до шины, а потеря на мосту непереигрываема (NFR-REL-1).'
+              runbook: "13-runbook.md, 4.7 «Kafka Connect: отказ воркера»"
+              public_summary: Приём показаний устройств нарушен. Ведутся работы по восстановлению.
+
+  # Цель экспортёра пропала посреди работы: ряды обрываются на 5-й минуте, в
+  # этот момент AL-INGEST-LAG уже сравнивать не с чем.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_created{namespace="telemetry",deployment="alveola-kafka-exporter"}'
+        values: '1x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '100+100x5 stale'
+      - series: 'kafka_consumergroup_lag{consumergroup="telemetry.ingestion",topic="telemetry.raw.v1",partition="0"}'
+        values: '5000x5 stale'
+      - series: 'kafka_connect_connector_task_status{connector="mqtt-bridge",task="0",status="running"}'
+        values: '1x20'
+      - series: 'kafka_connect_connector_status{connector="mqtt-bridge",status="running"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Нет метрик шины Kafka
+              description: 'Шина развёрнута, а смещения telemetry.raw.v1 или отставания группы telemetry.ingestion в Prometheus нет: AL-INGEST-LAG молчит и отставание не видно. Причина — экспортёр, его опрос или сам кластер Kafka.'
+              runbook: 13-runbook.md, 4.51 «Нет метрик шины Kafka»
+      - eval_time: 12m
+        alertname: AL-INGEST-LAG
+        exp_alerts: []
+
+  # Смещение есть, ряда группы нет: экспортёр работает, а группа пропала.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_created{namespace="telemetry",deployment="alveola-kafka-exporter"}'
+        values: '1x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '100+100x20'
+      - series: 'kafka_connect_connector_task_status{connector="mqtt-bridge",task="0",status="running"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Нет метрик шины Kafka
+              description: 'Шина развёрнута, а смещения telemetry.raw.v1 или отставания группы telemetry.ingestion в Prometheus нет: AL-INGEST-LAG молчит и отставание не видно. Причина — экспортёр, его опрос или сам кластер Kafka.'
+              runbook: 13-runbook.md, 4.51 «Нет метрик шины Kafka»
+
+  # Ряд отставания есть только у чужой группы: группа конвейера всё равно пропала.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_created{namespace="telemetry",deployment="alveola-kafka-exporter"}'
+        values: '1x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '100+100x20'
+      - series: 'kafka_consumergroup_lag{consumergroup="other",topic="telemetry.raw.v1",partition="0"}'
+        values: '0x20'
+      - series: 'kafka_connect_connector_task_status{connector="mqtt-bridge",task="0",status="running"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: Нет метрик шины Kafka
+              description: 'Шина развёрнута, а смещения telemetry.raw.v1 или отставания группы telemetry.ingestion в Prometheus нет: AL-INGEST-LAG молчит и отставание не видно. Причина — экспортёр, его опрос или сам кластер Kafka.'
+              runbook: 13-runbook.md, 4.51 «Нет метрик шины Kafka»
+
+  # Пустой топик свежего кластера: группа ещё ничего не фиксировала, ряда
+  # отставания быть не может, это не инцидент.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_created{namespace="telemetry",deployment="alveola-kafka-exporter"}'
+        values: '1x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '0x20'
+      - series: 'kafka_connect_connector_task_status{connector="mqtt-bridge",task="0",status="running"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts: []
+
+  # Воркеры пропали, экспортёр на месте и группа видна: только AL-CONNECT-STATE.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_created{namespace="telemetry",deployment="alveola-kafka-exporter"}'
+        values: '1x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '100+100x20'
+      - series: 'kafka_consumergroup_lag{consumergroup="telemetry.ingestion",topic="telemetry.raw.v1",partition="0"}'
+        values: '0x20'
+      - series: 'kafka_connect_connector_task_status{connector="mqtt-bridge",task="0",status="running"}'
+        values: '1x5 stale'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AL-CONNECT-STATE
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              status_page: degraded
+              incident_severity: sev1
+            exp_annotations:
+              summary: Коннектор MQTT → Kafka не работает
+              description: 'Коннектор или его задача не в состоянии RUNNING, либо нет ни одной работающей задачи: показания не доходят до шины, а потеря на мосту непереигрываема (NFR-REL-1).'
+              runbook: "13-runbook.md, 4.7 «Kafka Connect: отказ воркера»"
+              public_summary: Приём показаний устройств нарушен. Ведутся работы по восстановлению.
+
+  # R0–R1: Kafka нет и в кластере, рядов нет: не инцидент.
+  - interval: 1m
+    input_series:
+      - series: 'kube_deployment_created{namespace="gateway",deployment="alveola"}'
+        values: '1x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-KAFKA-METRICS
+        exp_alerts: []
