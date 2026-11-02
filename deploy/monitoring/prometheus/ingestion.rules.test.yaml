@@ -208,3 +208,32 @@ tests:
         exp_samples:
           - labels: 'alveola:telemetry_loss:ratio5m'
             value: 0.1
+
+  # Три узла брокера (R2.3.1): счётчик правила у каждого свой, правило суммирует.
+  # Узел emqx-1 перезапускается на 10-й минуте, счётчик сбрасывается: increase()
+  # по каждому узлу это учитывает, ложной потери нет.
+  - interval: 1m
+    input_series:
+      - series: 'emqx_rule_matched{id="telemetry_received",pod="emqx-0"}'
+        values: '0+1000x20'
+      - series: 'emqx_rule_matched{id="telemetry_received",pod="emqx-1"}'
+        values: '0+1000x9 0+1000x10'
+      - series: 'emqx_rule_matched{id="telemetry_received",pod="emqx-2"}'
+        values: '0+1000x20'
+      - series: 'kafka_topic_partition_current_offset{topic="telemetry.raw.v1",partition="0"}'
+        values: '0+3000x20'
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: AL-INGEST-LOSS
+        exp_alerts: []
+    promql_expr_test:
+      - expr: alveola:telemetry_broker_accepted:increase5m
+        eval_time: 15m
+        exp_samples:
+          - labels: 'alveola:telemetry_broker_accepted:increase5m'
+            value: 15000
+      - expr: alveola:telemetry_loss:ratio5m
+        eval_time: 15m
+        exp_samples:
+          - labels: 'alveola:telemetry_loss:ratio5m'
+            value: 0

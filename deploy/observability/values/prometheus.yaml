@@ -114,16 +114,40 @@ extraScrapeConfigs: |
         target_label: pod
       - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
         target_label: rollouts_pod_template_hash
-  # Брокер: счётчик правила telemetry_received (deploy/emqx/emqx.conf).
+  # Брокер: счётчик правила telemetry_received (deploy/emqx/emqx.conf). С
+  # кластером (R2.3.1) опрашивается каждый узел, а не Service: счётчик у
+  # каждого узла свой, правила их суммируют, а опрос через Service попадал бы
+  # на случайный узел, и increase() видел бы сброс при каждом переходе.
   - job_name: emqx
     metrics_path: /api/v5/prometheus/data_integration
-    static_configs:
-      - targets: ["emqx.devices.svc:18083"]
-  # Счётчики брокера: подключения и вытеснения сессий (AL-DEVICE-DUP).
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [devices]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: emqx;dashboard
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
+  # Счётчики брокера: подключения и вытеснения сессий (AL-DEVICE-DUP), тоже
+  # с каждого узла.
   - job_name: emqx-stats
     metrics_path: /api/v5/prometheus/stats
-    static_configs:
-      - targets: ["emqx.devices.svc:18083"]
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [devices]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: emqx;dashboard
+        action: keep
+      - source_labels: [__meta_kubernetes_namespace]
+        target_label: namespace
+      - source_labels: [__meta_kubernetes_pod_name]
+        target_label: pod
   # PostgreSQL: менеджер экземпляра CloudNativePG, порт metrics (9187).
   - job_name: cnpg
     kubernetes_sd_configs:
