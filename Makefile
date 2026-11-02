@@ -367,7 +367,7 @@ gen-check: gen ## Сгенерированный код совпадает с к
 # --- Шаг 1. Lint -------------------------------------------------------
 
 .PHONY: lint
-lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-tofu lint-alerts lint-dashboards lint-policy lint-localization ## Шаг 1: все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-tofu lint-alerts lint-scrape lint-dashboards lint-policy lint-localization ## Шаг 1: все статические проверки
 
 # Линтер в GOPATH/bin, оставшийся от прежней версии (обновление версии
 # в этом файле не переустанавливает его), даёт ложные typecheck: 2.13.2
@@ -494,6 +494,16 @@ lint-alerts: ## Правила Prometheus: синтаксис и модульн�
 		alertname=AL-SLO-BUDGET severity=warning slo=api-latency-p95
 	$(AMTOOL) config routes test --config.file=$(ALERTMANAGER_CONFIG) --verify.receivers=alveola-status,tickets \
 		alertname=AL-GW-LAT severity=warning status_page=degraded incident_severity=sev3
+
+.PHONY: lint-scrape
+lint-scrape: ## Метрика правила → задание опроса → разрешение в сетевых политиках (статическая сверка, тесты скрипта)
+	@rm -rf $(DIST_DIR)/scrape && mkdir -p $(DIST_DIR)/scrape
+	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-staging.yaml \
+		--set image.tag=lint > $(DIST_DIR)/scrape/alveola.yaml
+	$(HELM) template kafka-connect deploy/helm/kafka-connect -n telemetry \
+		-f deploy/helm/kafka-connect/values-staging.yaml > $(DIST_DIR)/scrape/kafka-connect.yaml
+	python3 scripts/test-check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml
+	python3 scripts/check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml
 
 .PHONY: lint-dashboards
 lint-dashboards: ## Дашборды Grafana и выражения правил: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил
