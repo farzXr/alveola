@@ -24,6 +24,7 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/crypto/pgkeys"
+	"alveola/internal/platform/grpcx"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/pg"
@@ -313,6 +314,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 		SchedulerJobs:    schedulerJobs,
 		Recovery:         newRecovery(cfg, kc, tel.Logger),
 		Runtime:          runtime,
+		GRPC:             GRPCServer{grpcx.NewServer(cfg.GRPC, tel.Logger)},
 		Public:           PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, public, cfg.HTTP, tel.Logger)},
 		Support:          support,
 		Ops:              newOpsServer(cfg, tel, health, pw, hook, Provisioning{}, runtime, newPlatformHealth(cfg, pool, newClock())),

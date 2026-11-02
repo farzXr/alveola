@@ -900,6 +900,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервис Notifications (R2.5.1): ключи организаций.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: external-secrets
@@ -1128,6 +1135,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервис Notifications (R2.5.1): свой пользователь базы.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
         # Реплики между собой (prod: instances > 1).
         - podSelector:
             matchLabels:
@@ -1279,6 +1293,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервис Notifications (R2.5.1): коды подтверждения каналов.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: notification
       ports:
         - port: 6379
         - port: 26379

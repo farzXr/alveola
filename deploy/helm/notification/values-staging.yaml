@@ -1,0 +1,9 @@
+# Окружение staging (R2.5.1). Выкат — приложение ArgoCD notification
+# (deploy/argocd/staging/notification.yaml).
+podAntiAffinity: preferred
+
+config:
+  app:
+    env: staging
+  log:
+    level: debug

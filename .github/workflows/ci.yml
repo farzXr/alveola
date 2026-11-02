@@ -399,6 +399,52 @@ jobs:
       - name: Проверка подписи (как политика допуска)
         run: make verify-image
 
+  publish-service:
+    name: Образ сервиса ${{ matrix.service }}
+    # Выделенные сервисы (R2.5.1): образ из Dockerfile.service с теми же
+    # проверками, что у образа монолита, и подписью для политики допуска.
+    # Версия — своя у каждого сервиса (appVersion чарта), тег — SHA коммита.
+    if: github.event_name == 'push'
+    needs: [publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [notification]
+    env:
+      IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/${{ matrix.service }}
+      IMAGE_TAG: ${{ github.sha }}
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make tool-syft tool-trivy tool-cosign
+      - name: Вход в реестр
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ secrets.REGISTRY_URL }}
+          username: ${{ secrets.REGISTRY_USERNAME }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+      - name: Сборка и проверка образа
+        run: make build-service sbom sec-image
+      - name: docker push
+        run: make push-service
+      - name: Дайджест образа
+        run: |
+          ref="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$IMAGE_TAG")"
+          digest="${ref##*@}"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "дайджест не прочитан: $ref"; exit 1; }
+          echo "IMAGE_DIGEST=$digest" >> "$GITHUB_ENV"
+      - name: Подпись образа и перечня состава (cosign keyless)
+        run: make sign attest-sbom
+      - name: Проверка подписи (как политика допуска)
+        run: make verify-image
+
   deploy-staging:
     name: Выкат в staging
     # Автоматически при слиянии в main (11-cicd-and-environments.md,
@@ -445,6 +491,41 @@ jobs:
         run: kubectl auth whoami
       - name: Выкат через ArgoCD
         run: make deploy-staging
+
+  deploy-staging-service:
+    name: Выкат сервиса ${{ matrix.service }} в staging
+    # Своё приложение ArgoCD и свой тег (R2.5.1): отказ выката сервиса не
+    # останавливает монолит, и наоборот.
+    if: github.event_name == 'push'
+    needs: [publish-service]
+    runs-on: ubuntu-24.04
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        service: [notification]
+    concurrency:
+      group: deploy-staging-${{ matrix.service }}
+      cancel-in-progress: false
+    env:
+      IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/${{ matrix.service }}
+      IMAGE_TAG: ${{ github.sha }}
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: kubeconfig staging (OIDC задания)
+        env:
+          KUBE_API_SERVER: ${{ vars.KUBE_API_SERVER }}
+          KUBE_CA_DATA: ${{ vars.KUBE_CA_DATA }}
+          KUBE_OIDC_AUDIENCE: ${{ vars.KUBE_OIDC_AUDIENCE }}
+        run: |
+          scripts/ci-kubeconfig.sh "$RUNNER_TEMP/kube/config"
+          echo "KUBECONFIG=$RUNNER_TEMP/kube/config" >> "$GITHUB_ENV"
+      - name: Выкат через ArgoCD
+        run: make deploy-service
 
   e2e-staging:
     name: E2E в staging

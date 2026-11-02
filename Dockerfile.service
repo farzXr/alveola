@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+#
+# Образ выделенного сервиса (R2.5.1): те же правила, что у образа платформы
+# (Dockerfile): статический бинарь без CGO в distroless static, от
+# непривилегированного пользователя, точный выпуск Go. Без веб-клиента.
+# Какой сервис — аргумент SERVICE (каталог cmd/<сервис>).
+FROM --platform=$BUILDPLATFORM golang:1.27.3 AS build
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
+
+COPY . .
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+ARG VERSION=dev
+ARG SERVICE
+
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    test -n "$SERVICE" && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
+        -o /out/service ./cmd/$SERVICE
+
+FROM gcr.io/distroless/static-debian12:nonroot
+
+COPY --from=build /out/service /service
+
+USER nonroot:nonroot
+
+ENTRYPOINT ["/service"]

@@ -16,6 +16,7 @@ import (
 	"alveola/internal/identity/app/recovery"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
 	notificationbus "alveola/internal/notification/adapter/bus"
+	"alveola/internal/platform/grpcx"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/pg"
@@ -37,6 +38,9 @@ type ConsoleSessions struct{ *session.Manager }
 
 // OpsServer — служебный слушатель: зонды и метрики (http.ops_addr).
 type OpsServer struct{ *httpx.Server }
+
+// GRPCServer — слушатель gRPC для выделенных сервисов (grpc.addr, R2.5.1).
+type GRPCServer struct{ *grpcx.Server }
 
 // TenantJobs — очередь заданий модуля tenant (схема tenants, R0.4.4).
 // Свой тип: очереди модулей — отдельные клиенты river, и Wire различает
@@ -147,7 +151,10 @@ type App struct {
 	// R1.1.5): цикл обновления списка отзыва; выключен без
 	// provisioning.addr.
 	Provisioning Provisioning
-	Ops          OpsServer
+	// GRPC — контракты модулей монолита для выделенных сервисов (R2.5.1);
+	// выключен без grpc.addr.
+	GRPC GRPCServer
+	Ops  OpsServer
 }
 
 // Run выполняет компоненты приложения до отмены ctx или до отказа
@@ -156,8 +163,9 @@ type App struct {
 // Порядок остановки:
 //  1. снимается готовность (/readyz → 503), чтобы балансировщик
 //     перестал направлять новые запросы;
-//  2. клиентский слушатель, слушатель поддержки и точка входа устройств
-//     перестают принимать соединения и дожидаются запросов в полёте;
+//  2. клиентский слушатель, слушатель поддержки, точка входа устройств и
+//     слушатель gRPC перестают принимать соединения и дожидаются запросов
+//     в полёте;
 //  3. служебный слушатель останавливается последним: пока идут запросы,
 //     метрики и зонды должны оставаться доступными.
 func (a *App) Run(ctx context.Context) error {
@@ -217,6 +225,7 @@ func (a *App) Run(ctx context.Context) error {
 	business.Go(func() error { return a.Public.Serve(bctx) })
 	business.Go(func() error { return a.Support.Serve(bctx) })
 	business.Go(func() error { return a.Device.Serve(bctx) })
+	business.Go(func() error { return a.GRPC.Serve(bctx) })
 	g.Go(func() error {
 		err := business.Wait()
 		stopOps()

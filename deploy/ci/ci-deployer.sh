@@ -233,7 +233,7 @@ metadata:
 rules:
   - apiGroups: [argoproj.io]
     resources: [applications]
-    resourceNames: [alveola]
+    resourceNames: [alveola, notification]
     verbs: [get, watch, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

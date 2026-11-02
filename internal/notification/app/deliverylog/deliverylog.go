@@ -123,8 +123,8 @@ func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataR
 		return port.PurgeTenantDataResponse{}, apperr.New(apperr.Invalid, "notifications: не задана организация")
 	}
 	var out port.PurgeTenantDataResponse
-	// И-13 tenant-isolation.md: удаление данных организации по заявке.
-	err := s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) (err error) {
+	// И-16 tenant-isolation.md: удаление данных организации по заявке.
+	err := s.pool.InSystemTenantTx(ctx, pg.RoleNotificationsEraser, req.TenantID, func(tx pgx.Tx) (err error) {
 		out.DeletedDeliveries, out.DeletedChannels, err = s.reader.PurgeTenant(ctx, tx)
 		return err
 	})

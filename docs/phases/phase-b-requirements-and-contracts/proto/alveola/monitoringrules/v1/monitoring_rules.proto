@@ -148,13 +148,15 @@ message CreateRuleRequest {
   // различаются (ThresholdRule, FR-21a): 0 — гистерезис ровно на пороге,
   // срабатывание на первом показании, без напоминаний; не задано —
   // умолчание. Добавить optional к существующим полям buf breaking не
-  // позволяет («changed cardinality»), поэтому порт модуля на R0 —
-  // указатели, а REST передаёт «не задано» значением null. Совместимое
-  // исправление (новые поля с присутствием, 6–8 — deprecated) выбирается
-  // в R2.5.1, до выделения сервиса (R2.5.4).
-  double hysteresis_value = 6;
-  int32 for_duration_sec = 7;
-  int32 repeat_interval_sec = 8;
+  // позволяет («changed cardinality»), поэтому вызывающий по gRPC задаёт
+  // значения новыми полями 14–16 с присутствием (R2.5.1, сверка R0.10.6
+  // G5-07). Сервер читает новое поле, а без него — прежнее, считая 0
+  // незаданным значением: до выделения Monitoring & Rules (R2.5.4) у
+  // прежних полей нет ни одного вызывающего по сети, а 0 от старого
+  // клиента означал именно «не задано».
+  double hysteresis_value = 6 [deprecated = true];
+  int32 for_duration_sec = 7 [deprecated = true];
+  int32 repeat_interval_sec = 8 [deprecated = true];
   // SEVERITY_UNSPECIFIED — WARNING: предупреждение — середина шкалы, не
   // будящая дежурного ночью и не теряющаяся среди информационных.
   alveola.common.v1.Severity severity = 9;
@@ -191,6 +193,16 @@ message CreateRuleRequest {
   // Пользователь, создающий правило, — субъект записи журнала действий
   // организации (FR-35a, R2.7.1); пусто — запись не ведётся.
   string created_by_user_id = 13;
+
+  // Значение возврата: не задано — умолчание по оператору
+  // (ThresholdRule.hysteresis_value), 0 — ровно на пороге (G5-07).
+  optional double hysteresis_override = 14;
+  // Длительность нарушения: не задано — 60 с, 0 — срабатывание на первом
+  // показании (ThresholdRule.for_duration_sec).
+  optional int32 for_duration_override_sec = 15;
+  // Период напоминания: не задано — 900 с, 0 — без напоминаний
+  // (ThresholdRule.repeat_interval_sec).
+  optional int32 repeat_interval_override_sec = 16;
 }
 
 message UpdateRuleRequest {

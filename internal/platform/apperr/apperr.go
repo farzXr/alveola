@@ -351,3 +351,16 @@ func ViolationsOf(err error) []Violation {
 func Is(err error, kind Kind) bool {
 	return err != nil && KindOf(err) == kind
 }
+
+// KindByName — вид по имени таблицы (Kind.String): вид ошибки переносится
+// через границу процесса именем, потому что порядок значений Kind не
+// контракт (R2.5.1). false — имя неизвестно: вызываемый сервис новее и
+// ввёл вид, которого здесь нет.
+func KindByName(name string) (Kind, bool) {
+	for k := range kinds {
+		if kinds[k].name == name {
+			return Kind(k), true // #nosec G115 -- индекс таблицы меньше 256
+		}
+	}
+	return Internal, false
+}

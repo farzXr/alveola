@@ -80,6 +80,7 @@ import (
 	notificationbus "alveola/internal/notification/adapter/bus"
 	notificationcache "alveola/internal/notification/adapter/cache"
 	notificationemail "alveola/internal/notification/adapter/email"
+	notificationgrpc "alveola/internal/notification/adapter/grpcclient"
 	notificationjobs "alveola/internal/notification/adapter/jobs"
 	notificationpush "alveola/internal/notification/adapter/push"
 	notificationrepo "alveola/internal/notification/adapter/repo"
@@ -101,17 +102,18 @@ import (
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/crypto"
 	"alveola/internal/platform/crypto/baokeys"
-	"alveola/internal/platform/crypto/pgkeys"
+	"alveola/internal/platform/crypto/keystore"
 	"alveola/internal/platform/flags"
+	"alveola/internal/platform/grpcx"
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
 	"alveola/internal/platform/msgbus/kafka"
-	"alveola/internal/platform/openbao"
 	"alveola/internal/platform/otel"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/ratelimit"
+	"alveola/internal/platform/redisx"
 	schedulerbus "alveola/internal/scheduler/adapter/bus"
 	schedulerretention "alveola/internal/scheduler/app/retention"
 	"alveola/internal/telemetry/aggregation/adapter/chquery"
@@ -128,6 +130,7 @@ import (
 	"alveola/internal/telemetry/ingestion/adapter/rawkafka"
 	"alveola/internal/telemetry/ingestion/app/pipeline"
 	"alveola/internal/telemetry/ingestion/app/validate"
+	tenantgrpc "alveola/internal/tenant/adapter/grpcin"
 	tenantjobs "alveola/internal/tenant/adapter/jobs"
 	tenantapp "alveola/internal/tenant/app"
 	tenantdomain "alveola/internal/tenant/domain"
@@ -259,25 +262,9 @@ func newRuleRegistry(pool *pg.Pool, clk clock.Clock) *monitoringapp.Service {
 // идемпотентности. Входит в проверку готовности: без хранилища сессий
 // веб-клиент не обслуживается.
 func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, func()) {
-	c := redisClient(cfg.Redis)
+	c := redisx.New(cfg.Redis)
 	health.AddCheck("redis", func(ctx context.Context) error { return c.Ping(ctx).Err() })
 	return c, func() { _ = c.Close() } //nolint:errcheck // закрытие при остановке процесса
-}
-
-// redisClient — клиент одного узла либо, при заданном redis.master_name,
-// клиент Sentinel (R2.1.4; 13a-technology-stack.md, раздел 11.5): адрес
-// главной реплики — у Sentinel, после переключения клиент
-// переподключается к новой главной. Пароль Sentinel — тот же, что у
-// узлов Redis. Чтение с ведомых не включается: сессии и коды
-// подтверждения читаются сразу после записи, а репликация асинхронная.
-func redisClient(cfg config.Redis) redis.UniversalClient {
-	if cfg.MasterName != "" {
-		return redis.NewFailoverClient(&redis.FailoverOptions{
-			MasterName: cfg.MasterName, SentinelAddrs: cfg.SentinelAddrs,
-			SentinelPassword: cfg.Password.Reveal(), Password: cfg.Password.Reveal(), DB: cfg.DB,
-		})
-	}
-	return redis.NewClient(&redis.Options{Addr: cfg.Addr, Password: cfg.Password.Reveal(), DB: cfg.DB})
 }
 
 // newTenantModule — модуль tenant процесса serve (R0.4.3): публикатор
@@ -593,7 +580,7 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
 	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
 	links httpin.ExportLinks, prov Provisioning, health adminport.PlatformHealth,
-	activity adminport.ActivityLog, push *PushProviders) (PublicServer, error) {
+	activity adminport.ActivityLog, push *notificationpush.Providers) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
@@ -1099,7 +1086,7 @@ func newEmail(cfg config.Config, clk clock.Clock) (*notificationemail.Adapter, e
 // обратный запрос не кэширует). Каналы адресата — по его предпочтениям и
 // окну «Не беспокоить» (R1.6.4).
 func newNotifications(pool *pg.Pool, bus EventBus, q *NotificationJobs, sender *notificationemail.Adapter,
-	push *PushProviders, ch *notificationchannels.Manager, prefs *notificationpreferences.Service,
+	push *notificationpush.Providers, ch *notificationchannels.Manager, prefs *notificationpreferences.Service,
 	tenants tenantport.Tenant, az authz.Authorizer, clk clock.Clock, tel *otel.Telemetry) (*notificationbus.Consumer, error) {
 	senders := map[notificationdomain.Channel]notificationdelivery.Sender{notificationdomain.ChannelEmail: sender}
 	if d := push.Dispatcher(); d != nil {
@@ -1154,29 +1141,14 @@ func newNotificationSystem(pool *pg.Pool, bus EventBus, sender *notificationemai
 	return consumer, nil
 }
 
-// newTenantKeys — ключи организаций (R0.8.1): конвертное шифрование
-// персональных данных организации под мастер-ключом crypto.master_key;
-// обёрнутые ключи — platform.tenant_keys, при crypto.keystore = openbao
-// — OpenBao (R2.1.4).
+// newTenantKeys — ключи организаций (keystore.TenantKeys).
 func newTenantKeys(cfg config.Config, pool *pg.Pool, vault *baokeys.Store) (*crypto.TenantKeys, error) {
-	if vault != nil {
-		return crypto.TenantKeysFromConfig(cfg.Crypto, vault)
-	}
-	return crypto.TenantKeysFromConfig(cfg.Crypto, pgkeys.New(pool))
+	return keystore.TenantKeys(cfg, pool, vault)
 }
 
-// newKeyVault — ключи организаций в OpenBao (crypto.keystore = openbao,
-// R2.1.4; G5-19) с чтением ещё не перенесённых из platform.tenant_keys;
-// при postgres — nil.
+// newKeyVault — ключи организаций в OpenBao (keystore.Vault).
 func newKeyVault(cfg config.Config, pool *pg.Pool) (*baokeys.Store, error) {
-	if cfg.Crypto.KeyStore != "openbao" {
-		return nil, nil
-	}
-	c, err := openbao.New(cfg.OpenBao)
-	if err != nil {
-		return nil, err
-	}
-	return baokeys.New(c.KV(cfg.OpenBao.KeysMount), pgkeys.New(pool)), nil
+	return keystore.Vault(cfg, pool)
 }
 
 // newContactChannels — контактные каналы модуля Notifications (R0.8.1):
@@ -1188,7 +1160,7 @@ func newKeyVault(cfg config.Config, pool *pg.Pool) (*baokeys.Store, error) {
 // RuStore Push и FCM — R2.7.3); добавление push — по настройке push
 // организации (R2.7.3, EN-R2.7c).
 func newContactChannels(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKeys, rdb redis.UniversalClient,
-	limiter *ratelimit.Limiter, tenants tenantport.Tenant, push *PushProviders,
+	limiter *ratelimit.Limiter, tenants tenantport.Tenant, push *notificationpush.Providers,
 	clk clock.Clock) (*notificationchannels.Manager, error) {
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
 	if err != nil {
@@ -1208,105 +1180,37 @@ func newNotificationPreferences(pool *pg.Pool, clk clock.Clock) *notificationpre
 	return notificationpreferences.New(pool, notificationrepo.NewPreferences(), notificationrepo.NewChannels(), clk)
 }
 
-// PushProviders — подключённые провайдеры push модуля Notifications:
-// Web Push (R0.8.6) — канал веб-клиента и PWA; RuStore Push и FCM
-// (R2.7.3) — каналы приложения для Android. Выключенный конфигурацией
-// провайдер — nil: канал с ним добавить нельзя, оповещения идут
-// остальными каналами.
-type PushProviders struct {
-	WebPush *notificationpush.WebPush
-	RuStore *notificationpush.RuStore
-	FCM     *notificationpush.FCM
+// newPushProviders — подключённые провайдеры push модуля Notifications
+// (notificationpush.Providers).
+func newPushProviders(cfg config.Config) (*notificationpush.Providers, error) {
+	return notificationpush.NewProviders(cfg)
 }
 
-// newPushProviders — провайдеры по разделам webpush, rustore_push и fcm.
-// Ключи проверяются здесь, при запуске: пара VAPID, поля ключа
-// сервисного аккаунта FCM.
-func newPushProviders(cfg config.Config) (*PushProviders, error) {
-	var p PushProviders
-	wp, err := notificationpush.New(cfg.WebPush, notificationpush.Config{})
-	switch {
-	case err == nil:
-		p.WebPush = wp
-	case !errors.Is(err, notificationpush.ErrNotConfigured):
-		return nil, err
+// newNotificationPort — входящий порт модуля Notifications для Gateway и
+// планировщика: контактные каналы (R0.8.1), журнал доставки (R0.8.5) и
+// предпочтения (R1.6.4). При заданном services.notifications — клиент
+// выделенного сервиса (R2.5.1): вызывающие не меняются, порт зеркалит
+// .proto. Готовность монолита от сервиса не зависит: без него отвечают
+// 503 только его операции, каскада нет.
+func newNotificationPort(cfg config.Config, pool *pg.Pool, ch *notificationchannels.Manager,
+	prefs *notificationpreferences.Service) (notificationport.Notifications, func(), error) {
+	if addr := cfg.Services.Notifications; addr != "" {
+		client, closeConn, err := notificationgrpc.Dial(addr, cfg.GRPC)
+		if err != nil {
+			return nil, nil, err
+		}
+		return client, closeConn, nil
 	}
-	rs, err := notificationpush.NewRuStore(cfg.RuStorePush, nil)
-	switch {
-	case err == nil:
-		p.RuStore = rs
-	case !errors.Is(err, notificationpush.ErrRuStoreNotConfigured):
-		return nil, err
-	}
-	fcm, err := notificationpush.NewFCM(cfg.FCM, nil)
-	switch {
-	case err == nil:
-		p.FCM = fcm
-	case !errors.Is(err, notificationpush.ErrFCMNotConfigured):
-		return nil, err
-	}
-	return &p, nil
+	return notificationapp.New(ch, notificationdeliverylog.New(pool, notificationrepo.New()), prefs), func() {}, nil
 }
 
-// senders — подключённые провайдеры как отправители.
-func (p *PushProviders) senders() map[notificationdomain.PushProvider]notificationdelivery.Sender {
-	out := map[notificationdomain.PushProvider]notificationdelivery.Sender{}
-	if p.WebPush != nil {
-		out[notificationdomain.PushWebPush] = p.WebPush
-	}
-	if p.RuStore != nil {
-		out[notificationdomain.PushRuStore] = p.RuStore
-	}
-	if p.FCM != nil {
-		out[notificationdomain.PushFCM] = p.FCM
-	}
-	return out
-}
-
-// Dispatcher — отправитель канала push (10d/10); nil — ни одного
-// провайдера: канал push выключен.
-func (p *PushProviders) Dispatcher() *notificationpush.Dispatcher {
-	s := p.senders()
-	if len(s) == 0 {
-		return nil
-	}
-	return notificationpush.NewDispatcher(s)
-}
-
-// ChannelProviders — способы доставки канала push для менеджера
-// каналов: проверка адреса, маска, код подтверждения.
-func (p *PushProviders) ChannelProviders() map[notificationchannels.ProviderKey]notificationchannels.Provider {
-	out := map[notificationchannels.ProviderKey]notificationchannels.Provider{}
-	key := func(pp notificationdomain.PushProvider) notificationchannels.ProviderKey {
-		return notificationchannels.ProviderKey{Channel: notificationdomain.ChannelPush, Push: pp}
-	}
-	if p.WebPush != nil {
-		out[key(notificationdomain.PushWebPush)] = p.WebPush
-	}
-	if p.RuStore != nil {
-		out[key(notificationdomain.PushRuStore)] = p.RuStore
-	}
-	if p.FCM != nil {
-		out[key(notificationdomain.PushFCM)] = p.FCM
-	}
-	return out
-}
-
-// List — подключённые провайдеры (getPushConfig.providers).
-func (p *PushProviders) List() []notificationport.PushProvider {
-	out := []notificationport.PushProvider{}
-	for pp := range p.senders() {
-		out = append(out, pp)
-	}
-	return out
-}
-
-// newNotificationPort — входящий порт модуля Notifications для Gateway:
-// контактные каналы (R0.8.1), журнал доставки (R0.8.5) и предпочтения
-// (R1.6.4).
-func newNotificationPort(pool *pg.Pool, ch *notificationchannels.Manager,
-	prefs *notificationpreferences.Service) notificationport.Notifications {
-	return notificationapp.New(ch, notificationdeliverylog.New(pool, notificationrepo.New()), prefs)
+// newGRPCServer — слушатель gRPC монолита (grpc.addr, R2.5.1): контракты
+// модулей, оставшихся здесь, для выделенных сервисов. Без grpc.addr
+// выключен.
+func newGRPCServer(cfg config.Config, tenants tenantport.Tenant, logger *slog.Logger) GRPCServer {
+	s := grpcx.NewServer(cfg.GRPC, logger)
+	tenantgrpc.New(tenants).Register(s.Registrar())
+	return GRPCServer{s}
 }
 
 // newNotificationMembers — подписка модуля Notifications на

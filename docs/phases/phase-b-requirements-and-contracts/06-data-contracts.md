@@ -1,7 +1,7 @@
 # Data Contracts — Kafka-схемы, модель данных и определение AQI
 
 **Проект:** Alveola
-**Версия документа:** 1.9
+**Версия документа:** 1.10
 **Связанные документы:** SA (`docs/SA/`), `03-srs.md`, `13a-technology-stack.md`, `docs/diagrams/09-c4-container/09b-data-messaging-observability.puml`, `docs/diagrams/11-c4-code/00-cross-cutting/tenant-isolation.md`
 
 ---
@@ -198,7 +198,7 @@ NFR-PERF-4). Меньше 1 сообщения/с EMQX 5.8 не исполняе
 | `device.heartbeat.v1` | топик MQTT `devices/{device_id}/heartbeat` (раздел 3.3a) | Kafka Connect (MQTT Source, топик `devices/+/heartbeat`) | Device Runtime |
 | `device.status.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Monitoring & Rules |
 | `device.command.changed.v1` | `tenant_id` + `device_id` | Device Runtime | Device Identity (запрошенный и подтверждённый интервал в карточке устройства; R1.2.3) |
-| `device.binding.changed.v1` | `device_id` | Device Identity | Telemetry Ingestion (инвалидация кэша), Device Runtime, Monitoring & Rules |
+| `device.binding.changed.v1` | `device_id` | Device Identity | Telemetry Ingestion (инвалидация кэша), Device Runtime, Monitoring & Rules, Tenant Management (с R2.5.5: проекция числа устройств, раздел 3 — G7-07) |
 | `device.certificate.revoked.v1` | `tenant_id` + `device_id` | Device Provisioning | Device Runtime (OFFLINE с причиной `CERTIFICATE_REVOKED` — закрытие тревог устройства, FR-22e), Device Identity (блокировка при `COMPROMISED`, T-18c); R1.6.2 |
 | `tenant.status.changed.v1` | `tenant_id` | Tenant Management | Device Identity (денормализация статуса), Scheduler (пересчёт срока хранения показаний по эффективному сроку тарифа, решение Р-7: событие — единственное, несущее тариф), Notifications (уведомления биллинга, с R3) |
 | `alerts.events.v1` | `alert_id` | Monitoring & Rules | Notifications |
@@ -245,6 +245,25 @@ NFR-PERF-4). Меньше 1 сообщения/с EMQX 5.8 не исполняе
 синхронный опрос: Tenant Management ведёт счётчик устройств на площадку
 как проекцию потока `device.binding.changed`, а последствия удаления
 выполняют владельцы соответствующих данных.
+
+**Цикл вызовов при выделении (G7-07, R2.5.1).** На R0–R1 реализация
+разошлась с абзацем выше: Tenant Management синхронно вызывает Device
+Identity (`CountDevices`, `ListDevices`) и Monitoring & Rules (`CountRules`,
+`ListRules`), а `GetSite` — тот самый вызов, которым они проверяют площадку
+при записи, — внутри себя считает устройства. Внутри процесса это безопасно;
+после выделения закрепление устройства ждало бы цепочку Device Identity →
+Tenant → Device Identity. Решение на выделение: **чтения Tenant Management
+обращений к модулям не делают** — `device_count` площадки и занятое в отчёте
+об использовании (FR-11) читаются из проекции в схеме `tenants`, которую
+ведут потоки `device.binding.changed` и `rules.changed`; отчёт справочный,
+запаздывание допустимо. **Запрет удаления непустой площадки (FR-59, раздел
+4.1.1) остаётся синхронным опросом:** ему нужны свежий ответ и перечень
+ссылок, проекция дала бы ложное разрешение, а опрос — единственное
+направление Tenant → модуль, и ни один запрос модулей через него не проходит:
+отказ модуля делает недоступным только удаление площадки, причём в
+безопасную сторону (архивация снимается). Вызовы модулей к Tenant
+(`GetSite`, `GetPlanLimits`) остаются синхронными. Реализация — R2.5.4
+(правила) и R2.5.5 (устройства).
 
 **`tenant.member.changed` — событие исключения участника.** Персональные
 данные участника хранятся в двух схемах: почта и имя — в `tenants`,
@@ -2642,3 +2661,4 @@ CO₂, температуре и влажности не существует, �
 | 1.7 | 2026-11-01. R2.2.3 (раздел 6.1): элементы контейнеров занимают байты |
 | 1.8 | 2026-11-01. R2.2.4: очереди неразобранных на топиках `*.dlq.v1` — запись конверта, переигрывание (раздел 3.8); добавлена очередь `device.command.changed.dlq.v1`: топик потребляется (R1.2.3), а в перечне его не было; таблица `FAILED_MESSAGES` на R2 (раздел 4.1) |
 | 1.9 | 2026-11-01. R2.2.5: фактический формат записей моста MQTT → Kafka — ключ и тело `telemetry.raw.v1`, `device.heartbeat.v1` (разделы 2.2, 3, 3.1, 3.3a); `device.presence` на R2 остаётся вебхуком |
+| 1.10 | 2026-11-02. R2.5.1: решение G7-07 — чтения Tenant Management из проекции, запрет удаления площадки остаётся синхронным опросом (раздел 3); потребитель `device.binding.changed` Tenant Management с R2.5.5 |

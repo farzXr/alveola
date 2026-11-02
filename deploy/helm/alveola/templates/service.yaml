@@ -30,6 +30,15 @@ spec:
     - name: ops
       port: 9090
       targetPort: ops
+    {{- if .Values.grpc.enabled }}
+    # Контракты модулей для выделенных сервисов (R2.5.1). Без waypoint:
+    # вызывающих перечисляет политика L4 (deploy/staging/mesh.yaml), а
+    # реплику меняет MaxConnectionAge сервера.
+    - name: grpc
+      port: {{ .Values.grpc.port }}
+      targetPort: grpc
+      appProtocol: grpc
+    {{- end }}
     {{- if .Values.provisioning.enabled }}
     # Точка входа устройств (R1.1.2): наружу — Traefik без терминации TLS
     # (ingressroutetcp.yaml). Активный слот, как у клиентского API.

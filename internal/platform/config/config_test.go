@@ -43,6 +43,9 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Empty(t, cfg.RabbitMQ.URL, "очередь уведомлений — river, пока брокер не задан (R2.4.1)")
 	assert.Equal(t, 5, cfg.RabbitMQ.CriticalWorkers)
 	assert.Equal(t, 10, cfg.RabbitMQ.DefaultWorkers)
+	assert.Empty(t, cfg.GRPC.Addr, "монолит gRPC не обслуживает, пока модуль не выделен (R2.5.1)")
+	assert.Equal(t, 5*time.Second, cfg.GRPC.CallTimeout)
+	assert.Empty(t, cfg.Services.Notifications, "модуль Notifications — в процессе (R2.5.1)")
 	assert.InDelta(t, 1.0, cfg.OTel.SampleRatio, 0)
 	assert.Empty(t, cfg.HTTP.TrustedProxies, "X-Forwarded-For не доверяют никому")
 	assert.Empty(t, cfg.HTTP.WebDir, "веб-клиент в dev — Vite, приложение его не раздаёт")
@@ -375,4 +378,18 @@ func TestLoad_EnvExample(t *testing.T) {
 	assert.Equal(t, "amqp://localhost:5672/", cfg.RabbitMQ.URL, "RabbitMQ локального окружения (R2.4.1)")
 	assert.True(t, cfg.RabbitMQ.DeclareTopology)
 	assert.NotEmpty(t, cfg.RabbitMQ.Password.Reveal())
+}
+
+// Адрес сервиса — host:port: схема или пустой порт дали бы отказ не при
+// запуске, а на первом вызове (R2.5.1).
+func TestLoad_ServiceAddress(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(environ("ALVEOLA_SERVICES__NOTIFICATIONS=notification.notifications.svc:8090",
+		"ALVEOLA_GRPC__ADDR=:8090"))
+	require.NoError(t, err)
+	assert.Equal(t, "notification.notifications.svc:8090", cfg.Services.Notifications)
+	assert.Equal(t, ":8090", cfg.GRPC.Addr)
+
+	_, err = load(environ("ALVEOLA_SERVICES__NOTIFICATIONS=http://notification:8090"))
+	require.ErrorContains(t, err, "services.notifications")
 }

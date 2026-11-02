@@ -10,7 +10,8 @@ R1.2.5), точка входа устройств (8443, R1.1.2) — от
 Traefik; селекторы — values: networkPolicy.*. Порт
 консоли поддержки (8001) не открыт ни одному поду: консоль открывается
 только через kubectl port-forward (R1.4.1), трафик которого входит в под
-через kubelet и сетевой политикой не ограничивается.
+через kubelet и сетевой политикой не ограничивается. Порт gRPC (R2.5.1) —
+от выделенных сервисов, networkPolicy.grpcFrom.
 Исходящие: DNS; поды своего пространства имён (flagd выпуска); зависимости
 в других пространствах имён (R2.1.1: data, identity, devices,
 platform-services) — networkPolicy.dependencies; брокер очереди
@@ -72,6 +73,17 @@ spec:
         {{- if $.Values.mesh.enabled }}
         - port: 15008
         {{- end }}
+    {{- end }}
+    {{- if .Values.grpc.enabled }}
+    {{- with .Values.networkPolicy.grpcFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - port: grpc
+        {{- if $.Values.mesh.enabled }}
+        - port: 15008
+        {{- end }}
+    {{- end }}
     {{- end }}
     {{- with .Values.networkPolicy.brokerHookFrom }}
     - from:

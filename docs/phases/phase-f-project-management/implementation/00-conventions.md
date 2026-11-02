@@ -43,7 +43,8 @@ diplom/
 ├── Dockerfile, .dockerignore         + образ distroless (R0.1.5)
 ├── cliff.toml, CHANGELOG.md          + журнал изменений из conventional commits (R0.1.7)
 ├── .github/                          + конвейер CI и шаблон запроса на слияние (R0.1.5, R0.1.7)
-├── cmd/alveola/                      R0–R1: один бинарь
+├── cmd/alveola/                      R0–R1: один бинарь; с R2.5 — монолит, из которого выделяются сервисы
+├── cmd/<сервис>/                     + выделенный сервис (R2.5.1): `serve`, `version`, своя сборка Wire; образ — Dockerfile.service
 ├── api/                              СГЕНЕРИРОВАНО oapi-codegen (api.gen.go; oapi-codegen.yaml и overlay.yaml пишутся вручную)
 ├── gen/                              СГЕНЕРИРОВАНО buf; gen/avro — Avro-схемы топиков из 06, раздел 3 (make gen-avro, R2.2.3)
 ├── internal/
@@ -267,6 +268,7 @@ diplom/
 | Prometheus dev (профиль `observability`) / Grafana dev | 9091 (9090 занят служебным слушателем) / 3000 (R1.7.1) |
 | Веб-клиент (Vite dev server) | 5173 |
 | RabbitMQ AMQP / панель управления | 5672 / 15672 (R2.4.1; `DEV_RABBITMQ_PORT`, `DEV_RABBITMQ_UI_PORT`) |
+| gRPC выделенных сервисов и монолита (`grpc.addr`) | 8090 в поде у всех; на хосте адрес задаётся значением, пустой — gRPC выключен (R2.5.1) |
 
 Порт на хосте любого сервиса `deploy/compose` переопределяется
 переменной `DEV_*_PORT` в `.env` (`DEV_PG_PORT=55432`), если он занят
@@ -293,6 +295,7 @@ diplom/
 | OpenBao | 2.7.1 (`quay.io/openbao/openbao`; в тестах — тот же образ, сервер `-dev`, `testkit.OpenBao`) | Секреты окружения (хранилище `alveola`) и ключи организаций (`alveola-keys`): три узла raft, seal `static`, снимок каждые 5 минут (`deploy/staging/openbao.yaml`), R2.1.4 |
 | External Secrets Operator | чарт `external-secrets/external-secrets` 2.14.0 | Копии записей OpenBao в Secret: `SecretStore` на namespace, `ExternalSecret` создаёт `install.sh` (`put_secret`), R2.1.4 |
 | Traefik | чарт `traefik/traefik` 41.6.1 (Traefik 3.7) | Ingress-контроллер prod, класс `traefik`; сертификаты — cert-manager, `ClusterIssuer letsencrypt` (R0.10.5); провайдер CRD — для `IngressRouteTCP` и `ServersTransportTCP` точки входа устройств (пропуск TLS, PROXY v2; сертификат сервера — `Issuer server-ca` от центра серверов PKI устройств, R1.1.2) |
+| Argo Rollouts | 1.10.1 (`quay.io/argoproj/argo-rollouts`, манифест выпуска) | Объект `Rollout` шаблона сервиса, `spec.template` без `workloadRef` (R2.5.1, R2.0.5); стратегии с шагами и анализ метрик — R2.5.7 |
 | RabbitMQ Cluster Operator и Messaging Topology Operator | 2.23.1 (`ghcr.io/rabbitmq/cluster-operator`) и 1.20.4 (`ghcr.io/rabbitmq/messaging-topology-operator`, требует cert-manager) — манифесты выпусков | Брокер очереди уведомлений (решение Р-12, R2.4.1): `RabbitmqCluster` из трёх узлов в разных зонах, TLS от `ClusterIssuer server-ca`; топология (`Vhost`, `Exchange`, `Queue`, `Binding`, `User`, `Permission`) — `deploy/staging/rabbitmq-topology.yaml`, сверяется с `internal/notification/adapter/amqp/topology.go` тестом `TestTopology_MatchesManifest` |
 
 ### 3.6 Новые бюллетени уязвимостей
@@ -452,6 +455,8 @@ OpenBao (R2). Кроме четырёх интерфейсов из `13a` тип
 | `bus` | `max_workers` (50) — одновременно выполняемых доставок внутрипроцессной шины событий (R0.2.9); 10 прежнего умолчания не выдерживали профиль NFR-PERF-4 (P95 «приём → тревога» 29 с при пике 150 показаний/с), 50 — меньше секунды; соединений из пула `pg.max_conns` обработчик ждёт, а не держит; `driver` (`inproc` по умолчанию — dev, тесты модулей, R0–R1 / `kafka` — шина на Kafka, раздел `kafka`; R2.2.2) | R0.10.3, R2.2.2 |
 | `kafka` | Шина на Kafka при `bus.driver=kafka` (R2.2.2): `brokers` (host:port через запятую; обязательно при `kafka`), `ca_file` (CA кластера Strimzi в PEM, может содержать несколько сертификатов; перечитывается при изменении), `credentials_dir` (каталог паролей SCRAM-SHA-512: файл `<принципал>`, читается при каждой аутентификации) — оба обязательны вне dev; `auto_create_topics` (только dev: брокер профиля `kafka` compose); `schema_registry_url` (`http://host:port` реестра схем, R2.2.3; обязательно вне dev: тело события в Kafka — Avro в формате Confluent с заголовком `schema_id`; пусто в dev — тело JSON). В кластере все значения задаёт шаблон Deployment чарта (`kafka.enabled`, Secret `alveola-kafka` от `install.sh`), а не `values.config`: `config` получают задача миграций и публикаторы отношений | R2.2.2 |
 | `rabbitmq` | Очередь уведомлений на RabbitMQ (R2.4.1): `url` (`amqp://` только в `dev`, иначе `amqps://`; пусто — очередь river, как до R2.4), `username` (обязателен при `url`), `password` (Secret), `ca_file` (корень центра серверов, PEM), `declare_topology` (объявить топологию при подключении: dev и тесты; в `prod` отвергается — топологию ведёт Messaging Topology Operator), `critical_workers` (5), `default_workers` (10) | R2.4.1 |
+| `grpc` | `addr` (пусто — gRPC выключен), `shutdown_timeout` (20s), `call_timeout` (5s, срок вызова без своего срока в контексте) — gRPC процесса: монолит обслуживает Tenant, сервис — свой порт (R2.5.1) |
+| `services` | `notifications`, `tenant` — адреса выделенных сервисов (`host:port`). Пусто — реализация порта в процессе; задано — gRPC-клиент того же порта. Переключение модуля — одно значение (R2.5.1) |
 
 Новый раздел добавляется задачей, которой он нужен, — в структуру
 `internal/platform/config/config.go`, в `.env.example` и в эту таблицу.
@@ -624,6 +629,16 @@ type Clock interface{ Now() time.Time }
   миграции (R1.8.6). **Новая служебная роль добавляется в `inRoles`** в
   той же задаче, что и миграция, иначе оператор отзывает её в каждом
   цикле согласования; сверку делает `TestStep9_ManagedRolesManifest`.
+- **Пользователь входа сервиса** (R2.5.1, G1-43): `alveola_<схема>`,
+  `NOINHERIT`, с групповой ролью `alveola_svc_<схема>` **с наследованием**
+  (своя схема) и служебными ролями **без наследования** — те же правила,
+  что у `alveola`. Роль сервиса не входит в `alveola_app`: права и политики
+  схемы выдаются группе отдельно, а равенство с `alveola_app` на момент
+  выделения сверяет `TestStep13_*`. Пароль — Secret
+  `alveola-pg-<схема>`, строка в `managed.roles` — вместе с миграцией.
+  Служебная работа сервиса — **свои** служебные роли
+  (`alveola_notifications_eraser`, строка И-16): общие роли монолита дали
+  бы сервису права на все схемы.
 - `alveola` входит в `alveola_app` **с наследованием**, а в служебные
   роли — **без наследования**: `GRANT alveola_binder TO alveola WITH
   INHERIT FALSE, SET TRUE` (PostgreSQL 16+). `InSystemTx` переключается
@@ -646,6 +661,12 @@ type Clock interface{ Now() time.Time }
   Задача R0.2.4, первая миграция → `0020401`; R0.5.2 → `0050201`;
   R1.3.5 → `1030501`. Имя файла:
   `0020401_platform_roles.sql` (номер, схема, суть).
+  Исключение (R2.5.1): goose без `AllowMissing` отвергает версию ниже уже
+  применённой, а этапы R2 идут не по порядку номеров. Миграция задачи,
+  вливаемой после задачи с большим номером, получает номер выше
+  применённых: последний применённый этап и `TT = 99` —
+  `2079901_notifications_service_user.sql` (R2.5.1, выше `2070302` R2.7).
+  Идентификатор задачи остаётся в первой строке тела.
 - Первая строка тела миграции — комментарий с идентификатором задачи,
   сразу после `-- +goose Up`.
 - Раздел Up, содержащий DDL таблиц и схем, начинается с

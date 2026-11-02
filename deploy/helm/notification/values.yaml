@@ -1,0 +1,148 @@
+# Значения сервиса Notifications по умолчанию (prod). Состав ключей — шаблон
+# deploy/helm/alveola-service; окружения — values-staging.yaml, values-prod.yaml.
+image:
+  repository: cr.selcloud.ru/alveola/notification
+  # Версия сервиса либо SHA коммита; задаётся при выкате. latest запрещён.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: registry-pull
+
+replicas: 2
+# Реплики на разных узлах: required — prod, preferred — staging меньшего
+# размера.
+podAntiAffinity: required
+
+ports:
+  grpc: 8090
+  ops: 9090
+
+# Secret с ALVEOLA_*: ALVEOLA_PG__DSN (пользователь alveola_notifications),
+# ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_CRYPTO__HMAC_KEY,
+# ALVEOLA_REDIS__PASSWORD, ключи провайдеров push. Создаёт install.sh.
+secret: notification-env
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Конфигурация без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>.
+config:
+  app:
+    env: prod
+  log:
+    level: info
+    format: json
+  pg:
+    # Свой пул сервиса: соединения считаются отдельно от монолита.
+    max_conns: 10
+  # Адрес главной — у узлов Sentinel (deploy/staging/redis.yaml).
+  redis:
+    master_name: alveola
+    sentinel_addrs: redis.data.svc:26379
+  services:
+    # Модуль Tenant, пока он в монолите; с R2.5.6 — tenant.tenant.svc:8090.
+    tenant: alveola.gateway.svc:8090
+  crypto:
+    keystore: openbao
+  openbao:
+    addr: http://openbao.platform-services.svc:8200
+    role: alveola-notification
+    jwt_path: /var/run/secrets/openbao/token
+  otel:
+    endpoint: http://otel-collector.observability.svc:4317
+
+# Вход в OpenBao токеном учётной записи (R2.1.4).
+openbao:
+  enabled: true
+  audience: openbao
+
+mesh:
+  enabled: true
+  # Вызывающие контракт сервиса. Монолит: Gateway и планировщик (очистка
+  # данных организации, R1.5).
+  callers:
+    - cluster.local/ns/gateway/sa/alveola
+  waypoint:
+    # false — waypoint пространства имён уже создан другим чартом.
+    create: true
+    replicas: 2
+    spreadPolicy: DoNotSchedule
+
+networkPolicy:
+  enabled: true
+  # Вызывающие на уровне сети: те же, что mesh.callers.
+  callersFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: alveola
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+  # mesh: true — назначение в сетке: добавляется HBONE 15008.
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - port: 6379
+        - port: 26379
+    # Tenant — порт gRPC монолита.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 8090
+    # OpenBao: ключи организаций.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-services
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+      ports:
+        - port: 8200
+    # OTel Collector.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+    # Провайдеры push (RuStore, FCM, службы Web Push) — вне кластера.
+    - ports:
+        - port: 443

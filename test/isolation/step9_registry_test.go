@@ -44,7 +44,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-15.
+// registry — все строки реестра в порядке И-1…И-16.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -88,6 +88,15 @@ var registry = []registryRow{
 	{ID: "И-14", Role: pg.RoleKeyShredder, Tables: []string{"platform.tenant_keys"}, Check: checkKeyShredder},
 	// Очистка журнала действий организаций по сроку хранения (R2.7.1).
 	{ID: "И-15", Role: pg.RoleActivityCleaner, Tables: []string{"audit.activity_log"}, Check: checkActivityCleaner},
+	// Удаление данных организации в схеме notifications (R2.5.1): роль, в
+	// которую входит и пользователь сервиса.
+	{ID: "И-16", Role: pg.RoleNotificationsEraser, Tables: notificationsEraserTables, Check: checkNotificationsEraser},
+}
+
+// notificationsEraserTables — таблицы строки И-16.
+var notificationsEraserTables = []string{
+	"notifications.notification_deliveries", "notifications.alert_progress", "notifications.contact_channels",
+	"notifications.notification_preferences", "notifications.push_policies",
 }
 
 // eraserTables — таблицы строки И-13.
@@ -635,6 +644,60 @@ func checkActivityCleaner(t *testing.T, e *env) {
 		})
 		assert.Equal(t, "42501", pgCode(err), "очистка журнала: %s", stmt)
 	}
+}
+
+// checkNotificationsEraser — И-16 (R2.5.1): с контекстом организации A
+// роль удаляет строки A в схеме notifications и ни одной строки B, не
+// читает содержимого, не меняет и не вставляет, чужих схем не касается; без
+// контекста — ни строки. Удаление — в транзакции с откатом.
+func checkNotificationsEraser(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	a, b := e.tenants.A, e.tenants.B
+	want := make(map[string]int64, len(notificationsEraserTables))
+	for _, table := range notificationsEraserTables {
+		var n int64
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, a.ID).Scan(&n))
+		require.Positive(t, n, "фикстура: строки A в %s", table)
+		want[table] = n
+	}
+
+	// И-16 tenant-isolation.md: удаление данных организации A.
+	err := e.pool.InSystemTenantTx(ctx, pg.RoleNotificationsEraser, a.ID, func(tx pgx.Tx) error {
+		for _, table := range notificationsEraserTables {
+			tag, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE tenant_id = $1 OR tenant_id = $2`, a.ID, b.ID)
+			require.NoError(t, err, table)
+			assert.Equal(t, want[table], tag.RowsAffected(), "%s: удалены только строки A", table)
+		}
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
+
+	for _, stmt := range []string{
+		`SELECT address_ciphertext FROM notifications.contact_channels`,
+		`UPDATE notifications.push_policies SET enabled = false`,
+		`INSERT INTO notifications.push_policies (tenant_id, enabled, changed_by_user_id, changed_at)
+		 VALUES (gen_random_uuid(), true, gen_random_uuid(), now())`,
+		`DELETE FROM rules.alerts`,
+		`DELETE FROM tenants.users`,
+		`DELETE FROM platform.tenant_keys`,
+	} {
+		// И-16 tenant-isolation.md: операция за пределами прав удаления.
+		err := e.pool.InSystemTenantTx(ctx, pg.RoleNotificationsEraser, a.ID, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "удаление notifications: %s", stmt)
+	}
+
+	// И-16 tenant-isolation.md: без контекста организации — ни одной строки.
+	err = e.pool.InSystemTx(ctx, pg.RoleNotificationsEraser, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM notifications.contact_channels`)
+		require.NoError(t, err)
+		assert.Zero(t, tag.RowsAffected(), "без контекста роль строк не видит")
+		return errRollback
+	})
+	require.ErrorIs(t, err, errRollback)
 }
 
 // policiesOf — политики таблицы в виде «имя:команда:роли».

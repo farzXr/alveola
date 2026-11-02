@@ -308,13 +308,19 @@ type CreateRuleRequest struct {
 	// различаются (ThresholdRule, FR-21a): 0 — гистерезис ровно на пороге,
 	// срабатывание на первом показании, без напоминаний; не задано —
 	// умолчание. Добавить optional к существующим полям buf breaking не
-	// позволяет («changed cardinality»), поэтому порт модуля на R0 —
-	// указатели, а REST передаёт «не задано» значением null. Совместимое
-	// исправление (новые поля с присутствием, 6–8 — deprecated) выбирается
-	// в R2.5.1, до выделения сервиса (R2.5.4).
-	HysteresisValue   float64 `protobuf:"fixed64,6,opt,name=hysteresis_value,json=hysteresisValue,proto3" json:"hysteresis_value,omitempty"`
-	ForDurationSec    int32   `protobuf:"varint,7,opt,name=for_duration_sec,json=forDurationSec,proto3" json:"for_duration_sec,omitempty"`
-	RepeatIntervalSec int32   `protobuf:"varint,8,opt,name=repeat_interval_sec,json=repeatIntervalSec,proto3" json:"repeat_interval_sec,omitempty"`
+	// позволяет («changed cardinality»), поэтому вызывающий по gRPC задаёт
+	// значения новыми полями 14–16 с присутствием (R2.5.1, сверка R0.10.6
+	// G5-07). Сервер читает новое поле, а без него — прежнее, считая 0
+	// незаданным значением: до выделения Monitoring & Rules (R2.5.4) у
+	// прежних полей нет ни одного вызывающего по сети, а 0 от старого
+	// клиента означал именно «не задано».
+	//
+	// Deprecated: Marked as deprecated in alveola/monitoringrules/v1/monitoring_rules.proto.
+	HysteresisValue float64 `protobuf:"fixed64,6,opt,name=hysteresis_value,json=hysteresisValue,proto3" json:"hysteresis_value,omitempty"`
+	// Deprecated: Marked as deprecated in alveola/monitoringrules/v1/monitoring_rules.proto.
+	ForDurationSec int32 `protobuf:"varint,7,opt,name=for_duration_sec,json=forDurationSec,proto3" json:"for_duration_sec,omitempty"`
+	// Deprecated: Marked as deprecated in alveola/monitoringrules/v1/monitoring_rules.proto.
+	RepeatIntervalSec int32 `protobuf:"varint,8,opt,name=repeat_interval_sec,json=repeatIntervalSec,proto3" json:"repeat_interval_sec,omitempty"`
 	// SEVERITY_UNSPECIFIED — WARNING: предупреждение — середина шкалы, не
 	// будящая дежурного ночью и не теряющаяся среди информационных.
 	Severity v1.Severity `protobuf:"varint,9,opt,name=severity,proto3,enum=alveola.common.v1.Severity" json:"severity,omitempty"`
@@ -350,8 +356,17 @@ type CreateRuleRequest struct {
 	// Пользователь, создающий правило, — субъект записи журнала действий
 	// организации (FR-35a, R2.7.1); пусто — запись не ведётся.
 	CreatedByUserId string `protobuf:"bytes,13,opt,name=created_by_user_id,json=createdByUserId,proto3" json:"created_by_user_id,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// Значение возврата: не задано — умолчание по оператору
+	// (ThresholdRule.hysteresis_value), 0 — ровно на пороге (G5-07).
+	HysteresisOverride *float64 `protobuf:"fixed64,14,opt,name=hysteresis_override,json=hysteresisOverride,proto3,oneof" json:"hysteresis_override,omitempty"`
+	// Длительность нарушения: не задано — 60 с, 0 — срабатывание на первом
+	// показании (ThresholdRule.for_duration_sec).
+	ForDurationOverrideSec *int32 `protobuf:"varint,15,opt,name=for_duration_override_sec,json=forDurationOverrideSec,proto3,oneof" json:"for_duration_override_sec,omitempty"`
+	// Период напоминания: не задано — 900 с, 0 — без напоминаний
+	// (ThresholdRule.repeat_interval_sec).
+	RepeatIntervalOverrideSec *int32 `protobuf:"varint,16,opt,name=repeat_interval_override_sec,json=repeatIntervalOverrideSec,proto3,oneof" json:"repeat_interval_override_sec,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
 }
 
 func (x *CreateRuleRequest) Reset() {
@@ -419,6 +434,7 @@ func (x *CreateRuleRequest) GetValue() float64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in alveola/monitoringrules/v1/monitoring_rules.proto.
 func (x *CreateRuleRequest) GetHysteresisValue() float64 {
 	if x != nil {
 		return x.HysteresisValue
@@ -426,6 +442,7 @@ func (x *CreateRuleRequest) GetHysteresisValue() float64 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in alveola/monitoringrules/v1/monitoring_rules.proto.
 func (x *CreateRuleRequest) GetForDurationSec() int32 {
 	if x != nil {
 		return x.ForDurationSec
@@ -433,6 +450,7 @@ func (x *CreateRuleRequest) GetForDurationSec() int32 {
 	return 0
 }
 
+// Deprecated: Marked as deprecated in alveola/monitoringrules/v1/monitoring_rules.proto.
 func (x *CreateRuleRequest) GetRepeatIntervalSec() int32 {
 	if x != nil {
 		return x.RepeatIntervalSec
@@ -473,6 +491,27 @@ func (x *CreateRuleRequest) GetCreatedByUserId() string {
 		return x.CreatedByUserId
 	}
 	return ""
+}
+
+func (x *CreateRuleRequest) GetHysteresisOverride() float64 {
+	if x != nil && x.HysteresisOverride != nil {
+		return *x.HysteresisOverride
+	}
+	return 0
+}
+
+func (x *CreateRuleRequest) GetForDurationOverrideSec() int32 {
+	if x != nil && x.ForDurationOverrideSec != nil {
+		return *x.ForDurationOverrideSec
+	}
+	return 0
+}
+
+func (x *CreateRuleRequest) GetRepeatIntervalOverrideSec() int32 {
+	if x != nil && x.RepeatIntervalOverrideSec != nil {
+		return *x.RepeatIntervalOverrideSec
+	}
+	return 0
 }
 
 type UpdateRuleRequest struct {
@@ -2167,22 +2206,28 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\x11effective_site_id\x18\x12 \x01(\tR\x0feffectiveSiteIdB\x13\n" +
 	"\x11_hysteresis_valueB\x13\n" +
 	"\x11_for_duration_secB\x16\n" +
-	"\x14_repeat_interval_sec\"\xc3\x04\n" +
+	"\x14_repeat_interval_sec\"\xe2\x06\n" +
 	"\x11CreateRuleRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x121\n" +
 	"\x06metric\x18\x03 \x01(\x0e2\x19.alveola.common.v1.MetricR\x06metric\x12A\n" +
 	"\boperator\x18\x04 \x01(\x0e2%.alveola.common.v1.ComparisonOperatorR\boperator\x12\x14\n" +
-	"\x05value\x18\x05 \x01(\x01R\x05value\x12)\n" +
-	"\x10hysteresis_value\x18\x06 \x01(\x01R\x0fhysteresisValue\x12(\n" +
-	"\x10for_duration_sec\x18\a \x01(\x05R\x0eforDurationSec\x12.\n" +
-	"\x13repeat_interval_sec\x18\b \x01(\x05R\x11repeatIntervalSec\x127\n" +
+	"\x05value\x18\x05 \x01(\x01R\x05value\x12-\n" +
+	"\x10hysteresis_value\x18\x06 \x01(\x01B\x02\x18\x01R\x0fhysteresisValue\x12,\n" +
+	"\x10for_duration_sec\x18\a \x01(\x05B\x02\x18\x01R\x0eforDurationSec\x122\n" +
+	"\x13repeat_interval_sec\x18\b \x01(\x05B\x02\x18\x01R\x11repeatIntervalSec\x127\n" +
 	"\bseverity\x18\t \x01(\x0e2\x1b.alveola.common.v1.SeverityR\bseverity\x12'\n" +
 	"\x0fidempotency_key\x18\n" +
 	" \x01(\tR\x0eidempotencyKey\x12;\n" +
 	"\x05scope\x18\v \x01(\x0e2%.alveola.monitoringrules.v1.RuleScopeR\x05scope\x12\x17\n" +
 	"\asite_id\x18\f \x01(\tR\x06siteId\x12+\n" +
-	"\x12created_by_user_id\x18\r \x01(\tR\x0fcreatedByUserId\"\x99\x03\n" +
+	"\x12created_by_user_id\x18\r \x01(\tR\x0fcreatedByUserId\x124\n" +
+	"\x13hysteresis_override\x18\x0e \x01(\x01H\x00R\x12hysteresisOverride\x88\x01\x01\x12>\n" +
+	"\x19for_duration_override_sec\x18\x0f \x01(\x05H\x01R\x16forDurationOverrideSec\x88\x01\x01\x12D\n" +
+	"\x1crepeat_interval_override_sec\x18\x10 \x01(\x05H\x02R\x19repeatIntervalOverrideSec\x88\x01\x01B\x16\n" +
+	"\x14_hysteresis_overrideB\x1c\n" +
+	"\x1a_for_duration_override_secB\x1f\n" +
+	"\x1d_repeat_interval_override_sec\"\x99\x03\n" +
 	"\x11UpdateRuleRequest\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12=\n" +
@@ -2457,6 +2502,7 @@ func file_alveola_monitoringrules_v1_monitoring_rules_proto_init() {
 		return
 	}
 	file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[0].OneofWrappers = []any{}
+	file_alveola_monitoringrules_v1_monitoring_rules_proto_msgTypes[1].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

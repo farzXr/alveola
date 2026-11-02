@@ -7,7 +7,7 @@
 -- изменение здесь повторяется там.
 --
 --   psql -v ON_ERROR_STOP=1 -v owner_password=... -v app_password=... \
---        -d postgres -f bootstrap.sql
+--        -v notifications_password=... -d postgres -f bootstrap.sql
 --
 -- Здесь только пользователи входа и база. Групповые роли (alveola_app,
 -- служебные роли реестра tenant-isolation.md, раздел 5) создаются
@@ -50,6 +50,19 @@ SELECT format(
     'ALTER ROLE alveola WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
     'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
     :'app_password')
+\gexec
+
+-- alveola_notifications — процесс сервиса Notifications (R2.5.1, G1-43):
+-- свой пользователь со своим пулом. Права выдаёт миграция
+-- 2079901_notifications_service_user.sql: только схема notifications и
+-- ключи организаций.
+SELECT 'CREATE ROLE alveola_notifications'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_notifications')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_notifications WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'notifications_password')
 \gexec
 
 -- Одна база на все контексты, схема на контекст (06-data-contracts.md,

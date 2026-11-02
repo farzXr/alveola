@@ -6,7 +6,8 @@ package pg
 // И-11 — 1040402_platform_dlq_reader.sql, И-12 —
 // 1050103_platform_outbox_cleaner.sql, И-13 —
 // 1050301_platform_data_eraser.sql, И-15 —
-// 2070101_audit_activity_log.sql);
+// 2070101_audit_activity_log.sql, И-16 —
+// 2079901_notifications_service_user.sql);
 // пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
 // SET TRUE).
 type SystemRole string
@@ -57,9 +58,14 @@ const (
 	// планировщика (FR-35a, R2.7.1); роль создаёт
 	// 2070101_audit_activity_log.sql.
 	RoleActivityCleaner SystemRole = "alveola_activity_cleaner"
+	// RoleNotificationsEraser — И-16: удаление данных организации в схеме
+	// notifications (FR-47, R2.5.1) — только с контекстом организации.
+	// Отдельна от И-13, потому что ей входит и пользователь сервиса
+	// alveola_notifications: общая роль охватывает все схемы.
+	RoleNotificationsEraser SystemRole = "alveola_notifications_eraser"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-15.
+// SystemRoles — все роли реестра в порядке строк И-1…И-16.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -76,11 +82,16 @@ var SystemRoles = []SystemRole{
 	RoleDataEraser,
 	RoleKeyShredder,
 	RoleActivityCleaner,
+	RoleNotificationsEraser,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики
 // tenant_isolation (FOR ALL TO alveola_app).
 const AppRole = "alveola_app"
+
+// NotificationsUser — пользователь входа сервиса Notifications (R2.5.1):
+// права только на свою схему (группа alveola_svc_notifications).
+const NotificationsUser = "alveola_notifications"
 
 func (r SystemRole) valid() bool {
 	for _, known := range SystemRoles {

@@ -83,6 +83,40 @@ type Config struct {
 	OpenBao OpenBao `koanf:"openbao"`
 	// RabbitMQ — очередь уведомлений в брокере (решение Р-12, R2.4.1).
 	RabbitMQ RabbitMQ `koanf:"rabbitmq"`
+	// GRPC — внутренний транспорт между выделенными сервисами (R2.5.1).
+	GRPC GRPC `koanf:"grpc"`
+	// Services — адреса выделенных сервисов (R2.5.1).
+	Services Services `koanf:"services"`
+}
+
+// GRPC — внутренний транспорт Gateway → сервисы и сервис → сервис
+// (13a-technology-stack.md, раздел 3.2; R2.5.1). Шифрование и проверку
+// подлинности на этом пути несёт сервисная сетка: TLS в процессе нет.
+type GRPC struct {
+	// Addr — адрес слушателя gRPC. Пусто — процесс serve gRPC не
+	// обслуживает (пока ни один модуль не выделен); выделенному сервису
+	// обязателен.
+	Addr string `koanf:"addr" validate:"omitempty,listen_addr"`
+	// ShutdownTimeout — сколько при остановке ждать вызовов в полёте
+	// (GracefulStop); затем соединения закрываются.
+	ShutdownTimeout time.Duration `koanf:"shutdown_timeout" validate:"gt=0,lte=60s"`
+	// CallTimeout — срок исходящего вызова, если у контекста своего срока
+	// нет: зависший сервис не держит запрос Gateway бесконечно.
+	CallTimeout time.Duration `koanf:"call_timeout" validate:"gt=0,lte=60s"`
+}
+
+// Services — адреса выделенных сервисов, host:port (R2.5.1). Пустой адрес
+// значит, что модуль работает в процессе: так порт модуля остаётся
+// реализованным прикладным сервисом, а не gRPC-клиентом
+// (go-module-structure.md, раздел 6).
+type Services struct {
+	// Notifications — alveola.notifications.v1.NotificationsService;
+	// вызывает монолит.
+	Notifications string `koanf:"notifications" validate:"omitempty,hostname_port"`
+	// Tenant — alveola.tenant.v1.TenantService (процесс serve до R2.5.6);
+	// вызывают выделенные сервисы, ему процесс serve на этот адрес не
+	// обращается.
+	Tenant string `koanf:"tenant" validate:"omitempty,hostname_port"`
 }
 
 // RabbitMQ — очередь уведомлений notifications.critical и
@@ -734,6 +768,8 @@ func defaults() map[string]any {
 		"http.write_timeout":       "30s",
 		"http.shutdown_timeout":    "20s",
 		"http.public_base_url":     "http://localhost:8000",
+		"grpc.shutdown_timeout":    "20s",
+		"grpc.call_timeout":        "5s",
 		"log.level":                "info",
 		"log.format":               "json",
 		"otel.endpoint":            "",

@@ -320,8 +320,8 @@ gen-ts: web-install ## TS-типы клиента из OpenAPI → packages/api-
 	$(PNPM) run gen
 
 .PHONY: gen-wire
-gen-wire: ## Граф зависимостей Wire → cmd/alveola/wire_gen.go
-	$(GO) tool wire gen ./cmd/alveola
+gen-wire: ## Граф зависимостей Wire → cmd/*/wire_gen.go
+	$(GO) tool wire gen ./cmd/alveola ./cmd/notification
 
 .PHONY: gen-db
 gen-db: ## Модели Bob из схемы после миграций во временном PostgreSQL (нужен Docker)
@@ -346,7 +346,7 @@ gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ ря
 # Каталоги и файлы, которые порождает make gen; gen-check сверяет их с
 # индексом git. Каталоги моделей Bob ищутся при выполнении (присваивание
 # «=», а не «:=»): к этому моменту gen-db уже создал новые.
-GENERATED = api gen cmd/alveola/wire_gen.go packages/api-client/src/schema.gen.ts \
+GENERATED = api gen cmd/alveola/wire_gen.go cmd/notification/wire_gen.go packages/api-client/src/schema.gen.ts \
 	internal/gateway/adapter/httpin/unimplemented.gen.go deploy/monitoring/prometheus/modules.rules.yaml \
 	deploy/monitoring/prometheus/slo.rules.yaml \
 	$(shell find internal -type d \( -name models -o -name dberrors -o -name mocks \) -not -path '*/node_modules/*' 2>/dev/null)
@@ -367,7 +367,7 @@ gen-check: gen ## Сгенерированный код совпадает с к
 # --- Шаг 1. Lint -------------------------------------------------------
 
 .PHONY: lint
-lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-tofu lint-alerts lint-scrape lint-dashboards lint-policy lint-localization ## Шаг 1: все статические проверки
+lint: lint-go lint-boundaries lint-proto lint-openapi lint-docs lint-diagrams lint-ci lint-helm lint-services lint-tofu lint-alerts lint-scrape lint-dashboards lint-policy lint-localization ## Шаг 1: все статические проверки
 
 # Линтер в GOPATH/bin, оставшийся от прежней версии (обновление версии
 # в этом файле не переустанавливает его), даёт ложные typecheck: 2.13.2
@@ -428,6 +428,14 @@ lint-diagrams: ## Разбор и полный рендеринг диаграм
 lint-ci: ## actionlint по описаниям конвейера .github/workflows
 	actionlint
 
+# Перечень выделенных сервисов: cmd/<сервис>, deploy/helm/<сервис>,
+# deploy/argocd/staging/<сервис>.yaml. Сверяет make lint-services.
+SERVICES := notification
+
+.PHONY: lint-services
+lint-services: ## Сверка шаблона сервисов: чарт, приложение ArgoCD, конвейер, версия (scripts/check-services.py)
+	python3 scripts/check-services.py $(SERVICES)
+
 .PHONY: lint-helm
 lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и манифестов deploy/staging, deploy/prod (kubeconform)
 	@# Тег образа обязателен шаблоном; для проверки — любой, кроме latest.
@@ -449,12 +457,23 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 	@if $(HELM) template kafka-connect deploy/helm/kafka-connect -n telemetry --set replicaCount=1 >/dev/null 2>&1; then \
 		echo "чарт kafka-connect принял replicaCount=1 при environment=prod" >&2; exit 1; \
 	fi
+	@# Выделенные сервисы (R2.5.1): оба окружения; сверка шаблона — lint-services.
+	@for svc in $(SERVICES); do \
+		$(HELM) dependency build deploy/helm/$$svc >/dev/null && \
+		$(HELM) lint deploy/helm/$$svc -f deploy/helm/$$svc/values-staging.yaml --set image.tag=lint && \
+		$(HELM) lint deploy/helm/$$svc -f deploy/helm/$$svc/values-prod.yaml --set image.tag=lint && \
+		$(HELM) template $$svc deploy/helm/$$svc -n notifications -f deploy/helm/$$svc/values-staging.yaml --set image.tag=lint \
+			| $(KUBECONFORM) $(KUBECONFORM_FLAGS) && \
+		$(HELM) template $$svc deploy/helm/$$svc -n notifications -f deploy/helm/$$svc/values-prod.yaml --set image.tag=lint \
+			| $(KUBECONFORM) $(KUBECONFORM_FLAGS) || exit 1; \
+	done
 	kubectl kustomize deploy/staging | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	kubectl kustomize deploy/prod | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/staging/cluster-issuer.yaml
 	@# ArgoCD (R2.1.1): проект и приложение staging (подстановки @…@ —
 	@# строки, схеме они не мешают) и значения чарта argo-cd.
-	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/argocd/project.yaml deploy/argocd/staging/application.yaml
+	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/argocd/project.yaml deploy/argocd/staging/application.yaml \
+		deploy/argocd/staging/notification.yaml
 	@# Стек наблюдаемости (R2.6.1): сетевые политики observability и
 	@# манифесты стенда проверки make test-observability.
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/observability/networkpolicy.yaml test/observability/k8s/*.yaml
@@ -811,6 +830,22 @@ build-connect: ## Шаг 8: собрать образ воркера Kafka Conne
 push-connect: ## Опубликовать образ воркера Kafka Connect (вход — docker login заранее)
 	docker push $(CONNECT_IMAGE):$(CONNECT_TAG)
 
+# Выделенные сервисы (R2.5.1): образ из Dockerfile.service, версия — своя у
+# каждого сервиса (appVersion чарта deploy/helm/$(SERVICE)), тег в реестре —
+# SHA коммита, как у монолита (R0.0.3).
+SERVICE         ?= notification
+SERVICE_IMAGE   ?= $(patsubst alveola,$(SERVICE),$(patsubst %/alveola,%/$(SERVICE),$(IMAGE)))
+SERVICE_VERSION := $(shell awk '/^appVersion:/ {gsub(/"/, "", $$2); print $$2}' deploy/helm/$(SERVICE)/Chart.yaml)
+
+.PHONY: build-service
+build-service: ## Шаг 8: собрать образ сервиса $(SERVICE)
+	docker build -f Dockerfile.service --build-arg SERVICE=$(SERVICE) \
+		--build-arg VERSION=$(SERVICE_VERSION)+$(IMAGE_TAG) -t $(SERVICE_IMAGE):$(IMAGE_TAG) .
+
+.PHONY: push-service
+push-service: ## Опубликовать образ сервиса $(SERVICE) (вход — docker login заранее)
+	docker push $(SERVICE_IMAGE):$(IMAGE_TAG)
+
 .PHONY: sbom
 sbom: ## Шаг 8: перечень состава образа (CycloneDX) в dist/
 	@mkdir -p $(DIST_DIR)
@@ -893,6 +928,10 @@ deploy-staging: ## Выкат в staging через ArgoCD: тег образа 
 	@# С R2.1.1 выпуском staging владеет ArgoCD (deploy/argocd): миграции —
 	@# хук PreSync, отказ хука оставляет прежнюю версию.
 	IMAGE=$(IMAGE) IMAGE_TAG=$(IMAGE_TAG) scripts/argocd-deploy.sh
+
+.PHONY: deploy-service
+deploy-service: ## Выкат сервиса $(SERVICE) в staging через его приложение ArgoCD (KUBECONFIG — кластер staging)
+	IMAGE=$(SERVICE_IMAGE) IMAGE_TAG=$(IMAGE_TAG) ARGOCD_APP=$(SERVICE) scripts/argocd-deploy.sh
 
 # Пилотный prod (R0.10.5): синее-зелёное развёртывание scripts/blue-green.sh
 # с values-prod.yaml. Образ — тот, что прошёл staging: тег — SHA коммита,

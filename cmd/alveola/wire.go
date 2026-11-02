@@ -93,6 +93,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		newSupportServer,
 		newProvisioning,
 		newDeviceServer,
+		newGRPCServer,
 		newOpsServer,
 		wire.Struct(new(App), "*"),
 	)

@@ -45,6 +45,9 @@ const (
 	pgOwnerPassword = "alveola_owner"
 	pgAppUser       = "alveola"
 	pgAppPassword   = "alveola"
+
+	pgNotificationsUser     = "alveola_notifications"
+	pgNotificationsPassword = "alveola_notifications"
 	// pgTemplateDB — база, созданная bootstrap.sql. Из неё клонируется
 	// база каждого теста. К шаблону никто не подключается: CREATE
 	// DATABASE ... TEMPLATE отказывает, если у шаблона есть сеансы.
@@ -57,6 +60,8 @@ type PostgresDB struct {
 	Name string
 	// AppDSN — пользователь приложения alveola (конфигурация pg.dsn).
 	AppDSN string
+	// NotificationsDSN — пользователь сервиса Notifications (R2.5.1).
+	NotificationsDSN string
 	// OwnerDSN — владелец схем alveola_owner, от которого выполняются
 	// миграции (конфигурация pg.migrate_dsn).
 	OwnerDSN string
@@ -191,6 +196,7 @@ func runBootstrap(ctx context.Context, c *tcpostgres.PostgresContainer) error {
 		"-U", pgSuperUser, "-d", "postgres",
 		"-v", "owner_password=" + pgOwnerPassword,
 		"-v", "app_password=" + pgAppPassword,
+		"-v", "notifications_password=" + pgNotificationsPassword,
 		"-f", "/alveola/bootstrap.sql",
 	})
 	if err != nil {
@@ -237,6 +243,7 @@ func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error)
 			ident, pgx.Identifier{pgTemplateDB}.Sanitize(), pgx.Identifier{pgOwnerUser}.Sanitize()),
 		fmt.Sprintf("REVOKE ALL ON DATABASE %s FROM PUBLIC", ident),
 		fmt.Sprintf("GRANT CONNECT, TEMPORARY ON DATABASE %s TO %s", ident, pgx.Identifier{pgAppUser}.Sanitize()),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgNotificationsUser}.Sanitize()),
 	}
 	for _, q := range stmts {
 		if _, err := conn.Exec(ctx, q); err != nil {
@@ -245,10 +252,11 @@ func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error)
 	}
 
 	return PostgresDB{
-		Name:     name,
-		AppDSN:   s.dsn(pgAppUser, pgAppPassword, name),
-		OwnerDSN: s.dsn(pgOwnerUser, pgOwnerPassword, name),
-		AdminDSN: s.dsn(pgSuperUser, pgSuperPassword, name),
+		Name:             name,
+		AppDSN:           s.dsn(pgAppUser, pgAppPassword, name),
+		NotificationsDSN: s.dsn(pgNotificationsUser, pgNotificationsPassword, name),
+		OwnerDSN:         s.dsn(pgOwnerUser, pgOwnerPassword, name),
+		AdminDSN:         s.dsn(pgSuperUser, pgSuperPassword, name),
 	}, nil
 }
 

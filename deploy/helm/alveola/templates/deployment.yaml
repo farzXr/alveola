@@ -131,6 +131,11 @@ spec:
             - name: device
               containerPort: 8443
             {{- end }}
+            {{- if $root.Values.grpc.enabled }}
+            # Контракты модулей для выделенных сервисов (R2.5.1).
+            - name: grpc
+              containerPort: {{ $root.Values.grpc.port }}
+            {{- end }}
           env:
             # Идентификатор экземпляра — имя пода: у каждой реплики свой
             # идентификатор клиента MQTT (R0.3.4) и своя метка журналов.
@@ -139,6 +144,10 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             {{- include "alveola.configEnv" $root | trim | nindent 12 }}
+            {{- if $root.Values.grpc.enabled }}
+            # Только процессу serve: задаче миграций слушатель не нужен.
+            - {name: ALVEOLA_GRPC__ADDR, value: {{ printf ":%v" $root.Values.grpc.port | quote }}}
+            {{- end }}
             {{- if $root.Values.provisioning.enabled }}
             # Точка входа устройств (R1.1.2) — только процессу serve: задаче
             # миграций файлы PKI не нужны. Сертификат сервера — Secret

@@ -1,0 +1,15 @@
+# Чарт сервиса Notifications (R2.5.1): первый по шаблону
+# deploy/helm/alveola-service. Версия чарта и версия приложения — свои:
+# сервис выпускается независимо от монолита, тег notification/vX.Y.Z
+# (11-cicd-and-environments.md, раздел 3.4).
+apiVersion: v2
+name: notification
+description: Сервис Notifications платформы Alveola
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+dependencies:
+  - name: alveola-service
+    version: 1.0.0
+    repository: file://../alveola-service

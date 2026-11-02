@@ -181,6 +181,10 @@ ISTIO_VERSION="1.31.3"
 ISTIO_SHA256="b32bba09bc6138d738fd19a09ef6d0fcdd5c5c013efeb72969663c24a2bddd47"
 ISTIO_HUB="${ISTIO_HUB:-docker.io/istio}"
 ESO_CHART_VERSION="2.14.0"
+# Выделенные сервисы (R2.5.1, R2.0.5): контроллер Argo Rollouts — объект
+# Rollout шаблона deploy/helm/alveola-service. Стратегии с шагами и анализ
+# метрик — R2.5.7.
+ARGO_ROLLOUTS_VERSION="v1.10.1"
 OPENBAO_INIT_FILE="${OPENBAO_INIT_FILE:-$HOME/alveola-ops/openbao-init-${BACKUP_ENV:-staging}.json}"
 # Strimzi (R2.2.1): оператор Kafka 1.3.0 (Kafka 4.3.x, только API
 # kafka.strimzi.io/v1); кластер, топики и принципалы — deploy/staging/kafka*.yaml.
@@ -229,7 +233,7 @@ EOF
 # (managed.roles); Keycloak получает копию своего (keycloak-db) в identity.
 ns_of() {
     case "$1" in
-        alveola-pg-owner|alveola-pg-app|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
+        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
             echo "$NS_DATA" ;;
         emqx|emqx-config)
             echo "$NS_DEVICES" ;;
@@ -245,7 +249,8 @@ ns_of() {
             echo "$NS_GATEWAY" ;;
         # Пользователь приложения в RabbitMQ (R2.4.1): Secret читает
         # Messaging Topology Operator (User, importCredentialsSecret).
-        alveola-rabbitmq-app)
+        # Secret сервиса Notifications (R2.5.1): ALVEOLA_* его процесса.
+        alveola-rabbitmq-app|notification-env)
             echo "$NS_NOTIFICATIONS" ;;
         *) echo "ns_of: пространство имён объекта $1 не задано" >&2; return 1 ;;
     esac
@@ -354,6 +359,12 @@ if [[ "${SKIP_OPERATORS:-}" != "1" ]]; then
     helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator \
         --version "$STRIMZI_VERSION" -n strimzi --create-namespace --skip-crds \
         --set "watchNamespaces={$NS_TELEMETRY}" --wait --timeout 5m
+
+    log "Argo Rollouts ${ARGO_ROLLOUTS_VERSION}"
+    kubectl create namespace argo-rollouts --dry-run=client -o yaml | kubectl apply -f -
+    kubectl apply -n argo-rollouts --server-side --force-conflicts \
+        -f "https://github.com/argoproj/argo-rollouts/releases/download/${ARGO_ROLLOUTS_VERSION}/install.yaml"
+    kubectl -n argo-rollouts rollout status deployment/argo-rollouts --timeout=300s
 
     log "ArgoCD (чарт ${ARGOCD_CHART_VERSION})"
     helm upgrade --install argocd argo-cd --repo https://argoproj.github.io/argo-helm \
@@ -521,6 +532,10 @@ HCL
 bao_q write auth/kubernetes/role/alveola-app bound_service_account_names=alveola \
     bound_service_account_namespaces="$NS_GATEWAY" audience=openbao token_policies=alveola-app \
     token_ttl=1h token_max_ttl=24h >/dev/null
+# Сервис Notifications (R2.5.1): те же права на ключи, своя учётная запись.
+bao_q write auth/kubernetes/role/alveola-notification bound_service_account_names=notification \
+    bound_service_account_namespaces="$NS_NOTIFICATIONS" audience=openbao token_policies=alveola-app \
+    token_ttl=1h token_max_ttl=24h >/dev/null
 bao_q write auth/kubernetes/role/snapshot bound_service_account_names=openbao-snapshot \
     bound_service_account_namespaces="$NS_PLATFORM" audience=openbao token_policies=snapshot \
     token_ttl=10m token_max_ttl=10m >/dev/null
@@ -682,6 +697,11 @@ if ! secret_exists alveola-pg-app; then
     log "секрет alveola-pg-app"
     put_secret alveola-pg-app --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola --from-literal=password="$(rand)"
+fi
+if ! secret_exists alveola-pg-notifications; then
+    log "секрет alveola-pg-notifications"
+    put_secret alveola-pg-notifications --type=kubernetes.io/basic-auth \
+        --from-literal=username=alveola_notifications --from-literal=password="$(rand)"
 fi
 if ! secret_exists alveola-ch; then
     log "секрет alveola-ch"
@@ -857,6 +877,23 @@ if ! secret_exists alveola-migrate; then
         --from-literal=ALVEOLA_PG__DSN="$owner_dsn" \
         --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
 fi
+# Сервис Notifications (R2.5.1): свой пользователь базы и только те ключи
+# приложения, что нужны сервису (копии значений alveola-app).
+if ! secret_exists notification-env; then
+    log "секрет notification-env"
+    notifications_pw="$(secret_value alveola-pg-notifications password)"
+    put_secret notification-env \
+        --from-literal=ALVEOLA_PG__DSN="postgres://alveola_notifications:${notifications_pw}@${pg_host}:5432/alveola?sslmode=require" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)"
+fi
+ensure_key notification-env ALVEOLA_CRYPTO__HMAC_KEY "$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)"
+ensure_key notification-env ALVEOLA_REDIS__PASSWORD "$(secret_value redis password)"
+# Провайдеры push — если заданы у приложения: канал push добавляет сервис.
+for key in ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY ALVEOLA_WEBPUSH__VAPID_PRIVATE_KEY ALVEOLA_WEBPUSH__SUBJECT \
+    ALVEOLA_RUSTORE_PUSH__PROJECT_ID ALVEOLA_RUSTORE_PUSH__SERVICE_TOKEN ALVEOLA_FCM__SERVICE_ACCOUNT; do
+    value="$(secret_value alveola-app "$key")"
+    [[ -z "$value" ]] || ensure_key notification-env "$key" "$value"
+done
 # Публикаторы отношений движка авторизации (R1.3.2): свой секрет с ключом
 # publisher Permify — секрет приложения alveola-app им не выдаётся. Мастер-ключ
 # — очередь неразобранных (дефектные записи отношений); секрет клиента BFF —
@@ -1159,6 +1196,25 @@ for _ in $(seq 1 60); do
     sleep 5
 done
 [[ "$rabbitmq_label" == "true" ]] || { echo "Secret alveola-rabbitmq-app не появился (External Secrets)" >&2; exit 1; }
+# Пользователь сервиса на существующем кластере (R2.5.1): postInitApplicationSQL
+# выполняется только при создании кластера, а без роли оператор не создаст её,
+# пока нет ролей inRoles (их создаёт миграция), и сам не повторит согласование.
+# Роль создаётся до применения спецификации: вход и пароль ставит оператор,
+# членство — миграция (13-runbook.md, 4.52).
+pg_primary="$(kubectl -n "$NS_DATA" get pods -l cnpg.io/cluster=alveola-pg,cnpg.io/instanceRole=primary -o name 2>/dev/null | head -1)"
+if [[ -n "$pg_primary" ]]; then
+    kubectl -n "$NS_DATA" exec -i "$pg_primary" -c postgres -- psql -d alveola -v ON_ERROR_STOP=1 -q <<'SQL'
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_notifications') THEN
+        CREATE ROLE alveola_notifications NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
+END
+$$;
+GRANT CONNECT ON DATABASE alveola TO alveola_notifications;
+SQL
+fi
+
 kubectl apply -k "$MANIFESTS"
 
 # Перезапуск брокера при смене конфигурации: хеш файлов — в аннотации
@@ -1217,7 +1273,7 @@ argocd_render() {
     text="$(cat "$1")"
     text="${text//@REPO_URL@/$ARGOCD_REPO_URL}"
     text="${text//@REVISION@/$ARGOCD_REVISION}"
-    text="${text//@IMAGE_REPOSITORY@/${REGISTRY_URL}/alveola/alveola}"
+    text="${text//@IMAGE_REPOSITORY@/${REGISTRY_URL}/alveola/${3:-alveola}}"
     text="${text//@IMAGE_TAG@/${2:-}}"
     printf '%s\n' "$text"
 }
@@ -1232,6 +1288,15 @@ if [[ "$BACKUP_ENV" == "staging" ]]; then
     tag="${ARGOCD_IMAGE_TAG:-$tag}"
     log "ArgoCD: приложение alveola (ветка ${ARGOCD_REVISION}, тег ${tag:-не задан})"
     argocd_render "$ROOT/deploy/argocd/staging/application.yaml" "$tag" | kubectl apply -f -
+    # Сервисы (R2.5.1) — свои приложения со своим тегом: выпускаются
+    # независимо от монолита.
+    for svc in notification; do
+        tag="$(kubectl -n argocd get application "$svc" \
+            -o 'jsonpath={.spec.source.helm.parameters[?(@.name=="image.tag")].value}' 2>/dev/null || true)"
+        tag="${ARGOCD_IMAGE_TAG:-$tag}"
+        log "ArgoCD: приложение $svc (тег ${tag:-не задан})"
+        argocd_render "$ROOT/deploy/argocd/staging/$svc.yaml" "$tag" "$svc" | kubectl apply -f -
+    done
 fi
 
 # --- 5. Готовность -------------------------------------------------------

@@ -55,6 +55,19 @@ func TestStep9_ManagedRolesManifest(t *testing.T) {
 	assert.ElementsMatch(t, granted, app.InRoles,
 		"inRoles пользователя alveola (deploy/staging/postgres.yaml) — роли, которые выдают миграции")
 	assertOnlyAppInherited(t, got)
+
+	// Пользователь сервиса (R2.5.1): тот же уговор — наследуется только
+	// рабочая группа сервиса, служебная роль — только SET ROLE.
+	svc, ok := roles[pg.NotificationsUser]
+	require.True(t, ok, "пользователь %s в managed.roles", pg.NotificationsUser)
+	assert.False(t, svc.Inherit, "inherit пользователя %s", pg.NotificationsUser)
+	members := userMemberships(t, e.admin, pg.NotificationsUser)
+	granted = granted[:0]
+	for role := range members {
+		granted = append(granted, role)
+	}
+	assert.ElementsMatch(t, granted, svc.InRoles,
+		"inRoles пользователя %s (deploy/staging/postgres.yaml) — роли, которые выдают миграции", pg.NotificationsUser)
 }
 
 // assertOnlyAppInherited — из ролей пользователя alveola наследуется
@@ -76,11 +89,18 @@ func assertOnlyAppInherited(t *testing.T, memberships map[string]bool) {
 // от суперпользователя), а наследование есть, если его даёт хоть одна.
 func appMemberships(t *testing.T, q catalogQuerier) map[string]bool {
 	t.Helper()
+	return userMemberships(t, q, "alveola")
+}
+
+// userMemberships — роли, членом которых является пользователь user, и
+// наследует ли он их.
+func userMemberships(t *testing.T, q catalogQuerier, user string) map[string]bool {
+	t.Helper()
 	rows, err := q.Query(t.Context(), `
 		SELECT r.rolname, bool_or(m.inherit_option)
 		FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid
-		WHERE m.member = 'alveola'::regrole
-		GROUP BY r.rolname`)
+		WHERE m.member = $1::regrole
+		GROUP BY r.rolname`, user)
 	require.NoError(t, err)
 	out := map[string]bool{}
 	var (

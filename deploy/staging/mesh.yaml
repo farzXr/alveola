@@ -244,3 +244,27 @@ spec:
       to:
         - operation:
             ports: ["3476"]
+---
+# --- Контракты монолита для выделенных сервисов (R2.5.1) ---------------------
+# Порт gRPC serve — только перечисленным сервисам. DENY, а не ALLOW: ALLOW на
+# подах закрыл бы все остальные порты, и перечень их источников (Traefik,
+# брокер, Prometheus) пришлось бы вести здесь же. Вызов идёт без waypoint:
+# политику исполняет ztunnel узла, поэтому только порт и источник.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: alveola-grpc-callers
+  namespace: gateway
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: alveola
+  action: DENY
+  rules:
+    - from:
+        - source:
+            notPrincipals:
+              - cluster.local/ns/notifications/sa/notification
+      to:
+        - operation:
+            ports: ["8090"]

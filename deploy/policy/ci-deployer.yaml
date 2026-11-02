@@ -129,11 +129,11 @@ spec:
 # Приложение ArgoCD staging (R2.1.1, deploy/argocd/staging/application.yaml):
 # с переходом на ArgoCD поды выпуска создаёт контроллер ArgoCD, а не
 # конвейер, и политика выше к ним не относится. Конвейер меняет только
-# объект Application alveola (Role ci-deployer в argocd, ci-deployer.sh), и
-# эта политика сужает изменение до тега образа:
+# объекты Application alveola и notification (Role ci-deployer в argocd,
+# ci-deployer.sh), и эта политика сужает изменение до тега образа:
 #   - параметры чарта — только image.repository и image.tag; репозиторий —
-#     реестр платформы ${POLICY_IMAGE_PREFIX}/alveola (подпись его образов
-#     проверяет alveola-verify-images), тег — полный SHA коммита;
+#     реестр платформы ${POLICY_IMAGE_PREFIX}/<имя приложения> (подпись его
+#     образов проверяет alveola-verify-images), тег — полный SHA коммита;
 #   - источник (репозиторий, путь, ветка, файлы значений), проект,
 #     назначение и политика синхронизации — те же, что были: конвейер не
 #     перенаправит приложение на другой репозиторий, ветку или
@@ -151,7 +151,7 @@ metadata:
     policies.kyverno.io/description: >-
       R2.1.1, NFR-SEC-8, M-62: изменение приложения ArgoCD учётной записью
       конвейера — только параметры image.repository
-      (${POLICY_IMAGE_PREFIX}/alveola) и image.tag (SHA коммита).
+      (${POLICY_IMAGE_PREFIX}/<имя приложения>) и image.tag (SHA коммита).
 spec:
   validationActions: [Deny]
   failurePolicy: Fail
@@ -184,12 +184,12 @@ spec:
     - expression: >-
         variables.params.all(p, p.name in ['image.repository', 'image.tag'])
         && variables.params.all(p, p.name != 'image.repository'
-             || p.value == '${POLICY_IMAGE_PREFIX}/alveola')
+             || p.value == '${POLICY_IMAGE_PREFIX}/' + object.metadata.name)
         && variables.params.all(p, p.name != 'image.tag'
              || p.value.matches('^[0-9a-f]{40}$'))
       message: >-
         конвейер задаёт в приложении ArgoCD только образ реестра платформы
-        ${POLICY_IMAGE_PREFIX}/alveola с тегом — SHA коммита
+        ${POLICY_IMAGE_PREFIX}/<имя приложения> с тегом — SHA коммита
     - expression: >-
         !has(object.spec.sources) && !has(variables.source.chart)
         && !has(variables.source.plugin) && !has(variables.source.kustomize)

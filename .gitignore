@@ -55,3 +55,6 @@ firmware/**/sdkconfig
 firmware/**/sdkconfig.old
 firmware/**/managed_components/
 firmware/**/dependencies.lock
+
+# Зависимости чартов (helm dependency build, R2.5.1): библиотека — в репозитории.
+deploy/helm/*/charts/

@@ -17,6 +17,8 @@ resources:
     memory: 1Gi
 
 config:
+  services:
+    notifications: notification.notifications.svc:8090
   app:
     env: staging
   log:
@@ -67,10 +69,28 @@ ingress:
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
 
+# Сервис Notifications выделен (R2.5.1, deploy/helm/notification): контракт
+# Tenant для него и его адрес для Gateway и планировщика. prod — вместе с
+# первым выкатом сервиса (13-runbook.md, 4.52).
+grpc:
+  enabled: true
+
 networkPolicy:
   # Документ обнаружения, ключи и обмен кода Keycloak — по внешнему имени
   # через Traefik staging (порт websecure пода Traefik — 8443).
   extraEgress:
+    # Сервис Notifications: вызовы идут через waypoint его пространства
+    # имён (mesh: true добавляет HBONE 15008).
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 8090
     # Traefik — в сетке (R2.1.4): mesh: true добавляет HBONE 15008.
     - mesh: true
       to:

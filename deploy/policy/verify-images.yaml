@@ -45,10 +45,15 @@ spec:
   evaluation:
     background:
       enabled: false
+  # notifications — первый выделенный сервис (R2.5.1): образы сервисов
+  # подчиняются той же проверке; пространство имён нового сервиса
+  # добавляется здесь.
   matchConstraints:
     namespaceSelector:
-      matchLabels:
-        kubernetes.io/metadata.name: ${POLICY_NAMESPACE}
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: ["${POLICY_NAMESPACE}", "notifications"]
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]

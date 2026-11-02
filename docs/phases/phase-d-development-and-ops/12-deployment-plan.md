@@ -1,7 +1,7 @@
 # Deployment Plan (Infrastructure as Code)
 
 **Проект:** Alveola
-**Версия документа:** 1.16
+**Версия документа:** 1.17
 **Связанные документы:** SA (`docs/SA/`), `04-sla.md` (RPO/RTO), `11-cicd-and-environments.md`, `09-reliability-model.md`, `13a-technology-stack.md`, `16-roadmap-backlog.md` (раздел 2.1 — состав по релизам)
 
 > **Изменения в v1.2.** (1) В топологию добавлены Keycloak, движок
@@ -55,6 +55,18 @@ policy на уровне namespace. В v1.0 перечень был неполн
 
 Сетевая политика по умолчанию в каждом namespace — `deny all`, разрешения
 задаются явно и соответствуют allow-list'у service mesh.
+
+**С R2.5.1** первый выделенный сервис — `notification` в `notifications`:
+`Rollout` (Argo Rollouts, namespace `argo-rollouts`), waypoint своего
+namespace с gRPC-портом 8090, перечень вызывающих — `AuthorizationPolicy`
+по ServiceAccount на waypoint и L4-политика на подах (только waypoint,
+обход прямо на IP пода отказывает). Монолит открывает gRPC Tenant на том
+же порту, но без waypoint: перечень — политика `DENY` на ztunnel
+(`alveola-grpc-callers`, `deploy/staging/mesh.yaml`), смена реплик сервису
+видна через `MaxConnectionAge` (5 мин). Пул соединений с PostgreSQL —
+свой, пользователь `alveola_notifications`. Шаблон —
+`deploy/helm/alveola-service`; проверка соответствия чарта шаблону —
+`make lint-services`.
 
 **С R2.6.1** `observability` развёрнут стеком `deploy/observability`
 (`install.sh`): OTel Collector (contrib, одна реплика — tail sampling
@@ -726,3 +738,4 @@ R0.0.4). Ограничение проверено чек-листом NFR-SEC-3
 | 1.14 | 2026-11-01. R2.3.1: раздел 3.3 — интервал обновления кэша списка отзыва приведён к исполнимому брокером (60 с вместо 30 с), срок NFR-SEC-5 выполняет запрет идентификатора клиента |
 | 1.15 | 2026-10-26. R2.6.1: раздел 1.1 — стек `observability` (`deploy/observability`) с запретом по умолчанию; раздел 4 — бакеты журналов и трасс в рабочем пуле, срок хранения — compactor Loki и Tempo |
 | 1.16 | 2026-11-02. R2.1.4: раздел 2 — чтения OpenBao только через главный узел, как смена конфигурации сервера доходит до подов |
+| 1.17 | 2026-11-02. R2.5.1: раздел 1.1 — первый выделенный сервис `notification`: `Rollout`, waypoint, перечень вызывающих, gRPC монолита за политикой ztunnel, свой пользователь базы; контроллер Argo Rollouts |

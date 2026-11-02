@@ -219,6 +219,18 @@ func TestE2E_DeviceReadingAlertEmail(t *testing.T) {
 	}, cfg.Wait, time.Second, "организация в сессии и адрес подтверждён")
 	orgPath := "/api/v1/organizations/" + org.ID
 
+	// Операции Notifications через Gateway. На стенде с выделенным сервисом
+	// (services.notifications, R2.5.1) они идут gRPC через сетку, а адрес
+	// канала сервис читает у Tenant обратным вызовом; ответы те же.
+	var channels struct {
+		Items []map[string]any `json:"items"`
+	}
+	owner.jsonAuthz(t, http.MethodGet, orgPath+"/notifications/channels", "", http.StatusOK, &channels)
+	require.Len(t, channels.Items, 1, "канал адреса учётной записи")
+	require.Equal(t, "email", channels.Items[0]["channel"])
+	owner.json(t, http.MethodGet, orgPath+"/notifications/preferences", "", http.StatusOK, nil)
+	owner.json(t, http.MethodGet, orgPath+"/notifications/log", "", http.StatusOK, nil)
+
 	// 3. Партия из одного устройства (операция оператора) и привязка по
 	// серийному номеру и коду с корпуса (FR-14).
 	serial := "E2E-" + strings.ToUpper(run)

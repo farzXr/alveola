@@ -15,7 +15,9 @@
 # Пользователи входа — те же, что создаёт deploy/postgres/bootstrap.sql в
 # dev и тестах (00-conventions.md, раздел 10.1): alveola_owner — владелец
 # базы и схем (миграции, CREATEROLE), alveola — процесс приложения.
-# Пароли — Secret alveola-pg-owner и alveola-pg-app (install.sh).
+# Пароли — Secret alveola-pg-owner и alveola-pg-app (install.sh). С R2.5.1
+# у сервиса Notifications свой пользователь alveola_notifications: Secret
+# alveola-pg-notifications; выделенные сервисы получают по пользователю.
 #
 # Keycloak (R0.4.1) — отдельная база keycloak с собственным владельцем в
 # том же кластере: без прав на базу alveola, с тем же резервным
@@ -136,6 +138,8 @@ spec:
         - ALTER ROLE alveola_owner NOSUPERUSER NOCREATEDB CREATEROLE NOREPLICATION NOBYPASSRLS INHERIT
         - CREATE ROLE alveola NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT
         - GRANT CONNECT, TEMPORARY ON DATABASE alveola TO alveola
+        - CREATE ROLE alveola_notifications NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT
+        - GRANT CONNECT ON DATABASE alveola TO alveola_notifications
   managed:
     roles:
       # Пользователь приложения (R1.8.6). inRoles — все роли, которые
@@ -176,8 +180,31 @@ spec:
           - alveola_data_eraser
           - alveola_key_shredder
           - alveola_activity_cleaner
+          - alveola_notifications_eraser
         passwordSecret:
           name: alveola-pg-app
+      # Пользователь сервиса Notifications (R2.5.1, G1-43): свой пул, права
+      # только на схему notifications (группа alveola_svc_notifications) и
+      # служебная роль удаления данных этой схемы. Как и alveola, роль должна
+      # существовать до согласования: оператор не создаёт её, пока нет ролей
+      # inRoles (их создаёт миграция 2079901), и сам согласование не повторяет
+      # — только при смене спецификации или Secret. Поэтому она создаётся
+      # здесь и в install.sh; пароль и LOGIN ставит оператор, членство —
+      # миграция (13-runbook.md, 4.52).
+      - name: alveola_notifications
+        ensure: present
+        login: true
+        createrole: false
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: false
+        inRoles:
+          - alveola_svc_notifications
+          - alveola_notifications_eraser
+        passwordSecret:
+          name: alveola-pg-notifications
       # Владелец базы keycloak (Database ниже); пароль — Secret keycloak-db.
       - name: keycloak
         ensure: present
