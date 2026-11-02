@@ -1,9 +1,7 @@
 package testkit
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -42,6 +40,16 @@ func OpenBao(t testing.TB) config.OpenBao {
 	if err != nil {
 		t.Fatalf("testkit: запуск OpenBao: %v", err)
 	}
+	cfg, err := openBaoKeys(t.Context(), addr, openBaoRootToken)
+	if err != nil {
+		t.Fatalf("testkit: OpenBao: %v", err)
+	}
+	return cfg
+}
+
+// openBaoKeys создаёт на сервере addr хранилище kv версии 2 и токен с
+// политикой роли alveola-app на него.
+func openBaoKeys(ctx context.Context, addr, root string) (config.OpenBao, error) {
 	mount := "keys-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
 	policy := fmt.Sprintf(`path "%[1]s/data/*" { capabilities = ["create", "read"] }
 path "%[1]s/metadata/*" { capabilities = ["list", "read", "delete"] }
@@ -59,40 +67,14 @@ path "%[1]s/metadata/*" { capabilities = ["list", "read", "delete"] }
 		{http.MethodPut, "sys/policies/acl/" + mount, map[string]string{"policy": policy}, nil},
 		{http.MethodPost, "auth/token/create", map[string]any{"policies": []string{mount}}, &created},
 	} {
-		if err := openBaoRoot(t, addr, step.method, step.path, step.body, step.out); err != nil {
-			t.Fatalf("testkit: OpenBao: %v", err)
+		if err := openBaoCall(ctx, addr, root, step.method, step.path, step.body, step.out); err != nil {
+			return config.OpenBao{}, err
 		}
 	}
 	return config.OpenBao{
 		Addr: addr, Token: config.Secret(created.Auth.ClientToken), KeysMount: mount,
 		AuthMount: "kubernetes", JWTPath: "/nonexistent", Timeout: 5 * time.Second,
-	}
-}
-
-// openBaoRoot — запрос к API с корневым токеном тестового сервера.
-func openBaoRoot(t testing.TB, addr, method, path string, body, out any) error {
-	t.Helper()
-	raw, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(t.Context(), method, addr+"/v1/"+path, bytes.NewReader(raw))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("X-Vault-Token", openBaoRootToken)
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	defer res.Body.Close() //nolint:errcheck // тело прочитано
-	if res.StatusCode != http.StatusNoContent && res.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: %d", path, res.StatusCode)
-	}
-	if out == nil {
-		return nil
-	}
-	return json.NewDecoder(res.Body).Decode(out)
+	}, nil
 }
 
 func startOpenBao() (string, error) {

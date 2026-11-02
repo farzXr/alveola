@@ -9,6 +9,14 @@
 # пересылается главному (request forwarding), поэтому Service openbao
 # балансирует по всем готовым подам.
 #
+# Чтение тоже пересылается: disable_standby_reads ниже. Без него ведомый
+# отвечает на чтение своей копией, а о фиксации записи узнаёт со следующим
+# AppendEntries главного: 50–100 мс без потока записи, а отрезанный от главного
+# отдаёт старое сколь угодно долго. Ключ организации читается сразу после
+# создания, а его уничтожение обещано действующим сразу (R1.5.4; 13-runbook.md,
+# 4.45). Заголовки согласованности (X-Vault-Index) этого не дают: индекс записи
+# знает только записавший процесс. Цена — все чтения на главном узле.
+#
 # Распечатывание — статическим ключом (seal "static") из Secret
 # openbao-unseal (install.sh): поды распечатываются сами после
 # перезапуска, без людей с ключами — RTO отказа узла не зависит от
@@ -64,6 +72,8 @@ data:
     # mlock недоступен без CAP_IPC_LOCK; память пода не уходит в своп
     # (узлы Kubernetes — без свопа).
     disable_mlock = true
+    # Чтение только через главный узел (см. начало файла).
+    disable_standby_reads = true
     listener "tcp" {
       address         = "[::]:8200"
       cluster_address = "[::]:8201"
@@ -115,6 +125,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: openbao
+      annotations:
+        # Сервер читает openbao.hcl при старте, а смена ConfigMap поды не
+        # перезапускает: менять вместе с конфигурацией (13-runbook.md, 4.45).
+        alveola.ru/config-revision: "2"
     spec:
       serviceAccountName: openbao
       securityContext:
@@ -252,6 +266,13 @@ spec:
 # (backup/openbao-snapshot.sh). Ключ распечатывания в снимок не входит:
 # восстановление — в кластер с тем же Secret openbao-unseal
 # (restore.sh openbao; 13-runbook.md, 4.45).
+#
+# Снимок запрашивается прямо у главного узла, а не через Service openbao.
+# Ведомый при disable_standby_reads отвечает на этот путь перенаправлением
+# 307, а клиент bao 2.7.1 повторяет запрос и выбрасывает ответ повтора:
+# снимок выходит пустым, «incomplete snapshot». Адрес главного узла даёт
+# любой узел через bao status; смена главного между двумя командами даёт
+# тот же отказ, и его покрывает повтор задания (backoffLimit).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -304,6 +325,9 @@ spec:
                   set -eu
                   BAO_TOKEN="$(bao write -field=token auth/kubernetes/login role=snapshot jwt=@/var/run/secrets/openbao/token)"
                   export BAO_TOKEN
+                  BAO_ADDR="$(bao status -format=json | sed -n 's/^ *"leader_address": "\(.*\)",\{0,1\}$/\1/p')"
+                  [ -n "$BAO_ADDR" ] || { echo "главный узел OpenBao не найден" >&2; exit 1; }
+                  export BAO_ADDR
                   bao operator raft snapshot save /work/openbao.snap
                   bao token revoke -self
               env:

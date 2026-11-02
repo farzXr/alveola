@@ -486,6 +486,10 @@ fi
 [[ -s "$OPENBAO_INIT_FILE" ]] || \
     { echo "OPENBAO_INIT_FILE: нет $OPENBAO_INIT_FILE — корневой токен OpenBao (вывод инициализации)" >&2; exit 2; }
 BAO_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["root_token"])' "$OPENBAO_INIT_FILE")"
+# Смена конфигурации сервера — поочерёдный перезапуск подов (аннотация шаблона,
+# openbao.yaml): команды bao ниже выполняются в openbao-0, он перезапускается
+# последним, поэтому ждём весь перезапуск, а не готовность подов на этот момент.
+kubectl -n "$NS_PLATFORM" rollout status statefulset/openbao --timeout=900s >/dev/null
 kubectl -n "$NS_PLATFORM" wait pod -l app.kubernetes.io/name=openbao --for=condition=Ready --timeout=600s >/dev/null
 # Команды bao — в поде openbao-0; токен — первой строкой ввода, а не
 # аргументом: аргументы видны в перечне процессов пода.
