@@ -202,6 +202,30 @@ extraScrapeConfigs: |
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_container_port_name]
         regex: alveola-rabbitmq;prometheus
         action: keep
+  # Экспортёр кластера Kafka (R2.2.5): смещение telemetry.raw.v1 — «в шине»
+  # сверки US-403 (AL-INGEST-LOSS, AL-CONNECT-STATE), отставание группы
+  # telemetry.ingestion — AL-INGEST-LAG (deploy/staging/kafka.yaml). Под вне
+  # сетки: опрос идёт напрямую на порт 9404, без HBONE.
+  - job_name: kafka-exporter
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [telemetry]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_strimzi_io_name, __meta_kubernetes_pod_container_port_name]
+        regex: alveola-kafka-exporter;tcp-prometheus
+        action: keep
+  # Воркеры моста MQTT → Kafka (R2.2.5): состояние коннекторов и задач —
+  # AL-CONNECT-STATE (чарт deploy/helm/kafka-connect). Поды тоже вне сетки.
+  - job_name: kafka-connect
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [telemetry]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_strimzi_io_cluster, __meta_kubernetes_pod_label_strimzi_io_kind, __meta_kubernetes_pod_container_port_name]
+        regex: mqtt-bridge;KafkaConnect;tcp-prometheus
+        action: keep
 
 alertmanager:
   enabled: true

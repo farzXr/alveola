@@ -196,7 +196,8 @@ spec:
 # (deploy/observability/values/prometheus.yaml, extraScrapeConfigs):
 # приложение (gateway, ops 9090), Keycloak (identity, management 9000),
 # EMQX (devices, 18083), PostgreSQL (data, metrics 9187), RabbitMQ
-# (notifications, 15692, брокер вне сетки — напрямую, без HBONE),
+# (notifications, 15692, брокер вне сетки — напрямую, без HBONE), экспортёр
+# Kafka и воркеры моста (telemetry, 9404, тоже вне сетки),
 # kube-state-metrics и Collector; Alertmanager; API Kubernetes (обнаружение
 # целей) и kubelet узлов (10250).
 apiVersion: networking.k8s.io/v1
@@ -262,6 +263,26 @@ spec:
               app.kubernetes.io/name: alveola-rabbitmq
       ports:
         - port: 15692
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/name: alveola-kafka-exporter
+      ports:
+        - port: 9404
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: mqtt-bridge
+              strimzi.io/kind: KafkaConnect
+      ports:
+        - port: 9404
     - to:
         - podSelector:
             matchLabels:

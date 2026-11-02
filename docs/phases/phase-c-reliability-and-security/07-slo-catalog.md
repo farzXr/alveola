@@ -1,7 +1,7 @@
 # Каталог SLO по сервисам
 
 **Проект:** Alveola
-**Версия документа:** 1.11
+**Версия документа:** 1.12
 **Связанные документы:** `04-sla.md`, `03-srs.md` (NFR-PERF, NFR-AVAIL, NFR-REL, NFR-SEC-7), `09-reliability-model.md`, `13-runbook.md`
 
 ---
@@ -843,3 +843,4 @@ P95 записи в ClickHouse 0,94 с и P95 чтения интерфейса 
 | 1.9 | 2026-11-01. R2.2.5: `AL-INGEST-LAG` и `AL-CONNECT-STATE` получили правила (`deploy/monitoring/prometheus/kafka-connect.rules.yaml`); группа конвейера приёма — `telemetry.ingestion`, как в манифестах, метка группы у экспортёра — `consumergroup` |
 | 1.10 | 2026-10-26. R2.6.2 (US-802): раздел 2.4 — показатели в правилах скорости расходования (перечень `deploy/monitoring/slo/catalog.yaml`, порождённые правила `slo.rules.yaml`), что в них не входит и почему; реестр — `AL-PG-AVAIL` (доступность PostgreSQL 99,96 %), `AL-PG-DISK` (прогноз заполнения тома), `AL-SLO-BUDGET` (предупреждения по скорости расходования всех показателей); раздел 17 — прогноз заполнения тома PostgreSQL |
 | 1.11 | 2026-11-01. R2.4.1: `AL-RMQ-QUORUM` получил правило (`deploy/monitoring/prometheus/notifications.rules.yaml`) и убран из перечня оповещений без правил |
+| 1.12 | 2026-11-02. R2.2.5: `AL-INGEST-LAG` и `AL-CONNECT-STATE` получили источник — задания опроса `kafka-exporter` и `kafka-connect` в Prometheus кластера; прежде их рядов в кластере не было |
