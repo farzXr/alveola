@@ -27,11 +27,22 @@ type Reader interface {
 	Latest(ctx context.Context, tenantID uuid.UUID, deviceIDs []uuid.UUID, limit int) ([]domain.LatestReading, error)
 }
 
+// Devices — используемая часть порта Device Identity: в монолите —
+// прикладной сервис, в выделенном сервисе — gRPC-клиент (R2.5.3).
+type Devices interface {
+	ListDevices(ctx context.Context, req deviceport.ListDevicesRequest) (deviceport.ListDevicesResponse, error)
+}
+
+// Alerts — используемая часть порта Monitoring & Rules.
+type Alerts interface {
+	ListAlerts(ctx context.Context, req monitoringport.ListAlertsRequest) (monitoringport.ListAlertsResponse, error)
+}
+
 // Service — текущие показания.
 type Service struct {
 	reader  Reader
-	devices deviceport.DeviceRegistry
-	alerts  monitoringport.MonitoringRules
+	devices Devices
+	alerts  Alerts
 	clock   clock.Clock
 }
 
@@ -39,7 +50,7 @@ type Service struct {
 // организации в пределах фильтра площадок (10i/02, Scope Filter:
 // DeviceLookup) и интервал передачи для признака устаревания; alerts —
 // Monitoring & Rules: число открытых тревог устройства.
-func New(reader Reader, devices deviceport.DeviceRegistry, alerts monitoringport.MonitoringRules, clk clock.Clock) *Service {
+func New(reader Reader, devices Devices, alerts Alerts, clk clock.Clock) *Service {
 	if clk == nil {
 		clk = clock.System{}
 	}

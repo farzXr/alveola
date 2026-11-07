@@ -61,18 +61,19 @@ func TestStep9_ManagedRolesManifest(t *testing.T) {
 		"inRoles пользователя alveola (deploy/staging/postgres.yaml) — роли, которые выдают миграции")
 	assertOnlyAppInherited(t, got)
 
-	// Пользователь сервиса (R2.5.1): тот же уговор — наследуется только
-	// рабочая группа сервиса, служебная роль — только SET ROLE.
-	svc, ok := roles[pg.NotificationsUser]
-	require.True(t, ok, "пользователь %s в managed.roles", pg.NotificationsUser)
-	assert.False(t, svc.Inherit, "inherit пользователя %s", pg.NotificationsUser)
-	members := userMemberships(t, e.admin, pg.NotificationsUser)
-	granted = granted[:0]
-	for role := range members {
-		granted = append(granted, role)
+	// Пользователи сервисов (R2.5.1, R2.5.3): тот же уговор — наследуется
+	// только рабочая группа сервиса, служебные роли — только SET ROLE.
+	for _, user := range []string{pg.NotificationsUser, pg.IngestionUser} {
+		svc, ok := roles[user]
+		require.True(t, ok, "пользователь %s в managed.roles", user)
+		assert.False(t, svc.Inherit, "inherit пользователя %s", user)
+		granted = granted[:0]
+		for role := range userMemberships(t, e.admin, user) {
+			granted = append(granted, role)
+		}
+		assert.ElementsMatch(t, granted, svc.InRoles,
+			"inRoles пользователя %s (deploy/staging/postgres.yaml) — роли, которые выдают миграции", user)
 	}
-	assert.ElementsMatch(t, granted, svc.InRoles,
-		"inRoles пользователя %s (deploy/staging/postgres.yaml) — роли, которые выдают миграции", pg.NotificationsUser)
 }
 
 // assertOnlyAppInherited — из ролей пользователя alveola наследуется
@@ -82,7 +83,7 @@ func assertOnlyAppInherited(t *testing.T, memberships map[string]bool) {
 	t.Helper()
 	assert.True(t, memberships[pg.AppRole], "alveola наследует %s", pg.AppRole)
 	for role, inherit := range memberships {
-		if role != pg.AppRole && role != pg.NotificationsGroup {
+		if role != pg.AppRole && !slices.Contains(pg.ServiceGroups, role) {
 			assert.False(t, inherit, "alveola наследует служебную роль %s", role)
 		}
 	}

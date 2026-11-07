@@ -142,6 +142,52 @@ func (DeviceRepo) Head(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Hea
 	return h, nil
 }
 
+// Heads — Head для каждого из ids одним запросом (ResolveDevices, R2.5.3).
+// Неизвестных устройств в ответе нет.
+func (DeviceRepo) Heads(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]domain.Head, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT device_id, tenant_id, site_id, status, binding_generation, tenant_status, retention_days
+		FROM devices.devices
+		WHERE device_id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("devices.devices: разрешение устройств: %w", err)
+	}
+	defer rows.Close()
+	out := make(map[uuid.UUID]domain.Head, len(ids))
+	for rows.Next() {
+		var (
+			h            domain.Head
+			tenantID     *uuid.UUID
+			siteID       *uuid.UUID
+			status       string
+			tenantStatus *string
+			retention    *int32
+		)
+		if err := rows.Scan(&h.DeviceID, &tenantID, &siteID, &status, &h.BindingGeneration, &tenantStatus,
+			&retention); err != nil {
+			return nil, fmt.Errorf("devices.devices: разрешение устройств: %w", err)
+		}
+		h.Status = domain.Status(status)
+		if tenantID != nil {
+			h.TenantID = *tenantID
+		}
+		if siteID != nil {
+			h.SiteID = *siteID
+		}
+		if tenantStatus != nil {
+			h.TenantStatus = domain.TenantStatus(*tenantStatus)
+		}
+		if retention != nil {
+			h.RetentionDays = *retention
+		}
+		out[h.DeviceID] = h
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("devices.devices: разрешение устройств: %w", err)
+	}
+	return out, nil
+}
+
 func nullUUID(id uuid.UUID) *sql.Null[uuid.UUID] {
 	return &sql.Null[uuid.UUID]{V: id, Valid: id != uuid.Nil}
 }

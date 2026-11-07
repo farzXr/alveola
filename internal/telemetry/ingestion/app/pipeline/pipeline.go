@@ -158,6 +158,20 @@ func (p *Pipeline) Process(ctx context.Context, m RawMessage) error {
 	return nil
 }
 
+// Prefetch разрешает устройства выборки источника одним пакетным вызовом
+// реестра до обработки сообщений по одному (validate.Validator.Prefetch).
+// Сообщения, которые не разбираются, пропускаются: их исход определит
+// Process.
+func (p *Pipeline) Prefetch(ctx context.Context, batch []RawMessage) {
+	ids := make([]uuid.UUID, 0, len(batch))
+	for _, m := range batch {
+		if r, err := p.decoder.Decode(m); err == nil {
+			ids = append(ids, r.DeviceID)
+		}
+	}
+	p.validator.Prefetch(ctx, ids)
+}
+
 func (p *Pipeline) process(ctx context.Context, m RawMessage) (string, msgbus.FailureClass, error) {
 	reading, err := p.decoder.Decode(m)
 	if err != nil {

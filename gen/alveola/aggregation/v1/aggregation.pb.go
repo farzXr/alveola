@@ -896,6 +896,7 @@ type ExportHistoryResponse struct {
 	//
 	//	*ExportHistoryResponse_Progress
 	//	*ExportHistoryResponse_Result
+	//	*ExportHistoryResponse_Data
 	Chunk         isExportHistoryResponse_Chunk `protobuf_oneof:"chunk"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -956,6 +957,15 @@ func (x *ExportHistoryResponse) GetResult() *ExportResult {
 	return nil
 }
 
+func (x *ExportHistoryResponse) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Chunk.(*ExportHistoryResponse_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
 type isExportHistoryResponse_Chunk interface {
 	isExportHistoryResponse_Chunk()
 }
@@ -971,9 +981,18 @@ type ExportHistoryResponse_Result struct {
 	Result *ExportResult `protobuf:"bytes,2,opt,name=result,proto3,oneof"`
 }
 
+type ExportHistoryResponse_Data struct {
+	// Очередная часть CSV (R2.5.3): архив выгрузки пишет планировщик
+	// (10k/07, правка 4), сервис отдаёт ему строки потоком. Части идут по
+	// порядку, после последней — result с rows_written и без object_uri.
+	Data []byte `protobuf:"bytes,3,opt,name=data,proto3,oneof"`
+}
+
 func (*ExportHistoryResponse_Progress) isExportHistoryResponse_Chunk() {}
 
 func (*ExportHistoryResponse_Result) isExportHistoryResponse_Chunk() {}
+
+func (*ExportHistoryResponse_Data) isExportHistoryResponse_Chunk() {}
 
 type ExportProgress struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1033,8 +1052,10 @@ type ExportResult struct {
 	SizeBytes      int64                  `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	ChecksumSha256 string                 `protobuf:"bytes,3,opt,name=checksum_sha256,json=checksumSha256,proto3" json:"checksum_sha256,omitempty"`
 	UrlExpiresAt   *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=url_expires_at,json=urlExpiresAt,proto3" json:"url_expires_at,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Строк показаний в выгрузке (R2.5.3).
+	RowsWritten   int64 `protobuf:"varint,5,opt,name=rows_written,json=rowsWritten,proto3" json:"rows_written,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ExportResult) Reset() {
@@ -1093,6 +1114,13 @@ func (x *ExportResult) GetUrlExpiresAt() *timestamppb.Timestamp {
 		return x.UrlExpiresAt
 	}
 	return nil
+}
+
+func (x *ExportResult) GetRowsWritten() int64 {
+	if x != nil {
+		return x.RowsWritten
+	}
+	return 0
 }
 
 type PurgeTenantDataRequest struct {
@@ -1517,21 +1545,23 @@ const file_alveola_aggregation_v1_aggregation_proto_rawDesc = "" +
 	"\n" +
 	"resolution\x18\x04 \x01(\x0e2\".alveola.aggregation.v1.ResolutionR\n" +
 	"resolution\x12&\n" +
-	"\x0fdata_request_id\x18\x05 \x01(\tR\rdataRequestId\"\xa6\x01\n" +
+	"\x0fdata_request_id\x18\x05 \x01(\tR\rdataRequestId\"\xbc\x01\n" +
 	"\x15ExportHistoryResponse\x12D\n" +
 	"\bprogress\x18\x01 \x01(\v2&.alveola.aggregation.v1.ExportProgressH\x00R\bprogress\x12>\n" +
-	"\x06result\x18\x02 \x01(\v2$.alveola.aggregation.v1.ExportResultH\x00R\x06resultB\a\n" +
+	"\x06result\x18\x02 \x01(\v2$.alveola.aggregation.v1.ExportResultH\x00R\x06result\x12\x14\n" +
+	"\x04data\x18\x03 \x01(\fH\x00R\x04dataB\a\n" +
 	"\x05chunk\"M\n" +
 	"\x0eExportProgress\x12!\n" +
 	"\frows_written\x18\x01 \x01(\x03R\vrowsWritten\x12\x18\n" +
-	"\apercent\x18\x02 \x01(\x05R\apercent\"\xb7\x01\n" +
+	"\apercent\x18\x02 \x01(\x05R\apercent\"\xda\x01\n" +
 	"\fExportResult\x12\x1d\n" +
 	"\n" +
 	"object_uri\x18\x01 \x01(\tR\tobjectUri\x12\x1d\n" +
 	"\n" +
 	"size_bytes\x18\x02 \x01(\x03R\tsizeBytes\x12'\n" +
 	"\x0fchecksum_sha256\x18\x03 \x01(\tR\x0echecksumSha256\x12@\n" +
-	"\x0eurl_expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\furlExpiresAt\"]\n" +
+	"\x0eurl_expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\furlExpiresAt\x12!\n" +
+	"\frows_written\x18\x05 \x01(\x03R\vrowsWritten\"]\n" +
 	"\x16PurgeTenantDataRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12&\n" +
 	"\x0fdata_request_id\x18\x02 \x01(\tR\rdataRequestId\"\xb7\x01\n" +
@@ -1669,6 +1699,7 @@ func file_alveola_aggregation_v1_aggregation_proto_init() {
 	file_alveola_aggregation_v1_aggregation_proto_msgTypes[11].OneofWrappers = []any{
 		(*ExportHistoryResponse_Progress)(nil),
 		(*ExportHistoryResponse_Result)(nil),
+		(*ExportHistoryResponse_Data)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

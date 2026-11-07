@@ -7,7 +7,7 @@
 -- изменение здесь повторяется там.
 --
 --   psql -v ON_ERROR_STOP=1 -v owner_password=... -v app_password=... \
---        -v notifications_password=... -d postgres -f bootstrap.sql
+--        -v notifications_password=... -v ingestion_password=... -d postgres -f bootstrap.sql
 --
 -- Здесь только пользователи входа и база. Групповые роли (alveola_app,
 -- служебные роли реестра tenant-isolation.md, раздел 5) создаются
@@ -63,6 +63,18 @@ SELECT format(
     'ALTER ROLE alveola_notifications WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
     'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
     :'notifications_password')
+\gexec
+
+-- alveola_ingestion — процесс сервиса Telemetry Ingestion (R2.5.3): права
+-- выдаёт миграция 2079903_ingestion_service_user.sql — только исходящая
+-- таблица конвейера.
+SELECT 'CREATE ROLE alveola_ingestion'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_ingestion')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_ingestion WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'ingestion_password')
 \gexec
 
 -- Одна база на все контексты, схема на контекст (06-data-contracts.md,

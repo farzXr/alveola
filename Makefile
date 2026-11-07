@@ -321,7 +321,7 @@ gen-ts: web-install ## TS-типы клиента из OpenAPI → packages/api-
 
 .PHONY: gen-wire
 gen-wire: ## Граф зависимостей Wire → cmd/*/wire_gen.go
-	$(GO) tool wire gen ./cmd/alveola ./cmd/notification
+	$(GO) tool wire gen ./cmd/alveola ./cmd/notification ./cmd/telemetry-ingestion ./cmd/telemetry-aggregation
 
 .PHONY: gen-db
 gen-db: ## Модели Bob из схемы после миграций во временном PostgreSQL (нужен Docker)
@@ -346,7 +346,8 @@ gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ ря
 # Каталоги и файлы, которые порождает make gen; gen-check сверяет их с
 # индексом git. Каталоги моделей Bob ищутся при выполнении (присваивание
 # «=», а не «:=»): к этому моменту gen-db уже создал новые.
-GENERATED = api gen cmd/alveola/wire_gen.go cmd/notification/wire_gen.go packages/api-client/src/schema.gen.ts \
+GENERATED = api gen cmd/alveola/wire_gen.go cmd/notification/wire_gen.go cmd/telemetry-ingestion/wire_gen.go \
+	cmd/telemetry-aggregation/wire_gen.go packages/api-client/src/schema.gen.ts \
 	internal/gateway/adapter/httpin/unimplemented.gen.go deploy/monitoring/prometheus/modules.rules.yaml \
 	deploy/monitoring/prometheus/slo.rules.yaml \
 	$(shell find internal -type d \( -name models -o -name dberrors -o -name mocks \) -not -path '*/node_modules/*' 2>/dev/null)
@@ -430,7 +431,9 @@ lint-ci: ## actionlint по описаниям конвейера .github/workfl
 
 # Перечень выделенных сервисов: cmd/<сервис>, deploy/helm/<сервис>,
 # deploy/argocd/staging/<сервис>.yaml. Сверяет make lint-services.
-SERVICES := notification
+# Сервисы телеметрии — в пространстве имён telemetry (R2.5.3), Notifications
+# — в notifications.
+SERVICES := notification telemetry-ingestion telemetry-aggregation
 
 .PHONY: lint-services
 lint-services: ## Сверка шаблона сервисов: чарт, приложение ArgoCD, конвейер, версия (scripts/check-services.py)
@@ -462,9 +465,10 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 		$(HELM) dependency build deploy/helm/$$svc >/dev/null && \
 		$(HELM) lint deploy/helm/$$svc -f deploy/helm/$$svc/values-staging.yaml --set image.tag=lint && \
 		$(HELM) lint deploy/helm/$$svc -f deploy/helm/$$svc/values-prod.yaml --set image.tag=lint && \
-		$(HELM) template $$svc deploy/helm/$$svc -n notifications -f deploy/helm/$$svc/values-staging.yaml --set image.tag=lint \
+		ns=telemetry; if [ $$svc = notification ]; then ns=notifications; fi; \
+		$(HELM) template $$svc deploy/helm/$$svc -n $$ns -f deploy/helm/$$svc/values-staging.yaml --set image.tag=lint \
 			| $(KUBECONFORM) $(KUBECONFORM_FLAGS) && \
-		$(HELM) template $$svc deploy/helm/$$svc -n notifications -f deploy/helm/$$svc/values-prod.yaml --set image.tag=lint \
+		$(HELM) template $$svc deploy/helm/$$svc -n $$ns -f deploy/helm/$$svc/values-prod.yaml --set image.tag=lint \
 			| $(KUBECONFORM) $(KUBECONFORM_FLAGS) || exit 1; \
 	done
 	kubectl kustomize deploy/staging | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
@@ -473,7 +477,8 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 	@# ArgoCD (R2.1.1): проект и приложение staging (подстановки @…@ —
 	@# строки, схеме они не мешают) и значения чарта argo-cd.
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/argocd/project.yaml deploy/argocd/staging/application.yaml \
-		deploy/argocd/staging/notification.yaml
+		deploy/argocd/staging/notification.yaml deploy/argocd/staging/telemetry-ingestion.yaml \
+		deploy/argocd/staging/telemetry-aggregation.yaml
 	@# Стек наблюдаемости (R2.6.1): сетевые политики observability и
 	@# манифесты стенда проверки make test-observability.
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/observability/networkpolicy.yaml test/observability/k8s/*.yaml
@@ -521,14 +526,19 @@ lint-scrape: ## Метрика правила → задание опроса �
 		--set image.tag=lint > $(DIST_DIR)/scrape/alveola.yaml
 	$(HELM) template kafka-connect deploy/helm/kafka-connect -n telemetry \
 		-f deploy/helm/kafka-connect/values-staging.yaml > $(DIST_DIR)/scrape/kafka-connect.yaml
-	@# Выделенный сервис (R2.5.2): его входящая политика — в чарте сервиса.
-	$(HELM) dependency build deploy/helm/notification >/dev/null
-	$(HELM) template notification deploy/helm/notification -n notifications \
-		-f deploy/helm/notification/values-staging.yaml --set image.tag=lint > $(DIST_DIR)/scrape/notification.yaml
+	@# Выделенные сервисы (R2.5.2, R2.5.3): их входящие политики — в чартах.
+	@for svc in $(SERVICES); do \
+		ns=telemetry; if [ $$svc = notification ]; then ns=notifications; fi; \
+		$(HELM) dependency build deploy/helm/$$svc >/dev/null && \
+		$(HELM) template $$svc deploy/helm/$$svc -n $$ns -f deploy/helm/$$svc/values-staging.yaml \
+			--set image.tag=lint > $(DIST_DIR)/scrape/$$svc.yaml || exit 1; \
+	done
 	python3 scripts/test-check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml \
-		notifications=$(DIST_DIR)/scrape/notification.yaml
+		notifications=$(DIST_DIR)/scrape/notification.yaml telemetry=$(DIST_DIR)/scrape/telemetry-ingestion.yaml \
+		telemetry=$(DIST_DIR)/scrape/telemetry-aggregation.yaml
 	python3 scripts/check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml \
-		notifications=$(DIST_DIR)/scrape/notification.yaml
+		notifications=$(DIST_DIR)/scrape/notification.yaml telemetry=$(DIST_DIR)/scrape/telemetry-ingestion.yaml \
+		telemetry=$(DIST_DIR)/scrape/telemetry-aggregation.yaml
 
 .PHONY: lint-dashboards
 lint-dashboards: ## Дашборды Grafana и выражения правил: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил

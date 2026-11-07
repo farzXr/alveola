@@ -11,31 +11,74 @@ import (
 // пользователь сервиса и, пока модуль работает в процессе, alveola.
 const NotificationsGroup = "alveola_svc_notifications"
 
+// IngestionGroup — группа прав на схему ingestion (R2.5.3): исходящая
+// таблица конвейера приёма.
+const IngestionGroup = "alveola_svc_ingestion"
+
+// ServiceAccess — членства пользователя alveola, переходящие к выделенному
+// сервису: Inherit — группы прав на схему (наследуются), Set — служебные
+// роли схемы (только SET ROLE).
+type ServiceAccess struct {
+	Schema  string
+	Inherit []string
+	Set     []string
+}
+
+// ServiceAccesses — схемы выделенных сервисов в порядке выделения.
+var ServiceAccesses = []ServiceAccess{
+	{Schema: "notifications", Inherit: []string{NotificationsGroup}, Set: []string{RoleNotificationsEraser.String()}},
+	{Schema: "ingestion", Inherit: []string{IngestionGroup}},
+}
+
 // ServiceAccessRoles — роли alveola, членством в которых управляет не
 // миграция и не манифест кластера, а ApplyServiceAccess: их нет в inRoles,
 // иначе оператор CloudNativePG вернул бы отозванное.
-var ServiceAccessRoles = []string{NotificationsGroup, RoleNotificationsEraser.String()}
+var ServiceAccessRoles = func() []string {
+	var out []string
+	for _, a := range ServiceAccesses {
+		out = append(out, a.Inherit...)
+		out = append(out, a.Set...)
+	}
+	return out
+}()
 
-// ApplyServiceAccess приводит права пользователя alveola на схему
-// notifications к месту работы модуля (R2.5.2): detached — модуль выделен в
-// сервис, членство отзывается; иначе — выдаётся, так откат к модулю в
-// процессе возвращает права тем же шагом. Выполняет владелец схем: роли
-// созданы им, и членство выдано от его имени. Повтор безопасен.
-func ApplyServiceAccess(ctx context.Context, conn *pgx.Conn, detached bool) error {
-	stmts := []string{
-		"GRANT " + NotificationsGroup + " TO alveola WITH INHERIT TRUE, SET FALSE",
-		"GRANT " + RoleNotificationsEraser.String() + " TO alveola WITH INHERIT FALSE, SET TRUE",
+// ServiceGroups — группы прав на схемы сервисов: alveola наследует их,
+// пока модуль работает в процессе.
+var ServiceGroups = func() []string {
+	var out []string
+	for _, a := range ServiceAccesses {
+		out = append(out, a.Inherit...)
 	}
-	if detached {
-		stmts = []string{
-			"REVOKE " + NotificationsGroup + " FROM alveola",
-			"REVOKE " + RoleNotificationsEraser.String() + " FROM alveola",
+	return out
+}()
+
+// ApplyServiceAccess приводит права пользователя alveola на схемы
+// выделенных сервисов к месту работы модулей (R2.5.2, R2.5.3): схема в
+// detached — модуль выделен в сервис, членство отзывается; иначе —
+// выдаётся, так откат к модулю в процессе возвращает права тем же шагом.
+// Выполняет владелец схем: роли созданы им, и членство выдано от его
+// имени. Повтор безопасен.
+func ApplyServiceAccess(ctx context.Context, conn *pgx.Conn, detached map[string]bool) error {
+	for _, a := range ServiceAccesses {
+		var stmts []string
+		for _, r := range a.Inherit {
+			stmts = append(stmts, grantOrRevoke(r, "WITH INHERIT TRUE, SET FALSE", detached[a.Schema]))
 		}
-	}
-	for _, stmt := range stmts {
-		if _, err := conn.Exec(ctx, stmt); err != nil {
-			return fmt.Errorf("pg: права на схему notifications: %w", err)
+		for _, r := range a.Set {
+			stmts = append(stmts, grantOrRevoke(r, "WITH INHERIT FALSE, SET TRUE", detached[a.Schema]))
+		}
+		for _, stmt := range stmts {
+			if _, err := conn.Exec(ctx, stmt); err != nil {
+				return fmt.Errorf("pg: права на схему %s: %w", a.Schema, err)
+			}
 		}
 	}
 	return nil
+}
+
+func grantOrRevoke(role, with string, revoke bool) string {
+	if revoke {
+		return "REVOKE " + role + " FROM alveola"
+	}
+	return "GRANT " + role + " TO alveola " + with
 }

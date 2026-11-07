@@ -233,7 +233,7 @@ EOF
 # (managed.roles); Keycloak получает копию своего (keycloak-db) в identity.
 ns_of() {
     case "$1" in
-        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
+        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-pg-ingestion|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
             echo "$NS_DATA" ;;
         emqx|emqx-config)
             echo "$NS_DEVICES" ;;
@@ -252,6 +252,9 @@ ns_of() {
         # Secret сервиса Notifications (R2.5.1): ALVEOLA_* его процесса.
         alveola-rabbitmq-app|notification-env|notification-kafka)
             echo "$NS_NOTIFICATIONS" ;;
+        # Secret сервисов телеметрии (R2.5.3).
+        telemetry-ingestion-env|telemetry-ingestion-kafka|telemetry-aggregation-env)
+            echo "$NS_TELEMETRY" ;;
         *) echo "ns_of: пространство имён объекта $1 не задано" >&2; return 1 ;;
     esac
 }
@@ -539,7 +542,8 @@ bao_q write auth/kubernetes/role/alveola-notification bound_service_account_name
 bao_q write auth/kubernetes/role/snapshot bound_service_account_names=openbao-snapshot \
     bound_service_account_namespaces="$NS_PLATFORM" audience=openbao token_policies=snapshot \
     token_ttl=10m token_max_ttl=10m >/dev/null
-ESO_NAMESPACES=("$NS_GATEWAY" "$NS_DATA" "$NS_DEVICES" "$NS_IDENTITY" "$NS_PLATFORM" "$NS_NOTIFICATIONS" cert-manager)
+ESO_NAMESPACES=("$NS_GATEWAY" "$NS_DATA" "$NS_DEVICES" "$NS_IDENTITY" "$NS_PLATFORM" "$NS_NOTIFICATIONS" "$NS_TELEMETRY"
+    cert-manager)
 for ns in "${ESO_NAMESPACES[@]}"; do
     printf 'path "alveola/data/%s/*" { capabilities = ["read"] }\n' "$ns" | bao_in policy write "eso-$ns" - >/dev/null
     bao_q write "auth/kubernetes/role/eso-$ns" bound_service_account_names=openbao-secrets \
@@ -702,6 +706,11 @@ if ! secret_exists alveola-pg-notifications; then
     log "секрет alveola-pg-notifications"
     put_secret alveola-pg-notifications --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola_notifications --from-literal=password="$(rand)"
+fi
+if ! secret_exists alveola-pg-ingestion; then
+    log "секрет alveola-pg-ingestion"
+    put_secret alveola-pg-ingestion --type=kubernetes.io/basic-auth \
+        --from-literal=username=alveola_ingestion --from-literal=password="$(rand)"
 fi
 if ! secret_exists alveola-ch; then
     log "секрет alveola-ch"
@@ -899,6 +908,23 @@ for key in ALVEOLA_WEBPUSH__VAPID_PUBLIC_KEY ALVEOLA_WEBPUSH__VAPID_PRIVATE_KEY 
     value="$(secret_value alveola-app "$key")"
     [[ -z "$value" ]] || ensure_key notification-env "$key" "$value"
 done
+# Сервисы телеметрии (R2.5.3): конвейер приёма — свой пользователь базы,
+# мастер-ключ (тела очереди неразобранных), Redis и ClickHouse; агрегация —
+# только ClickHouse. Пользователь ClickHouse общий с монолитом (alveola,
+# 13-runbook.md, 4.53).
+if ! secret_exists telemetry-ingestion-env; then
+    log "секрет telemetry-ingestion-env"
+    ingestion_pw="$(secret_value alveola-pg-ingestion password)"
+    put_secret telemetry-ingestion-env \
+        --from-literal=ALVEOLA_PG__DSN="postgres://alveola_ingestion:${ingestion_pw}@${pg_host}:5432/alveola?sslmode=require" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_REDIS__PASSWORD="$(secret_value redis password)" \
+        --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
+fi
+if ! secret_exists telemetry-aggregation-env; then
+    log "секрет telemetry-aggregation-env"
+    put_secret telemetry-aggregation-env --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
+fi
 # Публикаторы отношений движка авторизации (R1.3.2): свой секрет с ключом
 # publisher Permify — секрет приложения alveola-app им не выдаётся. Мастер-ключ
 # — очередь неразобранных (дефектные записи отношений); секрет клиента BFF —
@@ -1215,9 +1241,13 @@ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_notifications') THEN
         CREATE ROLE alveola_notifications NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_ingestion') THEN
+        CREATE ROLE alveola_ingestion NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
 END
 $$;
 GRANT CONNECT ON DATABASE alveola TO alveola_notifications;
+GRANT CONNECT ON DATABASE alveola TO alveola_ingestion;
 SQL
 fi
 
@@ -1296,7 +1326,7 @@ if [[ "$BACKUP_ENV" == "staging" ]]; then
     argocd_render "$ROOT/deploy/argocd/staging/application.yaml" "$tag" | kubectl apply -f -
     # Сервисы (R2.5.1) — свои приложения со своим тегом: выпускаются
     # независимо от монолита.
-    for svc in notification; do
+    for svc in notification telemetry-ingestion telemetry-aggregation; do
         tag="$(kubectl -n argocd get application "$svc" \
             -o 'jsonpath={.spec.source.helm.parameters[?(@.name=="image.tag")].value}' 2>/dev/null || true)"
         tag="${ARGOCD_IMAGE_TAG:-$tag}"
@@ -1345,6 +1375,12 @@ log "секрет notification-kafka: CA кластера Kafka и пароль 
 kubectl -n "$(ns_of notification-kafka)" create secret generic notification-kafka \
     --from-literal=ca.crt="$cluster_ca" \
     --from-literal=notifications="$(kubectl -n "$NS_TELEMETRY" get secret notifications -o 'jsonpath={.data.password}' | base64 -d)" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Сервис Telemetry Ingestion (R2.5.3): CA и пароль только своего принципала.
+log "секрет telemetry-ingestion-kafka: CA кластера Kafka и пароль принципала telemetry-ingestion"
+kubectl -n "$(ns_of telemetry-ingestion-kafka)" create secret generic telemetry-ingestion-kafka \
+    --from-literal=ca.crt="$cluster_ca" \
+    --from-literal=telemetry-ingestion="$(kubectl -n "$NS_TELEMETRY" get secret telemetry-ingestion -o 'jsonpath={.data.password}' | base64 -d)" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 # Реестр схем (R2.2.3): перезапуск при смене его конфигурации и CA
 # кластера Kafka — клиент Kafka читает CA только при запуске, а install.sh

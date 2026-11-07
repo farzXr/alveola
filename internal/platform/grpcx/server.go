@@ -81,6 +81,7 @@ func NewServer(cfg config.GRPC, logger *slog.Logger, opts ...Option) *Server {
 	s.srv = grpc.NewServer(
 		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithFilter(notHealth))),
 		grpc.ChainUnaryInterceptor(s.recoverer, s.errors, tenantInterceptor(o.exempt)),
+		grpc.ChainStreamInterceptor(s.recoverStream, s.errorsStream, tenantStreamInterceptor(o.exempt)),
 		grpc.KeepaliveParams(keepalive.ServerParameters{
 			MaxConnectionAge: maxConnectionAge, MaxConnectionAgeGrace: maxConnectionAgeGrace}),
 		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{

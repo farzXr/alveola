@@ -227,7 +227,12 @@ func TestRoles_Membership(t *testing.T) {
 	assert.True(t, group.inherit, "группа схемы — с наследованием")
 	assert.False(t, group.setRole, "группа схемы — без SET ROLE")
 	assert.False(t, group.login)
-	assert.Len(t, byRole, len(service)+2, "других членств у alveola нет")
+	// Группа схемы ingestion (R2.5.3) — так же, пока конвейер в процессе.
+	ingestion, ok := byRole[IngestionGroup]
+	require.True(t, ok, "alveola входит в %s, пока конвейер не выделен", IngestionGroup)
+	assert.True(t, ingestion.inherit, "группа схемы — с наследованием")
+	assert.False(t, ingestion.setRole, "группа схемы — без SET ROLE")
+	assert.Len(t, byRole, len(service)+len(ServiceGroups)+1, "других членств у alveola нет")
 }
 
 // 00-conventions.md, раздел 10.1: разрешительная политика служебной

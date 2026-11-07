@@ -129,8 +129,8 @@ spec:
 # Приложение ArgoCD staging (R2.1.1, deploy/argocd/staging/application.yaml):
 # с переходом на ArgoCD поды выпуска создаёт контроллер ArgoCD, а не
 # конвейер, и политика выше к ним не относится. Конвейер меняет только
-# объекты Application alveola и notification (Role ci-deployer в argocd,
-# ci-deployer.sh), и эта политика сужает изменение до тега образа:
+# объекты Application alveola и выделенных сервисов (Role ci-deployer в
+# argocd, ci-deployer.sh), и эта политика сужает изменение до тега образа:
 #   - параметры чарта — только image.repository и image.tag; репозиторий —
 #     реестр платформы ${POLICY_IMAGE_PREFIX}/<имя приложения> (подпись его
 #     образов проверяет alveola-verify-images), тег — полный SHA коммита;

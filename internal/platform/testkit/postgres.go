@@ -48,6 +48,8 @@ const (
 
 	pgNotificationsUser     = "alveola_notifications"
 	pgNotificationsPassword = "alveola_notifications"
+	pgIngestionUser         = "alveola_ingestion"
+	pgIngestionPassword     = "alveola_ingestion"
 	// pgTemplateDB — база, созданная bootstrap.sql. Из неё клонируется
 	// база каждого теста. К шаблону никто не подключается: CREATE
 	// DATABASE ... TEMPLATE отказывает, если у шаблона есть сеансы.
@@ -62,6 +64,8 @@ type PostgresDB struct {
 	AppDSN string
 	// NotificationsDSN — пользователь сервиса Notifications (R2.5.1).
 	NotificationsDSN string
+	// IngestionDSN — пользователь сервиса Telemetry Ingestion (R2.5.3).
+	IngestionDSN string
 	// OwnerDSN — владелец схем alveola_owner, от которого выполняются
 	// миграции (конфигурация pg.migrate_dsn).
 	OwnerDSN string
@@ -197,6 +201,7 @@ func runBootstrap(ctx context.Context, c *tcpostgres.PostgresContainer) error {
 		"-v", "owner_password=" + pgOwnerPassword,
 		"-v", "app_password=" + pgAppPassword,
 		"-v", "notifications_password=" + pgNotificationsPassword,
+		"-v", "ingestion_password=" + pgIngestionPassword,
 		"-f", "/alveola/bootstrap.sql",
 	})
 	if err != nil {
@@ -244,6 +249,7 @@ func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error)
 		fmt.Sprintf("REVOKE ALL ON DATABASE %s FROM PUBLIC", ident),
 		fmt.Sprintf("GRANT CONNECT, TEMPORARY ON DATABASE %s TO %s", ident, pgx.Identifier{pgAppUser}.Sanitize()),
 		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgNotificationsUser}.Sanitize()),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgIngestionUser}.Sanitize()),
 	}
 	for _, q := range stmts {
 		if _, err := conn.Exec(ctx, q); err != nil {
@@ -255,6 +261,7 @@ func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error)
 		Name:             name,
 		AppDSN:           s.dsn(pgAppUser, pgAppPassword, name),
 		NotificationsDSN: s.dsn(pgNotificationsUser, pgNotificationsPassword, name),
+		IngestionDSN:     s.dsn(pgIngestionUser, pgIngestionPassword, name),
 		OwnerDSN:         s.dsn(pgOwnerUser, pgOwnerPassword, name),
 		AdminDSN:         s.dsn(pgSuperUser, pgSuperPassword, name),
 	}, nil

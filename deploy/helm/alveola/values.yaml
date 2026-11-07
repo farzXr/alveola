@@ -310,6 +310,15 @@ networkPolicy:
       podSelector:
         matchLabels:
           app.kubernetes.io/name: notification
+    # Сервисы телеметрии (R2.5.3): реестр устройств, тариф, тревоги.
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: telemetry
+      podSelector:
+        matchExpressions:
+          - key: app.kubernetes.io/name
+            operator: In
+            values: [telemetry-ingestion, telemetry-aggregation]
   dependencies:
     # PostgreSQL (CloudNativePG), ClickHouse и Redis — data.
     - to:

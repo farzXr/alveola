@@ -52,6 +52,11 @@ type TelemetryAggregationServiceClient interface {
 	// дважды: здесь как асинхронная операция без очереди и хранилища, и в
 	// планировщике как синхронный вызов; ни одно из описаний не указывало,
 	// кто пишет архив.
+	//
+	// С R1.5.2 архив организации (показания — один из его файлов) пишет
+	// планировщик (10k/07, правка 4): сервис отдаёт CSV частями data и
+	// завершает поток сообщением result с числом строк, object_uri пуст
+	// (R2.5.3).
 	ExportHistory(ctx context.Context, in *ExportHistoryRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ExportHistoryResponse], error)
 	// Удаление показаний организации (FR-47). Идемпотентно.
 	PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error)
@@ -169,6 +174,11 @@ type TelemetryAggregationServiceServer interface {
 	// дважды: здесь как асинхронная операция без очереди и хранилища, и в
 	// планировщике как синхронный вызов; ни одно из описаний не указывало,
 	// кто пишет архив.
+	//
+	// С R1.5.2 архив организации (показания — один из его файлов) пишет
+	// планировщик (10k/07, правка 4): сервис отдаёт CSV частями data и
+	// завершает поток сообщением result с числом строк, object_uri пуст
+	// (R2.5.3).
 	ExportHistory(*ExportHistoryRequest, grpc.ServerStreamingServer[ExportHistoryResponse]) error
 	// Удаление показаний организации (FR-47). Идемпотентно.
 	PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error)

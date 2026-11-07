@@ -47,13 +47,16 @@ spec:
       enabled: false
   # notifications — первый выделенный сервис (R2.5.1): образы сервисов
   # подчиняются той же проверке; пространство имён нового сервиса
-  # добавляется здесь.
+  # добавляется здесь. telemetry — сервисы телеметрии (R2.5.3); воркер моста
+  # Kafka Connect в том же пространстве имён конвейер не подписывает
+  # (образ из Dockerfile и версий чарта, R2.2.5), и условие kafka-connect
+  # ниже оставляет его вне проверки, как до R2.5.3.
   matchConstraints:
     namespaceSelector:
       matchExpressions:
         - key: kubernetes.io/metadata.name
           operator: In
-          values: ["${POLICY_NAMESPACE}", "notifications"]
+          values: ["${POLICY_NAMESPACE}", "notifications", "telemetry"]
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]
@@ -72,6 +75,9 @@ spec:
         object.spec.containers.exists(c, c.image.startsWith('${POLICY_IMAGE_PREFIX}/'))
         || (has(object.spec.initContainers)
             && object.spec.initContainers.exists(c, c.image.startsWith('${POLICY_IMAGE_PREFIX}/')))
+    - name: not-kafka-connect
+      expression: >-
+        !object.spec.containers.exists(c, c.image.startsWith('${POLICY_IMAGE_PREFIX}/kafka-connect'))
   matchImageReferences:
     - glob: "${POLICY_IMAGE_PREFIX}/*"
   validationConfigurations:

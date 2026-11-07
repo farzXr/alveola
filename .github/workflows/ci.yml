@@ -413,7 +413,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [notification]
+        service: [notification, telemetry-ingestion, telemetry-aggregation]
     env:
       IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/${{ matrix.service }}
       IMAGE_TAG: ${{ github.sha }}
@@ -506,7 +506,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [notification]
+        service: [notification, telemetry-ingestion, telemetry-aggregation]
     concurrency:
       group: deploy-staging-${{ matrix.service }}
       cancel-in-progress: false

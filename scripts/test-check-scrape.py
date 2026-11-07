@@ -140,6 +140,12 @@ class CheckScrape(unittest.TestCase):
         self.tree.edit(VALUES, "regex: mqtt-bridge;KafkaConnect;tcp-prometheus", "regex: mqtt-bridge;KafkaConnect;prometheus")
         self.assertCaught("keep")
 
+    def test_service_namespace_missing_in_discovery(self):
+        # Одно задание на все выделенные сервисы: пропущенное пространство имён
+        # сервисов телеметрии (R2.5.3) — отказ, хотя цель notification в нём есть.
+        self.tree.edit(VALUES, "names: [notifications, telemetry]", "names: [notifications]")
+        self.assertCaught("пространство имён цели telemetry")
+
     def test_wrong_namespace_in_discovery(self):
         self.tree.edit(VALUES, "names: [notifications]", "names: [telemetry]")
         self.assertCaught("пространство имён цели notifications")

@@ -44,7 +44,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-16.
+// registry — все строки реестра в порядке И-1…И-17.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -91,6 +91,9 @@ var registry = []registryRow{
 	// Удаление данных организации в схеме notifications (R2.5.1): роль, в
 	// которую входит и пользователь сервиса.
 	{ID: "И-16", Role: pg.RoleNotificationsEraser, Tables: notificationsEraserTables, Check: checkNotificationsEraser},
+	// Публикатор шины сервиса Telemetry Ingestion (R2.5.3): только
+	// исходящая таблица конвейера.
+	{ID: "И-17", Role: pg.RoleIngestionPublisher, Tables: []string{"ingestion.outbox"}, Check: checkIngestionPublisher},
 }
 
 // notificationsEraserTables — таблицы строки И-16.
@@ -350,7 +353,82 @@ func checkOutboxPublisher(t *testing.T, e *env) {
 		if !exists {
 			continue
 		}
-		assert.Equal(t, reference, policiesOf(t, e, table), "%s: политики отличаются от шаблона", table)
+		assert.Equal(t, ownPolicies(table, reference), policiesOf(t, e, table), "%s: политики отличаются от шаблона", table)
+	}
+}
+
+// ownPolicies — политики образца для таблицы модуля. У выделенного сервиса
+// (R2.5.3) адресаты шире: рабочая политика — и группе прав сервиса,
+// публикатор — и своей роли публикатора (И-17).
+func ownPolicies(table string, reference []string) []string {
+	if table != "ingestion.outbox" {
+		return reference
+	}
+	out := make([]string, 0, len(reference))
+	for _, p := range reference {
+		switch {
+		case strings.HasPrefix(p, "tenant_isolation:"):
+			p += "," + pg.IngestionGroup
+		case strings.HasPrefix(p, "publisher_read:"), strings.HasPrefix(p, "publisher_lease:"):
+			p += "," + string(pg.RoleIngestionPublisher)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// checkIngestionPublisher — И-17 (R2.5.3): публикатор сервиса Telemetry
+// Ingestion читает и арендует записи ingestion.outbox всех организаций,
+// тело и организацию записи не меняет, записей не добавляет и не
+// удаляет, исходящих таблиц других модулей не читает.
+func checkIngestionPublisher(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	a, b := e.tenants.A.ID, e.tenants.B.ID
+	ids := []uuid.UUID{uuid.New(), uuid.New()}
+	for i, tenant := range []uuid.UUID{a, b} {
+		_, err := e.admin.Exec(ctx, `
+			INSERT INTO ingestion.outbox (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
+			VALUES ($1, $2, 'k', 'DOMAIN_EVENT', 'telemetry.validated.v1', 'e', '{}', now())`, ids[i], tenant)
+		require.NoError(t, err)
+	}
+	t.Cleanup(func() {
+		_, err := e.admin.Exec(context.Background(), `DELETE FROM ingestion.outbox WHERE id = ANY ($1)`, ids)
+		assert.NoError(t, err)
+	})
+
+	// И-17 tenant-isolation.md: чтение и аренда записей разных организаций.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleIngestionPublisher, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT id FROM ingestion.outbox WHERE id = ANY ($1)`, ids)
+		if err != nil {
+			return err
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+		require.NoError(t, err)
+		assert.ElementsMatch(t, ids, got, "публикатор видит записи обеих организаций")
+		_, err = tx.Exec(ctx, `
+			UPDATE ingestion.outbox
+			SET locked_until = now(), attempts = attempts + 1, last_error = 'x', published_at = now()
+			WHERE id = ANY ($1)`, ids)
+		return err
+	}))
+
+	for _, stmt := range []string{
+		`UPDATE ingestion.outbox SET payload = '{"x":1}'`,
+		`UPDATE ingestion.outbox SET tenant_id = gen_random_uuid()`,
+		`INSERT INTO ingestion.outbox (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
+		 VALUES (gen_random_uuid(), gen_random_uuid(), 'k', 'DOMAIN_EVENT', 't', 'e', '{}', now())`,
+		`DELETE FROM ingestion.outbox`,
+		`SELECT id FROM testkit.outbox`,
+		`SELECT id FROM devices.outbox`,
+		`SELECT id FROM tenants.outbox`,
+	} {
+		// И-17 tenant-isolation.md: операция за пределами прав публикатора.
+		err := e.pool.InSystemTx(ctx, pg.RoleIngestionPublisher, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "публикатор сервиса: %s", stmt)
 	}
 }
 

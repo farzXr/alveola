@@ -5,10 +5,12 @@
 
 Состав: ServiceAccount без токена в поде, Service с портом gRPC через
 waypoint, Rollout вместо Deployment (R2.0.5: spec.template, без workloadRef;
-стратегии с шагами — R2.5.7), PodDisruptionBudget, сетевая политика, а при
+стратегии с шагами — R2.5.7), PodDisruptionBudget, сетевая политика.
 mesh.enabled — waypoint пространства имён сервиса и две политики доступа
 (R2.0.2): на waypoint — перечень вызывающих по ServiceAccount, на подах — L4
 только от waypoint, иначе запрос прямо на IP пода обошёл бы перечень.
+ports.grpc пусто (R2.5.3: конвейер приёма без входящего контракта) — ни
+Service, ни waypoint, ни перечня вызывающих: только служебный порт.
 */ -}}
 
 {{- define "alveola-service.name" -}}
@@ -41,8 +43,10 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- define "alveola-service.all" -}}
 {{ include "alveola-service.serviceaccount" . }}
 ---
+{{- if .Values.ports.grpc }}
 {{ include "alveola-service.service" . }}
 ---
+{{- end }}
 {{ include "alveola-service.rollout" . }}
 ---
 {{ include "alveola-service.pdb" . }}
@@ -161,8 +165,10 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: ["serve"]
           ports:
+            {{- if .Values.ports.grpc }}
             - name: grpc
               containerPort: {{ .Values.ports.grpc }}
+            {{- end }}
             - name: ops
               containerPort: {{ .Values.ports.ops }}
           env:
@@ -171,7 +177,9 @@ spec:
                 fieldRef:
                   fieldPath: metadata.name
             - {name: ALVEOLA_OTEL__SERVICE_NAME, value: {{ include "alveola-service.name" . | quote }}}
+            {{- if .Values.ports.grpc }}
             - {name: ALVEOLA_GRPC__ADDR, value: {{ printf ":%v" .Values.ports.grpc | quote }}}
+            {{- end }}
             - {name: ALVEOLA_HTTP__OPS_ADDR, value: {{ printf ":%v" .Values.ports.ops | quote }}}
             {{- range $section, $keys := .Values.config }}
             {{- range $key, $value := $keys }}
@@ -271,6 +279,7 @@ spec:
       {{- include "alveola-service.selectorLabels" . | nindent 6 }}
   policyTypes: ["Ingress", "Egress"]
   ingress:
+    {{- if .Values.ports.grpc }}
     - from:
         {{- if $mesh }}
         - podSelector:
@@ -284,6 +293,7 @@ spec:
         {{- if $mesh }}
         - port: 15008
         {{- end }}
+    {{- end }}
     {{- with .Values.networkPolicy.metricsFrom }}
     - from:
         {{- toYaml . | nindent 8 }}
@@ -328,7 +338,7 @@ spec:
 {{- define "alveola-service.mesh" -}}
 {{- $ns := .Release.Namespace -}}
 {{- $name := include "alveola-service.name" . -}}
-{{- if .Values.mesh.waypoint.create }}
+{{- if and .Values.ports.grpc .Values.mesh.waypoint.create }}
 # Две реплики на разных узлах: waypoint — звено пути каждого вызова.
 apiVersion: v1
 kind: ConfigMap
@@ -429,6 +439,7 @@ spec:
         - port: 15008
 ---
 {{- end }}
+{{- if .Values.ports.grpc }}
 # Кто вызывает контракт сервиса: перечень ServiceAccount на waypoint. Новый
 # вызывающий — строка в mesh.callers того же чарта.
 apiVersion: security.istio.io/v1
@@ -449,6 +460,7 @@ spec:
             principals:
               {{- toYaml .Values.mesh.callers | nindent 14 }}
 ---
+{{- end }}
 # L4 на подах: контракт — только от waypoint, служебный порт — только от
 # Prometheus. Без неё запрос прямо на IP пода обходит перечень вызывающих.
 apiVersion: security.istio.io/v1
@@ -463,12 +475,14 @@ spec:
       {{- include "alveola-service.selectorLabels" . | nindent 6 }}
   action: ALLOW
   rules:
+    {{- if .Values.ports.grpc }}
     - from:
         - source:
             principals: [{{ printf "cluster.local/ns/%s/sa/waypoint" $ns | quote }}]
       to:
         - operation:
             ports: [{{ .Values.ports.grpc | quote }}]
+    {{- end }}
     - from:
         - source:
             namespaces: ["observability"]

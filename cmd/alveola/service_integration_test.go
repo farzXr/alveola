@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -52,16 +53,23 @@ func (s *notificationService) start(t *testing.T) {
 	// Контекст теста отменяется раньше очистки, а остановку ведёт stop.
 	s.cmd = exec.CommandContext(context.Background(), s.bin) // #nosec G204 -- файл собран тестом
 	s.cmd.Env = s.env
-	log, err := os.Create(filepath.Join(t.TempDir(), "notification.log"))
+	path := filepath.Join(t.TempDir(), filepath.Base(s.bin)+".log")
+	log, err := os.Create(path) // #nosec G304 -- путь из t.TempDir
 	require.NoError(t, err)
 	s.cmd.Stdout, s.cmd.Stderr = log, log
 	require.NoError(t, s.cmd.Start())
 	s.exited = make(chan error, 1)
 	go func() { s.exited <- s.cmd.Wait() }()
-	require.Eventually(t, func() bool {
+	ready := assert.Eventually(t, func() bool {
 		code, err := get(t.Context(), "http://"+s.opsAddr+"/readyz")
 		return err == nil && code == http.StatusOK
 	}, 15*time.Second, 50*time.Millisecond, "сервис не стал готовым")
+	if !ready {
+		// Журнал — только для отчёта: ошибки чтения не важны.
+		_, _ = log.Seek(0, io.SeekStart) //nolint:errcheck // см. выше
+		out, _ := io.ReadAll(log)        //nolint:errcheck // см. выше
+		t.Fatalf("журнал %s:\n%s", filepath.Base(s.bin), out)
+	}
 }
 
 // stop — остановка по SIGTERM, как в кластере: процесс завершается сам и с
@@ -131,7 +139,7 @@ func TestServe_NotificationsService(t *testing.T) {
 		owner, err := pgx.Connect(ctx, a.db.OwnerDSN)
 		require.NoError(t, err)
 		defer func() { assert.NoError(t, owner.Close(ctx)) }()
-		require.NoError(t, pg.ApplyServiceAccess(ctx, owner, false))
+		require.NoError(t, pg.ApplyServiceAccess(ctx, owner, nil))
 	})
 
 	svc := &notificationService{bin: bin, grpcAddr: serviceGRPC, opsAddr: freeAddr(t), env: []string{

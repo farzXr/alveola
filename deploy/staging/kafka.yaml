@@ -94,8 +94,8 @@ spec:
         authentication:
           type: scram-sha-512
         # Входящие на слушатель клиентов (политику генерирует оператор):
-        # поды приложения в gateway (до выделения сервисов R2.5 — один
-        # монолит), реестр схем (R2.2.3, schema-registry.yaml) и воркеры
+        # поды приложения в gateway и выделенные сервисы (Notifications,
+        # Telemetry Ingestion — R2.5.2, R2.5.3), реестр схем (R2.2.3, schema-registry.yaml) и воркеры
         # моста MQTT → Kafka (R2.2.5, чарт deploy/helm/kafka-connect).
         # Межузловые порты 9090/9091 оператор открывает только узлам Kafka,
         # entity operator, экспортёру и самому оператору.
@@ -112,6 +112,9 @@ spec:
             podSelector:
               matchLabels:
                 app.kubernetes.io/name: notification
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: telemetry-ingestion
           - podSelector:
               matchLabels:
                 app.kubernetes.io/name: schema-registry

@@ -2,9 +2,9 @@
 // приёма (C4 L4 10f/10-device-validator-service.puml;
 // device_identity.proto, ResolveDevice).
 //
-// Пакетный вариант (ValidateDevices, 10f/10) появится вместе с пакетным
-// разрешением в конвейере приёма (R0.6.3): подписчик MQTT R0.3.4
-// разрешает сообщения по одному.
+// Пакетный вариант ValidateDevices (10f/10) — ResolveDevices (R2.5.3,
+// G2-5): конвейер приёма разрешает промахи кэша одной выборки из Kafka одним
+// сетевым вызовом.
 package validate
 
 import (
@@ -29,6 +29,8 @@ type Repository interface {
 	// Head возвращает колонки строки И-4 устройства id;
 	// domain.ErrDeviceNotFound, если его нет.
 	Head(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domain.Head, error)
+	// Heads — Head для каждого из ids; неизвестных в ответе нет.
+	Heads(ctx context.Context, tx pgx.Tx, ids []uuid.UUID) (map[uuid.UUID]domain.Head, error)
 }
 
 // Service — разрешение устройства.
@@ -73,7 +75,52 @@ func (s *Service) ResolveDevice(ctx context.Context, req port.ResolveDeviceReque
 		return port.ResolveDeviceResponse{}, apperr.Wrap(apperr.Unavailable,
 			fmt.Errorf("device: разрешение устройства: %w", err))
 	}
-	r := domain.Resolve(head)
+	return response(domain.Resolve(head)), nil
+}
+
+// ResolveDevices — ResolveDevice для каждого устройства запроса одной
+// транзакцией; ответы — в порядке запроса. Больше port.MaxResolveDevices
+// и пустой идентификатор — ошибка запроса целиком.
+func (s *Service) ResolveDevices(ctx context.Context, req port.ResolveDevicesRequest) (port.ResolveDevicesResponse, error) {
+	if len(req.Devices) > port.MaxResolveDevices {
+		return port.ResolveDevicesResponse{}, apperr.InvalidInput(apperr.Violation{
+			Pointer: "/devices", Detail: fmt.Sprintf("не больше %d устройств", port.MaxResolveDevices), Code: "max_items",
+		})
+	}
+	ids := make([]uuid.UUID, 0, len(req.Devices))
+	for i, d := range req.Devices {
+		if d.DeviceID == uuid.Nil {
+			return port.ResolveDevicesResponse{}, apperr.InvalidInput(apperr.Violation{
+				Pointer: fmt.Sprintf("/devices/%d/device_id", i), Detail: "идентификатор устройства не задан", Code: "required",
+			})
+		}
+		ids = append(ids, d.DeviceID)
+	}
+	out := port.ResolveDevicesResponse{Results: make([]port.ResolveDeviceResponse, 0, len(ids))}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var heads map[uuid.UUID]domain.Head
+	err := s.pool.InSystemTx(ctx, pg.RoleValidator, func(tx pgx.Tx) error {
+		var err error
+		heads, err = s.repo.Heads(ctx, tx, ids)
+		return err
+	})
+	if err != nil {
+		return port.ResolveDevicesResponse{}, apperr.Wrap(apperr.Unavailable,
+			fmt.Errorf("device: разрешение устройств: %w", err))
+	}
+	for _, id := range ids {
+		var head *domain.Head
+		if h, ok := heads[id]; ok {
+			head = &h
+		}
+		out.Results = append(out.Results, response(domain.Resolve(head)))
+	}
+	return out, nil
+}
+
+func response(r domain.Resolution) port.ResolveDeviceResponse {
 	return port.ResolveDeviceResponse{
 		Valid:             r.Valid,
 		TenantID:          r.TenantID,
@@ -82,5 +129,5 @@ func (s *Service) ResolveDevice(ctx context.Context, req port.ResolveDeviceReque
 		BindingGeneration: r.BindingGeneration,
 		Failure:           r.Failure,
 		CacheTTLSeconds:   int32(r.CacheTTL.Seconds()),
-	}, nil
+	}
 }

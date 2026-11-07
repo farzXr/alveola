@@ -39,10 +39,16 @@ type Reader interface {
 // Tenant Management на каждое открытие графика — лишнее звено).
 const retentionCacheTTL = 5 * time.Minute
 
+// Plans — используемая часть порта Tenant Management: в монолите —
+// прикладной сервис, в выделенном сервисе — gRPC-клиент (R2.5.3).
+type Plans interface {
+	GetPlanLimits(ctx context.Context, req tenantport.GetPlanLimitsRequest) (tenantport.GetPlanLimitsResponse, error)
+}
+
 // Service — история показаний.
 type Service struct {
 	reader  Reader
-	tenants tenantport.Tenant
+	tenants Plans
 	clock   clock.Clock
 
 	mu    sync.Mutex
@@ -56,7 +62,7 @@ type retentionEntry struct {
 
 // New собирает сервис. tenants — источник срока хранения тарифа
 // организации (10i/03, PlanLookup: эффективные пределы с расширением).
-func New(reader Reader, tenants tenantport.Tenant, clk clock.Clock) *Service {
+func New(reader Reader, tenants Plans, clk clock.Clock) *Service {
 	if clk == nil {
 		clk = clock.System{}
 	}

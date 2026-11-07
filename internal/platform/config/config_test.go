@@ -393,3 +393,35 @@ func TestLoad_ServiceAddress(t *testing.T) {
 	_, err = load(environ("ALVEOLA_SERVICES__NOTIFICATIONS=http://notification:8090"))
 	require.ErrorContains(t, err, "services.notifications")
 }
+
+// Ключи сервисов телеметрии (R2.5.3): составные имена через одиночное
+// подчёркивание, признак конвейера — булев.
+func TestLoad_TelemetryServices(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(environ("ALVEOLA_SERVICES__TELEMETRY_AGGREGATION=telemetry-aggregation.telemetry.svc:8090",
+		"ALVEOLA_SERVICES__TELEMETRY_INGESTION=true", "ALVEOLA_SERVICES__DEVICES=alveola.alveola.svc:8090",
+		"ALVEOLA_SERVICES__MONITORING=alveola.alveola.svc:8090"))
+	require.NoError(t, err)
+	assert.Equal(t, "telemetry-aggregation.telemetry.svc:8090", cfg.Services.TelemetryAggregation)
+	assert.True(t, cfg.Services.TelemetryIngestion)
+	assert.Equal(t, "alveola.alveola.svc:8090", cfg.Services.Devices)
+	assert.Equal(t, "alveola.alveola.svc:8090", cfg.Services.Monitoring)
+
+	_, err = load(environ("ALVEOLA_SERVICES__TELEMETRY_AGGREGATION=telemetry-aggregation"))
+	require.ErrorContains(t, err, "services.telemetry_aggregation")
+}
+
+// Сервису агрегации PostgreSQL не нужен (R2.5.3): без pg.dsn он
+// запускается, а нарушения других разделов по-прежнему отказ.
+func TestLoadWithout_SkipsSection(t *testing.T) {
+	t.Parallel()
+	bare := func(kv ...string) func() []string { return func() []string { return kv } }
+	_, err := load(bare())
+	require.ErrorContains(t, err, "pg.dsn")
+	cfg, err := loadWithout(bare("ALVEOLA_CH__DATABASE=telemetry"), "pg")
+	require.NoError(t, err)
+	assert.Equal(t, "telemetry", cfg.CH.Database)
+	_, err = loadWithout(bare("ALVEOLA_SERVICES__TELEMETRY_AGGREGATION=telemetry-aggregation"), "pg")
+	require.ErrorContains(t, err, "services.telemetry_aggregation")
+	assert.NotContains(t, err.Error(), "pg.dsn")
+}

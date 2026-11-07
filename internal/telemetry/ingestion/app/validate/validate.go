@@ -51,6 +51,13 @@ type Cache interface {
 	Put(ctx context.Context, id uuid.UUID, res Resolution) (bool, error)
 }
 
+// BatchCache — кэш, читающий записи нескольких устройств за одно
+// обращение (Prefetch). Необязателен: без него Prefetch читает по одной.
+type BatchCache interface {
+	// GetMany возвращает найденные разрешения; отсутствующих в карте нет.
+	GetMany(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]Resolution, error)
+}
+
 // Options — необязательные зависимости проверки.
 type Options struct {
 	// Cache — кэш разрешения; nil — вызов реестра на каждое сообщение.
@@ -61,16 +68,23 @@ type Options struct {
 	MeterProvider metric.MeterProvider
 }
 
+// Devices — используемая часть порта Device Identity: в монолите —
+// прикладной сервис, в выделенном сервисе — gRPC-клиент (R2.5.3).
+type Devices interface {
+	ResolveDevice(ctx context.Context, req deviceport.ResolveDeviceRequest) (deviceport.ResolveDeviceResponse, error)
+	ResolveDevices(ctx context.Context, req deviceport.ResolveDevicesRequest) (deviceport.ResolveDevicesResponse, error)
+}
+
 // Validator проверяет устройство через порт Device Identity.
 type Validator struct {
-	devices deviceport.DeviceRegistry
+	devices Devices
 	cache   Cache
 	logger  *slog.Logger
 	lookups metric.Int64Counter
 }
 
 // New возвращает проверку поверх порта devices.
-func New(devices deviceport.DeviceRegistry, opts Options) (*Validator, error) {
+func New(devices Devices, opts Options) (*Validator, error) {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
@@ -116,12 +130,104 @@ func (v *Validator) Validate(ctx context.Context, deviceID uuid.UUID) (Resolutio
 
 	r, err := v.devices.ResolveDevice(ctx, deviceport.ResolveDeviceRequest{DeviceID: deviceID})
 	if err != nil {
-		if apperr.Is(err, apperr.Invalid) {
-			return Resolution{}, err
-		}
-		return Resolution{}, apperr.Wrap(apperr.Unavailable, fmt.Errorf("ingestion: реестр устройств: %w", err))
+		return Resolution{}, registryError(err)
 	}
-	res := Resolution{
+	res := resolution(r)
+	if v.cache != nil && outcome == lookupMiss {
+		v.put(ctx, deviceID, res)
+	}
+	return res, nil
+}
+
+// Prefetch разрешает устройства выборки источника заранее (R2.5.3,
+// G2-5): промахи кэша — одним вызовом ResolveDevices на каждые
+// MaxResolveDevices устройств вместо вызова на сообщение, результаты — в
+// кэш, откуда их берёт Validate. Без кэша ничего не делает: сохранить
+// результат негде. Ошибки не возвращаются, а пишутся в журнал: Validate
+// сообщения повторит разрешение и отработает отказ по своим правилам
+// (недоступность реестра — повтор сообщения, а не отказ выборки).
+func (v *Validator) Prefetch(ctx context.Context, ids []uuid.UUID) {
+	if v.cache == nil || len(ids) < 2 {
+		return
+	}
+	misses := v.misses(ctx, ids)
+	for len(misses) > 0 {
+		chunk := misses[:min(len(misses), deviceport.MaxResolveDevices)]
+		misses = misses[len(chunk):]
+		req := deviceport.ResolveDevicesRequest{Devices: make([]deviceport.ResolveDeviceRequest, 0, len(chunk))}
+		for _, id := range chunk {
+			req.Devices = append(req.Devices, deviceport.ResolveDeviceRequest{DeviceID: id})
+		}
+		resp, err := v.devices.ResolveDevices(ctx, req)
+		if err != nil {
+			v.logger.WarnContext(ctx, "приём телеметрии: пакетное разрешение устройств, разрешение по одному",
+				"devices", len(chunk), "err", err)
+			return
+		}
+		if len(resp.Results) != len(chunk) {
+			v.logger.WarnContext(ctx, "приём телеметрии: пакетное разрешение устройств, ответ не того размера",
+				"devices", len(chunk), "results", len(resp.Results))
+			return
+		}
+		v.lookups.Add(ctx, int64(len(chunk)), metric.WithAttributes(attribute.String("result", lookupMiss)))
+		for i, r := range resp.Results {
+			v.put(ctx, chunk[i], resolution(r))
+		}
+	}
+}
+
+// misses — устройства ids без записи в кэше, без повторов, в порядке
+// первого появления. Недоступный кэш — промах всех: Prefetch тогда лишь
+// снимает с реестра повторные вызовы по одному.
+func (v *Validator) misses(ctx context.Context, ids []uuid.UUID) []uuid.UUID {
+	uniq := make([]uuid.UUID, 0, len(ids))
+	seen := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		if id != uuid.Nil && !seen[id] {
+			seen[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	found := map[uuid.UUID]Resolution{}
+	if bc, ok := v.cache.(BatchCache); ok {
+		var err error
+		if found, err = bc.GetMany(ctx, uniq); err != nil {
+			v.logger.WarnContext(ctx, "приём телеметрии: кэш разрешения недоступен", "err", err)
+			found = map[uuid.UUID]Resolution{}
+		}
+	} else {
+		for _, id := range uniq {
+			if res, ok, err := v.cache.Get(ctx, id); err == nil && ok {
+				found[id] = res
+			}
+		}
+	}
+	out := uniq[:0]
+	for _, id := range uniq {
+		if _, ok := found[id]; !ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// put — запись в кэш. Отвергнутая запись (false) — штатно: результат
+// прочитан до смены привязки, и следующее сообщение перечитает реестр.
+func (v *Validator) put(ctx context.Context, id uuid.UUID, res Resolution) {
+	if _, err := v.cache.Put(ctx, id, res); err != nil {
+		v.logger.WarnContext(ctx, "приём телеметрии: запись в кэш разрешения", "device_id", id, "err", err)
+	}
+}
+
+func registryError(err error) error {
+	if apperr.Is(err, apperr.Invalid) {
+		return err
+	}
+	return apperr.Wrap(apperr.Unavailable, fmt.Errorf("ingestion: реестр устройств: %w", err))
+}
+
+func resolution(r deviceport.ResolveDeviceResponse) Resolution {
+	return Resolution{
 		Valid:             r.Valid,
 		TenantID:          r.TenantID,
 		SiteID:            r.SiteID,
@@ -133,12 +239,4 @@ func (v *Validator) Validate(ctx context.Context, deviceID uuid.UUID) (Resolutio
 		Failure:  msgbus.FailureClass(r.Failure),
 		CacheTTL: time.Duration(r.CacheTTLSeconds) * time.Second,
 	}
-	if v.cache != nil && outcome == lookupMiss {
-		// Отвергнутая запись (false) — штатно: результат прочитан до
-		// смены привязки, и следующее сообщение перечитает реестр.
-		if _, err := v.cache.Put(ctx, deviceID, res); err != nil {
-			v.logger.WarnContext(ctx, "приём телеметрии: запись в кэш разрешения", "device_id", deviceID, "err", err)
-		}
-	}
-	return res, nil
 }

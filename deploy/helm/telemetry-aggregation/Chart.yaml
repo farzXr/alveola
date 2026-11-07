@@ -1,0 +1,12 @@
+# Сервис Telemetry Aggregation (R2.5.3) на шаблоне deploy/helm/alveola-service.
+apiVersion: v2
+name: telemetry-aggregation
+description: Сервис Telemetry Aggregation платформы Alveola
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+dependencies:
+  - name: alveola-service
+    version: 1.2.0
+    repository: file://../alveola-service

@@ -90,8 +90,9 @@ spec:
             {{- toYaml .Values.migrate.resources | nindent 12 }}
           securityContext:
             {{- include "alveola.containerSecurityContext" . | nindent 12 }}
-        # Права монолита на схемы выделенных сервисов (R2.5.2): значение
-        # services.notifications задаёт и маршрут вызовов, и права; откат к
+        # Права монолита на схемы выделенных сервисов (R2.5.2, R2.5.3):
+        # значения services.notifications и services.telemetry_ingestion
+        # задают и место работы модуля, и права; откат к
         # модулю в процессе возвращает их этим же шагом. Выполняется до
         # выката: при первом переключении старые реплики до своей замены
         # получают отказ на схему, а события ждут повтора.

@@ -1,7 +1,7 @@
 # Эксплуатационные процедуры и реагирование на инциденты
 
 **Проект:** Alveola
-**Версия документа:** 1.25
+**Версия документа:** 1.26
 **Связанные документы:** `04-sla.md` (уровни критичности, показатели восстановления), `07-slo-catalog.md` (реестр оповещений), `09-reliability-model.md`, `12-deployment-plan.md`, `08-threat-model-and-data-protection.md`
 
 ---
@@ -110,6 +110,7 @@ RabbitMQ, OpenBao), и отложенных с причиной (перечни 
 | `AL-PG-DISK` | 4.49 Заполнение тома базы данных |
 | `AL-SLO-BUDGET` | 4.50 Расход бюджета ошибок |
 | — (по решению человека) | 4.52 Выделенный сервис Notifications: отказ и переключение |
+| — (по решению человека) | 4.53 Сервисы телеметрии: отказ и переключение |
 | — (по решению человека) | 4.2 MQTT Broker Cluster: рост задержки/отказ соединений |
 | — (по решению человека) | 4.3 ClickHouse: диск заполнен / деградация записи |
 | — (по решению человека) | 4.5 Подозрение на нарушение изоляции |
@@ -1852,6 +1853,75 @@ ArgoCD `notification`, проверка `Rollout` Healthy, затем
 повторятся и уйдут новым потребителем. В `prod` до этого выката значение
 пусто: модуль работает в процессе монолита.
 
+### 4.53 Сервисы телеметрии: отказ и переключение
+
+Два сервиса в пространстве имён `telemetry` (R2.5.3): `telemetry-ingestion`
+(конвейер приёма: `telemetry.raw.v1` → проверка устройства → ClickHouse и
+`telemetry.validated`) без входящего контракта и `telemetry-aggregation`
+(последние показания, история, срок хранения, выгрузка) за waypoint своего
+пространства имён. Пользователь ClickHouse у них и у монолита общий —
+`alveola`: отдельный пользователь дал бы различие прав, а не границу, пока
+монолит сам открывает ClickHouse (выгрузка и удаление архива — у
+планировщика).
+
+**Симптом, приём:** растёт задержка группы `telemetry.ingestion` в Kafka
+(сообщения копятся, не теряются), не обновляются последние показания;
+клиентский API работает. **Симптом, агрегация:** операции показаний и
+истории клиентского API отвечают 503, остальной API работает — сервис не
+входит в `/readyz` монолита.
+
+1. Состояние: `kubectl -n telemetry get rollout telemetry-ingestion
+   telemetry-aggregation`, `kubectl -n telemetry get pods -l
+   'app.kubernetes.io/name in (telemetry-ingestion,telemetry-aggregation)'`,
+   `kubectl -n argocd get application telemetry-ingestion
+   telemetry-aggregation`.
+2. Поды приёма не готовы — `/readyz` проверяет PostgreSQL и Redis
+   (ClickHouse — нет: его отказ задерживает запись, а не приём). `password authentication failed for user "alveola_ingestion"`
+   — те же два случая, что в шаге 2 плейбука 4.52 (роль
+   `alveola_ingestion`, Secret `telemetry-ingestion-env` и
+   `alveola-pg-ingestion`). Поды агрегации не готовы — ClickHouse
+   (`telemetry-aggregation-env`, пароль `alveola-ch`).
+3. Приём падает при запуске:
+   - `services.devices` — адрес Device Identity обязателен: до R2.5.5 это
+     gRPC монолита `alveola.gateway.svc:8090`;
+   - `bus.driver` — сервису нужна шина Kafka: показания приходят из моста
+     MQTT → Kafka (R2.2.5);
+   - подписка или чтение `telemetry.raw.v1` отказаны — ACL принципала
+     `telemetry-ingestion` (`deploy/staging/kafka-users.yaml`);
+   - `secret "telemetry-ingestion-kafka" not found` — повторить
+     `install.sh`, как в шаге 5 плейбука 4.52.
+4. Приём работает, а показания уходят в очередь неразобранных с
+   `DOWNSTREAM_UNAVAILABLE` либо копятся — сервис не может вызвать Device
+   Identity: `PermissionDenied` или обрыв на `alveola.gateway.svc:8090` —
+   учётных записей сервисов нет в `alveola-grpc-callers`
+   (`deploy/staging/mesh.yaml`). Пакетное разрешение (`ResolveDevices`) при
+   отказе лишь пишет предупреждение: сообщение повторит разрешение по одному.
+5. Агрегация отвечает `RBAC: access denied` — вызывающего нет в
+   `mesh.callers` чарта `telemetry-aggregation` (сейчас только монолит).
+   Ответ 503 с `Unavailable` от Tenant, Device Identity или Monitoring — тот
+   же перечень `alveola-grpc-callers`.
+6. Откат версии: `make deploy-service SERVICE=<сервис> IMAGE_TAG=<sha>`,
+   монолит не перезапускается.
+7. Переключение обратно в монолит: в значениях окружения чарта `alveola`
+   — `config.services.telemetry_ingestion: false` (конвейер) и пустой
+   `config.services.telemetry_aggregation` (агрегация), выкат. Шаг
+   `migrate service-access` возвращает `alveola` права на схему `ingestion`
+   до замены реплик. Группа потребителей та же, позиции — в Kafka: действие
+   обратимо, потерь нет; сервис затем остановить (`replicas: 0` в
+   значениях окружения его чарта), иначе обе стороны делят разделы одной группы — дублей
+   нет, но и разгрузки тоже.
+
+**Первый выкат.** Порядок: `install.sh` (роль `alveola_ingestion`, Secret
+`telemetry-ingestion-env`, `telemetry-aggregation-env`,
+`telemetry-ingestion-kafka`, SecretStore `telemetry`), выпуск монолита
+(миграция 2079903 выдаёт группу и И-17), приложения ArgoCD обоих сервисов,
+`Rollout` Healthy, затем значения монолита. В переходе обе стороны читают
+одну группу `telemetry.ingestion`: каждое сообщение обрабатывает одна
+реплика. Процессный уровень кэша разрешения у приёма сбрасывает
+широковещательная подписка `ingestion.bindings-local` — у монолита с
+выделенным приёмом процессного уровня нет (его hook брокера читает только
+Redis до R2.5.5).
+
 ## 5. Плановое обслуживание
 
 1. Уведомление организаций-клиентов не менее чем за 72 часа.
@@ -1940,3 +2010,4 @@ Post-mortem для Sev-1/Sev-2 публикуется не позднее 5 ра
 | 1.23 | 2026-11-02. R2.2.5: плейбук 4.51 «Нет метрик шины Kafka» (`AL-KAFKA-METRICS`), таблица 3.1; 4.20 ссылается на него; 4.7 — как отличить потерю цели опроса от отказа моста |
 | 1.24 | 2026-11-02. R2.5.1: плейбук 4.52 — отказ выделенного сервиса Notifications, откат версии, переключение модуля обратно в монолит, порядок первого выката |
 | 1.25 | 2026-11-02. R2.5.2: плейбук 4.52 — сервис выполняет доставку и потребляет события: симптомы, отказы запуска, переключение с правами на схему. |
+| 1.26 | 2026-11-07. R2.5.3: плейбук 4.53 — сервисы Telemetry Ingestion и Telemetry Aggregation: симптомы, отказы запуска, вызовы Device Identity, переключение обратно в монолит, первый выкат. |

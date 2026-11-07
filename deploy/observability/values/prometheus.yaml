@@ -114,19 +114,20 @@ extraScrapeConfigs: |
         target_label: pod
       - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
         target_label: rollouts_pod_template_hash
-  # Выделенные сервисы (R2.5.2): поды Rollout сервиса в его пространстве
-  # имён. С выделением Notifications показатели доставки и потребителей шины
-  # отдаёт сервис, а не монолит. Отдельное задание, а не alveola:
+  # Выделенные сервисы (R2.5.2, R2.5.3): поды Rollout сервиса в его
+  # пространстве имён. С выделением Notifications и сервисов телеметрии их
+  # показатели (доставка, конвейер приёма, кэш разрешения, приёмник
+  # ClickHouse, потребители шины) отдаёт сервис, а не монолит. Отдельное задание, а не alveola:
   # up{job="alveola"} — доступность монолита (slo.rules), target_info того
   # задания — его выпуски (releases.rules), а у сервиса своя версия.
   - job_name: alveola-services
     kubernetes_sd_configs:
       - role: pod
         namespaces:
-          names: [notifications]
+          names: [notifications, telemetry]
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_annotation_prometheus_io_scrape, __meta_kubernetes_pod_container_port_name]
-        regex: notification;true;ops
+        regex: (notification|telemetry-ingestion|telemetry-aggregation);true;ops
         action: keep
       - source_labels: [__meta_kubernetes_namespace]
         target_label: namespace

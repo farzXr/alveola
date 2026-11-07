@@ -31,10 +31,9 @@ type Invalidator interface {
 // делают запись устаревшей, а вид, добавленный позже, обязан
 // инвалидировать, а не молча пропускаться.
 //
-// На R0–R1 событие доставляется одному обработчику на кластер (шина
-// поверх outbox и river), а не каждой реплике (10b/05, GroupPolicy):
-// достаточно, потому что кэш один — в Redis, процессного уровня нет
-// (adapter/cache.Resolutions).
+// Подписчик группы: событие обрабатывает одна реплика, и этого
+// достаточно для общего уровня в Redis (adapter/cache.Resolutions).
+// Процессный уровень каждой реплики сбрасывает LocalBindings.
 type Bindings struct {
 	cache Invalidator
 }
@@ -61,5 +60,47 @@ func (b *Bindings) Handle(ctx context.Context, e msgbus.Event) error {
 	if _, err := b.cache.Invalidate(ctx, ev.DeviceID, ev.BindingGeneration); err != nil {
 		return err
 	}
+	return nil
+}
+
+// LocalBindingsConsumer — имя широковещательной подписки
+// device.binding.changed (процессный уровень кэша разрешения, R2.5.3).
+const LocalBindingsConsumer = "ingestion.bindings-local"
+
+// LocalInvalidator — сброс записи процессного уровня
+// (adapter/cache.Local).
+type LocalInvalidator interface {
+	Invalidate(id uuid.UUID, generation int64) bool
+}
+
+// LocalBindings — широковещательный подписчик device.binding.changed
+// (10b/04, note TieredCache; G4-22): каждая реплика сбрасывает свой
+// процессный уровень кэша. Без рассылки реплика, не прочитавшая событие,
+// принимала бы показания отвязанного устройства до истечения записи (5 с).
+// Шина Kafka читает топик без группы с конца (msgbus.Subscription.Broadcast):
+// пропущенное до запуска событие реплике не нужно — её кэш пуст.
+type LocalBindings struct {
+	cache LocalInvalidator
+}
+
+// NewLocalBindings возвращает подписчика.
+func NewLocalBindings(c LocalInvalidator) *LocalBindings { return &LocalBindings{cache: c} }
+
+// Subscription — широковещательная подписка.
+func (b *LocalBindings) Subscription() msgbus.Subscription {
+	return msgbus.Subscription{Topic: deviceport.TopicDeviceBindingChanged, Consumer: LocalBindingsConsumer,
+		Handler: b.Handle, Broadcast: true}
+}
+
+// Handle сбрасывает запись устройства в процессном уровне.
+func (b *LocalBindings) Handle(_ context.Context, e msgbus.Event) error {
+	ev, err := msgbus.Decode[deviceport.DeviceBindingChanged](e)
+	if err != nil {
+		return err
+	}
+	if ev.DeviceID == uuid.Nil {
+		return msgbus.Defect(msgbus.FailureSchemaInvalid, fmt.Errorf("device.binding.changed без device_id"))
+	}
+	b.cache.Invalidate(ev.DeviceID, ev.BindingGeneration)
 	return nil
 }

@@ -40,6 +40,12 @@ type Pipeline interface {
 	Process(ctx context.Context, m pipeline.RawMessage) error
 }
 
+// Prefetcher — необязательная часть конвейера: подготовка выборки целиком
+// до обработки по одному (пакетное разрешение устройств, R2.5.3).
+type Prefetcher interface {
+	Prefetch(ctx context.Context, batch []pipeline.RawMessage)
+}
+
 // RetryPolicy — отсрочка повтора временного отказа.
 type RetryPolicy struct {
 	Initial time.Duration
@@ -76,8 +82,13 @@ func NewRawConsumer(src MessageSource, p Pipeline, retry RetryPolicy, logger *sl
 }
 
 // Run работает до отмены ctx. Отмена — штатная остановка: возвращается
-// nil, текущее сообщение остаётся неподтверждённым.
+// nil, текущее сообщение остаётся неподтверждённым. nil-потребитель сразу
+// возвращает nil.
 func (c *RawConsumer) Run(ctx context.Context) error {
+	if c == nil {
+		// Конвейер не в этом процессе (выделенный сервис, R2.5.3).
+		return nil
+	}
 	if err := c.src.Open(ctx); err != nil {
 		return err
 	}
@@ -97,12 +108,25 @@ func (c *RawConsumer) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		c.prefetch(ctx, batch)
 		for _, d := range batch {
 			if !c.handle(ctx, d) {
 				return nil
 			}
 		}
 	}
+}
+
+func (c *RawConsumer) prefetch(ctx context.Context, batch []Delivery) {
+	pf, ok := c.pipeline.(Prefetcher)
+	if !ok || len(batch) < 2 {
+		return
+	}
+	msgs := make([]pipeline.RawMessage, 0, len(batch))
+	for _, d := range batch {
+		msgs = append(msgs, d.Message)
+	}
+	pf.Prefetch(ctx, msgs)
 }
 
 // handle обрабатывает сообщение с повторами временного отказа и

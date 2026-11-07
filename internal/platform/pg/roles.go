@@ -7,7 +7,8 @@ package pg
 // 1050103_platform_outbox_cleaner.sql, И-13 —
 // 1050301_platform_data_eraser.sql, И-15 —
 // 2070101_audit_activity_log.sql, И-16 —
-// 2079901_notifications_service_user.sql);
+// 2079901_notifications_service_user.sql, И-17 —
+// 2079903_ingestion_service_user.sql);
 // пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
 // SET TRUE).
 type SystemRole string
@@ -63,9 +64,14 @@ const (
 	// Отдельна от И-13, потому что ей входит и пользователь сервиса
 	// alveola_notifications: общая роль охватывает все схемы.
 	RoleNotificationsEraser SystemRole = "alveola_notifications_eraser"
+	// RoleIngestionPublisher — И-17: аренда и отметка записей
+	// ingestion.outbox публикатором шины выделенного сервиса Telemetry
+	// Ingestion (R2.5.3). Отдельна от И-3: та охватывает исходящие таблицы
+	// всех модулей.
+	RoleIngestionPublisher SystemRole = "alveola_ingestion_publisher"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-16.
+// SystemRoles — все роли реестра в порядке строк И-1…И-17.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -83,6 +89,7 @@ var SystemRoles = []SystemRole{
 	RoleKeyShredder,
 	RoleActivityCleaner,
 	RoleNotificationsEraser,
+	RoleIngestionPublisher,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики
@@ -92,6 +99,10 @@ const AppRole = "alveola_app"
 // NotificationsUser — пользователь входа сервиса Notifications (R2.5.1):
 // права только на свою схему (группа alveola_svc_notifications).
 const NotificationsUser = "alveola_notifications"
+
+// IngestionUser — пользователь входа сервиса Telemetry Ingestion (R2.5.3):
+// права только на исходящую таблицу ingestion.outbox.
+const IngestionUser = "alveola_ingestion"
 
 func (r SystemRole) valid() bool {
 	for _, known := range SystemRoles {

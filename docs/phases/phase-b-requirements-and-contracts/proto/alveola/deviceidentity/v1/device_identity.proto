@@ -112,6 +112,12 @@ service DeviceRegistryService {
   // организацию, и показания новой записываются чужой.
   rpc ResolveDevice(ResolveDeviceRequest) returns (ResolveDeviceResponse);
 
+  // Пакетное разрешение (R2.5.3, G2-5): с выделением конвейера приёма вызов
+  // сетевой, и промахи кэша одной выборки из Kafka разрешаются одним
+  // обращением. Не больше 1000 устройств; ответ — в порядке запроса, по
+  // ответу на каждое, с теми же правилами кэширования, что у ResolveDevice.
+  rpc ResolveDevices(ResolveDevicesRequest) returns (ResolveDevicesResponse);
+
   // ---- Использование ----
 
   // Число устройств, привязанных к организации. Вызывается Tenant
@@ -461,6 +467,15 @@ message ResolveDeviceRequest {
   // сессия ещё не была разорвана. Проставляется брокером в свойствах
   // сообщения: в самом показании этого поля нет и быть не может.
   string certificate_serial_hex = 2;
+}
+
+message ResolveDevicesRequest {
+  repeated ResolveDeviceRequest devices = 1;
+}
+
+message ResolveDevicesResponse {
+  // Ответы в порядке запроса.
+  repeated ResolveDeviceResponse results = 1;
 }
 
 message ResolveDeviceResponse {

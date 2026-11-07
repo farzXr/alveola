@@ -1158,6 +1158,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: notification
+        # Сервис Telemetry Ingestion (R2.5.3): свой пользователь базы.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: telemetry-ingestion
         # Реплики между собой (prod: instances > 1).
         - podSelector:
             matchLabels:
@@ -1214,6 +1221,16 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервисы телеметрии (R2.5.3): запись показаний и чтение. Пользователь
+        # ClickHouse тот же, alveola (13-runbook.md, 4.53).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [telemetry-ingestion, telemetry-aggregation]
       ports:
         - port: 9000
     # Оператор Altinity проверяет узел и применяет схему по HTTP.
@@ -1316,6 +1333,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: notification
+        # Сервис Telemetry Ingestion (R2.5.3): кэш разрешения устройства.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: telemetry-ingestion
       ports:
         - port: 6379
         - port: 26379

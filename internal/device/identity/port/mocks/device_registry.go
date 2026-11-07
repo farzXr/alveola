@@ -649,6 +649,63 @@ func (_c *DeviceRegistry_ResolveDevice_Call) RunAndReturn(run func(context.Conte
 	return _c
 }
 
+// ResolveDevices provides a mock function with given fields: ctx, req
+func (_m *DeviceRegistry) ResolveDevices(ctx context.Context, req port.ResolveDevicesRequest) (port.ResolveDevicesResponse, error) {
+	ret := _m.Called(ctx, req)
+
+	if len(ret) == 0 {
+		panic("no return value specified for ResolveDevices")
+	}
+
+	var r0 port.ResolveDevicesResponse
+	var r1 error
+	if rf, ok := ret.Get(0).(func(context.Context, port.ResolveDevicesRequest) (port.ResolveDevicesResponse, error)); ok {
+		return rf(ctx, req)
+	}
+	if rf, ok := ret.Get(0).(func(context.Context, port.ResolveDevicesRequest) port.ResolveDevicesResponse); ok {
+		r0 = rf(ctx, req)
+	} else {
+		r0 = ret.Get(0).(port.ResolveDevicesResponse)
+	}
+
+	if rf, ok := ret.Get(1).(func(context.Context, port.ResolveDevicesRequest) error); ok {
+		r1 = rf(ctx, req)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
+// DeviceRegistry_ResolveDevices_Call is a *mock.Call that shadows Run/Return methods with type explicit version for method 'ResolveDevices'
+type DeviceRegistry_ResolveDevices_Call struct {
+	*mock.Call
+}
+
+// ResolveDevices is a helper method to define mock.On call
+//   - ctx context.Context
+//   - req port.ResolveDevicesRequest
+func (_e *DeviceRegistry_Expecter) ResolveDevices(ctx interface{}, req interface{}) *DeviceRegistry_ResolveDevices_Call {
+	return &DeviceRegistry_ResolveDevices_Call{Call: _e.mock.On("ResolveDevices", ctx, req)}
+}
+
+func (_c *DeviceRegistry_ResolveDevices_Call) Run(run func(ctx context.Context, req port.ResolveDevicesRequest)) *DeviceRegistry_ResolveDevices_Call {
+	_c.Call.Run(func(args mock.Arguments) {
+		run(args[0].(context.Context), args[1].(port.ResolveDevicesRequest))
+	})
+	return _c
+}
+
+func (_c *DeviceRegistry_ResolveDevices_Call) Return(_a0 port.ResolveDevicesResponse, _a1 error) *DeviceRegistry_ResolveDevices_Call {
+	_c.Call.Return(_a0, _a1)
+	return _c
+}
+
+func (_c *DeviceRegistry_ResolveDevices_Call) RunAndReturn(run func(context.Context, port.ResolveDevicesRequest) (port.ResolveDevicesResponse, error)) *DeviceRegistry_ResolveDevices_Call {
+	_c.Call.Return(run)
+	return _c
+}
+
 // UnbindDevice provides a mock function with given fields: ctx, req
 func (_m *DeviceRegistry) UnbindDevice(ctx context.Context, req port.UnbindDeviceRequest) (port.UnbindDeviceResponse, error) {
 	ret := _m.Called(ctx, req)

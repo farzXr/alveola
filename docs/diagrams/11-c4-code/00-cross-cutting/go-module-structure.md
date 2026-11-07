@@ -524,3 +524,18 @@ Graceful shutdown обязателен: без него rolling update теря�
 которые Gateway отдавал сам (константы и конфигурация), становятся ответом
 контракта: при независимых выпусках копия в Gateway разошлась бы с проверкой
 в сервисе (`GetPushConfig`, `PushPolicy.owner_notice`).
+
+**Сервисы телеметрии (R2.5.3).** Тот же приём: потоки конвейера приёма —
+`internal/telemetry/ingestion/adapter/assembly`, порт агрегации —
+`internal/telemetry/aggregation/adapter/assembly`; процессы
+`cmd/telemetry-ingestion` и `cmd/telemetry-aggregation`. У конвейера нет
+входящего контракта, и `services.telemetry_ingestion` — признак, а не адрес.
+Зависимости агрегации сужены до используемых методов (`ListDevices`,
+`ListAlerts`, `GetPlanLimits`), поэтому их реализует и прикладной сервис в
+процессе, и gRPC-клиент. Методы без организации (`ResolveDevice`,
+`ResolveDevices`: устройство ещё не разрешено) — `grpcx.HandleSystem` и
+`InvokeSystem`; потоковый `ExportHistory` идёт через перехватчики потоков
+`grpcx` с той же проверкой заголовка организации, что у унарных. Кэш разрешения устройства в
+сервисе двухуровневый: процессный (`cache.Local`, 5 с) перед Redis, а
+процессный уровень каждой реплики сбрасывает широковещательная подписка
+`device.binding.changed`.

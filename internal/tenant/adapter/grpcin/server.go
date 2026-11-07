@@ -1,6 +1,7 @@
 // Package grpcin — сервер alveola.tenant.v1.TenantService поверх порта
 // модуля (R2.5.1). Только то, что нужно уже выделенным сервисам: перечень
-// участников и карточка организации; остальные методы — UNIMPLEMENTED до
+// участников и карточка организации, пределы тарифа (сервис агрегации,
+// R2.5.3); остальные методы — UNIMPLEMENTED до
 // выделения Tenant (R2.5.6). Контракт от этого не сужается: неизвестный
 // вызывающий об этом узнает сразу, а не получит заглушку.
 package grpcin
@@ -21,6 +22,7 @@ import (
 type Tenants interface {
 	ListMembers(ctx context.Context, req port.ListMembersRequest) (port.ListMembersResponse, error)
 	GetTenant(ctx context.Context, req port.GetTenantRequest) (port.GetTenantResponse, error)
+	GetPlanLimits(ctx context.Context, req port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error)
 }
 
 // Server — реализация контракта поверх порта.
@@ -46,6 +48,22 @@ func (s *Server) ListMembers(ctx context.Context, in *v1.ListMembersRequest) (*v
 func (s *Server) GetTenant(ctx context.Context, in *v1.GetTenantRequest) (*v1.GetTenantResponse, error) {
 	return grpcx.Handle(ctx, in, decGetTenant, func(r port.GetTenantRequest) uuid.UUID { return r.TenantID },
 		s.tenants.GetTenant, encGetTenant)
+}
+
+// GetPlanLimits — RPC.
+func (s *Server) GetPlanLimits(ctx context.Context, in *v1.GetPlanLimitsRequest) (*v1.GetPlanLimitsResponse, error) {
+	return grpcx.Handle(ctx, in, func(in *v1.GetPlanLimitsRequest) (port.GetPlanLimitsRequest, error) {
+		var out port.GetPlanLimitsRequest
+		err := grpcx.ParseIDs(grpcx.IDField{Value: in.GetTenantId(), Into: &out.TenantID})
+		return out, err
+	}, func(r port.GetPlanLimitsRequest) uuid.UUID { return r.TenantID }, s.tenants.GetPlanLimits,
+		func(r port.GetPlanLimitsResponse) *v1.GetPlanLimitsResponse {
+			return &v1.GetPlanLimitsResponse{Plan: Plans.Wire(r.Plan), DeviceLimit: r.DeviceLimit,
+				RulesPerDeviceLimit: r.RulesPerDeviceLimit, UserLimit: r.UserLimit, SiteLimit: r.SiteLimit,
+				HistoryRetentionDays: r.HistoryRetentionDays, AvailableChannels: Channels.WireAll(r.AvailableChannels),
+				SmsQuotaPerMonth: r.SMSQuotaPerMonth, LimitsOverridden: r.LimitsOverridden,
+				OverrideExpiresAt: grpcx.Timestamp(r.OverrideExpiresAt)}
+		})
 }
 
 func decListMembers(in *v1.ListMembersRequest) (port.ListMembersRequest, error) {
@@ -97,6 +115,10 @@ var (
 	Roles = grpcx.NewEnum(map[port.OrgRole]commonv1.OrgRole{
 		port.RoleOwner: commonv1.OrgRole_ORG_ROLE_OWNER, port.RoleAdmin: commonv1.OrgRole_ORG_ROLE_ADMIN,
 		port.RoleOperator: commonv1.OrgRole_ORG_ROLE_OPERATOR, port.RoleViewer: commonv1.OrgRole_ORG_ROLE_VIEWER,
+	})
+	Channels = grpcx.NewEnum(map[port.Channel]commonv1.Channel{
+		port.ChannelEmail: commonv1.Channel_CHANNEL_EMAIL, port.ChannelPush: commonv1.Channel_CHANNEL_PUSH,
+		port.ChannelSMS: commonv1.Channel_CHANNEL_SMS,
 	})
 	MemberStatuses = grpcx.NewEnum(map[port.MemberStatus]v1.MembershipStatus{
 		port.MemberStatusInvited: v1.MembershipStatus_MEMBERSHIP_STATUS_INVITED,

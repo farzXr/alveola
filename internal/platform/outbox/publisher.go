@@ -57,6 +57,11 @@ type PublisherOptions struct {
 	// публикатор отношений (KindRelation). Каждый берёт только свои записи,
 	// а условие «голова ключа» проверяется по всем записям ключа.
 	Kinds []Kind
+	// Role — служебная роль аренды и отметок; пусто — RoleOutboxPublisher
+	// (И-3, все исходящие таблицы). Выделенный сервис берёт роль только
+	// своей таблицы (R2.5.3: RoleIngestionPublisher), иначе пользователь
+	// сервиса читал бы события чужих модулей.
+	Role pg.SystemRole
 	// MaxBackoff — предельная пауза перед повтором записи, которую Sink
 	// отверг (5 мин). Пауза растёт вдвое с каждой попыткой, начиная с Lease.
 	MaxBackoff time.Duration
@@ -76,6 +81,9 @@ func (o PublisherOptions) withDefaults() PublisherOptions {
 	}
 	if o.Lease <= 0 {
 		o.Lease = 30 * time.Second
+	}
+	if o.Role == "" {
+		o.Role = pg.RoleOutboxPublisher
 	}
 	if o.MaxBackoff <= 0 {
 		o.MaxBackoff = 5 * time.Minute
@@ -225,7 +233,7 @@ func (p *Publisher) claim(ctx context.Context) ([]Message, error) {
 	t := p.table.ident()
 	var msgs []Message
 	// И-3 tenant-isolation.md: аренда записей outbox всех организаций.
-	err := p.pool.InSystemTx(ctx, pg.RoleOutboxPublisher, func(tx pgx.Tx) error {
+	err := p.pool.InSystemTx(ctx, p.opts.Role, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			WITH claimed AS (
 			    SELECT o.id FROM `+t+` o
@@ -309,7 +317,7 @@ func scanMessage(row pgx.CollectableRow) (Message, error) {
 // markPublished отмечает переданные записи.
 func (p *Publisher) markPublished(ctx context.Context, ids []uuid.UUID) error {
 	// И-3 tenant-isolation.md: отметка опубликованных записей.
-	err := p.pool.InSystemTx(ctx, pg.RoleOutboxPublisher, func(tx pgx.Tx) error {
+	err := p.pool.InSystemTx(ctx, p.opts.Role, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			UPDATE `+p.table.ident()+`
 			SET published_at = now(), locked_until = NULL, last_error = NULL
@@ -328,7 +336,7 @@ func (p *Publisher) markPublished(ctx context.Context, ids []uuid.UUID) error {
 // (transactional-outbox.puml).
 func (p *Publisher) fail(ctx context.Context, ids []uuid.UUID, cause error) error {
 	// И-3 tenant-isolation.md: учёт неудачной попытки.
-	err := p.pool.InSystemTx(ctx, pg.RoleOutboxPublisher, func(tx pgx.Tx) error {
+	err := p.pool.InSystemTx(ctx, p.opts.Role, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `
 			UPDATE `+p.table.ident()+`
 			SET last_error = $2,

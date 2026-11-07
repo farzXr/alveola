@@ -1,0 +1,112 @@
+# Значения сервиса Telemetry Aggregation по умолчанию (prod). Состав ключей —
+# шаблон deploy/helm/alveola-service; окружения — values-staging.yaml,
+# values-prod.yaml.
+image:
+  repository: cr.selcloud.ru/alveola/telemetry-aggregation
+  # Версия сервиса либо SHA коммита; задаётся при выкате. latest запрещён.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: registry-pull
+
+replicas: 2
+podAntiAffinity: required
+
+ports:
+  grpc: 8090
+  ops: 9090
+
+# Secret с ALVEOLA_*: ALVEOLA_CH__PASSWORD. PostgreSQL, Redis и Kafka
+# сервису не нужны. Создаёт install.sh.
+secret: telemetry-aggregation-env
+
+mounts: []
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 192Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# Конфигурация без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>.
+config:
+  app:
+    env: prod
+  log:
+    level: info
+    format: json
+  ch:
+    addr: clickhouse-alveola.data.svc:9000
+    database: telemetry
+    user: alveola
+  # Tenant, Device Identity и Monitoring & Rules — в монолите до R2.5.4–R2.5.6.
+  services:
+    tenant: alveola.gateway.svc:8090
+    devices: alveola.gateway.svc:8090
+    monitoring: alveola.gateway.svc:8090
+  otel:
+    endpoint: http://otel-collector.observability.svc:4317
+
+openbao:
+  enabled: false
+
+# Вызывающие — Gateway и планировщик монолита. Waypoint пространства имён
+# telemetry создаёт этот чарт: у конвейера приёма контракта нет.
+mesh:
+  enabled: true
+  callers:
+    - cluster.local/ns/gateway/sa/alveola
+  waypoint:
+    create: true
+    replicas: 2
+    spreadPolicy: DoNotSchedule
+
+networkPolicy:
+  enabled: true
+  callersFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: alveola
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+  # Выход. mesh: true — обе стороны в сетке (HBONE 15008).
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              clickhouse.altinity.com/chi: alveola
+      ports:
+        - port: 9000
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 8090
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+  extraDependencies: []

@@ -28,10 +28,11 @@ type Client struct {
 // New — клиент поверх готового соединения.
 func New(conn grpc.ClientConnInterface) *Client { return &Client{rpc: v1.NewTenantServiceClient(conn)} }
 
-// Dial — соединение с Tenant и клиент поверх него. Оба метода — чтения и
+// Dial — соединение с Tenant и клиент поверх него. Все методы — чтения и
 // повторяются при обрыве.
 func Dial(addr string, cfg config.GRPC) (*Client, func(), error) {
-	conn, err := grpcx.Dial(addr, cfg, v1.TenantService_ServiceDesc.ServiceName, "ListMembers", "GetTenant")
+	conn, err := grpcx.Dial(addr, cfg, v1.TenantService_ServiceDesc.ServiceName, "ListMembers", "GetTenant",
+		"GetPlanLimits")
 	if err != nil {
 		return nil, nil, fmt.Errorf("соединение с Tenant: %w", err)
 	}
@@ -52,6 +53,19 @@ func (c *Client) GetTenant(ctx context.Context, r port.GetTenantRequest) (port.G
 	return grpcx.Invoke(ctx, r.TenantID, r, func(r port.GetTenantRequest) *v1.GetTenantRequest {
 		return &v1.GetTenantRequest{TenantId: grpcx.IDString(r.TenantID)}
 	}, c.rpc.GetTenant, decGetTenant)
+}
+
+// GetPlanLimits — порт.
+func (c *Client) GetPlanLimits(ctx context.Context, r port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error) {
+	return grpcx.Invoke(ctx, r.TenantID, r, func(r port.GetPlanLimitsRequest) *v1.GetPlanLimitsRequest {
+		return &v1.GetPlanLimitsRequest{TenantId: grpcx.IDString(r.TenantID)}
+	}, c.rpc.GetPlanLimits, func(in *v1.GetPlanLimitsResponse) (port.GetPlanLimitsResponse, error) {
+		return port.GetPlanLimitsResponse{Plan: grpcin.Plans.Port(in.GetPlan()), DeviceLimit: in.GetDeviceLimit(),
+			RulesPerDeviceLimit: in.GetRulesPerDeviceLimit(), UserLimit: in.GetUserLimit(), SiteLimit: in.GetSiteLimit(),
+			HistoryRetentionDays: in.GetHistoryRetentionDays(), AvailableChannels: grpcin.Channels.PortAll(in.GetAvailableChannels()),
+			SMSQuotaPerMonth: in.GetSmsQuotaPerMonth(), LimitsOverridden: in.GetLimitsOverridden(),
+			OverrideExpiresAt: grpcx.Time(in.GetOverrideExpiresAt())}, nil
+	})
 }
 
 func decListMembers(in *v1.ListMembersResponse) (port.ListMembersResponse, error) {

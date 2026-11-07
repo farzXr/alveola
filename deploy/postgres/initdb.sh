@@ -12,4 +12,5 @@ psql -v ON_ERROR_STOP=1 \
     -v owner_password="$ALVEOLA_OWNER_PASSWORD" \
     -v app_password="$ALVEOLA_APP_PASSWORD" \
     -v notifications_password="$ALVEOLA_NOTIFICATIONS_PASSWORD" \
+    -v ingestion_password="$ALVEOLA_INGESTION_PASSWORD" \
     -f /alveola/bootstrap.sql

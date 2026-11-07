@@ -23,6 +23,7 @@ import (
 type fake struct {
 	members port.ListMembersResponse
 	tenant  port.TenantInfo
+	limits  port.GetPlanLimitsResponse
 	asked   port.ListMembersRequest
 	err     error
 }
@@ -34,6 +35,10 @@ func (f *fake) ListMembers(_ context.Context, r port.ListMembersRequest) (port.L
 
 func (f *fake) GetTenant(context.Context, port.GetTenantRequest) (port.GetTenantResponse, error) {
 	return port.GetTenantResponse{Tenant: f.tenant}, f.err
+}
+
+func (f *fake) GetPlanLimits(context.Context, port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error) {
+	return f.limits, f.err
 }
 
 func dial(t *testing.T, f *fake) *grpcclient.Client {
@@ -60,6 +65,9 @@ func TestRoundTrip(t *testing.T) {
 			Email: "a@b.c", DisplayName: "Анна", Role: port.RoleOperator, Status: port.MemberStatusActive, JoinedAt: at}}},
 		tenant: port.TenantInfo{TenantID: id, Name: "Орг", Plan: port.PlanPro, Status: port.StatusPendingPayment,
 			CreatedAt: at, TrialEndsAt: at, DeletionScheduledAt: at, StatusReason: "причина"},
+		limits: port.GetPlanLimitsResponse{Plan: port.PlanEnterprise, DeviceLimit: 1, RulesPerDeviceLimit: 2, UserLimit: 3,
+			SiteLimit: 4, HistoryRetentionDays: 5, AvailableChannels: []port.Channel{port.ChannelEmail, port.ChannelSMS},
+			SMSQuotaPerMonth: 6, LimitsOverridden: true, OverrideExpiresAt: at},
 	}
 	c := dial(t, f)
 
@@ -72,6 +80,10 @@ func TestRoundTrip(t *testing.T) {
 	tenant, err := c.GetTenant(t.Context(), port.GetTenantRequest{TenantID: id})
 	require.NoError(t, err)
 	assert.Equal(t, f.tenant, tenant.Tenant)
+
+	limits, err := c.GetPlanLimits(t.Context(), port.GetPlanLimitsRequest{TenantID: id})
+	require.NoError(t, err)
+	assert.Equal(t, f.limits, limits)
 }
 
 func TestRoundTrip_ErrorKind(t *testing.T) {
@@ -97,6 +109,11 @@ func TestEnums_CoverContract(t *testing.T) {
 	for num, name := range commonv1.OrgRole_name {
 		if num != 0 {
 			assert.Equal(t, commonv1.OrgRole(num), grpcin.Roles.Wire(grpcin.Roles.Port(commonv1.OrgRole(num))), name)
+		}
+	}
+	for num, name := range commonv1.Channel_name {
+		if num != 0 {
+			assert.Equal(t, commonv1.Channel(num), grpcin.Channels.Wire(grpcin.Channels.Port(commonv1.Channel(num))), name)
 		}
 	}
 	for num, name := range v1.MembershipStatus_name {

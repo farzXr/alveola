@@ -47,6 +47,10 @@ type DeviceRegistry interface {
 	// разрешении — не ошибка, а Valid = false с причиной Failure; ошибка
 	// означает недоступность реестра (apperr.Unavailable либо Internal).
 	ResolveDevice(ctx context.Context, req ResolveDeviceRequest) (ResolveDeviceResponse, error)
+	// ResolveDevices — ResolveDevice для нескольких устройств одним вызовом
+	// (R2.5.3, G2-5): не больше MaxResolveDevices, ответы в порядке
+	// запроса. Ошибка — недоступность реестра или неверный запрос целиком.
+	ResolveDevices(ctx context.Context, req ResolveDevicesRequest) (ResolveDevicesResponse, error)
 	// CountDevices — число устройств, привязанных к организации (FR-11,
 	// R0.4.12): занятое для отчёта об использовании, который собирает
 	// Tenant Management (решение Р-11: занятое считает владелец
@@ -212,6 +216,19 @@ type ResolveDeviceRequest struct {
 	// пуст: устройство предъявляет токен, сертификатов ещё нет
 	// (06-data-contracts.md, раздел 3.1); сверка — с R1.1.x.
 	CertificateSerialHex string
+}
+
+// MaxResolveDevices — предел устройств одного ResolveDevices.
+const MaxResolveDevices = 1000
+
+// ResolveDevicesRequest — alveola.deviceidentity.v1.ResolveDevicesRequest.
+type ResolveDevicesRequest struct {
+	Devices []ResolveDeviceRequest
+}
+
+// ResolveDevicesResponse — ответы в порядке запроса.
+type ResolveDevicesResponse struct {
+	Results []ResolveDeviceResponse
 }
 
 // ResolveDeviceResponse — alveola.deviceidentity.v1.ResolveDeviceResponse.

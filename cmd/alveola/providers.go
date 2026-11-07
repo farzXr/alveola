@@ -20,6 +20,7 @@ import (
 	adminhealth "alveola/internal/admin/app/health"
 	adminport "alveola/internal/admin/port"
 	devicebus "alveola/internal/device/identity/adapter/bus"
+	devicegrpc "alveola/internal/device/identity/adapter/grpcin"
 	devicerepo "alveola/internal/device/identity/adapter/repo"
 	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/binding"
@@ -69,6 +70,7 @@ import (
 	identitydomain "alveola/internal/identity/domain"
 	identityport "alveola/internal/identity/port"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
+	monitoringgrpc "alveola/internal/monitoring/adapter/grpcin"
 	monitoringjobs "alveola/internal/monitoring/adapter/jobs"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
 	monitoringapp "alveola/internal/monitoring/app"
@@ -112,19 +114,13 @@ import (
 	"alveola/internal/platform/redisx"
 	schedulerbus "alveola/internal/scheduler/adapter/bus"
 	schedulerretention "alveola/internal/scheduler/app/retention"
-	"alveola/internal/telemetry/aggregation/adapter/chquery"
-	aggregationapp "alveola/internal/telemetry/aggregation/app"
-	aggregationhistory "alveola/internal/telemetry/aggregation/app/history"
-	aggregationlatest "alveola/internal/telemetry/aggregation/app/latest"
-	aggregationlifecycle "alveola/internal/telemetry/aggregation/app/lifecycle"
+	aggregationassembly "alveola/internal/telemetry/aggregation/adapter/assembly"
+	aggregationgrpc "alveola/internal/telemetry/aggregation/adapter/grpcclient"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
+	ingestionassembly "alveola/internal/telemetry/ingestion/adapter/assembly"
 	"alveola/internal/telemetry/ingestion/adapter/brokerauthz"
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
 	ingestioncache "alveola/internal/telemetry/ingestion/adapter/cache"
-	"alveola/internal/telemetry/ingestion/adapter/chsink"
-	ingestionmqtt "alveola/internal/telemetry/ingestion/adapter/mqtt"
-	"alveola/internal/telemetry/ingestion/adapter/rawkafka"
-	"alveola/internal/telemetry/ingestion/app/pipeline"
 	"alveola/internal/telemetry/ingestion/app/validate"
 	tenantgrpc "alveola/internal/tenant/adapter/grpcin"
 	tenantjobs "alveola/internal/tenant/adapter/jobs"
@@ -218,11 +214,17 @@ func newAuthenticator(cfg config.Config) (*authn.Authenticator, error) { return 
 // реестра, открытые тревоги — из Monitoring & Rules, R0.6.7), смена срока
 // хранения (R0.6.5) и история (R0.6.6; срок хранения тарифа — из порта
 // Tenant Management).
-func newTelemetryAggregation(conn driver.Conn, tenants tenantport.Tenant, devices deviceport.DeviceRegistry,
-	alerts monitoringport.MonitoringRules, clk clock.Clock) aggregationport.TelemetryAggregation {
-	reader := chquery.New(conn)
-	return aggregationapp.New(aggregationlatest.New(reader, devices, alerts, clk), aggregationhistory.New(reader, tenants, clk),
-		aggregationlifecycle.New(reader, reader))
+//
+// При заданном services.telemetry_aggregation — клиент выделенного сервиса
+// (R2.5.3): Gateway и планировщик не меняются, порт зеркалит .proto, а
+// выгрузка истории идёт потоком частей CSV в тот же io.Writer.
+func newTelemetryAggregation(cfg config.Config, conn driver.Conn, tenants tenantport.Tenant,
+	devices deviceport.DeviceRegistry, alerts monitoringport.MonitoringRules,
+	clk clock.Clock) (aggregationport.TelemetryAggregation, func(), error) {
+	if cfg.Services.TelemetryAggregation != "" {
+		return aggregationgrpc.Dial(cfg.Services.TelemetryAggregation, cfg.GRPC)
+	}
+	return aggregationassembly.New(conn, tenants, devices, alerts, clk), func() {}, nil
 }
 
 // newMonitoringRules — порт модуля monitoring: правила (R0.7.1; предел
@@ -894,16 +896,48 @@ func newDevices(pool *pg.Pool, b *binding.Manager, tenants tenantport.Tenant, pr
 
 // ingestionOutbox — исходящая таблица конвейера приёма
 // (0030401_ingestion_outbox.sql).
-const ingestionOutbox = outbox.Table("ingestion")
+const ingestionOutbox = ingestionassembly.Outbox
+
+// ingestionRemote — конвейер приёма работает выделенным сервисом
+// telemetry-ingestion (services.telemetry_ingestion, R2.5.3): его
+// подписки, публикатор ingestion.outbox и источник показаний в этом
+// процессе не собираются. Авторизационный hook брокера остаётся здесь до
+// R2.5.5 и решает по той же проверке с общим кэшем в Redis.
+func ingestionRemote(cfg config.Config) bool { return cfg.Services.TelemetryIngestion }
+
+// errIngestionNeedsKafka — сервис на внутрипроцессной шине не получил бы
+// ни одного показания.
+var errIngestionNeedsKafka = errors.New("services.telemetry_ingestion: выделенному сервису нужна шина Kafka (bus.driver=kafka)")
+
+// IngestionCache — кэш разрешения проверки и его процессный уровень
+// (assembly.Cache).
+type IngestionCache struct {
+	Cache validate.Cache
+	Local *ingestioncache.Local
+}
+
+// newIngestionCache — два уровня на шине Kafka, пока конвейер здесь
+// (R2.5.3, G4-22); при выделенном конвейере — только Redis: процессный
+// уровень монолита некому сбрасывать.
+func newIngestionCache(cfg config.Config, shared *ingestioncache.Resolutions) (IngestionCache, error) {
+	if ingestionRemote(cfg) {
+		if cfg.Bus.Driver != kafkaDriver {
+			return IngestionCache{}, errIngestionNeedsKafka
+		}
+		return IngestionCache{Cache: shared}, nil
+	}
+	c, local := ingestionassembly.Cache(cfg, shared)
+	return IngestionCache{Cache: c, Local: local}, nil
+}
 
 // newIngestionValidator — проверка принадлежности устройства через порт
 // Device Identity (R0.3.4): одна на конвейер приёма и авторизационный
 // hook брокера (R0.6.1), чтобы оба решали по одному разрешению. Кэш
-// разрешения — Redis с номером привязки (R0.6.3); его инвалидацию по
-// device.binding.changed регистрирует newIngestion.
-func newIngestionValidator(devices *deviceapp.Service, cache *ingestioncache.Resolutions,
+// разрешения — Redis с номером привязки (R0.6.3) и, на шине Kafka,
+// процессный уровень (R2.5.3); их инвалидацию регистрирует newIngestion.
+func newIngestionValidator(devices *deviceapp.Service, c IngestionCache,
 	tel *otel.Telemetry) (*validate.Validator, error) {
-	return validate.New(devices, validate.Options{Cache: cache, Logger: tel.Logger, MeterProvider: tel.MeterProvider})
+	return ingestionassembly.Validator(devices, c.Cache, tel)
 }
 
 // newResolutionCache — кэш разрешения устройства конвейера приёма в Redis
@@ -920,55 +954,20 @@ func newBrokerAuthz(v *validate.Validator, tel *otel.Telemetry) (*brokerauthz.Ha
 	return brokerauthz.New(v, tel.MeterProvider, tel.Logger)
 }
 
-// newIngestion собирает конвейер приёма телеметрии (R0.3.4): подписчик
-// MQTT → проверка принадлежности (порт Device Identity) → индекс →
-// публикация telemetry.validated через ingestion.outbox. Приёмник
-// ClickHouse подписывается на telemetry.validated отдельным потребителем.
-// Повторы DEVICE_UNKNOWN подавляются окном в Redis (R0.6.1); кэш
-// разрешения сбрасывается подписчиком device.binding.changed (R0.6.3);
-// позиция в шине — счётчик в Redis (R0.6.4).
+// newIngestion собирает конвейер приёма телеметрии (R0.3.4;
+// ingestionassembly.Streams): источник показаний → проверка
+// принадлежности → индекс → публикация telemetry.validated через
+// ingestion.outbox; приёмник ClickHouse и сброс кэша разрешения —
+// подписчики шины. nil — конвейер работает выделенным сервисом (R2.5.3).
 func newIngestion(cfg config.Config, pool *pg.Pool, bus EventBus, chConn driver.Conn, v *validate.Validator,
-	cache *ingestioncache.Resolutions, rdb redis.UniversalClient, clk clock.Clock,
+	shared *ingestioncache.Resolutions, c IngestionCache, rdb redis.UniversalClient, clk clock.Clock,
 	tel *otel.Telemetry) (*ingestionbus.RawConsumer, error) {
-	sink, err := chsink.New(chConn, clk, tel.MeterProvider)
-	if err != nil {
-		return nil, err
+	if ingestionRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — конвейер не в этом процессе
 	}
-	if err := bus.Subscribe(sink.Subscription()); err != nil {
-		return nil, err
-	}
-	if err := bus.Subscribe(ingestionbus.NewBindings(cache).Subscription()); err != nil {
-		return nil, err
-	}
-	events, err := bus.Publisher(ingestionOutbox)
-	if err != nil {
-		return nil, err
-	}
-	p, err := pipeline.New(ingestionmqtt.Decoder{}, v, pool, events, bus.DeadLetters(),
-		ingestioncache.NewUnknownDevices(rdb, tel.Logger), tel.MeterProvider)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Bus.Driver == kafkaDriver {
-		// Показания приходят через мост (R2.2.5): позиция в шине — реальное
-		// смещение telemetry.raw.v1, счётчик в Redis не нужен.
-		return ingestionbus.NewRawConsumer(rawkafka.NewSource(func() (rawkafka.Reader, error) {
-			return openReader(cfg, "telemetry-ingestion", rawkafka.Topic, rawkafka.Group, false)
-		}), p, ingestionbus.DefaultRetry, tel.Logger), nil
-	}
-	// Позиция в шине для сверки с брокером (R0.6.4, AL-INGEST-LOSS).
-	position, err := ingestioncache.NewPosition(rdb, tel.MeterProvider, tel.Logger)
-	if err != nil {
-		return nil, err
-	}
-	p.WithPosition(position)
-	src, err := ingestionmqtt.NewSource(cfg.MQTT, ingestionmqtt.Options{
-		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: tel.Logger,
-	})
-	if err != nil {
-		return nil, err
-	}
-	return ingestionbus.NewRawConsumer(src, p, ingestionbus.DefaultRetry, tel.Logger), nil
+	return ingestionassembly.Streams(ingestionassembly.Deps{Config: cfg, Pool: pool, Bus: bus, CH: chConn,
+		Validator: v, Shared: shared, Local: c.Local, Redis: rdb, Clock: clk, Telemetry: tel,
+		ClientID: "alveola/" + version})
 }
 
 // newHeartbeats — подписчик признаков живости по bus.driver: подписчик MQTT
@@ -1176,9 +1175,15 @@ func newNotificationPort(cfg config.Config, pool *pg.Pool, ch *notificationchann
 // newGRPCServer — слушатель gRPC монолита (grpc.addr, R2.5.1): контракты
 // модулей, оставшихся здесь, для выделенных сервисов. Без grpc.addr
 // выключен.
-func newGRPCServer(cfg config.Config, tenants tenantport.Tenant, logger *slog.Logger) GRPCServer {
-	s := grpcx.NewServer(cfg.GRPC, logger)
+//
+// R2.5.3: реестр устройств (разрешение — без x-tenant-id, организацию
+// здесь и ищут) и тревоги — для сервисов телеметрии.
+func newGRPCServer(cfg config.Config, tenants tenantport.Tenant, devices *deviceapp.Service,
+	rules monitoringport.MonitoringRules, logger *slog.Logger) GRPCServer {
+	s := grpcx.NewServer(cfg.GRPC, logger, grpcx.WithoutTenant(devicegrpc.SystemMethods...))
 	tenantgrpc.New(tenants).Register(s.Registrar())
+	devicegrpc.New(devices).Register(s.Registrar())
+	monitoringgrpc.New(rules).Register(s.Registrar())
 	return GRPCServer{s}
 }
 

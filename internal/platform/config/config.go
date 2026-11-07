@@ -1,9 +1,11 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,6 +119,22 @@ type Services struct {
 	// вызывают выделенные сервисы, ему процесс serve на этот адрес не
 	// обращается.
 	Tenant string `koanf:"tenant" validate:"omitempty,hostname_port"`
+	// Devices — alveola.deviceidentity.v1.DeviceRegistryService (процесс
+	// serve до R2.5.5); вызывают выделенные сервисы телеметрии (R2.5.3).
+	Devices string `koanf:"devices" validate:"omitempty,hostname_port"`
+	// Monitoring — alveola.monitoringrules.v1.MonitoringRulesService
+	// (процесс serve до R2.5.4); вызывает сервис агрегации (R2.5.3).
+	Monitoring string `koanf:"monitoring" validate:"omitempty,hostname_port"`
+	// TelemetryAggregation —
+	// alveola.aggregation.v1.TelemetryAggregationService; вызывают Gateway
+	// и планировщик монолита (R2.5.3).
+	TelemetryAggregation string `koanf:"telemetry_aggregation" validate:"omitempty,hostname_port"`
+	// TelemetryIngestion — конвейер приёма работает выделенным сервисом
+	// telemetry-ingestion (R2.5.3). Адреса нет: у конвейера нет входящего
+	// контракта, он только читает шину. true — монолит не собирает
+	// конвейер, приёмник ClickHouse и подписки модуля; авторизационный
+	// hook брокера остаётся в монолите до R2.5.5.
+	TelemetryIngestion bool `koanf:"telemetry_ingestion"`
 }
 
 // RabbitMQ — очередь уведомлений notifications.critical и
@@ -851,10 +869,47 @@ func Load() (Config, error) {
 	return load(os.Environ)
 }
 
+// LoadWithout — Load для процесса, которому разделы sections не нужны
+// (R2.5.3: сервису агрегации — PostgreSQL): нарушения правил этих разделов
+// не мешают запуску, остальные проверяются как обычно.
+func LoadWithout(sections ...string) (Config, error) {
+	return loadWithout(os.Environ, sections...)
+}
+
+func loadWithout(environ func() []string, sections ...string) (Config, error) {
+	cfg, err := load(environ)
+	var invalid *ValidationError
+	if !errors.As(err, &invalid) {
+		return cfg, err
+	}
+	var rest []string
+	for _, p := range invalid.Problems {
+		if !slices.ContainsFunc(sections, func(s string) bool { return strings.HasPrefix(p, s+".") }) {
+			rest = append(rest, p)
+		}
+	}
+	if len(rest) > 0 {
+		return Config{}, &ValidationError{Problems: rest}
+	}
+	return decode(environ)
+}
+
 // load — Load с подменяемым источником переменных окружения: тесты
 // передают свой список и выполняются параллельно, не трогая окружение
 // процесса.
 func load(environ func() []string) (Config, error) {
+	cfg, err := decode(environ)
+	if err != nil {
+		return Config{}, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// decode — значения трёх источников без проверки правил.
+func decode(environ func() []string) (Config, error) {
 	k := koanf.New(".")
 
 	if err := k.Load(confmap.Provider(defaults(), "."), nil); err != nil {
@@ -891,10 +946,6 @@ func load(environ func() []string) (Config, error) {
 		},
 	}); err != nil {
 		return Config{}, fmt.Errorf("разбор конфигурации: %w", err)
-	}
-
-	if err := cfg.Validate(); err != nil {
-		return Config{}, err
 	}
 	return cfg, nil
 }

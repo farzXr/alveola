@@ -30,6 +30,11 @@ service TelemetryAggregationService {
   // дважды: здесь как асинхронная операция без очереди и хранилища, и в
   // планировщике как синхронный вызов; ни одно из описаний не указывало,
   // кто пишет архив.
+  //
+  // С R1.5.2 архив организации (показания — один из его файлов) пишет
+  // планировщик (10k/07, правка 4): сервис отдаёт CSV частями data и
+  // завершает поток сообщением result с числом строк, object_uri пуст
+  // (R2.5.3).
   rpc ExportHistory(ExportHistoryRequest) returns (stream ExportHistoryResponse);
 
   // ---- Шаги жизненного цикла данных (вызывает планировщик) ----
@@ -173,6 +178,10 @@ message ExportHistoryResponse {
     // Завершающее сообщение: адрес архива в объектном хранилище и срок
     // действия ссылки.
     ExportResult result = 2;
+    // Очередная часть CSV (R2.5.3): архив выгрузки пишет планировщик
+    // (10k/07, правка 4), сервис отдаёт ему строки потоком. Части идут по
+    // порядку, после последней — result с rows_written и без object_uri.
+    bytes data = 3;
   }
 }
 
@@ -186,6 +195,8 @@ message ExportResult {
   int64 size_bytes = 2;
   string checksum_sha256 = 3;
   google.protobuf.Timestamp url_expires_at = 4;
+  // Строк показаний в выгрузке (R2.5.3).
+  int64 rows_written = 5;
 }
 
 message PurgeTenantDataRequest {

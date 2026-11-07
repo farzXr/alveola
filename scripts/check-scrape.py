@@ -79,11 +79,26 @@ TARGETS = {
         "labels": {"app.kubernetes.io/name": "alveola", "app.kubernetes.io/instance": "alveola"},
         "annotations": {"prometheus.io/scrape": "true"},
     },
-    "alveola-services": {
-        "namespace": "notifications", "port": 9090, "port_name": "ops",
-        "labels": {"app.kubernetes.io/name": "notification", "app.kubernetes.io/instance": "notification"},
-        "annotations": {"prometheus.io/scrape": "true"},
-    },
+    # Выделенные сервисы (R2.5.2, R2.5.3): одно задание, цель на сервис.
+    "alveola-services": [
+        {
+            "namespace": "notifications", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "notification", "app.kubernetes.io/instance": "notification"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "telemetry", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "telemetry-ingestion",
+                       "app.kubernetes.io/instance": "telemetry-ingestion"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "telemetry", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "telemetry-aggregation",
+                       "app.kubernetes.io/instance": "telemetry-aggregation"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+    ],
     "emqx": {
         "namespace": "devices", "port": 18083, "port_name": "dashboard",
         "labels": {"app.kubernetes.io/name": "emqx", NONE_LABEL: "none"},
@@ -359,26 +374,34 @@ def check(root, rendered):
 
     source = SOURCE
     for job, cfg in sorted(jobs.items()):
-        target = TARGETS.get(job)
-        if target is None:
+        targets = TARGETS.get(job)
+        if targets is None:
             continue
-        errors.extend(check_job(job, cfg, target))
-        if target.get("external"):
-            if not allowed(policies, "Egress", source, {"namespace": "", "labels": {}}, target["port"], "", ns_labels):
-                errors.append("задание %s: нет исходящего правила на порт %d" % (job, target["port"]))
-            continue
-        pod = {"namespace": target["namespace"], "labels": target["labels"]}
-        mesh = in_mesh(source, ns_labels) and in_mesh(pod, ns_labels)
-        number, name = (HBONE, "") if mesh else (target["port"], target["port_name"])
-        how = " (обе стороны в сетке, порт HBONE)" if mesh else ""
-        if not allowed(policies, "Egress", source, pod, number, name, ns_labels):
-            errors.append("задание %s: allow-prometheus не разрешает исходящее к %s на порт %d%s" % (job, target["namespace"], number, how))
-        if not allowed(policies, "Ingress", pod, source, number, name, ns_labels):
-            errors.append("задание %s: политика %s не разрешает входящее от Prometheus на порт %d%s" % (job, target["namespace"], number, how))
-        for labels, ports in templates:
-            if selector_matches({"matchLabels": {k: v for k, v in target["labels"].items() if k != NONE_LABEL}}, labels) and labels:
-                if target["port_name"] in ports and ports[target["port_name"]] != target["port"]:
-                    errors.append("задание %s: порт %s в манифесте %s, в TARGETS %d" % (job, target["port_name"], ports[target["port_name"]], target["port"]))
+        for target in targets if isinstance(targets, list) else [targets]:
+            errors.extend(check_target(job, cfg, target, source, policies, templates, ns_labels))
+    return errors
+
+
+def check_target(job, cfg, target, source, policies, templates, ns_labels):
+    """Одна цель задания: обнаружение, keep, политики, порт в манифесте."""
+    errors = []
+    errors.extend(check_job(job, cfg, target))
+    if target.get("external"):
+        if not allowed(policies, "Egress", source, {"namespace": "", "labels": {}}, target["port"], "", ns_labels):
+            errors.append("задание %s: нет исходящего правила на порт %d" % (job, target["port"]))
+        return errors
+    pod = {"namespace": target["namespace"], "labels": target["labels"]}
+    mesh = in_mesh(source, ns_labels) and in_mesh(pod, ns_labels)
+    number, name = (HBONE, "") if mesh else (target["port"], target["port_name"])
+    how = " (обе стороны в сетке, порт HBONE)" if mesh else ""
+    if not allowed(policies, "Egress", source, pod, number, name, ns_labels):
+        errors.append("задание %s: allow-prometheus не разрешает исходящее к %s на порт %d%s" % (job, target["namespace"], number, how))
+    if not allowed(policies, "Ingress", pod, source, number, name, ns_labels):
+        errors.append("задание %s: политика %s не разрешает входящее от Prometheus на порт %d%s" % (job, target["namespace"], number, how))
+    for labels, ports in templates:
+        if selector_matches({"matchLabels": {k: v for k, v in target["labels"].items() if k != NONE_LABEL}}, labels) and labels:
+            if target["port_name"] in ports and ports[target["port_name"]] != target["port"]:
+                errors.append("задание %s: порт %s в манифесте %s, в TARGETS %d" % (job, target["port_name"], ports[target["port_name"]], target["port"]))
     return errors
 
 

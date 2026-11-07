@@ -265,6 +265,8 @@ spec:
         - source:
             notPrincipals:
               - cluster.local/ns/notifications/sa/notification
+              - cluster.local/ns/telemetry/sa/telemetry-ingestion
+              - cluster.local/ns/telemetry/sa/telemetry-aggregation
       to:
         - operation:
             ports: ["8090"]

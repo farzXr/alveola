@@ -1,7 +1,7 @@
 # Deployment Plan (Infrastructure as Code)
 
 **Проект:** Alveola
-**Версия документа:** 1.18
+**Версия документа:** 1.19
 **Связанные документы:** SA (`docs/SA/`), `04-sla.md` (RPO/RTO), `11-cicd-and-environments.md`, `09-reliability-model.md`, `13a-technology-stack.md`, `16-roadmap-backlog.md` (раздел 2.1 — состав по релизам)
 
 > **Изменения в v1.2.** (1) В топологию добавлены Keycloak, движок
@@ -76,6 +76,20 @@ RabbitMQ и отправляет почту и push; у монолита эти�
 `migrate service-access` задачи миграций. Брокеры Kafka и RabbitMQ — вне
 сетки, Permify и реестр схем — через сетку, как у монолита. В `prod` всё это
 включается первым выкатом сервиса (`13-runbook.md`, плейбук 4.52).
+
+**С R2.5.3** в пространстве имён `telemetry` работают ещё два сервиса.
+`telemetry-ingestion` — конвейер приёма без входящего контракта: у него нет
+Service, waypoint и перечня вызывающих, только служебный порт; он читает
+`telemetry.raw.v1` принципалом `telemetry-ingestion` (Secret
+`telemetry-ingestion-kafka`), пишет ClickHouse и `ingestion.outbox` своим
+пользователем базы `alveola_ingestion` и разрешает устройства вызовом gRPC
+монолита (Device Identity до R2.5.5). `telemetry-aggregation` обслуживает
+порт агрегации за waypoint своего пространства имён, вызывающий — монолит.
+У монолита в таких окружениях нет конвейера приёма
+(`services.telemetry_ingestion: true`), а порт агрегации идёт в сервис
+(`services.telemetry_aggregation`). Пользователь ClickHouse общий,
+`alveola`. Брокер Kafka и ClickHouse — вне сетки, реестр схем и gRPC
+монолита — через сетку (`13-runbook.md`, плейбук 4.53).
 
 **С R2.6.1** `observability` развёрнут стеком `deploy/observability`
 (`install.sh`): OTel Collector (contrib, одна реплика — tail sampling
@@ -749,3 +763,4 @@ R0.0.4). Ограничение проверено чек-листом NFR-SEC-3
 | 1.16 | 2026-11-02. R2.1.4: раздел 2 — чтения OpenBao только через главный узел, как смена конфигурации сервера доходит до подов |
 | 1.17 | 2026-11-02. R2.5.1: раздел 1.1 — первый выделенный сервис `notification`: `Rollout`, waypoint, перечень вызывающих, gRPC монолита за политикой ztunnel, свой пользователь базы; контроллер Argo Rollouts |
 | 1.18 | 2026-11-02. R2.5.2: раздел 1.1 — сервис `notification` читает Kafka своим принципалом, выполняет доставку; права монолита на схему отзываются шагом задачи миграций. |
+| 1.19 | 2026-11-07. R2.5.3: раздел 1.1 — сервисы `telemetry-ingestion` (без входящего контракта) и `telemetry-aggregation` в пространстве имён `telemetry`. |

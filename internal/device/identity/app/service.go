@@ -159,6 +159,11 @@ func (s *Service) ResolveDevice(ctx context.Context, req port.ResolveDeviceReque
 	return s.validate.ResolveDevice(ctx, req)
 }
 
+// ResolveDevices — port.DeviceRegistry.
+func (s *Service) ResolveDevices(ctx context.Context, req port.ResolveDevicesRequest) (port.ResolveDevicesResponse, error) {
+	return s.validate.ResolveDevices(ctx, req)
+}
+
 // CountDevices — port.DeviceRegistry (FR-11; R0.4.12): привязанные
 // устройства в транзакции с контекстом организации — политика RLS
 // devices.devices показывает только её строки, и чужая организация даёт

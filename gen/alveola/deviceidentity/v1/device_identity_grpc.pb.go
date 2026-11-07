@@ -354,6 +354,7 @@ const (
 	DeviceRegistryService_AssignDeviceToSite_FullMethodName   = "/alveola.deviceidentity.v1.DeviceRegistryService/AssignDeviceToSite"
 	DeviceRegistryService_DetachDeviceFromSite_FullMethodName = "/alveola.deviceidentity.v1.DeviceRegistryService/DetachDeviceFromSite"
 	DeviceRegistryService_ResolveDevice_FullMethodName        = "/alveola.deviceidentity.v1.DeviceRegistryService/ResolveDevice"
+	DeviceRegistryService_ResolveDevices_FullMethodName       = "/alveola.deviceidentity.v1.DeviceRegistryService/ResolveDevices"
 	DeviceRegistryService_CountDevices_FullMethodName         = "/alveola.deviceidentity.v1.DeviceRegistryService/CountDevices"
 	DeviceRegistryService_ForceRebindDevice_FullMethodName    = "/alveola.deviceidentity.v1.DeviceRegistryService/ForceRebindDevice"
 	DeviceRegistryService_FindDeviceBySerial_FullMethodName   = "/alveola.deviceidentity.v1.DeviceRegistryService/FindDeviceBySerial"
@@ -403,6 +404,11 @@ type DeviceRegistryServiceClient interface {
 	// задержанное событие смены привязки оставляет в кэше прежнюю
 	// организацию, и показания новой записываются чужой.
 	ResolveDevice(ctx context.Context, in *ResolveDeviceRequest, opts ...grpc.CallOption) (*ResolveDeviceResponse, error)
+	// Пакетное разрешение (R2.5.3, G2-5): с выделением конвейера приёма вызов
+	// сетевой, и промахи кэша одной выборки из Kafka разрешаются одним
+	// обращением. Не больше 1000 устройств; ответ — в порядке запроса, по
+	// ответу на каждое, с теми же правилами кэширования, что у ResolveDevice.
+	ResolveDevices(ctx context.Context, in *ResolveDevicesRequest, opts ...grpc.CallOption) (*ResolveDevicesResponse, error)
 	// Число устройств, привязанных к организации. Вызывается Tenant
 	// Management для отчёта об использовании (GetUsageReport, FR-11) и
 	// предупреждения на 80 % предела (FR-12): предел отдаёт владелец
@@ -518,6 +524,16 @@ func (c *deviceRegistryServiceClient) ResolveDevice(ctx context.Context, in *Res
 	return out, nil
 }
 
+func (c *deviceRegistryServiceClient) ResolveDevices(ctx context.Context, in *ResolveDevicesRequest, opts ...grpc.CallOption) (*ResolveDevicesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveDevicesResponse)
+	err := c.cc.Invoke(ctx, DeviceRegistryService_ResolveDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *deviceRegistryServiceClient) CountDevices(ctx context.Context, in *CountDevicesRequest, opts ...grpc.CallOption) (*CountDevicesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CountDevicesResponse)
@@ -601,6 +617,11 @@ type DeviceRegistryServiceServer interface {
 	// задержанное событие смены привязки оставляет в кэше прежнюю
 	// организацию, и показания новой записываются чужой.
 	ResolveDevice(context.Context, *ResolveDeviceRequest) (*ResolveDeviceResponse, error)
+	// Пакетное разрешение (R2.5.3, G2-5): с выделением конвейера приёма вызов
+	// сетевой, и промахи кэша одной выборки из Kafka разрешаются одним
+	// обращением. Не больше 1000 устройств; ответ — в порядке запроса, по
+	// ответу на каждое, с теми же правилами кэширования, что у ResolveDevice.
+	ResolveDevices(context.Context, *ResolveDevicesRequest) (*ResolveDevicesResponse, error)
 	// Число устройств, привязанных к организации. Вызывается Tenant
 	// Management для отчёта об использовании (GetUsageReport, FR-11) и
 	// предупреждения на 80 % предела (FR-12): предел отдаёт владелец
@@ -659,6 +680,9 @@ func (UnimplementedDeviceRegistryServiceServer) DetachDeviceFromSite(context.Con
 }
 func (UnimplementedDeviceRegistryServiceServer) ResolveDevice(context.Context, *ResolveDeviceRequest) (*ResolveDeviceResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveDevice not implemented")
+}
+func (UnimplementedDeviceRegistryServiceServer) ResolveDevices(context.Context, *ResolveDevicesRequest) (*ResolveDevicesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveDevices not implemented")
 }
 func (UnimplementedDeviceRegistryServiceServer) CountDevices(context.Context, *CountDevicesRequest) (*CountDevicesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CountDevices not implemented")
@@ -837,6 +861,24 @@ func _DeviceRegistryService_ResolveDevice_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DeviceRegistryService_ResolveDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveDevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeviceRegistryServiceServer).ResolveDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeviceRegistryService_ResolveDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeviceRegistryServiceServer).ResolveDevices(ctx, req.(*ResolveDevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _DeviceRegistryService_CountDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CountDevicesRequest)
 	if err := dec(in); err != nil {
@@ -947,6 +989,10 @@ var DeviceRegistryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveDevice",
 			Handler:    _DeviceRegistryService_ResolveDevice_Handler,
+		},
+		{
+			MethodName: "ResolveDevices",
+			Handler:    _DeviceRegistryService_ResolveDevices_Handler,
 		},
 		{
 			MethodName: "CountDevices",
