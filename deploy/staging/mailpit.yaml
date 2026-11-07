@@ -32,6 +32,13 @@ spec:
       containers:
         - name: mailpit
           image: axllent/mailpit:latest
+          # Без обратного DNS. Mailpit ищет имя адреса клиента до приветствия
+          # SMTP, а запрос PTR адреса пода из пода сетки ambient не получает
+          # ответа (с узла CoreDNS отвечает сразу): приветствие ждало две
+          # попытки по 5 с, ровно срок чтения SMTP у Keycloak, и письма
+          # подтверждения адреса то уходили, то нет (интегральный стенд R2).
+          env:
+            - {name: MP_SMTP_DISABLE_RDNS, value: "true"}
           ports:
             - {name: smtp, containerPort: 1025}
             - {name: http, containerPort: 8025}
