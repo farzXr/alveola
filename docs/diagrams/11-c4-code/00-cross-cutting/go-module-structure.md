@@ -554,3 +554,17 @@ gRPC-клиент Monitoring & Rules в монолите обслуживает 
 эпоха — в Redis, эпоха же служит отметкой ограждения шага обхода, поэтому
 реплика с устаревшим составом шаг не записывает. Вебхук присутствия брокера
 принимает служебный слушатель сервиса (`svc.NewOpsWith`).
+
+**Device Identity и Device Provisioning (R2.5.5).** Один процесс
+`cmd/devices` на оба модуля общей схемы `devices` (Shared Kernel). Сборка —
+`internal/device/identity/adapter/assembly` (реестр, привязка, подписки на
+команды и статус организации) и `internal/device/provisioning/adapter/assembly`
+(выпуск и отзыв сертификатов, точка входа устройств, прошивка, повтор
+отзывов). Служебные подкоманды `device` и `firmware` — пакеты
+`internal/device/identity/adapter/cli` и `internal/device/provisioning/adapter/cli`:
+их запускают и монолит, и сервис, у каждого свой источник организаций.
+Засев индекса обхода Device Runtime получает привязанные устройства через
+порт `BoundDevices` (`ListBoundDevices`), а не чтением `devices.devices`.
+Число устройств организации и площадки Tenant считает по проекции
+`tenants.device_usage` (подписчик `device.binding.changed`), поэтому
+`GetSite` не вызывает Device Identity обратно.

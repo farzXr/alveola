@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -55,9 +56,16 @@ func TestServe_US202_UsageDisplay(t *testing.T) {
 		Retention   int            `json:"historyRetentionDays"`
 		Warnings    []usageWarning `json:"warnings"`
 	}
-	status, body := bearer(t, http.MethodGet, usage, viewerToken, "")
-	require.Equal(t, http.StatusOK, status, body)
-	require.NoError(t, json.Unmarshal([]byte(body), &report))
+	// Занятое устройствами считает проекция device.binding.changed
+	// (R2.5.5): отчёт видит устройство с событием.
+	var status int
+	var body string
+	require.Eventually(t, func() bool {
+		status, body = bearer(t, http.MethodGet, usage, viewerToken, "")
+		require.Equal(t, http.StatusOK, status, body)
+		require.NoError(t, json.Unmarshal([]byte(body), &report))
+		return report.DeviceCount == 4
+	}, 10*time.Second, 100*time.Millisecond, "занятое устройствами по событию привязки")
 	assert.Equal(t, "trial", report.Plan)
 	assert.Equal(t, [2]int{4, 5}, [2]int{report.DeviceCount, report.DeviceLimit})
 	assert.Equal(t, [2]int{3, 3}, [2]int{report.UserCount, report.UserLimit})
@@ -71,8 +79,11 @@ func TestServe_US202_UsageDisplay(t *testing.T) {
 	// Предупреждение не блокирует: пятое устройство регистрируется.
 	require.NoError(t, run(context.Background(), []string{"device", "register",
 		"--tenant", orgID, "--serial", "US202-5"}, io.Discard))
-	status, body = bearer(t, http.MethodGet, usage, ownerToken, "")
-	require.Equal(t, http.StatusOK, status, body)
-	require.NoError(t, json.Unmarshal([]byte(body), &report))
+	require.Eventually(t, func() bool {
+		status, body = bearer(t, http.MethodGet, usage, ownerToken, "")
+		require.Equal(t, http.StatusOK, status, body)
+		require.NoError(t, json.Unmarshal([]byte(body), &report))
+		return report.DeviceCount == 5
+	}, 10*time.Second, 100*time.Millisecond, "пятое устройство в отчёте")
 	assert.Equal(t, usageWarning{Resource: "devices", Current: 5, Limit: 5, Exhausted: true, Util: 1}, report.Warnings[0])
 }

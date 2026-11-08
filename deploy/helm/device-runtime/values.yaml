@@ -70,9 +70,10 @@ config:
   # Доставка команд — HTTP API брокера.
   provisioning:
     broker_api_url: http://emqx.devices.svc:18083
-  # Device Identity — в монолите до R2.5.5.
+  # Device Identity — сервис devices (R2.5.5), через waypoint пространства
+  # имён.
   services:
-    devices: alveola.gateway.svc:8090
+    devices: devices.devices.svc:8090
   otel:
     endpoint: http://otel-collector.observability.svc:4317
 
@@ -80,7 +81,9 @@ openbao:
   enabled: false
 
 # Вызывающие — Gateway и планировщик монолита. Waypoint пространства имён
-# devices создаёт этот чарт: брокер EMQX вне сетки.
+# devices создаёт этот чарт: брокер EMQX вне сетки. За тем же waypoint —
+# сервис devices (R2.5.5, deploy/helm/devices): его поды и вызывающие —
+# backends и backendCallersFrom.
 mesh:
   enabled: true
   callers:
@@ -89,6 +92,24 @@ mesh:
     create: true
     replicas: 2
     spreadPolicy: DoNotSchedule
+    backends:
+      - {name: devices, port: 8090}
+    backendCallersFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: telemetry
+        podSelector:
+          matchExpressions:
+            - {key: app.kubernetes.io/name, operator: In, values: [telemetry-ingestion, telemetry-aggregation]}
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring-rules
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: monitoring
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: device-runtime
 
 # Вебхук присутствия брокера (R1.2.5) на служебном порту: EMQX вне сетки
 # (istio.io/dataplane-mode: none), открытый текст только от его подов.
@@ -160,15 +181,13 @@ networkPolicy:
               app.kubernetes.io/name: schema-registry
       ports:
         - port: 8080
-    # Device Identity — порт gRPC монолита.
+    # Device Identity — сервис devices через waypoint своего пространства
+    # имён (R2.5.5).
     - mesh: true
       to:
-        - namespaceSelector:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: gateway
-          podSelector:
-            matchLabels:
-              app.kubernetes.io/name: alveola
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 8090
     - mesh: true

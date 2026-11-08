@@ -105,9 +105,9 @@ func fieldKeys(c config.Crypto) ([]pgmigrations.Option, error) {
 }
 
 // migrateServiceAccess приводит права монолита на схемы выделенных сервисов
-// к конфигурации (R2.5.2–R2.5.4): задан services.notifications,
-// services.telemetry_ingestion, services.monitoring либо
-// services.device_runtime — отзыв прав на схему модуля, иначе — выдача.
+// к конфигурации (R2.5.2–R2.5.5): задан services.notifications,
+// services.telemetry_ingestion, services.monitoring, services.device_runtime
+// либо services.devices — отзыв прав на схему модуля, иначе — выдача.
 // Шаг задачи миграций после migrate up: значение одно на маршрут
 // вызовов и на права, и откат возвращает их тем же выкатом.
 func migrateServiceAccess(ctx context.Context, cfg config.Config, stdout io.Writer) error {
@@ -124,12 +124,14 @@ func migrateServiceAccess(ctx context.Context, cfg config.Config, stdout io.Writ
 		"ingestion":     cfg.Services.TelemetryIngestion,
 		"rules":         monitoringRemote(cfg),
 		"runtime":       runtimeRemote(cfg),
+		"devices":       devicesRemote(cfg),
 	}
 	if err := pg.ApplyServiceAccess(ctx, conn, detached); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(stdout, "service-access: notifications detached=%t ingestion detached=%t rules detached=%t runtime detached=%t\n",
-		detached["notifications"], detached["ingestion"], detached["rules"], detached["runtime"])
+	_, err = fmt.Fprintf(stdout,
+		"service-access: notifications detached=%t ingestion detached=%t rules detached=%t runtime detached=%t devices detached=%t\n",
+		detached["notifications"], detached["ingestion"], detached["rules"], detached["runtime"], detached["devices"])
 	return err
 }
 

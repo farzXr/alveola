@@ -18,6 +18,7 @@ var (
 
 func Where[Q psql.Filterable]() struct {
 	TenantsDataRequests tenantsDataRequestWhere[Q]
+	TenantsDeviceUsages tenantsDeviceUsageWhere[Q]
 	Invitations         invitationWhere[Q]
 	TenantsRuleUsages   tenantsRuleUsageWhere[Q]
 	Sites               siteWhere[Q]
@@ -27,6 +28,7 @@ func Where[Q psql.Filterable]() struct {
 } {
 	return struct {
 		TenantsDataRequests tenantsDataRequestWhere[Q]
+		TenantsDeviceUsages tenantsDeviceUsageWhere[Q]
 		Invitations         invitationWhere[Q]
 		TenantsRuleUsages   tenantsRuleUsageWhere[Q]
 		Sites               siteWhere[Q]
@@ -35,6 +37,7 @@ func Where[Q psql.Filterable]() struct {
 		Users               userWhere[Q]
 	}{
 		TenantsDataRequests: buildTenantsDataRequestWhere[Q](TenantsDataRequests.Columns),
+		TenantsDeviceUsages: buildTenantsDeviceUsageWhere[Q](TenantsDeviceUsages.Columns),
 		Invitations:         buildInvitationWhere[Q](Invitations.Columns),
 		TenantsRuleUsages:   buildTenantsRuleUsageWhere[Q](TenantsRuleUsages.Columns),
 		Sites:               buildSiteWhere[Q](Sites.Columns),

@@ -29,7 +29,7 @@ make down              # остановить и удалить данные (т
 
 | Сервис | Образ | Адрес на хосте | Учётные данные (`.env`) |
 |---|---|---|---|
-| PostgreSQL 17 | `postgres:17-alpine` | `localhost:5432`, база `alveola` | `postgres` / `DEV_PG_SUPERUSER_PASSWORD`; `alveola_owner` / `DEV_PG_OWNER_PASSWORD`; `alveola` / `DEV_PG_APP_PASSWORD`; `alveola_notifications` / `DEV_PG_NOTIFICATIONS_PASSWORD`; `alveola_ingestion` / `DEV_PG_INGESTION_PASSWORD`; `alveola_monitoring` / `DEV_PG_MONITORING_PASSWORD`; `alveola_runtime` / `DEV_PG_RUNTIME_PASSWORD` |
+| PostgreSQL 17 | `postgres:17-alpine` | `localhost:5432`, база `alveola` | `postgres` / `DEV_PG_SUPERUSER_PASSWORD`; `alveola_owner` / `DEV_PG_OWNER_PASSWORD`; `alveola` / `DEV_PG_APP_PASSWORD`; `alveola_notifications` / `DEV_PG_NOTIFICATIONS_PASSWORD`; `alveola_ingestion` / `DEV_PG_INGESTION_PASSWORD`; `alveola_monitoring` / `DEV_PG_MONITORING_PASSWORD`; `alveola_runtime` / `DEV_PG_RUNTIME_PASSWORD`; `alveola_devices` / `DEV_PG_DEVICES_PASSWORD` |
 | ClickHouse 25.3 | `clickhouse/clickhouse-server:25.3` | HTTP `localhost:8123`, native `localhost:9000`, база `telemetry` (таблицы — `make migrate`) | `DEV_CH_USER` / `DEV_CH_PASSWORD` |
 | Redis 8 | `redis:8-alpine` | `localhost:6379` | без пароля |
 | EMQX 5.8.9 | `emqx/emqx:5.8.9` | MQTT устройств `mqtts://localhost:8883` (только mTLS, R1.1.4), MQTT сервисов `localhost:1884`, панель <http://localhost:18083> | панель: `admin` / `DEV_EMQX_DASHBOARD_PASSWORD`; устройства — операционный сертификат (`go run ./test/devicesim`, `deploy/emqx/README.md`); сервисы — `deploy/emqx/auth-bootstrap.csv` |

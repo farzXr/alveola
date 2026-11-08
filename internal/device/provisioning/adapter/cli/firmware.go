@@ -1,4 +1,7 @@
-package main
+// Package cli — служебная подкоманда firmware модуля device/provisioning
+// (R1.2.1, R1.8.5): её запускают и монолит (alveola firmware), и
+// выделенный сервис devices (R2.5.5).
+package cli
 
 import (
 	"context"
@@ -28,23 +31,23 @@ import (
 	"alveola/internal/platform/pg"
 )
 
-// firmwareUsage — справка служебной подкоманды firmware.
-const firmwareUsage = `использование:
-  alveola firmware publish --file <app-signed.bin>
-  alveola firmware releases
-  alveola firmware keys [--digests <digests.txt>]
-  alveola firmware rollout start --version <MAJOR.MINOR.PATCH> [--devices <id,…>] [--batch <партия.csv>]
+// usage — справка подкоманды; PROG заменяется именем программы.
+const usage = `использование:
+  PROG firmware publish --file <app-signed.bin>
+  PROG firmware releases
+  PROG firmware keys [--digests <digests.txt>]
+  PROG firmware rollout start --version <MAJOR.MINOR.PATCH> [--devices <id,…>] [--batch <партия.csv>]
       [--percent <0–100>] [--max-failures <n>] [--max-failure-percent <1–100>]
       [--key-digests <digests.txt|hex,…>] [--confirm-secure-version <n>]
-  alveola firmware rollout set [--percent <0–100>] [--add-devices <id,…>] [--add-batch <партия.csv>]
+  PROG firmware rollout set [--percent <0–100>] [--add-devices <id,…>] [--add-batch <партия.csv>]
       [--max-failures <n> | --no-failure-limit] [--max-failure-percent <0–100>]
-  alveola firmware rollout pause|resume|complete|cancel
-  alveola firmware rollout status`
+  PROG firmware rollout pause|resume|complete|cancel
+  PROG firmware rollout status`
 
 // maxImageFile — предел читаемого файла образа: партиция 3 МБ (R1.0.3).
 const maxImageFile = domain.MaxImageSize
 
-// firmwareCmd — обновление прошивки по воздуху (R1.2.1; FR-19b, US-307):
+// Run — обновление прошивки по воздуху (R1.2.1; FR-19b, US-307):
 // операции ответственного за выпуск (R1.0.3, разделы 4.5–4.8; в кластере
 // — kubectl exec в под приложения). Публикация проверяет подпись образа
 // открытыми ключами firmware.signing_keys_file и запрет понижения; выкат —
@@ -54,13 +57,11 @@ const maxImageFile = domain.MaxImageSize
 // ключ подписи выпуска сверяется с выжженными в устройствах (digests.txt),
 // повышение secure_version — только с подтверждением числом; keys —
 // дайджесты ключей firmware.signing_keys_file против digests.txt.
-func firmwareCmd(ctx context.Context, args []string, stdout io.Writer) error {
+// prog — имя программы в справке (alveola, devices).
+func Run(ctx context.Context, cfg config.Config, prog string, args []string, stdout io.Writer) error {
+	help := strings.ReplaceAll(usage, "PROG", prog)
 	if len(args) == 0 {
-		return errors.New(firmwareUsage)
-	}
-	cfg, err := config.Load()
-	if err != nil {
-		return err
+		return errors.New(help)
 	}
 	if cfg.Firmware.Bucket == "" {
 		return errors.New("firmware: firmware.bucket не задан: сервер OTA выключен")
@@ -75,17 +76,18 @@ func firmwareCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	svc := ota.New(pool, provisioningrepo.Firmware{}, bucket, cfg.Firmware.MaxAttempts, clock.System{}, nil)
-	return runFirmwareCmd(ctx, svc, cfg.Firmware, args, stdout)
+	return runFirmwareCmd(ctx, svc, cfg.Firmware, help, args, stdout)
 }
 
-func runFirmwareCmd(ctx context.Context, svc *ota.Service, cfg config.Firmware, args []string, stdout io.Writer) error {
+func runFirmwareCmd(ctx context.Context, svc *ota.Service, cfg config.Firmware, help string, args []string,
+	stdout io.Writer) error {
 	switch args[0] {
 	case "publish":
 		fs := flag.NewFlagSet("firmware publish", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		file := fs.String("file", "", "подписанный образ выпуска (app-signed.bin)")
 		if err := fs.Parse(args[1:]); err != nil {
-			return fmt.Errorf("firmware publish: %w\n%s", err, firmwareUsage)
+			return fmt.Errorf("firmware publish: %w\n%s", err, help)
 		}
 		trusted, err := signingKeys(cfg.SigningKeysFile)
 		if err != nil {
@@ -105,7 +107,7 @@ func runFirmwareCmd(ctx context.Context, svc *ota.Service, cfg config.Firmware, 
 		fs.SetOutput(io.Discard)
 		digests := fs.String("digests", "", "digests.txt партии: ключи подписи обязаны совпасть с выжженными")
 		if err := fs.Parse(args[1:]); err != nil {
-			return fmt.Errorf("firmware keys: %w\n%s", err, firmwareUsage)
+			return fmt.Errorf("firmware keys: %w\n%s", err, help)
 		}
 		trusted, err := signingKeys(cfg.SigningKeysFile)
 		if err != nil {
@@ -126,15 +128,15 @@ func runFirmwareCmd(ctx context.Context, svc *ota.Service, cfg config.Firmware, 
 		return nil
 	case "rollout":
 		if len(args) < 2 {
-			return errors.New(firmwareUsage)
+			return errors.New(help)
 		}
-		return rolloutCmd(ctx, svc, args[1], args[2:], stdout)
+		return rolloutCmd(ctx, svc, help, args[1], args[2:], stdout)
 	default:
-		return fmt.Errorf("firmware: неизвестная операция %q\n%s", args[0], firmwareUsage)
+		return fmt.Errorf("firmware: неизвестная операция %q\n%s", args[0], help)
 	}
 }
 
-func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string, stdout io.Writer) error {
+func rolloutCmd(ctx context.Context, svc *ota.Service, help, op string, args []string, stdout io.Writer) error {
 	var (
 		r   domain.Rollout
 		err error
@@ -152,7 +154,7 @@ func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string,
 		keyDigests := fs.String("key-digests", "", "дайджесты ключей, выжженных в партии: digests.txt или hex через запятую")
 		confirm := fs.Int("confirm-secure-version", 0, "подтверждение необратимого повышения secure_version: его новое значение")
 		if err := fs.Parse(args); err != nil {
-			return fmt.Errorf("firmware rollout start: %w\n%s", err, firmwareUsage)
+			return fmt.Errorf("firmware rollout start: %w\n%s", err, help)
 		}
 		req := ota.StartRequest{Version: *version, Percent: *percent, MaxFailures: *maxFailures,
 			MaxFailurePercent: *failurePercent, ConfirmSecureVersion: *confirm}
@@ -181,7 +183,7 @@ func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string,
 		noFailureLimit := fs.Bool("no-failure-limit", false, "снять порог отказов: выкат останавливает только порог доли")
 		failurePercent := fs.Int("max-failure-percent", -1, "новый порог доли отказов, % (0 — снять)")
 		if err := fs.Parse(args); err != nil {
-			return fmt.Errorf("firmware rollout set: %w\n%s", err, firmwareUsage)
+			return fmt.Errorf("firmware rollout set: %w\n%s", err, help)
 		}
 		var c ota.Change
 		if *percent >= 0 {
@@ -192,7 +194,7 @@ func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string,
 		}
 		if *noFailureLimit {
 			if *maxFailures > 0 {
-				return fmt.Errorf("firmware rollout set: --max-failures и --no-failure-limit взаимоисключающие\n%s", firmwareUsage)
+				return fmt.Errorf("firmware rollout set: --max-failures и --no-failure-limit взаимоисключающие\n%s", help)
 			}
 			none := domain.NoFailureLimit
 			c.MaxFailures = &none
@@ -222,7 +224,7 @@ func rolloutCmd(ctx context.Context, svc *ota.Service, op string, args []string,
 		}
 		return printStatus(stdout, st)
 	default:
-		return fmt.Errorf("firmware rollout: неизвестная операция %q\n%s", op, firmwareUsage)
+		return fmt.Errorf("firmware rollout: неизвестная операция %q\n%s", op, help)
 	}
 	if err != nil {
 		return err
@@ -249,7 +251,7 @@ func percentLimit(p int) string {
 }
 
 // batchSerials — серийные номера файла партии (R1.8.5): CSV с заголовком,
-// колонка serial_number обязательна — тот же файл, что принимает alveola
+// колонка serial_number обязательна — тот же файл, что принимает
 // device import (R0.3.1), без кодов привязки. Пустой путь — нет номеров.
 func batchSerials(path string) ([]string, error) {
 	if path == "" {

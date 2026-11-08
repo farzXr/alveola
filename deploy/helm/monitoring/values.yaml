@@ -55,11 +55,11 @@ config:
     ca_file: /etc/alveola/kafka/ca.crt
     credentials_dir: /etc/alveola/kafka
     schema_registry_url: http://schema-registry.telemetry.svc:8080
-  # Tenant (предел правил) и Device Identity (карточка устройства) — в
-  # монолите до R2.5.5–R2.5.6.
+  # Tenant (предел правил) — в монолите до R2.5.6; Device Identity
+  # (карточка устройства) — сервис devices (R2.5.5).
   services:
     tenant: alveola.gateway.svc:8090
-    devices: alveola.gateway.svc:8090
+    devices: devices.devices.svc:8090
   otel:
     endpoint: http://otel-collector.observability.svc:4317
 
@@ -132,7 +132,7 @@ networkPolicy:
               app.kubernetes.io/name: schema-registry
       ports:
         - port: 8080
-    # Tenant и Device Identity — порт gRPC монолита.
+    # Tenant — порт gRPC монолита.
     - mesh: true
       to:
         - namespaceSelector:
@@ -141,6 +141,18 @@ networkPolicy:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+      ports:
+        - port: 8090
+    # Device Identity — сервис devices через waypoint пространства имён
+    # devices (R2.5.5).
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 8090
     - mesh: true

@@ -359,6 +359,7 @@ const (
 	DeviceRegistryService_ForceRebindDevice_FullMethodName    = "/alveola.deviceidentity.v1.DeviceRegistryService/ForceRebindDevice"
 	DeviceRegistryService_FindDeviceBySerial_FullMethodName   = "/alveola.deviceidentity.v1.DeviceRegistryService/FindDeviceBySerial"
 	DeviceRegistryService_PurgeTenantData_FullMethodName      = "/alveola.deviceidentity.v1.DeviceRegistryService/PurgeTenantData"
+	DeviceRegistryService_ListBoundDevices_FullMethodName     = "/alveola.deviceidentity.v1.DeviceRegistryService/ListBoundDevices"
 )
 
 // DeviceRegistryServiceClient is the client API for DeviceRegistryService service.
@@ -413,7 +414,10 @@ type DeviceRegistryServiceClient interface {
 	// Management для отчёта об использовании (GetUsageReport, FR-11) и
 	// предупреждения на 80 % предела (FR-12): предел отдаёт владелец
 	// тарифа, занятое считает владелец устройств (решение Р-11), а иного
-	// способа узнать занятое у Tenant Management нет (R0.4.12).
+	// способа узнать занятое у Tenant Management нет (R0.4.12). С R2.5.5
+	// Tenant Management считает занятое по своей проекции
+	// device.binding.changed и этот вызов не делает (06-data-contracts.md,
+	// раздел 2, «Цикл вызовов при выделении»).
 	CountDevices(ctx context.Context, in *CountDevicesRequest, opts ...grpc.CallOption) (*CountDevicesResponse, error)
 	// Принудительная перепривязка (FR-34). Требует from_tenant_id для
 	// сверки: без него ошибка оператора в идентификаторе устройства
@@ -434,6 +438,12 @@ type DeviceRegistryServiceClient interface {
 	// перевыпуском кодов привязки. Идемпотентно: отвязанные устройства в
 	// организации уже не числятся. Вызывает планировщик (шаг саги).
 	PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error)
+	// Привязанные устройства всех организаций постранично (R2.5.5): засев
+	// индекса обхода Device Runtime после утраты хранилища живости (FR-23,
+	// строка И-8 реестра служебных доступов). Без x-tenant-id: перечень
+	// поперёк организаций, только идентификаторы устройства, организации и
+	// площадки. До R2.5.5 Device Runtime читал devices.devices сам.
+	ListBoundDevices(ctx context.Context, in *ListBoundDevicesRequest, opts ...grpc.CallOption) (*ListBoundDevicesResponse, error)
 }
 
 type deviceRegistryServiceClient struct {
@@ -574,6 +584,16 @@ func (c *deviceRegistryServiceClient) PurgeTenantData(ctx context.Context, in *P
 	return out, nil
 }
 
+func (c *deviceRegistryServiceClient) ListBoundDevices(ctx context.Context, in *ListBoundDevicesRequest, opts ...grpc.CallOption) (*ListBoundDevicesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListBoundDevicesResponse)
+	err := c.cc.Invoke(ctx, DeviceRegistryService_ListBoundDevices_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DeviceRegistryServiceServer is the server API for DeviceRegistryService service.
 // All implementations must embed UnimplementedDeviceRegistryServiceServer
 // for forward compatibility.
@@ -626,7 +646,10 @@ type DeviceRegistryServiceServer interface {
 	// Management для отчёта об использовании (GetUsageReport, FR-11) и
 	// предупреждения на 80 % предела (FR-12): предел отдаёт владелец
 	// тарифа, занятое считает владелец устройств (решение Р-11), а иного
-	// способа узнать занятое у Tenant Management нет (R0.4.12).
+	// способа узнать занятое у Tenant Management нет (R0.4.12). С R2.5.5
+	// Tenant Management считает занятое по своей проекции
+	// device.binding.changed и этот вызов не делает (06-data-contracts.md,
+	// раздел 2, «Цикл вызовов при выделении»).
 	CountDevices(context.Context, *CountDevicesRequest) (*CountDevicesResponse, error)
 	// Принудительная перепривязка (FR-34). Требует from_tenant_id для
 	// сверки: без него ошибка оператора в идентификаторе устройства
@@ -647,6 +670,12 @@ type DeviceRegistryServiceServer interface {
 	// перевыпуском кодов привязки. Идемпотентно: отвязанные устройства в
 	// организации уже не числятся. Вызывает планировщик (шаг саги).
 	PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error)
+	// Привязанные устройства всех организаций постранично (R2.5.5): засев
+	// индекса обхода Device Runtime после утраты хранилища живости (FR-23,
+	// строка И-8 реестра служебных доступов). Без x-tenant-id: перечень
+	// поперёк организаций, только идентификаторы устройства, организации и
+	// площадки. До R2.5.5 Device Runtime читал devices.devices сам.
+	ListBoundDevices(context.Context, *ListBoundDevicesRequest) (*ListBoundDevicesResponse, error)
 	mustEmbedUnimplementedDeviceRegistryServiceServer()
 }
 
@@ -695,6 +724,9 @@ func (UnimplementedDeviceRegistryServiceServer) FindDeviceBySerial(context.Conte
 }
 func (UnimplementedDeviceRegistryServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
+}
+func (UnimplementedDeviceRegistryServiceServer) ListBoundDevices(context.Context, *ListBoundDevicesRequest) (*ListBoundDevicesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListBoundDevices not implemented")
 }
 func (UnimplementedDeviceRegistryServiceServer) mustEmbedUnimplementedDeviceRegistryServiceServer() {}
 func (UnimplementedDeviceRegistryServiceServer) testEmbeddedByValue()                               {}
@@ -951,6 +983,24 @@ func _DeviceRegistryService_PurgeTenantData_Handler(srv interface{}, ctx context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DeviceRegistryService_ListBoundDevices_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListBoundDevicesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DeviceRegistryServiceServer).ListBoundDevices(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DeviceRegistryService_ListBoundDevices_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DeviceRegistryServiceServer).ListBoundDevices(ctx, req.(*ListBoundDevicesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DeviceRegistryService_ServiceDesc is the grpc.ServiceDesc for DeviceRegistryService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1009,6 +1059,10 @@ var DeviceRegistryService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PurgeTenantData",
 			Handler:    _DeviceRegistryService_PurgeTenantData_Handler,
+		},
+		{
+			MethodName: "ListBoundDevices",
+			Handler:    _DeviceRegistryService_ListBoundDevices_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

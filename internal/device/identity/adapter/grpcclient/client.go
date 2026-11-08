@@ -1,7 +1,9 @@
-// Package grpcclient — часть порта Device Identity вызовами gRPC (R2.5.3):
-// то, что нужно выделенным сервисам телеметрии, Monitoring и Device Runtime
-// (GetDevice, R2.5.4). Полная реализация порта —
-// с выделением Device Identity (R2.5.5).
+// Package grpcclient — порты Device Identity и Device Provisioning
+// вызовами gRPC (R2.5.3–R2.5.5): реестр целиком (deviceport.DeviceRegistry),
+// перечень привязанных устройств для засева индекса обхода
+// (deviceport.BoundDevices) и отзыв сертификата по запросу организации
+// (Provisioning). Перевыпуск кода привязки порта реестра в контракте — у
+// DeviceProvisioningService; клиент держит оба вызова на одном соединении.
 package grpcclient
 
 import (
@@ -18,23 +20,29 @@ import (
 	"alveola/internal/platform/grpcx"
 )
 
-var _ grpcin.Devices = (*Client)(nil)
+var (
+	_ grpcin.Devices    = (*Client)(nil)
+	_ port.BoundDevices = (*Client)(nil)
+)
 
-// Client — часть порта поверх соединения с Device Identity.
+// Client — порт реестра поверх соединения с сервисом devices.
 type Client struct {
-	rpc v1.DeviceRegistryServiceClient
+	rpc  v1.DeviceRegistryServiceClient
+	prov v1.DeviceProvisioningServiceClient
 }
 
 // New — клиент поверх готового соединения.
 func New(conn grpc.ClientConnInterface) *Client {
-	return &Client{rpc: v1.NewDeviceRegistryServiceClient(conn)}
+	return &Client{rpc: v1.NewDeviceRegistryServiceClient(conn), prov: v1.NewDeviceProvisioningServiceClient(conn)}
 }
 
-// Dial — соединение с Device Identity и клиент поверх него. Все методы —
-// чтения и повторяются при обрыве.
+// Dial — соединение с Device Identity и клиент поверх него. Повторяются при
+// обрыве только чтения: изменяющие вызовы повторяет вызывающий с ключом
+// идемпотентности (Gateway, планировщик).
 func Dial(addr string, cfg config.GRPC) (*Client, func(), error) {
 	conn, err := grpcx.Dial(addr, cfg, v1.DeviceRegistryService_ServiceDesc.ServiceName,
-		"ResolveDevice", "ResolveDevices", "ListDevices", "GetDevice")
+		"ResolveDevice", "ResolveDevices", "ListDevices", "GetDevice", "CountDevices", "FindDeviceBySerial",
+		"ListBoundDevices")
 	if err != nil {
 		return nil, nil, fmt.Errorf("соединение с Device Identity: %w", err)
 	}

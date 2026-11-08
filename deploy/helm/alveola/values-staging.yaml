@@ -30,6 +30,11 @@ config:
     # схему. Вебхук присутствия брокера — у сервиса (deploy/staging/emqx.yaml).
     monitoring: monitoring.monitoring-rules.svc:8090
     device_runtime: device-runtime.devices.svc:8090
+    # Device Identity и Device Provisioning (R2.5.5, deploy/helm/devices):
+    # реестр, привязка, выпуск и отзыв сертификатов, точка входа устройств,
+    # hook брокера и список отзыва — у сервиса; заданный адрес выключает
+    # модули в этом процессе и отзывает права на схему devices.
+    devices: devices.devices.svc:8090
   app:
     env: staging
   log:
@@ -140,9 +145,11 @@ networkPolicy:
         - port: 443
 
 # Точка входа устройств device.staging.alveola.ru (R1.1.2): DNS имени — на внешний адрес
-# Traefik, как у api.
+# Traefik, как у api. С R2.5.5 точка входа — у сервиса devices (deploy/helm/devices,
+# values-staging.yaml); значения здесь — для отката модулей устройств в
+# монолит (services.devices пуст и enabled: true).
 provisioning:
-  enabled: true
+  enabled: false
   # Слушатель устройств брокера (R1.1.4: mTLS на 8883) — в ответе bootstrap.
   mqttURL: mqtts://mqtt.staging.alveola.ru:8883
   host: device.staging.alveola.ru
@@ -173,3 +180,9 @@ kafka:
 # чарта notification).
 rabbitmq:
   enabled: false
+
+# Публикатор отношений devices.outbox — пользователем сервиса devices
+# (R2.5.5): права на схему devices у alveola отозваны (services.devices).
+# Secret создаёт install.sh.
+secrets:
+  devicePublisher: alveola-device-publisher

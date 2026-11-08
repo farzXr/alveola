@@ -332,6 +332,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: device-runtime
+        # Сервис devices (R2.5.5).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devices
       ports:
         - port: 8080
         - port: 15008

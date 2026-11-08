@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"context"
@@ -23,7 +23,7 @@ const (
 	colCode     = "claim_code"
 )
 
-// importDevices — alveola device import --file <партия.csv> [--out <коды.csv>].
+// importDevices — <программа> device import --file <партия.csv> [--out <коды.csv>].
 //
 // Файл партии — CSV в UTF-8 с заголовком: колонка serial_number
 // обязательна, device_id — необязательна (идентификатор, уже прошитый в
@@ -36,16 +36,16 @@ const (
 // кодов создаётся с правами 0600 и не перезаписывает существующий —
 // повторная загрузка той же партии отклоняется (серийные номера заняты), а
 // первый файл кодов терять нельзя. Без --out коды печатаются в stdout.
-func importDevices(ctx context.Context, svc *batch.Service, args []string, stdout io.Writer) error {
+func importDevices(ctx context.Context, svc *batch.Service, help string, args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("device import", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	file := fs.String("file", "", "файл партии (CSV)")
 	out := fs.String("out", "", "файл кодов привязки (CSV); пусто — stdout")
 	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("device import: %w\n%s", err, deviceUsage)
+		return fmt.Errorf("device import: %w\n%s", err, help)
 	}
 	if *file == "" {
-		return fmt.Errorf("device import: --file обязателен\n%s", deviceUsage)
+		return fmt.Errorf("device import: --file обязателен\n%s", help)
 	}
 	if svc == nil {
 		return errors.New("device import: crypto.hmac_key не задан: коды привязки хранятся только в виде имитовставки с этим ключом")
@@ -81,7 +81,7 @@ func importDevices(ctx context.Context, svc *batch.Service, args []string, stdou
 	cw.Flush()
 	if err := errors.Join(cw.Error(), closeOut()); err != nil {
 		// Партия уже в реестре: без файла кодов устройства привязать нельзя
-		// до перевыпуска кодов (alveola device reset-claim-code, R0.5.4).
+		// до перевыпуска кодов (device reset-claim-code, R0.5.4).
 		return fmt.Errorf("device import: партия загружена (%d устройств), но коды не записаны: %w", len(results), err)
 	}
 	if *out != "" {

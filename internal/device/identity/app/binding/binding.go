@@ -134,7 +134,7 @@ type Relations interface {
 type Manager struct {
 	pool      *pg.Pool
 	repo      Repository
-	tenants   tenantport.Tenant
+	tenants   Tenants
 	events    msgbus.Publisher
 	relations Relations
 	mac       MAC
@@ -155,12 +155,20 @@ func WithFailureFloor(floor time.Duration, wait func(ctx context.Context, d time
 	return func(m *Manager) { m.floor, m.wait = floor, wait }
 }
 
+// Tenants — используемая часть порта модуля tenant: статус организации,
+// пределы тарифа, площадка (в сервисе devices — клиент gRPC, R2.5.5).
+type Tenants interface {
+	GetTenant(ctx context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error)
+	GetPlanLimits(ctx context.Context, req tenantport.GetPlanLimitsRequest) (tenantport.GetPlanLimitsResponse, error)
+	GetSite(ctx context.Context, req tenantport.GetSiteRequest) (tenantport.GetSiteResponse, error)
+}
+
 // New собирает привязку. tenants — порт модуля tenant: статус
 // организации и пределы её тарифа; events — публикатор исходящей таблицы
 // devices.outbox; relations — запись отношений в ту же таблицу (R1.3.2);
 // mac — имитовставка с ключом crypto.hmac_key; limiter — ограничение
 // неуспешных попыток (R0.5.3).
-func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, relations Relations,
+func New(pool *pg.Pool, repo Repository, tenants Tenants, events msgbus.Publisher, relations Relations,
 	mac MAC, limiter AttemptLimiter, clk clock.Clock, opts ...Option) *Manager {
 	m := &Manager{pool: pool, repo: repo, tenants: tenants, events: events, relations: relations, mac: mac,
 		limiter: limiter, clock: clk, floor: FailureFloor, wait: sleep, random: rand.Reader}

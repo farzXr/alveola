@@ -67,9 +67,9 @@ config:
   redis:
     master_name: alveola
     sentinel_addrs: redis.data.svc:26379
-  # Device Identity — в монолите до R2.5.5.
+  # Device Identity — сервис devices (R2.5.5).
   services:
-    devices: alveola.gateway.svc:8090
+    devices: devices.devices.svc:8090
   otel:
     endpoint: http://otel-collector.observability.svc:4317
 
@@ -134,14 +134,16 @@ networkPolicy:
               app.kubernetes.io/name: schema-registry
       ports:
         - port: 8080
+    # Device Identity — сервис devices через waypoint пространства имён
+    # devices (R2.5.5).
     - mesh: true
       to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: gateway
+              kubernetes.io/metadata.name: devices
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: alveola
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 8090
     - mesh: true

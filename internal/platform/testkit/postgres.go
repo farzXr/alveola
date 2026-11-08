@@ -54,6 +54,8 @@ const (
 	pgMonitoringPassword    = "alveola_monitoring"
 	pgRuntimeUser           = "alveola_runtime"
 	pgRuntimePassword       = "alveola_runtime"
+	pgDevicesUser           = "alveola_devices"
+	pgDevicesPassword       = "alveola_devices"
 	// pgTemplateDB — база, созданная bootstrap.sql. Из неё клонируется
 	// база каждого теста. К шаблону никто не подключается: CREATE
 	// DATABASE ... TEMPLATE отказывает, если у шаблона есть сеансы.
@@ -74,6 +76,8 @@ type PostgresDB struct {
 	MonitoringDSN string
 	// RuntimeDSN — пользователь сервиса Device Runtime (R2.5.4).
 	RuntimeDSN string
+	// DevicesDSN — пользователь сервиса devices (R2.5.5).
+	DevicesDSN string
 	// OwnerDSN — владелец схем alveola_owner, от которого выполняются
 	// миграции (конфигурация pg.migrate_dsn).
 	OwnerDSN string
@@ -212,6 +216,7 @@ func runBootstrap(ctx context.Context, c *tcpostgres.PostgresContainer) error {
 		"-v", "ingestion_password=" + pgIngestionPassword,
 		"-v", "monitoring_password=" + pgMonitoringPassword,
 		"-v", "runtime_password=" + pgRuntimePassword,
+		"-v", "devices_password=" + pgDevicesPassword,
 		"-f", "/alveola/bootstrap.sql",
 	})
 	if err != nil {
@@ -262,6 +267,7 @@ func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error)
 		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgIngestionUser}.Sanitize()),
 		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgMonitoringUser}.Sanitize()),
 		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgRuntimeUser}.Sanitize()),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgDevicesUser}.Sanitize()),
 	}
 	for _, q := range stmts {
 		if _, err := conn.Exec(ctx, q); err != nil {
@@ -276,6 +282,7 @@ func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error)
 		IngestionDSN:     s.dsn(pgIngestionUser, pgIngestionPassword, name),
 		MonitoringDSN:    s.dsn(pgMonitoringUser, pgMonitoringPassword, name),
 		RuntimeDSN:       s.dsn(pgRuntimeUser, pgRuntimePassword, name),
+		DevicesDSN:       s.dsn(pgDevicesUser, pgDevicesPassword, name),
 		OwnerDSN:         s.dsn(pgOwnerUser, pgOwnerPassword, name),
 		AdminDSN:         s.dsn(pgSuperUser, pgSuperPassword, name),
 	}, nil

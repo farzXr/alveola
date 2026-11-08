@@ -269,6 +269,7 @@ spec:
               - cluster.local/ns/telemetry/sa/telemetry-aggregation
               - cluster.local/ns/monitoring-rules/sa/monitoring
               - cluster.local/ns/devices/sa/device-runtime
+              - cluster.local/ns/devices/sa/devices
       to:
         - operation:
             ports: ["8090"]

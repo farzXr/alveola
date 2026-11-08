@@ -44,7 +44,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-21.
+// registry — все строки реестра в порядке И-1…И-23.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -62,10 +62,9 @@ var registry = []registryRow{
 	// (R1.5.2): наблюдатель сроков, подхват, истечение архивов.
 	{ID: "И-6", Role: pg.RoleTenantScanner, Tables: []string{"tenants.tenants", "tenants.data_requests"}, Check: checkTenantScanner},
 	{ID: "И-7", Role: pg.RoleDLQWriter, Tables: []string{"platform.failed_messages"}, Check: checkDLQWriter},
-	// runtime.device_commands — засев отметок недоставленных команд
-	// (R1.2.3).
-	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices", "runtime.device_commands"},
-		Check: checkLivenessSeeder},
+	// Привязанные устройства у владельца схемы (R2.5.5): засев обхода
+	// Device Runtime — через порт ListBoundDevices, команды — И-22.
+	{ID: "И-8", Role: pg.RoleLivenessSeeder, Tables: []string{"devices.devices"}, Check: checkLivenessSeeder},
 	{ID: "И-9", Role: pg.RoleAuditReader, Tables: []string{"audit.audit_log"}, Check: checkAuditReader},
 	// devices.device_certificates — реестр операционных сертификатов
 	// (R1.1.3): выпуск без контекста организации. Обновление прошивки
@@ -107,6 +106,11 @@ var registry = []registryRow{
 		Check: servicePublisherCheck("И-20", pg.RoleRuntimePublisher, "runtime.outbox")},
 	{ID: "И-21", Role: pg.RoleRuntimeEraser, Tables: runtimeEraserTables,
 		Check: schemaEraserCheck("И-21", pg.RoleRuntimeEraser, runtimeEraserTables)},
+	// Засев отметок недоставленных команд Device Runtime (R1.2.3; с R2.5.5 —
+	// своя роль вместо И-8) и публикатор devices.outbox сервиса devices.
+	{ID: "И-22", Role: pg.RoleRuntimeSeeder, Tables: []string{"runtime.device_commands"}, Check: checkRuntimeSeeder},
+	{ID: "И-23", Role: pg.RoleDevicesPublisher, Tables: []string{"devices.outbox"},
+		Check: servicePublisherCheck("И-23", pg.RoleDevicesPublisher, "devices.outbox")},
 }
 
 // rulesEraserTables — таблицы строки И-19.
@@ -385,11 +389,12 @@ var serviceOutboxes = map[string]struct {
 	"ingestion.outbox": {pg.IngestionGroup, pg.RoleIngestionPublisher},
 	"rules.outbox":     {pg.RulesGroup, pg.RoleRulesPublisher},
 	"runtime.outbox":   {pg.RuntimeGroup, pg.RoleRuntimePublisher},
+	"devices.outbox":   {pg.DevicesGroup, pg.RoleDevicesPublisher},
 }
 
 // ownPolicies — политики образца для таблицы модуля. У выделенного сервиса
 // адресаты шире: рабочая политика — и группе прав сервиса, публикатор — и
-// своей роли публикатора (И-17, И-18, И-20).
+// своей роли публикатора (И-17, И-18, И-20, И-23).
 func ownPolicies(table string, reference []string) []string {
 	svc, ok := serviceOutboxes[table]
 	if !ok {
@@ -429,7 +434,7 @@ func servicePublisherCheck(id string, role pg.SystemRole, table string) func(t *
 			assert.NoError(t, err)
 		})
 
-		// И-17, И-18, И-20 tenant-isolation.md: чтение и аренда записей
+		// И-17, И-18, И-20, И-23 tenant-isolation.md: чтение и аренда записей
 		// разных организаций.
 		require.NoError(t, e.pool.InSystemTx(ctx, role, func(tx pgx.Tx) error {
 			rows, err := tx.Query(ctx, `SELECT id FROM `+table+` WHERE id = ANY ($1)`, ids)
@@ -459,7 +464,7 @@ func servicePublisherCheck(id string, role pg.SystemRole, table string) func(t *
 				stmts = append(stmts, `SELECT id FROM `+other)
 			}
 		}
-		stmts = append(stmts, `SELECT id FROM devices.outbox`, `SELECT id FROM tenants.outbox`)
+		stmts = append(stmts, `SELECT id FROM tenants.outbox`)
 		for _, stmt := range stmts {
 			// И-17, И-18, И-20 tenant-isolation.md: операция за пределами
 			// прав публикатора.
@@ -1654,10 +1659,8 @@ func checkLivenessSeeder(t *testing.T, e *env) {
 		`INSERT INTO devices.devices (device_id, serial_number, status) VALUES (gen_random_uuid(), 'x', 'PROVISIONED')`,
 		`SELECT count(*) FROM devices.device_claims`,
 		`SELECT count(*) FROM runtime.outbox`,
-		// Команды (R1.2.3): только три колонки, только чтение.
-		`SELECT tenant_id FROM runtime.device_commands`,
-		`SELECT telemetry_interval_sec FROM runtime.device_commands`,
-		`UPDATE runtime.device_commands SET state = 'EXPIRED'`,
+		// Команды Device Runtime — И-22 (R2.5.5).
+		`SELECT device_id FROM runtime.device_commands`,
 	} {
 		// И-8 tenant-isolation.md: операция за пределами прав роли засева.
 		err := e.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) error {
@@ -1675,32 +1678,52 @@ func checkLivenessSeeder(t *testing.T, e *env) {
 	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"device_id", "tenant_id", "site_id", "status"}, columns, "И-8: колоночные права роли засева")
+}
 
-	// Засев отметок недоставленных команд (R1.2.3): устройства обеих
-	// организаций с принятой командой видны, закрытая команда — нет.
-	_, err = e.admin.Exec(ctx, `UPDATE runtime.device_commands SET state = 'APPLIED' WHERE command_id = $1`,
+// checkRuntimeSeeder — И-22 (R1.2.3, R2.5.5): роль засева отметок
+// недоставленных команд Device Runtime читает три колонки команд всех
+// организаций — устройства с принятой командой видны, закрытая команда —
+// нет; остальные колонки, запись и реестр устройств ей недоступны.
+func checkRuntimeSeeder(t *testing.T, e *env) {
+	t.Helper()
+	ctx := t.Context()
+	_, err := e.admin.Exec(ctx, `UPDATE runtime.device_commands SET state = 'APPLIED' WHERE command_id = $1`,
 		e.tenants.B.CommandIDs[0])
 	require.NoError(t, err)
-	// И-8 tenant-isolation.md: устройства с недоставленными командами.
-	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) error {
+	// И-22 tenant-isolation.md: устройства с недоставленными командами.
+	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleRuntimeSeeder, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `SELECT device_id FROM runtime.device_commands WHERE expires_at > now()`)
 		if err != nil {
 			return err
 		}
 		ids, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
 		require.NoError(t, err)
-		assert.Contains(t, ids, e.tenants.A.DeviceIDs[0], "И-8: принятая команда tenant-A видна роли засева")
-		assert.NotContains(t, ids, e.tenants.B.DeviceIDs[0], "И-8: закрытая команда роли засева не видна")
+		assert.Contains(t, ids, e.tenants.A.DeviceIDs[0], "И-22: принятая команда tenant-A видна роли засева")
+		assert.NotContains(t, ids, e.tenants.B.DeviceIDs[0], "И-22: закрытая команда роли засева не видна")
 		return nil
 	}))
-	rows, err = e.admin.Query(ctx, `
+	for _, stmt := range []string{
+		`SELECT tenant_id FROM runtime.device_commands`,
+		`SELECT telemetry_interval_sec FROM runtime.device_commands`,
+		`UPDATE runtime.device_commands SET state = 'EXPIRED'`,
+		`SELECT device_id FROM devices.devices`,
+		`SELECT count(*) FROM runtime.outbox`,
+	} {
+		// И-22 tenant-isolation.md: операция за пределами прав роли засева.
+		err := e.pool.InSystemTx(ctx, pg.RoleRuntimeSeeder, func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, stmt)
+			return err
+		})
+		assert.Equal(t, "42501", pgCode(err), "И-22: роли засева доступно: %s", stmt)
+	}
+	rows, err := e.admin.Query(ctx, `
 		SELECT column_name FROM information_schema.column_privileges
-		WHERE grantee = 'alveola_liveness_seeder' AND table_schema = 'runtime' AND table_name = 'device_commands'
+		WHERE grantee = 'alveola_runtime_seeder' AND table_schema = 'runtime' AND table_name = 'device_commands'
 		  AND privilege_type = 'SELECT'`)
 	require.NoError(t, err)
-	columns, err = pgx.CollectRows(rows, pgx.RowTo[string])
+	columns, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"device_id", "state", "expires_at"}, columns, "И-8: колоночные права на команды")
+	assert.ElementsMatch(t, []string{"device_id", "state", "expires_at"}, columns, "И-22: колоночные права на команды")
 }
 
 // checkProvisioner — И-10 (R1.1.3, R1.1.5, R1.2.1): роль выпуска сертификатов

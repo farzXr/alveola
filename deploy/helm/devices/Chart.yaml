@@ -1,0 +1,13 @@
+# Сервис devices — Device Identity и Device Provisioning (R2.5.5) на шаблоне
+# deploy/helm/alveola-service.
+apiVersion: v2
+name: devices
+description: Сервис устройств платформы Alveola (Device Identity, Device Provisioning)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+dependencies:
+  - name: alveola-service
+    version: 1.4.0
+    repository: file://../alveola-service

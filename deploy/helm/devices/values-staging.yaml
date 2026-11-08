@@ -1,0 +1,82 @@
+podAntiAffinity: preferred
+
+# Точка входа устройств device.staging.alveola.ru (R1.1.2): DNS имени — на
+# внешний адрес Traefik, как у api.
+directPorts:
+  - name: device
+    port: 8443
+    fromNamespaces: [traefik]
+deviceEndpoint:
+  host: device.staging.alveola.ru
+
+# Значение-список заменяется целиком: к Secret Kafka — материал точки входа.
+mounts:
+  - name: kafka
+    path: /etc/alveola/kafka
+    secret:
+      secretName: devices-kafka
+  # Сертификат сервера точки входа (Certificate cert-manager,
+  # deploy/staging/device-endpoint.yaml); файлы перечитываются при продлении.
+  - name: device-tls
+    path: /etc/alveola/device-tls
+    secret:
+      secretName: device-endpoint-tls
+  # Наборы доверия точки входа и корень устройств (install.sh, R1.1.1).
+  - name: device-pki
+    path: /etc/alveola/pki
+    configMap:
+      name: device-pki
+      items:
+        - {key: factory-ca.pem, path: factory-ca.pem}
+        - {key: device-ca.pem, path: device-ca.pem}
+        - {key: device-root.crt, path: device-root.crt}
+  # Ключ провизионера step-ca (R1.1.3); копию создаёт install.sh.
+  - name: provisioner
+    path: /etc/alveola/provisioner
+    secret:
+      secretName: devices-provisioner
+      items:
+        - {key: provisioner.key.json, path: provisioner.key.json}
+  # Открытые ключи подписи выпусков — для devices firmware publish
+  # (kubectl exec, R1.2.1); копию создаёт install.sh.
+  - name: firmware-signing-keys
+    path: /etc/alveola/firmware
+    configMap:
+      name: firmware-signing-keys
+
+config:
+  app:
+    env: staging
+  log:
+    level: debug
+  http:
+    # Сеть подов кластера: заголовок PROXY принимается только от подов
+    # Traefik (вход на порт точки входа — только из пространства имён traefik).
+    trusted_proxies: ["10.10.0.0/16"]
+  provisioning:
+    addr: ":8443"
+    cert_file: /etc/alveola/device-tls/tls.crt
+    key_file: /etc/alveola/device-tls/tls.key
+    factory_ca_file: /etc/alveola/pki/factory-ca.pem
+    device_ca_file: /etc/alveola/pki/device-ca.pem
+    # Адрес устройства — заголовком PROXY v2 от Traefik (ServersTransportTCP).
+    proxy_protocol: true
+    ca_url: https://step-ca.platform-services.svc:9000
+    ca_root_file: /etc/alveola/pki/device-root.crt
+    ca_provisioner_key_file: /etc/alveola/provisioner/provisioner.key.json
+    # Слушатель устройств брокера (R1.1.4: mTLS на 8883) — в ответе bootstrap.
+    mqtt_url: mqtts://mqtt.staging.alveola.ru:8883
+  # Обновление прошивки (R1.2.1): бакет образов окружения в объектном
+  # хранилище Selectel; ключ доступа — Secret сервиса (install.sh).
+  objectstore:
+    endpoint: s3.ru-1.storage.selcloud.ru:443
+    region: ru-1
+  firmware:
+    bucket: alveola-firmware-staging
+    signing_keys_file: /etc/alveola/firmware/signing-keys.pem
+
+networkPolicy:
+  # Объектное хранилище Selectel (образы прошивки) — вне кластера.
+  extraDependencies:
+    - ports:
+        - port: 443

@@ -1,7 +1,7 @@
 # Эксплуатационные процедуры и реагирование на инциденты
 
 **Проект:** Alveola
-**Версия документа:** 1.27
+**Версия документа:** 1.28
 **Связанные документы:** `04-sla.md` (уровни критичности, показатели восстановления), `07-slo-catalog.md` (реестр оповещений), `09-reliability-model.md`, `12-deployment-plan.md`, `08-threat-model-and-data-protection.md`
 
 ---
@@ -112,6 +112,7 @@ RabbitMQ, OpenBao), и отложенных с причиной (перечни 
 | — (по решению человека) | 4.52 Выделенный сервис Notifications: отказ и переключение |
 | — (по решению человека) | 4.53 Сервисы телеметрии: отказ и переключение |
 | — (по решению человека) | 4.54 Monitoring & Rules и Device Runtime: отказ и переключение |
+| — (по решению человека) | 4.55 Сервис devices: отказ и переключение |
 | — (по решению человека) | 4.2 MQTT Broker Cluster: рост задержки/отказ соединений |
 | — (по решению человека) | 4.3 ClickHouse: диск заполнен / деградация записи |
 | — (по решению человека) | 4.5 Подозрение на нарушение изоляции |
@@ -1984,6 +1985,75 @@ Identity по gRPC монолита до R2.5.5–R2.5.6.
 переходе обход ведут монолит и сервис вместе — координатор делит шарды
 между всеми участниками.
 
+### 4.55 Сервис devices: отказ и переключение
+
+Сервис `devices` в пространстве имён `devices` (R2.5.5): реестр и привязка
+устройств (Device Identity), выпуск, ротация и отзыв сертификатов, точка
+входа устройств `device.<домен>` и обновление прошивки (Device
+Provisioning), hook авторизации брокера и список отзыва сертификатов на
+служебном порту, публикация `devices.outbox`. Организацию, предел устройств
+и площадку берёт у Tenant по gRPC монолита до R2.5.6.
+
+**Симптом:** операции устройств клиентского API и консоли поддержки отвечают
+503, остальной API работает; устройства не получают и не продлевают
+сертификаты (TLS к `device.<домен>` обрывается); приём отвечает
+`DOWNSTREAM_UNAVAILABLE` и повторяет показания с отсрочкой, hook брокера —
+`ignore`, решает конвейер. Брокер держит последний загруженный список
+отзыва.
+
+1. Состояние: `kubectl -n devices get rollout devices`, приложение ArgoCD
+   `devices`.
+2. Поды не готовы: `password authentication failed for user
+   "alveola_devices"` — те же случаи, что в шаге 2 плейбука 4.52 (Secret
+   `devices-env`, `alveola-pg-devices`). В готовность входит ещё Redis.
+3. Отказ при запуске: `services.tenant` обязателен
+   (`alveola.gateway.svc:8090`); `bus.driver` — только Kafka; `secret
+   "devices-kafka"` или `"devices-provisioner"` `not found`, нет ConfigMap
+   `device-pki` или `firmware-signing-keys` в `devices` — повторить
+   `install.sh`; нет Secret `device-endpoint-tls` — Certificate
+   `deploy/staging/device-endpoint.yaml` в `devices`.
+4. 503 с `PermissionDenied` от монолита — учётной записи
+   `cluster.local/ns/devices/sa/devices` нет в `alveola-grpc-callers`
+   (`deploy/staging/mesh.yaml`). Сервис отвечает `RBAC: access denied` —
+   вызывающего нет в `mesh.callers` чарта `devices`: монолит, сервисы
+   телеметрии, `monitoring`, `device-runtime`. Вызовы идут через waypoint
+   `devices`, его создаёт чарт `device-runtime` (`mesh.waypoint.backends`).
+5. Точка входа устройств: `IngressRouteTCP` `devices-device` и Service
+   `devices-device` в `devices` (TLS без терминации, мимо waypoint).
+   Соединения от Traefik отклоняет ztunnel, если NetworkPolicy или
+   `AuthorizationPolicy` чарта не пропускает пространство имён `traefik`
+   (`directPorts`).
+6. Hook брокера и список отзыва: адрес
+   `http://devices.devices.svc:9090/broker/authz` в `deploy/staging/emqx.yaml`;
+   имя `alveola` из точки распространения списка отзыва в сертификатах —
+   Service `ExternalName` в `devices` на `devices.devices.svc.cluster.local`.
+   Открытый текст от брокера вне сетки принимает служебный порт
+   (`PeerAuthentication` `devices-ops-plaintext`).
+7. Служебные подкоманды `device` и `firmware` выполняются в поде сервиса:
+   `kubectl -n devices exec -i svc/devices -c devices -- /service device …`.
+   Монолит с `services.devices` их отклоняет: у его пользователя базы нет
+   прав на схему `devices`.
+8. Откат версии: `make deploy-service SERVICE=devices IMAGE_TAG=<sha>`.
+9. Переключение обратно в монолит. В значениях окружения чарта `alveola`:
+   пустой `config.services.devices`, `provisioning.enabled: true`, пустой
+   `secrets.devicePublisher`. У сервисов телеметрии, `monitoring` и
+   `device-runtime` — `services.devices: alveola.gateway.svc:8090`. В
+   `deploy/staging/emqx.yaml` вернуть адрес hook
+   `http://alveola.gateway.svc:9090/broker/authz` и `ExternalName`
+   `alveola.gateway.svc.cluster.local`. Затем выкат. `migrate service-access`
+   возвращает `alveola` права на схему `devices` до замены реплик. Группы
+   потребителей те же, позиции — в Kafka, поэтому действие обратимо. Сервис
+   затем остановить (`replicas: 0`).
+
+**Первый выкат.** `install.sh`: роль `alveola_devices`, Secret
+`devices-env`, `devices-kafka`, `devices-provisioner`,
+`alveola-device-publisher`, копии ConfigMap в `devices`; он же применяет
+`emqx.yaml` с новым адресом hook. Затем выпуск монолита: миграции 2079907 и
+2079908, проекция `tenants.device_usage`, группа и роли И-22, И-23. Затем
+приложение ArgoCD `devices`, `Rollout` Healthy, и последними — значения
+монолита и сервисов-вызывающих. Пока сервис не готов, hook отвечает
+ошибкой и брокер решает `ignore`, а список отзыва остаётся прежним.
+
 ## 5. Плановое обслуживание
 
 1. Уведомление организаций-клиентов не менее чем за 72 часа.
@@ -2074,3 +2144,4 @@ Post-mortem для Sev-1/Sev-2 публикуется не позднее 5 ра
 | 1.25 | 2026-11-02. R2.5.2: плейбук 4.52 — сервис выполняет доставку и потребляет события: симптомы, отказы запуска, переключение с правами на схему. |
 | 1.26 | 2026-11-07. R2.5.3: плейбук 4.53 — сервисы Telemetry Ingestion и Telemetry Aggregation: симптомы, отказы запуска, вызовы Device Identity, переключение обратно в монолит, первый выкат. |
 | 1.27 | 2026-11-08. R2.5.4: плейбук 4.54 — сервисы Monitoring & Rules и Device Runtime: симптомы, вебхук присутствия, обход по шардам, переключение обратно в монолит, первый выкат. |
+| 1.28 | 2026-11-08. R2.5.5: плейбук 4.55 — сервис devices: симптомы, точка входа устройств, hook брокера и список отзыва, служебные подкоманды в поде сервиса, переключение обратно в монолит, первый выкат. |

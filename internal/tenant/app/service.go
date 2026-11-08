@@ -30,12 +30,19 @@ type Repository interface {
 	trial.Scanner
 }
 
-// Devices — порт Device Identity: занятое устройствами для отчёта об
-// использовании (R0.4.12) и закреплённые за площадками устройства —
-// число и перечень (R1.3.5).
+// Devices — порт Device Identity: устройства площадки, блокирующие её
+// удаление (R1.3.5, FR-59). Занятое устройствами и число устройств
+// площадок — из проекции (Deps.DeviceUsage, R2.5.5).
 type Devices interface {
-	quota.Devices
 	sites.Devices
+}
+
+// DeviceUsage — проекция device.binding.changed (deviceusage.Projection):
+// занятое устройствами для отчёта об использовании и число устройств
+// площадок.
+type DeviceUsage interface {
+	quota.Devices
+	sites.DeviceCounter
 }
 
 // Rules — порт Monitoring & Rules: правила площадки, блокирующие её
@@ -64,10 +71,14 @@ type Deps struct {
 	Members     MemberRepository
 	Invitations members.Invitations
 	Plans       domain.PlanCatalog
-	// Devices — занятое устройствами для отчёта об использовании
-	// (GetUsageReport, R0.4.12) и устройства площадок (R1.3.5): порт
-	// Device Identity (deviceport.DeviceRegistry).
+	// Devices — устройства площадок для запрета удаления непустой площадки
+	// (R1.3.5, FR-59): порт Device Identity (deviceport.DeviceRegistry).
 	Devices Devices
+	// DeviceUsage — занятое устройствами для отчёта об использовании и
+	// число устройств площадок: проекция device.binding.changed в схеме
+	// tenants (deviceusage.Projection, R2.5.5); nil — отчёт недоступен,
+	// число устройств площадок 0 (служебные подкоманды).
+	DeviceUsage DeviceUsage
 	// Rules — правила площадок для запрета удаления непустой площадки
 	// (R1.3.5, FR-59): порт Monitoring & Rules
 	// (monitoringport.MonitoringRules).
@@ -138,10 +149,14 @@ func New(d Deps) *Service {
 		qd quota.Devices
 		qr quota.Rules
 		sd sites.Devices
+		sc sites.DeviceCounter
 		sr sites.Rules
 	)
 	if d.Devices != nil {
-		qd, sd = d.Devices, d.Devices
+		sd = d.Devices
+	}
+	if d.DeviceUsage != nil {
+		qd, sc = d.DeviceUsage, d.DeviceUsage
 	}
 	if d.Rules != nil {
 		sr = d.Rules
@@ -166,7 +181,7 @@ func New(d Deps) *Service {
 		trial:   trial.New(d.Pool, d.Tenants, d.Tenants, d.Events, d.Clock, d.Logger),
 		billing: billing.New(d.Pool, d.Tenants),
 		sites: sites.New(sites.Deps{Pool: d.Pool, Repo: d.Sites, Quota: q, Relations: d.Relations,
-			SiteRoles: roles, Devices: sd, Rules: sr, Clock: d.Clock}),
+			SiteRoles: roles, Devices: sd, Counts: sc, Rules: sr, Clock: d.Clock}),
 		roles:    roles,
 		requests: datareq.New(d.Pool, d.DataRequests, d.Tenants, d.Events, d.Clock),
 	}

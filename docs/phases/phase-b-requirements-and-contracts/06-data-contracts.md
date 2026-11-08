@@ -1,7 +1,7 @@
 # Data Contracts — Kafka-схемы, модель данных и определение AQI
 
 **Проект:** Alveola
-**Версия документа:** 1.13
+**Версия документа:** 1.14
 **Связанные документы:** SA (`docs/SA/`), `03-srs.md`, `13a-technology-stack.md`, `docs/diagrams/09-c4-container/09b-data-messaging-observability.puml`, `docs/diagrams/11-c4-code/00-cross-cutting/tenant-isolation.md`
 
 ---
@@ -281,7 +281,9 @@ Tenant → Device Identity. Решение на выделение: **чтени
 отказ модуля делает недоступным только удаление площадки, причём в
 безопасную сторону (архивация снимается). Вызовы модулей к Tenant
 (`GetSite`, `GetPlanLimits`) остаются синхронными. Реализация — R2.5.4
-(правила) и R2.5.5 (устройства).
+(правила) и R2.5.5 (устройства). Проекция устройств `tenants.device_usage` — строка на устройство в
+организации: признак привязки, площадка и пара (`generation`,
+`changed_at`), которая отбрасывает повтор и опоздавшее событие.
 
 **`tenant.member.changed` — событие исключения участника.** Персональные
 данные участника хранятся в двух схемах: почта и имя — в `tenants`,
@@ -2718,3 +2720,4 @@ CO₂, температуре и влажности не существует, �
 | 1.11 | 2026-11-02. R2.5.2: `GetPushConfig` и `PushPolicy.owner_notice` — параметры push из контракта модуля. |
 | 1.12 | 2026-11-07. R2.5.3: `ResolveDevices` — пакетное разрешение устройств; `ExportHistory` — CSV частями и число строк. |
 | 1.13 | 2026-11-08. R2.5.4: раздел 3.7f — событие `rules.changed` и проекция правил Tenant; `ListRulesRequest.include_unassigned`. |
+| 1.14 | 2026-11-08. R2.5.5: проекция устройств Tenant `tenants.device_usage` по `device.binding.changed` (раздел 2); `DeviceRegistryService.ListBoundDevices` для засева обхода Device Runtime; `ResetClaimCodeRequest.tenant_id`. |

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -44,9 +45,8 @@ func TestServe_US206_SitesWithDevices(t *testing.T) {
 	}
 
 	// Устройства — в составе площадки: число на карточке и перечне,
-	// перечень устройств с фильтром по площадке.
-	status, body = bearer(t, http.MethodGet, org+"/sites", token, "")
-	require.Equal(t, http.StatusOK, status, body)
+	// перечень устройств с фильтром по площадке. Число считает проекция
+	// device.binding.changed (R2.5.5): оно появляется с событием.
 	var list struct {
 		Items []struct {
 			SiteID      string `json:"siteId"`
@@ -54,7 +54,12 @@ func TestServe_US206_SitesWithDevices(t *testing.T) {
 			DeviceCount int    `json:"deviceCount"`
 		} `json:"items"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(body), &list))
+	require.Eventually(t, func() bool {
+		status, body = bearer(t, http.MethodGet, org+"/sites", token, "")
+		require.Equal(t, http.StatusOK, status, body)
+		require.NoError(t, json.Unmarshal([]byte(body), &list))
+		return len(list.Items) == 1 && list.Items[0].DeviceCount == 2
+	}, 10*time.Second, 100*time.Millisecond, "число устройств площадки по событию привязки")
 	require.Len(t, list.Items, 1)
 	assert.Equal(t, "Корпус А", list.Items[0].Name)
 	assert.Equal(t, 2, list.Items[0].DeviceCount)

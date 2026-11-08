@@ -124,7 +124,10 @@ service DeviceRegistryService {
   // Management для отчёта об использовании (GetUsageReport, FR-11) и
   // предупреждения на 80 % предела (FR-12): предел отдаёт владелец
   // тарифа, занятое считает владелец устройств (решение Р-11), а иного
-  // способа узнать занятое у Tenant Management нет (R0.4.12).
+  // способа узнать занятое у Tenant Management нет (R0.4.12). С R2.5.5
+  // Tenant Management считает занятое по своей проекции
+  // device.binding.changed и этот вызов не делает (06-data-contracts.md,
+  // раздел 2, «Цикл вызовов при выделении»).
   rpc CountDevices(CountDevicesRequest) returns (CountDevicesResponse);
 
   // ---- Принудительные операции (только консоль поддержки) ----
@@ -150,6 +153,13 @@ service DeviceRegistryService {
   // перевыпуском кодов привязки. Идемпотентно: отвязанные устройства в
   // организации уже не числятся. Вызывает планировщик (шаг саги).
   rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
+
+  // Привязанные устройства всех организаций постранично (R2.5.5): засев
+  // индекса обхода Device Runtime после утраты хранилища живости (FR-23,
+  // строка И-8 реестра служебных доступов). Без x-tenant-id: перечень
+  // поперёк организаций, только идентификаторы устройства, организации и
+  // площадки. До R2.5.5 Device Runtime читал devices.devices сам.
+  rpc ListBoundDevices(ListBoundDevicesRequest) returns (ListBoundDevicesResponse);
 }
 
 // ============================================================
@@ -555,6 +565,10 @@ message ResetClaimCodeRequest {
   alveola.common.v1.Actor support_operator = 2;
   string reason_code = 3;
   string idempotency_key = 4;
+  // Организация обратившегося (R2.5.5, как в порте модуля с R1.4.4): её
+  // блокировка попыток снимается вместе с кодом; пусто — только
+  // устройство.
+  string tenant_id = 5;
 }
 
 message ResetClaimCodeResponse {
@@ -595,4 +609,23 @@ message PurgeTenantDataRequest {
 
 message PurgeTenantDataResponse {
   int32 unbound_devices = 1;
+}
+
+// ---- Засев индекса обхода (R2.5.5) ----
+
+message ListBoundDevicesRequest {
+  // Курсор — device_id последнего устройства предыдущей страницы.
+  alveola.common.v1.PageRequest page = 1;
+}
+
+message BoundDevice {
+  string device_id = 1;
+  string tenant_id = 2;
+  // Пусто — устройство без площадки.
+  string site_id = 3;
+}
+
+message ListBoundDevicesResponse {
+  repeated BoundDevice devices = 1;
+  alveola.common.v1.PageResponse page = 2;
 }

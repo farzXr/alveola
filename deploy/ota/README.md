@@ -49,6 +49,10 @@ export ALVEOLA="kubectl -n gateway exec -i deploy/alveola-blue -- /alveola"
 export RELEASE_DIR=~/alveola-releases/0.4.0 BATCH=~/alveola-batches/pilot-1.csv VERSION=0.4.0
 ```
 
+В окружении с выделенным сервисом `devices` (R2.5.5, `services.devices`
+монолита задан) подкоманды выполняются в его поде:
+`ALVEOLA="kubectl -n devices exec -i svc/devices -c devices -- /service"`.
+
 - [ ] **1. Подготовка.** `deploy/ota/pilot.sh preflight` — ключи подписи
   сервера совпадают с выжженными в партии (`digests.txt`), группы файла
   партии разобраны, устройство-образец одно, активного выката нет;

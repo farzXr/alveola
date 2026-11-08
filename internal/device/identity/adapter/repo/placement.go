@@ -8,11 +8,44 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"alveola/internal/device/identity/app/bound"
 	"alveola/internal/device/identity/app/relations"
 	"alveola/internal/device/identity/domain"
+	"alveola/internal/device/identity/port"
 )
 
-var _ relations.Devices = DeviceRepo{}
+var (
+	_ relations.Devices = DeviceRepo{}
+	_ bound.Repository  = DeviceRepo{}
+)
+
+// BoundPage — bound.Repository (R2.5.5): страница привязанных устройств
+// для засева индекса обхода Device Runtime; роль та же, что у Placements.
+func (DeviceRepo) BoundPage(ctx context.Context, tx pgx.Tx, after uuid.UUID, limit int) ([]port.BoundDevice, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT device_id, tenant_id, site_id FROM devices.devices
+		WHERE status = 'BOUND' AND device_id > $1 ORDER BY device_id LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("devices.devices: привязанные устройства: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (port.BoundDevice, error) {
+		var (
+			d    port.BoundDevice
+			site *uuid.UUID
+		)
+		if err := r.Scan(&d.DeviceID, &d.TenantID, &site); err != nil {
+			return port.BoundDevice{}, err
+		}
+		if site != nil {
+			d.SiteID = *site
+		}
+		return d, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("devices.devices: привязанные устройства: %w", err)
+	}
+	return out, nil
+}
 
 // Placements — relations.Devices: организация и площадка всех
 // привязанных устройств — источник истины отношений device#organization

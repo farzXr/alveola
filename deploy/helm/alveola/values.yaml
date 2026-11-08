@@ -133,6 +133,10 @@ secrets:
   # ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_PERMIFY__TOKEN (ключ publisher),
   # ALVEOLA_OIDC__CLIENT_SECRET (проверка конфигурации).
   publisher: alveola-publisher
+  # Публикатор отношений devices.outbox при выделенных модулях устройств
+  # (services.devices, R2.5.5): те же ключи, ALVEOLA_PG__DSN — пользователь
+  # alveola_devices (у alveola прав на схему devices нет). Пусто — publisher.
+  devicePublisher: ""
 
 # Шина событий на Kafka (R2.2.2): процесс serve с bus.driver=kafka —
 # брокеры кластера alveola (deploy/staging/kafka.yaml, пространство имён
@@ -333,6 +337,14 @@ networkPolicy:
       podSelector:
         matchLabels:
           app.kubernetes.io/name: device-runtime
+    # Сервис devices (R2.5.5): Tenant — статус организации, предел
+    # устройств и площадка привязки.
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: devices
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: devices
   dependencies:
     # PostgreSQL (CloudNativePG), ClickHouse и Redis — data.
     - to:

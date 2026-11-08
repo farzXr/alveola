@@ -738,6 +738,14 @@ spec:
       ports:
         - port: 1884
         - port: 18083
+    # Сервис devices (R2.5.5): запрет идентификатора клиента и разрыв
+    # сессии при отзыве сертификата (HTTP API).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devices
+      ports:
+        - port: 18083
     # Слушатель сервисов — воркеры моста MQTT → Kafka (R2.2.5): при шине
     # Kafka подписчик телеметрии и признаков живости — они, а не приложение.
     - from:
@@ -795,11 +803,12 @@ spec:
         - port: 4370
         - port: 5369
 ---
-# EMQX: DNS; служебный слушатель приложения (gateway, порт ops 9090) —
+# EMQX: DNS; служебный слушатель сервиса devices (порт ops 9090, R2.5.5) —
 # авторизационный hook (R0.6.1) и список отзыва сертификатов устройств
 # http://alveola:9090/pki/device.crl (R1.1.5; имя alveola в devices —
-# псевдоним сервиса приложения, emqx.yaml); вебхук присутствия (R1.2.5) —
-# служебный слушатель сервиса Device Runtime (R2.5.4).
+# псевдоним сервиса devices, emqx.yaml); вебхук присутствия (R1.2.5) —
+# служебный слушатель сервиса Device Runtime (R2.5.4). Служебный слушатель
+# приложения (gateway) — для отката модулей устройств в монолит.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -836,6 +845,12 @@ spec:
               app.kubernetes.io/name: device-runtime
       ports:
         - port: 9090
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devices
+      ports:
+        - port: 9090
 ---
 # --- platform-services -----------------------------------------------------
 # Удостоверяющий центр устройств (R1.1.1): выпуск и отзыв — только
@@ -859,6 +874,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        # Сервис devices (R2.5.5): модуль выпуска.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devices
       ports:
         - port: 9000
         - port: 15008
@@ -1194,6 +1216,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: device-runtime
+        # Сервис devices (R2.5.5).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devices
         # Реплики между собой (prod: instances > 1).
         - podSelector:
             matchLabels:
@@ -1377,6 +1406,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: device-runtime
+        # Сервис devices (R2.5.5).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devices
       ports:
         - port: 6379
         - port: 26379

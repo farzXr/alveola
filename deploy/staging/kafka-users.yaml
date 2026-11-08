@@ -439,8 +439,9 @@ spec:
           patternType: prefix
         operations: [Read]
 ---
-# Tenant Management: публикатор outbox tenants; читает rules.changed (счётчик
-# правил площадки, FR-59).
+# Tenant Management: публикатор outbox tenants; читает rules.changed и
+# device.binding.changed (проекции правил и устройств для отчёта об
+# использовании и числа устройств площадки, R2.5.4, R2.5.5).
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaUser
 metadata:
@@ -457,6 +458,11 @@ spec:
       - resource:
           type: topic
           name: rules.changed.v1
+          patternType: literal
+        operations: [Read, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.v1
           patternType: literal
         operations: [Read, Describe]
       - resource:
@@ -497,6 +503,11 @@ spec:
       - resource:
           type: topic
           name: rules.changed.dlq.v1
+          patternType: literal
+        operations: [Write, Describe]
+      - resource:
+          type: topic
+          name: device.binding.changed.dlq.v1
           patternType: literal
         operations: [Write, Describe]
       - resource:

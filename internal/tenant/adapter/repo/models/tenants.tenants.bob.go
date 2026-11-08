@@ -53,10 +53,11 @@ type TenantsQuery = *psql.ViewQuery[*Tenant, TenantSlice]
 
 // tenantR is where relationships are stored.
 type tenantR struct {
-	Invitations InvitationSlice       // tenants.invitations.invitations_tenant_id_fkey
-	RuleUsages  TenantsRuleUsageSlice // tenants.rule_usage.rule_usage_tenant_id_fkey
-	Sites       SiteSlice             // tenants.sites.sites_tenant_id_fkey
-	Users       UserSlice             // tenants.users.users_tenant_id_fkey
+	DeviceUsages TenantsDeviceUsageSlice // tenants.device_usage.device_usage_tenant_id_fkey
+	Invitations  InvitationSlice         // tenants.invitations.invitations_tenant_id_fkey
+	RuleUsages   TenantsRuleUsageSlice   // tenants.rule_usage.rule_usage_tenant_id_fkey
+	Sites        SiteSlice               // tenants.sites.sites_tenant_id_fkey
+	Users        UserSlice               // tenants.users.users_tenant_id_fkey
 	// Loaded reports whether each relationship has been loaded.
 	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
 	// and to-one Attach/Insert operations. To-many Attach/Insert operations leave it unchanged.
@@ -65,10 +66,11 @@ type tenantR struct {
 
 // tenantRLoaded tracks which relationships on Tenant have been loaded.
 type tenantRLoaded struct {
-	Invitations bool // tenants.invitations.invitations_tenant_id_fkey
-	RuleUsages  bool // tenants.rule_usage.rule_usage_tenant_id_fkey
-	Sites       bool // tenants.sites.sites_tenant_id_fkey
-	Users       bool // tenants.users.users_tenant_id_fkey
+	DeviceUsages bool // tenants.device_usage.device_usage_tenant_id_fkey
+	Invitations  bool // tenants.invitations.invitations_tenant_id_fkey
+	RuleUsages   bool // tenants.rule_usage.rule_usage_tenant_id_fkey
+	Sites        bool // tenants.sites.sites_tenant_id_fkey
+	Users        bool // tenants.users.users_tenant_id_fkey
 }
 
 func buildTenantColumns(tableName string) tenantColumns {
@@ -788,6 +790,29 @@ func (o TenantSlice) ReloadAll(ctx context.Context, exec bob.Executor) error {
 	return nil
 }
 
+// DeviceUsages starts a query for related objects on tenants.device_usage
+func (o *Tenant) DeviceUsages(mods ...bob.Mod[*dialect.SelectQuery]) TenantsDeviceUsagesQuery {
+	return TenantsDeviceUsages.Query(append(mods,
+		sm.Where(TenantsDeviceUsages.Columns.TenantID.EQ(psql.Arg(o.TenantID))),
+	)...)
+}
+
+func (os TenantSlice) DeviceUsages(mods ...bob.Mod[*dialect.SelectQuery]) TenantsDeviceUsagesQuery {
+	pkTenantID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		pkTenantID = append(pkTenantID, o.TenantID)
+	}
+	PKArgExpr := psql.Any(psql.Cast(psql.Arg(pkTenantID), "uuid[]"))
+
+	return TenantsDeviceUsages.Query(append(mods,
+		sm.Where(TenantsDeviceUsages.Columns.TenantID.EQ(PKArgExpr)),
+	)...)
+}
+
 // Invitations starts a query for related objects on tenants.invitations
 func (o *Tenant) Invitations(mods ...bob.Mod[*dialect.SelectQuery]) InvitationsQuery {
 	return Invitations.Query(append(mods,
@@ -878,6 +903,76 @@ func (os TenantSlice) Users(mods ...bob.Mod[*dialect.SelectQuery]) UsersQuery {
 	return Users.Query(append(mods,
 		sm.Where(Users.Columns.TenantID.EQ(PKArgExpr)),
 	)...)
+}
+
+func insertTenantDeviceUsages0(ctx context.Context, exec bob.Executor, tenantsDeviceUsages1 []*TenantsDeviceUsageSetter, tenant0 *Tenant) (TenantsDeviceUsageSlice, error) {
+	for i := range tenantsDeviceUsages1 {
+		tenantsDeviceUsages1[i].TenantID = func() *uuid.UUID { return &tenant0.TenantID }()
+	}
+
+	ret, err := TenantsDeviceUsages.Insert(bob.ToMods(tenantsDeviceUsages1...)).All(ctx, exec)
+	if err != nil {
+		return ret, fmt.Errorf("insertTenantDeviceUsages0: %w", err)
+	}
+
+	return ret, nil
+}
+
+func attachTenantDeviceUsages0(ctx context.Context, exec bob.Executor, count int, tenantsDeviceUsages1 TenantsDeviceUsageSlice, tenant0 *Tenant) (TenantsDeviceUsageSlice, error) {
+	setter := &TenantsDeviceUsageSetter{
+		TenantID: func() *uuid.UUID { return &tenant0.TenantID }(),
+	}
+
+	err := tenantsDeviceUsages1.UpdateAll(ctx, exec, *setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachTenantDeviceUsages0: %w", err)
+	}
+
+	return tenantsDeviceUsages1, nil
+}
+
+func (tenant0 *Tenant) InsertDeviceUsages(ctx context.Context, exec bob.Executor, related ...*TenantsDeviceUsageSetter) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+
+	tenantsDeviceUsages1, err := insertTenantDeviceUsages0(ctx, exec, related, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.DeviceUsages = append(tenant0.R.DeviceUsages, tenantsDeviceUsages1...)
+
+	for _, rel := range tenantsDeviceUsages1 {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+	return nil
+}
+
+func (tenant0 *Tenant) AttachDeviceUsages(ctx context.Context, exec bob.Executor, related ...*TenantsDeviceUsage) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+	tenantsDeviceUsages1 := TenantsDeviceUsageSlice(related)
+
+	_, err = attachTenantDeviceUsages0(ctx, exec, len(related), tenantsDeviceUsages1, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.DeviceUsages = append(tenant0.R.DeviceUsages, tenantsDeviceUsages1...)
+
+	for _, rel := range related {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+
+	return nil
 }
 
 func insertTenantInvitations0(ctx context.Context, exec bob.Executor, invitations1 []*InvitationSetter, tenant0 *Tenant) (InvitationSlice, error) {
@@ -1201,6 +1296,20 @@ func buildTenantWhere[Q psql.Filterable](cols tenantColumns) tenantWhere[Q] {
 // R struct — so they cannot collide with column-based filter fields.
 type tenantWhereR[Q psql.Filterable] struct {
 	cols tenantColumns
+}
+
+// HasDeviceUsages filters parents that have a matching DeviceUsages using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to TenantsDeviceUsages).
+func (w tenantWhereR[Q]) HasDeviceUsages(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(TenantsDeviceUsages.NameExpr()),
+		sm.Where(TenantsDeviceUsages.Columns.TenantID.EQ(w.cols.TenantID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
 }
 
 // HasInvitations filters parents that have a matching Invitations using a

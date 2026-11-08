@@ -1,0 +1,37 @@
+{{- /*
+Точка входа устройств device.<домен> (решение Р-9; R1.1.2; с R2.5.5 — у
+сервиса devices): Traefik пропускает TLS без терминации (passthrough) по
+имени SNI к слушателю mTLS сервиса — сертификат клиента проверяет сервис, а
+не Ingress. Адрес устройства — заголовком PROXY v2 (ServersTransportTCP):
+без него сервис видел бы адрес пода Traefik, и предел частоты по подсети
+(10f/01) действовал бы на весь парк сразу. Service — devices-device без
+waypoint (directPorts).
+*/ -}}
+{{- if .Values.deviceEndpoint.host }}
+apiVersion: traefik.io/v1alpha1
+kind: ServersTransportTCP
+metadata:
+  name: {{ include "alveola-service.name" . }}-device
+  labels:
+    {{- include "alveola-service.labels" . | nindent 4 }}
+spec:
+  proxyProtocol:
+    version: 2
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRouteTCP
+metadata:
+  name: {{ include "alveola-service.name" . }}-device
+  labels:
+    {{- include "alveola-service.labels" . | nindent 4 }}
+spec:
+  entryPoints: [websecure]
+  routes:
+    - match: HostSNI(`{{ .Values.deviceEndpoint.host }}`)
+      services:
+        - name: {{ include "alveola-service.name" . }}-device
+          port: device
+          serversTransport: {{ include "alveola-service.name" . }}-device
+  tls:
+    passthrough: true
+{{- end }}

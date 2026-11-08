@@ -66,11 +66,17 @@ type SiteRoles interface {
 	RemoveSite(ctx context.Context, tx pgx.Tx, tenantID, siteID uuid.UUID) error
 }
 
-// Devices — закреплённые устройства: порт Device Identity (число по
-// площадкам — Site.device_count; перечень — ссылки, блокирующие удаление).
+// Devices — устройства площадки: порт Device Identity (перечень — ссылки,
+// блокирующие удаление, FR-59; синхронный опрос).
 type Devices interface {
-	CountDevices(ctx context.Context, req deviceport.CountDevicesRequest) (deviceport.CountDevicesResponse, error)
 	ListDevices(ctx context.Context, req deviceport.ListDevicesRequest) (deviceport.ListDevicesResponse, error)
+}
+
+// DeviceCounter — число закреплённых устройств по площадкам
+// (Site.device_count): проекция device.binding.changed в схеме tenants
+// (deviceusage.Projection, R2.5.5), без вызова Device Identity.
+type DeviceCounter interface {
+	CountDevices(ctx context.Context, req deviceport.CountDevicesRequest) (deviceport.CountDevicesResponse, error)
 }
 
 // Rules — правила площадки: порт Monitoring & Rules (ссылки, блокирующие
@@ -88,10 +94,12 @@ type Deps struct {
 	// SiteRoles — роли на площадках (R1.3.6); nil — ролей нет.
 	SiteRoles SiteRoles
 	// Devices, Rules — nil: процесс без них (служебные подкоманды) —
-	// число устройств 0, удаление недоступно.
+	// удаление недоступно.
 	Devices Devices
 	Rules   Rules
-	Clock   clock.Clock
+	// Counts — nil: число устройств площадок 0 (служебные подкоманды).
+	Counts DeviceCounter
+	Clock  clock.Clock
 }
 
 // Service — площадки.
@@ -103,13 +111,14 @@ type Service struct {
 	siteRoles SiteRoles
 	devices   Devices
 	rules     Rules
+	counts    DeviceCounter
 	clock     clock.Clock
 }
 
 // New возвращает сервис.
 func New(d Deps) *Service {
 	return &Service{pool: d.Pool, repo: d.Repo, quota: d.Quota, relations: d.Relations, siteRoles: d.SiteRoles, devices: d.Devices,
-		rules: d.Rules, clock: d.Clock}
+		rules: d.Rules, counts: d.Counts, clock: d.Clock}
 }
 
 // Пояснения отказов для клиента (apperr.Explained).
@@ -346,13 +355,13 @@ func (s *Service) references(ctx context.Context, tenantID, siteID uuid.UUID) ([
 	return refs, nil
 }
 
-// count — закреплённые устройства по площадкам ids (Device Identity).
+// count — закреплённые устройства по площадкам ids (проекция устройств).
 func (s *Service) count(ctx context.Context, tenantID uuid.UUID, ids []uuid.UUID) (map[uuid.UUID]int32, error) {
 	out := map[uuid.UUID]int32{}
-	if s.devices == nil || len(ids) == 0 {
+	if s.counts == nil || len(ids) == 0 {
 		return out, nil
 	}
-	resp, err := s.devices.CountDevices(ctx, deviceport.CountDevicesRequest{TenantID: tenantID, SiteIDs: ids})
+	resp, err := s.counts.CountDevices(ctx, deviceport.CountDevicesRequest{TenantID: tenantID, SiteIDs: ids})
 	if err != nil {
 		return nil, fmt.Errorf("tenant: устройства площадок: %w", err)
 	}

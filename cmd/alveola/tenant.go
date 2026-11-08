@@ -25,6 +25,7 @@ import (
 	tenantbus "alveola/internal/tenant/adapter/bus"
 	tenantrepo "alveola/internal/tenant/adapter/repo"
 	tenantapp "alveola/internal/tenant/app"
+	"alveola/internal/tenant/app/deviceusage"
 	"alveola/internal/tenant/app/ruleusage"
 	tenantdomain "alveola/internal/tenant/domain"
 	tenantport "alveola/internal/tenant/port"
@@ -127,6 +128,7 @@ func newTenantService(pool *pg.Pool, events msgbus.Publisher, sealer *crypto.Cip
 	}
 	if pool != nil {
 		d.RuleUsage = ruleusage.New(pool, tenantrepo.RuleUsageRepo{})
+		d.DeviceUsage = deviceusage.New(pool, tenantrepo.DeviceUsageRepo{})
 	}
 	return tenantapp.New(d), nil
 }
@@ -220,4 +222,16 @@ func newTenantRuleUsage(pool *pg.Pool, bus EventBus) (*tenantbus.Rules, error) {
 		return nil, err
 	}
 	return r, nil
+}
+
+// newTenantDeviceUsage — подписка модуля tenant на device.binding.changed:
+// проекция закреплённых устройств для отчёта об использовании и числа
+// устройств площадок (R2.5.5, G7-07). Как и подписка правил, работает при
+// любом месте модулей устройств.
+func newTenantDeviceUsage(pool *pg.Pool, bus EventBus) (*tenantbus.Devices, error) {
+	d := tenantbus.NewDevices(deviceusage.New(pool, tenantrepo.DeviceUsageRepo{}))
+	if err := bus.Subscribe(d.Subscription()); err != nil {
+		return nil, err
+	}
+	return d, nil
 }

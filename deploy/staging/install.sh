@@ -236,10 +236,10 @@ EOF
 # (managed.roles); Keycloak получает копию своего (keycloak-db) в identity.
 ns_of() {
     case "$1" in
-        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-pg-ingestion|alveola-pg-monitoring|alveola-pg-runtime|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
+        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-pg-ingestion|alveola-pg-monitoring|alveola-pg-runtime|alveola-pg-devices|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
             echo "$NS_DATA" ;;
-        # Secret сервиса Device Runtime (R2.5.4).
-        emqx|emqx-config|device-runtime-env|device-runtime-kafka)
+        # Secret сервисов Device Runtime (R2.5.4) и devices (R2.5.5).
+        emqx|emqx-config|device-runtime-env|device-runtime-kafka|devices-env|devices-kafka|devices-provisioner)
             echo "$NS_DEVICES" ;;
         # Secret сервиса Monitoring & Rules (R2.5.4).
         monitoring-env|monitoring-kafka)
@@ -252,7 +252,7 @@ ns_of() {
         # читает его из своего пространства имён (device-endpoint.yaml).
         server-ca)
             echo cert-manager ;;
-        alveola-app|alveola-migrate|alveola-publisher|alveola-kafka|step-ca-provisioner|load-staging|registry-pull|firmware-signing-keys|flagd-flags|device-pki)
+        alveola-app|alveola-migrate|alveola-publisher|alveola-device-publisher|alveola-kafka|step-ca-provisioner|load-staging|registry-pull|firmware-signing-keys|flagd-flags|device-pki)
             echo "$NS_GATEWAY" ;;
         # Пользователь приложения в RabbitMQ (R2.4.1): Secret читает
         # Messaging Topology Operator (User, importCredentialsSecret).
@@ -729,6 +729,11 @@ if ! secret_exists alveola-pg-runtime; then
     put_secret alveola-pg-runtime --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola_runtime --from-literal=password="$(rand)"
 fi
+if ! secret_exists alveola-pg-devices; then
+    log "секрет alveola-pg-devices"
+    put_secret alveola-pg-devices --type=kubernetes.io/basic-auth \
+        --from-literal=username=alveola_devices --from-literal=password="$(rand)"
+fi
 if ! secret_exists alveola-ch; then
     log "секрет alveola-ch"
     put_secret alveola-ch --from-literal=password="$(rand)"
@@ -857,13 +862,30 @@ if [[ -n "${FIRMWARE_SIGNING_KEYS:-}" ]]; then
         { echo "FIRMWARE_SIGNING_KEYS: ожидаются открытые ключи PEM (sb-pub-*.pem)" >&2; exit 2; }
     ! grep -q 'PRIVATE KEY' "$FIRMWARE_SIGNING_KEYS" || \
         { echo "FIRMWARE_SIGNING_KEYS: закрытый ключ подписи хранится только офлайн (R1.0.3, раздел 4.5.1)" >&2; exit 2; }
-    log "ConfigMap firmware-signing-keys"
-    kubectl -n "$(ns_of firmware-signing-keys)" create configmap firmware-signing-keys \
-        --from-file=signing-keys.pem="$FIRMWARE_SIGNING_KEYS" \
-        --dry-run=client -o yaml | kubectl apply -f -
+    for ns in "$(ns_of firmware-signing-keys)" "$NS_DEVICES"; do
+        log "ConfigMap firmware-signing-keys ($ns)"
+        kubectl -n "$ns" create configmap firmware-signing-keys \
+            --from-file=signing-keys.pem="$FIRMWARE_SIGNING_KEYS" \
+            --dry-run=client -o yaml | kubectl apply -f -
+    done
 fi
-kubectl -n "$(ns_of firmware-signing-keys)" get configmap firmware-signing-keys >/dev/null 2>&1 || \
-    { echo "FIRMWARE_SIGNING_KEYS обязателен при первом запуске: открытые ключи подписи выпусков (R1.2.1)" >&2; exit 2; }
+# Копия в devices — для devices firmware publish в поде сервиса devices
+# (R2.5.5); существующий ConfigMap приложения переносится без файла ключей.
+if ! kubectl -n "$NS_DEVICES" get configmap firmware-signing-keys >/dev/null 2>&1 && \
+    kubectl -n "$(ns_of firmware-signing-keys)" get configmap firmware-signing-keys >/dev/null 2>&1; then
+    log "ConfigMap firmware-signing-keys ($NS_DEVICES, копия)"
+    keys_tmp="$(mktemp)"
+    kubectl -n "$(ns_of firmware-signing-keys)" get configmap firmware-signing-keys \
+        -o 'jsonpath={.data.signing-keys\.pem}' >"$keys_tmp"
+    kubectl -n "$NS_DEVICES" create configmap firmware-signing-keys \
+        --from-file=signing-keys.pem="$keys_tmp" \
+        --dry-run=client -o yaml | kubectl apply -f -
+    rm -f "$keys_tmp"
+fi
+for ns in "$(ns_of firmware-signing-keys)" "$NS_DEVICES"; do
+    kubectl -n "$ns" get configmap firmware-signing-keys >/dev/null 2>&1 || \
+        { echo "FIRMWARE_SIGNING_KEYS обязателен при первом запуске: открытые ключи подписи выпусков (R1.2.1)" >&2; exit 2; }
+done
 # Признаки функциональности flagd (R1.8.3, templates/flagd.yaml чарта):
 # файл признаков — ConfigMap flagd-flags. Создаётся один раз: дальше
 # перечень организаций признака corporate-sso меняет администратор, и
@@ -964,6 +986,23 @@ if ! secret_exists device-runtime-env; then
         --from-literal=ALVEOLA_PROVISIONING__BROKER_API_KEY="$(secret_value alveola-app ALVEOLA_PROVISIONING__BROKER_API_KEY)" \
         --from-literal=ALVEOLA_PROVISIONING__BROKER_API_SECRET="$(secret_value alveola-app ALVEOLA_PROVISIONING__BROKER_API_SECRET)"
 fi
+# Сервис devices (R2.5.5): свой пользователь базы, мастер-ключ (очередь
+# неразобранных), ключ кодов привязки, Redis (ограничитель частоты, кэш
+# разрешения hook брокера), ключ HTTP API брокера (отзыв) и ключ бакета
+# образов прошивки — те же, что у монолита.
+if ! secret_exists devices-env; then
+    log "секрет devices-env"
+    devices_pw="$(secret_value alveola-pg-devices password)"
+    put_secret devices-env \
+        --from-literal=ALVEOLA_PG__DSN="postgres://alveola_devices:${devices_pw}@${pg_host}:5432/alveola?sslmode=require" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_CRYPTO__HMAC_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)" \
+        --from-literal=ALVEOLA_REDIS__PASSWORD="$(secret_value redis password)" \
+        --from-literal=ALVEOLA_PROVISIONING__BROKER_API_KEY="$(secret_value alveola-app ALVEOLA_PROVISIONING__BROKER_API_KEY)" \
+        --from-literal=ALVEOLA_PROVISIONING__BROKER_API_SECRET="$(secret_value alveola-app ALVEOLA_PROVISIONING__BROKER_API_SECRET)" \
+        --from-literal=ALVEOLA_OBJECTSTORE__ACCESS_KEY="$(secret_value alveola-app ALVEOLA_OBJECTSTORE__ACCESS_KEY)" \
+        --from-literal=ALVEOLA_OBJECTSTORE__SECRET_KEY="$(secret_value alveola-app ALVEOLA_OBJECTSTORE__SECRET_KEY)"
+fi
 # Публикаторы отношений движка авторизации (R1.3.2): свой секрет с ключом
 # publisher Permify — секрет приложения alveola-app им не выдаётся. Мастер-ключ
 # — очередь неразобранных (дефектные записи отношений); секрет клиента BFF —
@@ -972,6 +1011,18 @@ if ! secret_exists alveola-publisher; then
     log "секрет alveola-publisher"
     put_secret alveola-publisher \
         --from-literal=ALVEOLA_PG__DSN="postgres://alveola:${app_pw}@${pg_host}:5432/alveola?sslmode=require" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)" \
+        --from-literal=ALVEOLA_OIDC__CLIENT_SECRET="$(secret_value keycloak-clients bff)"
+fi
+# Публикатор devices.outbox при выделенных модулях устройств (R2.5.5,
+# secrets.devicePublisher чарта): те же ключи, база — пользователем сервиса
+# devices.
+if ! secret_exists alveola-device-publisher; then
+    log "секрет alveola-device-publisher"
+    devices_pw="$(secret_value alveola-pg-devices password)"
+    put_secret alveola-device-publisher \
+        --from-literal=ALVEOLA_PG__DSN="postgres://alveola_devices:${devices_pw}@${pg_host}:5432/alveola?sslmode=require" \
         --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
         --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)" \
         --from-literal=ALVEOLA_OIDC__CLIENT_SECRET="$(secret_value keycloak-clients bff)"
@@ -986,6 +1037,7 @@ ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-
 # публикаторов отношений тоже. Запускать до выката образа R1.4.1.
 ensure_key alveola-migrate ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
 ensure_key alveola-publisher ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
+ensure_key alveola-device-publisher ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
 # Ключи задачи миграций (R0.10.8): миграция 0100803 переносит адреса
 # учётных записей в шифротекст ключом организации и имитовставку — теми же
 # ключами, что у приложения (копии значений alveola-app).
@@ -1118,7 +1170,7 @@ kubectl -n "$(ns_of keycloak-theme)" create configmap keycloak-theme \
 #
 # device-pki читают четыре пространства имён (R2.1.1): gateway (точка входа
 # устройств — factory-ca.pem, отзыв — device-root.crt), devices (брокер —
-# device-ca.pem), platform-services (step-ca — корень и промежуточный
+# device-ca.pem; сервис devices — то же, что gateway, R2.5.5), platform-services (step-ca — корень и промежуточный
 # центр) и notifications (сервис — server-root.crt брокера RabbitMQ, R2.5.2);
 # ConfigMap — открытые данные, копия в каждом.
 PKI_NAMESPACES=("$NS_GATEWAY" "$NS_DEVICES" "$NS_PLATFORM" "$NS_NOTIFICATIONS")
@@ -1194,6 +1246,13 @@ if ! secret_exists step-ca-provisioner; then
     log "секрет step-ca-provisioner"
     put_secret step-ca-provisioner \
         --from-file=provisioner.key.json="$PKI_DIR/provisioner.key.json"
+fi
+# Копия для сервиса devices (R2.5.5): под читает Secret только своего
+# пространства имён.
+if ! secret_exists devices-provisioner; then
+    log "секрет devices-provisioner"
+    put_secret devices-provisioner \
+        --from-literal=provisioner.key.json="$(secret_value step-ca-provisioner 'provisioner\.key\.json')"
 fi
 log "ConfigMap step-ca-templates"
 kubectl -n "$(ns_of step-ca-templates)" create configmap step-ca-templates \
@@ -1289,12 +1348,16 @@ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_runtime') THEN
         CREATE ROLE alveola_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_devices') THEN
+        CREATE ROLE alveola_devices NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
 END
 $$;
 GRANT CONNECT ON DATABASE alveola TO alveola_notifications;
 GRANT CONNECT ON DATABASE alveola TO alveola_ingestion;
 GRANT CONNECT ON DATABASE alveola TO alveola_monitoring;
 GRANT CONNECT ON DATABASE alveola TO alveola_runtime;
+GRANT CONNECT ON DATABASE alveola TO alveola_devices;
 SQL
 fi
 
@@ -1373,7 +1436,7 @@ if [[ "$BACKUP_ENV" == "staging" ]]; then
     argocd_render "$ROOT/deploy/argocd/staging/application.yaml" "$tag" | kubectl apply -f -
     # Сервисы (R2.5.1) — свои приложения со своим тегом: выпускаются
     # независимо от монолита.
-    for svc in notification telemetry-ingestion telemetry-aggregation monitoring device-runtime; do
+    for svc in notification telemetry-ingestion telemetry-aggregation monitoring device-runtime devices; do
         tag="$(kubectl -n argocd get application "$svc" \
             -o 'jsonpath={.spec.source.helm.parameters[?(@.name=="image.tag")].value}' 2>/dev/null || true)"
         tag="${ARGOCD_IMAGE_TAG:-$tag}"
@@ -1439,6 +1502,13 @@ kubectl -n "$(ns_of monitoring-kafka)" create secret generic monitoring-kafka \
 kubectl -n "$(ns_of device-runtime-kafka)" create secret generic device-runtime-kafka \
     --from-literal=ca.crt="$cluster_ca" \
     --from-literal=device-runtime="$(kubectl -n "$NS_TELEMETRY" get secret device-runtime -o 'jsonpath={.data.password}' | base64 -d)" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Сервис devices (R2.5.5): принципалы Device Identity и Device Provisioning.
+log "секрет devices-kafka: CA кластера Kafka и пароли принципалов device-registry и device-provisioning"
+kubectl -n "$(ns_of devices-kafka)" create secret generic devices-kafka \
+    --from-literal=ca.crt="$cluster_ca" \
+    --from-literal=device-registry="$(kubectl -n "$NS_TELEMETRY" get secret device-registry -o 'jsonpath={.data.password}' | base64 -d)" \
+    --from-literal=device-provisioning="$(kubectl -n "$NS_TELEMETRY" get secret device-provisioning -o 'jsonpath={.data.password}' | base64 -d)" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 # Реестр схем (R2.2.3): перезапуск при смене его конфигурации и CA
 # кластера Kafka — клиент Kafka читает CA только при запуске, а install.sh

@@ -356,7 +356,7 @@ go1.27.1, `x/net` v0.59.0 и `vite` 8.3.2 — их `make vuln` по бюллет
 | `make firmware-build FIRMWARE_IDF_ARGS=…` | Дополнительные параметры `idf.py` обеих сборок прошивки — испытательные образы OTA на плате (`-D PROJECT_VER=0.3.1`, свой `SDKCONFIG_DEFAULTS`); версия прошивки — `PROJECT_VER` корневого `CMakeLists.txt` (R1.2.2) |
 | `make dev-firmware-keys` / `make firmware-sign` | Ключ подписи прошивки стенда dev (RSA-3072, `deploy/compose/firmware`, вне git) и файл открытых ключей `firmware.signing_keys_file` / подпись образа `FIRMWARE_IMAGE` (по умолчанию `build-dev`) ключом `FIRMWARE_SIGN_KEY` через `espsecure.py` образа ESP-IDF → `dist/firmware/app-signed.bin`; образы партии подписываются офлайн (R1.0.3), а не этой целью (R1.2.1) |
 | `make test-isolation` | `go test -race -tags=isolation ./test/isolation/...` (R0.2.6) |
-| `make test-e2e` | Сквозной набор `test/e2e` (тег `e2e`) против развёрнутого стенда: устройство → показание → тревога → письмо; адреса — `E2E_BASE_URL`, `E2E_KEYCLOAK_URL`, `E2E_MAILPIT_URL`, `E2E_MQTT_URL` (`mqtts://`), `E2E_DEVICE_URL` (точка входа устройств), `E2E_PKI_DIR` (корень серверов и заводской центр стенда; локально — `deploy/compose/pki`), необязательные `E2E_MQTT_SERVER_NAME`/`E2E_DEVICE_SERVER_NAME` (имена сертификатов при port-forward), `E2E_CLI` (по умолчанию — `make up` и приложение на :8000, `bin/alveola`); в CI — задание `e2e-staging` после выката (R0.10.2) |
+| `make test-e2e` | Сквозной набор `test/e2e` (тег `e2e`) против развёрнутого стенда: устройство → показание → тревога → письмо; адреса — `E2E_BASE_URL`, `E2E_KEYCLOAK_URL`, `E2E_MAILPIT_URL`, `E2E_MQTT_URL` (`mqtts://`), `E2E_DEVICE_URL` (точка входа устройств), `E2E_PKI_DIR` (корень серверов и заводской центр стенда; локально — `deploy/compose/pki`), необязательные `E2E_MQTT_SERVER_NAME`/`E2E_DEVICE_SERVER_NAME` (имена сертификатов при port-forward), `E2E_CLI` (по умолчанию — `make up` и приложение на :8000, `bin/alveola`; в кластере с сервисом `devices` — `kubectl -n devices exec -i svc/devices -c devices -- /service`, R2.5.5); в CI — задание `e2e-staging` после выката (R0.10.2) |
 | `make restore-drill` | Учебное восстановление против staging (`KUBECONFIG` — административный, адреса — `E2E_*`): синтетическая организация (`test/e2e/restore_test.go`, теги `e2e,restore`) → копия PostgreSQL и ClickHouse (`deploy/staging/restore.sh backup`) → изменения после копии → уничтожение хранилищ (`destroy`, только `BACKUP_ENV=staging`) → восстановление на момент копии (`RESTORE_TARGET=backup restore`) → проверка (вход паролем, расшифровка адреса участника, данные до копии на месте, после — нет, приём работает) → `restore.sh status` (RPO 24 ч) (R0.10.4) |
 | `make pitr-drill` | Учебное восстановление на момент времени против staging (те же переменные): синтетическая организация → копия → правило до момента (`TestPITRDrill_Before`) → закрытие файла журнала (`restore.sh archive-now`) → правило после → уничтожение → восстановление PostgreSQL на момент (`RESTORE_TARGET=time`, момент — из `E2E_RESTORE_STATE`) → правило «до» на месте, «после» нет (`TestPITRDrill_Verify`) → `restore.sh status` (RPO 1 ч) (R1.8.2) |
 | `make verify-isolation` | Запросы шага 5 набора изоляции к каталогу развёрнутой базы по `ISOLATION_VERIFY_DSN` (`TestVerify_DeployedCatalog`, тег `isolation`): `ENABLE`/`FORCE ROW LEVEL SECURITY` и политика `alveola_app` у таблиц с `tenant_id`, нет ролей с `BYPASSRLS`, экспортёру метрик CloudNativePG не доступна ни одна таблица; без DSN — отказ, в `make test-isolation` тест пропускается; `restore.sh restore` вызывает её до запуска приложения (R1.8.2) |
@@ -639,13 +639,16 @@ type Clock interface{ Now() time.Time }
   Служебная работа сервиса — **свои** служебные роли
   (`alveola_notifications_eraser`, строка И-16; публикатор
   `alveola_ingestion_publisher`, строка И-17, R2.5.3; публикаторы и роли
-  удаления Monitoring & Rules и Device Runtime, И-18…И-21, R2.5.4): общие роли монолита
+  удаления Monitoring & Rules и Device Runtime, И-18…И-21, R2.5.4; засев команд
+  Device Runtime И-22 и публикатор `devices.outbox` И-23, R2.5.5): общие роли монолита
   дали бы сервису права на все схемы. Исключение — `alveola_dlq_writer`
   (И-7, R2.5.2): запись отказа шины одна на всех потребителей, и таблица —
   только на вставку. Публикатор шины сервиса получает свою роль через
   `PublisherOptions.Role`. Если схема модуля переходит к сервису целиком
   (R2.5.4: `rules`, `runtime`), политики удаления И-13 на её таблицах
   снимаются в той же миграции и выдаются роли удаления сервиса.
+  Служебная роль, которая читает схему другого сервиса, при выделении
+  заменяется вызовом контракта (R2.5.5: засев И-8 — `ListBoundDevices`).
 - **Схема выделенного модуля** (R2.5.2): права на неё у группы
   `alveola_svc_<схема>`, а не у `alveola_app`; новая таблица такой схемы
   выдаётся группе. Пользователь `alveola` входит в группу с наследованием,

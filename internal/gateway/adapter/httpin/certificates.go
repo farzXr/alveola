@@ -10,6 +10,12 @@ import (
 	"alveola/internal/platform/authz"
 )
 
+// CertificateRevoker — отзыв сертификата по запросу организации: из
+// порта Device Provisioning Gateway нужен только он (R1.6.2, R2.5.5).
+type CertificateRevoker interface {
+	RevokeCertificate(ctx context.Context, req provisioningport.RevokeCertificateRequest) (provisioningport.RevokeCertificateResponse, error)
+}
+
 // errNoProvisioning — модуль выпуска сертификатов не подключён
 // (provisioning.addr пуст): отзывать нечем.
 var errNoProvisioning = errors.New("httpin: модуль выпуска сертификатов устройств не подключён")

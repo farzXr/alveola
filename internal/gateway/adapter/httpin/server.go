@@ -10,7 +10,6 @@ import (
 	"alveola/api"
 	adminport "alveola/internal/admin/port"
 	deviceport "alveola/internal/device/identity/port"
-	provisioningport "alveola/internal/device/provisioning/port"
 	runtimeport "alveola/internal/device/runtime/port"
 	"alveola/internal/gateway/app/session"
 	"alveola/internal/gateway/app/support"
@@ -37,7 +36,7 @@ type Server struct {
 	runtime   runtimeport.DeviceRuntime
 	rules     monitoringport.MonitoringRules
 	// provisioning — отзыв сертификатов устройств (R1.6.2).
-	provisioning provisioningport.DeviceProvisioning
+	provisioning CertificateRevoker
 	// notifications — контактные каналы Notifications (R0.8.1).
 	notifications notificationport.Notifications
 	authz         authz.Authorizer
@@ -75,10 +74,11 @@ type Deps struct {
 	Runtime runtimeport.DeviceRuntime
 	// Monitoring — правила и тревоги Monitoring & Rules (R0.7).
 	Monitoring monitoringport.MonitoringRules
-	// Provisioning — отзыв сертификатов устройств организацией (R1.6.2);
-	// nil — точка входа устройств выключена (provisioning.addr), отзыв
-	// отвечает 503.
-	Provisioning provisioningport.DeviceProvisioning
+	// Provisioning — отзыв сертификатов устройств организацией (R1.6.2):
+	// модуль выпуска в процессе или клиент сервиса devices (R2.5.5); nil —
+	// точка входа устройств выключена (provisioning.addr), отзыв отвечает
+	// 503.
+	Provisioning CertificateRevoker
 	// Notifications — контактные каналы модуля Notifications (R0.8.1).
 	Notifications notificationport.Notifications
 	// Authz — решения о доступе (platform/authz): право операции из

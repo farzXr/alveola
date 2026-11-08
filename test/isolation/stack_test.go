@@ -70,6 +70,7 @@ import (
 	aggregationlifecycle "alveola/internal/telemetry/aggregation/app/lifecycle"
 	tenantrepo "alveola/internal/tenant/adapter/repo"
 	tenantapp "alveola/internal/tenant/app"
+	"alveola/internal/tenant/app/deviceusage"
 	"alveola/internal/tenant/app/ruleusage"
 	tenantdomain "alveola/internal/tenant/domain"
 	chmigrations "alveola/migrations/clickhouse"
@@ -166,7 +167,8 @@ func newStack(t *testing.T, mode roleMode) *stack {
 		Pool: e.pool, Tenants: tenantrepo.NewTenantRepo(), Members: tenantrepo.NewMemberRepo(),
 		Invitations: tenantrepo.NewInvitationRepo(), Sites: tenantrepo.NewSiteRepo(), SiteRoles: tenantrepo.NewSiteRoleRepo(), Plans: tenantdomain.DefaultPlanCatalog(),
 		Devices: registry, Rules: ruleCounter, RuleUsage: ruleusage.New(e.pool, tenantrepo.RuleUsageRepo{}),
-		Events: publisher("tenants"), Relations: relations("tenants"),
+		DeviceUsage: deviceusage.New(e.pool, tenantrepo.DeviceUsageRepo{}),
+		Events:      publisher("tenants"), Relations: relations("tenants"),
 		DataRequests: tenantrepo.NewDataRequestRepo(),
 		Sealer:       cipher, Emails: emails,
 		Clock: clk, Logger: logger,

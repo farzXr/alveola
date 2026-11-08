@@ -23,6 +23,11 @@ const RulesGroup = "alveola_svc_rules"
 // устройствам и исходящая таблица.
 const RuntimeGroup = "alveola_svc_runtime"
 
+// DevicesGroup — группа прав на схему devices (R2.5.5): реестр устройств,
+// коды привязки, сертификаты, прошивки, очередь заданий схемы, исходящая
+// таблица.
+const DevicesGroup = "alveola_svc_devices"
+
 // ServiceAccess — членства пользователя alveola, переходящие к выделенному
 // сервису: Inherit — группы прав на схему (наследуются), Set — служебные
 // роли схемы (только SET ROLE).
@@ -37,7 +42,13 @@ var ServiceAccesses = []ServiceAccess{
 	{Schema: "notifications", Inherit: []string{NotificationsGroup}, Set: []string{RoleNotificationsEraser.String()}},
 	{Schema: "ingestion", Inherit: []string{IngestionGroup}},
 	{Schema: "rules", Inherit: []string{RulesGroup}, Set: []string{RoleRulesEraser.String()}},
-	{Schema: "runtime", Inherit: []string{RuntimeGroup}, Set: []string{RoleRuntimeEraser.String()}},
+	{Schema: "runtime", Inherit: []string{RuntimeGroup}, Set: []string{RoleRuntimeEraser.String(), RoleRuntimeSeeder.String()}},
+	// Роли привязки, отвязки, разрешения устройства и выпуска сертификатов
+	// нужны только модулям устройств. И-8 (alveola_liveness_seeder) здесь
+	// нет: её берёт публикатор отношений устройств (alveola
+	// outbox-publisher device), а он остаётся в образе монолита.
+	{Schema: "devices", Inherit: []string{DevicesGroup}, Set: []string{RoleBinder.String(), RolePlatformAdmin.String(),
+		RoleValidator.String(), RoleProvisioner.String()}},
 }
 
 // ServiceAccessRoles — роли alveola, членством в которых управляет не

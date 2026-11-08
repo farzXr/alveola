@@ -9,8 +9,14 @@ waypoint, Rollout вместо Deployment (R2.0.5: spec.template, без workloa
 mesh.enabled — waypoint пространства имён сервиса и две политики доступа
 (R2.0.2): на waypoint — перечень вызывающих по ServiceAccount, на подах — L4
 только от waypoint, иначе запрос прямо на IP пода обошёл бы перечень.
+Waypoint одного пространства имён на несколько сервисов создаёт один чарт:
+mesh.waypoint.backends и backendCallersFrom — остальные сервисы и их
+вызывающие (сетевая политика waypoint).
 ports.grpc пусто (R2.5.3: конвейер приёма без входящего контракта) — ни
 Service, ни waypoint, ни перечня вызывающих: только служебный порт.
+directPorts (R2.5.5: точка входа устройств) — порты мимо waypoint: TCP без
+разбора HTTP, свой Service <имя>-<порт> без метки waypoint, вход — только из
+перечисленных пространств имён сетки.
 */ -}}
 
 {{- define "alveola-service.name" -}}
@@ -45,6 +51,10 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 ---
 {{- if .Values.ports.grpc }}
 {{ include "alveola-service.service" . }}
+---
+{{- end }}
+{{- range .Values.directPorts }}
+{{ include "alveola-service.directService" (dict "root" $ "port" .) }}
 ---
 {{- end }}
 {{ include "alveola-service.rollout" . }}
@@ -96,6 +106,26 @@ spec:
     - name: ops
       port: {{ .Values.ports.ops }}
       targetPort: ops
+{{- end -}}
+
+{{- define "alveola-service.directService" -}}
+{{- $root := .root -}}
+# Порт мимо waypoint (directPorts): соединение доходит до пода без разбора
+# HTTP — TLS пропускается до приложения, проверка клиента — его.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ printf "%s-%s" (include "alveola-service.name" $root) .port.name }}
+  labels:
+    {{- include "alveola-service.labels" $root | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "alveola-service.selectorLabels" $root | nindent 4 }}
+  ports:
+    - name: {{ .port.name }}
+      port: {{ .port.port }}
+      targetPort: {{ .port.name }}
 {{- end -}}
 
 {{- define "alveola-service.rollout" -}}
@@ -171,6 +201,10 @@ spec:
             {{- end }}
             - name: ops
               containerPort: {{ .Values.ports.ops }}
+            {{- range .Values.directPorts }}
+            - name: {{ .name }}
+              containerPort: {{ .port }}
+            {{- end }}
           env:
             - name: ALVEOLA_APP__INSTANCE_ID
               valueFrom:
@@ -318,6 +352,19 @@ spec:
       ports:
         - port: ops
     {{- end }}
+    {{- range .Values.directPorts }}
+    - from:
+        {{- range .fromNamespaces }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ . }}
+        {{- end }}
+      ports:
+        - port: {{ .name }}
+        {{- if $mesh }}
+        - port: 15008
+        {{- end }}
+    {{- end }}
   egress:
     - to:
         - namespaceSelector:
@@ -415,7 +462,7 @@ spec:
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
-        {{- toYaml .Values.networkPolicy.callersFrom | nindent 8 }}
+        {{- toYaml (concat .Values.networkPolicy.callersFrom (.Values.mesh.waypoint.backendCallersFrom | default list)) | nindent 8 }}
       ports:
         - port: 15008
   egress:
@@ -445,6 +492,16 @@ spec:
       ports:
         - port: {{ .Values.ports.grpc }}
         - port: 15008
+    {{- /* Другие сервисы того же пространства имён за этим waypoint (R2.5.5: devices рядом с device-runtime). */ -}}
+    {{- range .Values.mesh.waypoint.backends }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .name }}
+      ports:
+        - port: {{ .port }}
+        - port: 15008
+    {{- end }}
 ---
 {{- end }}
 {{- if .Values.ports.grpc }}
@@ -497,6 +554,16 @@ spec:
       to:
         - operation:
             ports: [{{ .Values.ports.ops | quote }}]
+    {{- range .Values.directPorts }}
+    # Порт мимо waypoint (directPorts): только из перечисленных
+    # пространств имён.
+    - from:
+        - source:
+            namespaces: {{ toJson .fromNamespaces }}
+      to:
+        - operation:
+            ports: [{{ .port | quote }}]
+    {{- end }}
     {{- if .Values.opsPlaintextFrom }}
     # Источник вне сетки идентичности не предъявляет: служебный порт
     # открыт на уровне сетки, а источники ограничивает NetworkPolicy

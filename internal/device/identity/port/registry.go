@@ -426,3 +426,33 @@ type UnbindDeviceResponse struct {
 	// имитовставка.
 	NewClaimCode string
 }
+
+// BoundDevices — привязанные устройства всех организаций постранично
+// (alveola.deviceidentity.v1.DeviceRegistryService.ListBoundDevices,
+// R2.5.5): засев индекса обхода Device Runtime после утраты хранилища
+// живости (FR-23, строка И-8 реестра служебных доступов). Отдельно от
+// DeviceRegistry: перечень поперёк организаций нужен только Device Runtime,
+// и вызывается без контекста организации.
+type BoundDevices interface {
+	ListBoundDevices(ctx context.Context, req ListBoundDevicesRequest) (ListBoundDevicesResponse, error)
+}
+
+// ListBoundDevicesRequest — alveola.deviceidentity.v1.ListBoundDevicesRequest.
+// Курсор — device_id последнего устройства предыдущей страницы.
+type ListBoundDevicesRequest struct {
+	Page PageRequest
+}
+
+// BoundDevice — alveola.deviceidentity.v1.BoundDevice: только
+// идентификаторы; SiteID uuid.Nil — без площадки.
+type BoundDevice struct {
+	DeviceID uuid.UUID
+	TenantID uuid.UUID
+	SiteID   uuid.UUID
+}
+
+// ListBoundDevicesResponse — alveola.deviceidentity.v1.ListBoundDevicesResponse.
+type ListBoundDevicesResponse struct {
+	Devices []BoundDevice
+	Page    PageResponse
+}

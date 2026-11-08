@@ -24,7 +24,9 @@ type fake struct {
 	members port.ListMembersResponse
 	tenant  port.TenantInfo
 	limits  port.GetPlanLimitsResponse
+	site    port.SiteInfo
 	asked   port.ListMembersRequest
+	site4   port.GetSiteRequest
 	err     error
 }
 
@@ -39,6 +41,11 @@ func (f *fake) GetTenant(context.Context, port.GetTenantRequest) (port.GetTenant
 
 func (f *fake) GetPlanLimits(context.Context, port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error) {
 	return f.limits, f.err
+}
+
+func (f *fake) GetSite(_ context.Context, r port.GetSiteRequest) (port.GetSiteResponse, error) {
+	f.site4 = r
+	return port.GetSiteResponse{Site: f.site}, f.err
 }
 
 func dial(t *testing.T, f *fake) *grpcclient.Client {
@@ -68,6 +75,8 @@ func TestRoundTrip(t *testing.T) {
 		limits: port.GetPlanLimitsResponse{Plan: port.PlanEnterprise, DeviceLimit: 1, RulesPerDeviceLimit: 2, UserLimit: 3,
 			SiteLimit: 4, HistoryRetentionDays: 5, AvailableChannels: []port.Channel{port.ChannelEmail, port.ChannelSMS},
 			SMSQuotaPerMonth: 6, LimitsOverridden: true, OverrideExpiresAt: at},
+		site: port.SiteInfo{SiteID: uuid.New(), TenantID: id, Name: "Корпус 2", Description: "этаж 3", DeviceCount: 7,
+			CreatedAt: at, ETag: `"e1"`},
 	}
 	c := dial(t, f)
 
@@ -84,6 +93,12 @@ func TestRoundTrip(t *testing.T) {
 	limits, err := c.GetPlanLimits(t.Context(), port.GetPlanLimitsRequest{TenantID: id})
 	require.NoError(t, err)
 	assert.Equal(t, f.limits, limits)
+
+	site := port.GetSiteRequest{TenantID: id, SiteID: f.site.SiteID}
+	gotSite, err := c.GetSite(t.Context(), site)
+	require.NoError(t, err)
+	assert.Equal(t, site, f.site4)
+	assert.Equal(t, f.site, gotSite.Site)
 }
 
 func TestRoundTrip_ErrorKind(t *testing.T) {

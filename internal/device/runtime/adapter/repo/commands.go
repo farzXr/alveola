@@ -1,3 +1,7 @@
+// Package repo — исходящий адаптер модуля device/runtime к PostgreSQL:
+// команды устройствам в схеме runtime (R1.2.3). Привязанные устройства для
+// засева индекса обхода модуль с R2.5.5 получает от Device Identity через
+// порт (adapter/registry), а не чтением devices.devices.
 package repo
 
 import (
@@ -144,8 +148,8 @@ func (Commands) List(ctx context.Context, tx pgx.Tx, deviceID, before uuid.UUID,
 		WHERE device_id = $1 AND command_id < $2 ORDER BY command_id DESC LIMIT $3`, deviceID, before, limit))
 }
 
-// PendingDevices — commands.Repository: под ролью alveola_liveness_seeder
-// видны только недоставленные команды и только три колонки (И-8).
+// PendingDevices — commands.Repository: под ролью alveola_runtime_seeder
+// видны только недоставленные команды и только три колонки (И-22).
 func (Commands) PendingDevices(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error) {
 	rows, err := tx.Query(ctx, `SELECT DISTINCT device_id FROM runtime.device_commands
 		WHERE state = 'ACCEPTED' AND expires_at > now()`)

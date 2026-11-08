@@ -1,7 +1,7 @@
 # Deployment Plan (Infrastructure as Code)
 
 **Проект:** Alveola
-**Версия документа:** 1.20
+**Версия документа:** 1.21
 **Связанные документы:** SA (`docs/SA/`), `04-sla.md` (RPO/RTO), `11-cicd-and-environments.md`, `09-reliability-model.md`, `13a-technology-stack.md`, `16-roadmap-backlog.md` (раздел 2.1 — состав по релизам)
 
 > **Изменения в v1.2.** (1) В топологию добавлены Keycloak, движок
@@ -107,6 +107,20 @@ Rules — монолит (Gateway, реестр правил Tenant) и `telemet
 таких окружениях не держит ни правил, ни циклов Device Runtime
 (`services.monitoring`, `services.device_runtime`; `13-runbook.md`,
 плейбук 4.54).
+
+**С R2.5.5** сервис `devices` (Device Identity и Device Provisioning)
+работает в `devices` за общим waypoint пространства имён. Вызывающие —
+монолит, сервисы телеметрии, `monitoring` и `device-runtime`; сам сервис
+вызывает Tenant монолита. Пользователь базы `alveola_devices`, принципалы
+Kafka `device-registry` и `device-provisioning` (Secret `devices-kafka`).
+Точка входа устройств `device.<домен>` — `IngressRouteTCP` сервиса: TLS без
+терминации и заголовок PROXY v2 от Traefik на порт 8443 мимо waypoint
+(`directPorts` чарта). Hook авторизации и список отзыва брокер вызывает на
+служебном порту сервиса открытым текстом (`opsPlaintextFrom`); имя
+`alveola` из сертификатов устройств — `ExternalName` в `devices`. Монолит в
+таких окружениях не держит модулей устройств (`services.devices`), а
+служебные подкоманды `device` и `firmware` выполняются в поде сервиса
+(`13-runbook.md`, плейбук 4.55).
 
 **С R2.6.1** `observability` развёрнут стеком `deploy/observability`
 (`install.sh`): OTel Collector (contrib, одна реплика — tail sampling
@@ -782,3 +796,4 @@ R0.0.4). Ограничение проверено чек-листом NFR-SEC-3
 | 1.18 | 2026-11-02. R2.5.2: раздел 1.1 — сервис `notification` читает Kafka своим принципалом, выполняет доставку; права монолита на схему отзываются шагом задачи миграций. |
 | 1.19 | 2026-11-07. R2.5.3: раздел 1.1 — сервисы `telemetry-ingestion` (без входящего контракта) и `telemetry-aggregation` в пространстве имён `telemetry`. |
 | 1.20 | 2026-11-08. R2.5.4: раздел 1.1 — сервисы `monitoring` (`monitoring-rules`) и `device-runtime` (`devices`), вебхук присутствия EMQX на служебный порт сервиса. |
+| 1.21 | 2026-11-08. R2.5.5: раздел 1.1 — сервис `devices`: точка входа устройств мимо waypoint, hook брокера и список отзыва на служебном порту, служебные подкоманды в поде сервиса. |

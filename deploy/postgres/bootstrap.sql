@@ -8,7 +8,7 @@
 --
 --   psql -v ON_ERROR_STOP=1 -v owner_password=... -v app_password=... \
 --        -v notifications_password=... -v ingestion_password=... \
---        -v monitoring_password=... -v runtime_password=... -d postgres -f bootstrap.sql
+--        -v monitoring_password=... -v runtime_password=... -v devices_password=... -d postgres -f bootstrap.sql
 --
 -- Здесь только пользователи входа и база. Групповые роли (alveola_app,
 -- служебные роли реестра tenant-isolation.md, раздел 5) создаются
@@ -97,6 +97,19 @@ SELECT format(
     'ALTER ROLE alveola_runtime WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
     'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
     :'runtime_password')
+\gexec
+
+-- alveola_devices — процесс сервиса devices (Device Identity и Device
+-- Provisioning, R2.5.5): права выдаёт миграция
+-- 2079908_devices_service_user.sql — только схема devices и роли модулей
+-- устройств.
+SELECT 'CREATE ROLE alveola_devices'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_devices')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_devices WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'devices_password')
 \gexec
 
 -- Одна база на все контексты, схема на контекст (06-data-contracts.md,

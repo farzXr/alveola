@@ -67,7 +67,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*svc.App, func(), er
 		cleanup()
 		return nil, nil, err
 	}
-	loops, err := newLoops(cfg, pool, bus, universalClient, redisStatusStore, service, clock, telemetry)
+	loops, err := newLoops(cfg, pool, bus, universalClient, redisStatusStore, service, client, clock, telemetry)
 	if err != nil {
 		cleanup4()
 		cleanup3()

@@ -119,8 +119,11 @@ type Services struct {
 	// вызывают выделенные сервисы, ему процесс serve на этот адрес не
 	// обращается.
 	Tenant string `koanf:"tenant" validate:"omitempty,hostname_port"`
-	// Devices — alveola.deviceidentity.v1.DeviceRegistryService (процесс
-	// serve до R2.5.5); вызывают выделенные сервисы телеметрии (R2.5.3).
+	// Devices — alveola.deviceidentity.v1.DeviceRegistryService и
+	// DeviceProvisioningService сервиса devices (R2.5.5); вызывают
+	// выделенные сервисы и процесс serve. Задан у процесса serve — модули
+	// device/identity и device/provisioning не в процессе (нужен bus.driver
+	// kafka); пусто — в процессе, как до R2.5.5.
 	Devices string `koanf:"devices" validate:"omitempty,hostname_port"`
 	// Monitoring — alveola.monitoringrules.v1.MonitoringRulesService:
 	// сервис monitoring (R2.5.4). Вызывают сервис агрегации (R2.5.3), а в

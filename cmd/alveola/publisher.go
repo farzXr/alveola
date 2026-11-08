@@ -38,7 +38,11 @@ const publisherUsage = "использование: alveola outbox-publisher ten
 type relationPublisher struct {
 	table    outbox.Table
 	entities []string
-	check    func(pool *pg.Pool, g *graph.Reader, w *relation.Writer, logger *slog.Logger) outbox.Check
+	// role — служебная роль аренды записей; пусто — alveola_outbox_publisher
+	// (И-3). Таблица devices.outbox — роль сервиса devices (И-23, R2.5.5):
+	// при выделенном модуле публикатор работает пользователем alveola_devices.
+	role  pg.SystemRole
+	check func(pool *pg.Pool, g *graph.Reader, w *relation.Writer, logger *slog.Logger) outbox.Check
 }
 
 // relationPublishers — tenant-outbox-publisher и device-outbox-publisher
@@ -50,7 +54,7 @@ var relationPublishers = map[string]relationPublisher{
 				tenantrepo.NewSiteRoleRepo(), g, w, logger)
 			return outbox.Check{Name: tenantrelations.CheckName, Run: c.Run}
 		}},
-	"device": {table: devicesOutbox, entities: []string{permify.TypeDevice},
+	"device": {table: devicesOutbox, entities: []string{permify.TypeDevice}, role: pg.RoleDevicesPublisher,
 		check: func(pool *pg.Pool, g *graph.Reader, w *relation.Writer, logger *slog.Logger) outbox.Check {
 			c := devicerelations.New(pool, devicerepo.NewDeviceRepo(), g, w, logger)
 			return outbox.Check{Name: devicerelations.CheckName, Run: c.Run}
@@ -148,7 +152,7 @@ func newRelationPublisher(cfg config.Config, pool *pg.Pool, rp relationPublisher
 		return nil, nil, err
 	}
 	pub, err := outbox.NewPublisher(pool, rp.table, sink, outbox.PublisherOptions{
-		Kinds: []outbox.Kind{outbox.KindRelation}, Logger: logger,
+		Kinds: []outbox.Kind{outbox.KindRelation}, Role: rp.role, Logger: logger,
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("публикатор отношений %s: %w", rp.table, err)

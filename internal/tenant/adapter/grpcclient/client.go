@@ -1,6 +1,7 @@
 // Package grpcclient — часть порта Tenant вызовами gRPC (R2.5.1): то, что
 // нужно выделенным сервисам. Сервис объявляет свою узкую зависимость
-// (ListMembers, GetTenant), и этого клиента ей достаточно; полная
+// (ListMembers, GetTenant, GetPlanLimits; GetSite — сервису devices,
+// R2.5.5), и этого клиента ей достаточно; полная
 // реализация порта появится с выделением Tenant (R2.5.6).
 package grpcclient
 
@@ -32,7 +33,7 @@ func New(conn grpc.ClientConnInterface) *Client { return &Client{rpc: v1.NewTena
 // повторяются при обрыве.
 func Dial(addr string, cfg config.GRPC) (*Client, func(), error) {
 	conn, err := grpcx.Dial(addr, cfg, v1.TenantService_ServiceDesc.ServiceName, "ListMembers", "GetTenant",
-		"GetPlanLimits")
+		"GetPlanLimits", "GetSite")
 	if err != nil {
 		return nil, nil, fmt.Errorf("соединение с Tenant: %w", err)
 	}
@@ -65,6 +66,20 @@ func (c *Client) GetPlanLimits(ctx context.Context, r port.GetPlanLimitsRequest)
 			HistoryRetentionDays: in.GetHistoryRetentionDays(), AvailableChannels: grpcin.Channels.PortAll(in.GetAvailableChannels()),
 			SMSQuotaPerMonth: in.GetSmsQuotaPerMonth(), LimitsOverridden: in.GetLimitsOverridden(),
 			OverrideExpiresAt: grpcx.Time(in.GetOverrideExpiresAt())}, nil
+	})
+}
+
+// GetSite — порт.
+func (c *Client) GetSite(ctx context.Context, r port.GetSiteRequest) (port.GetSiteResponse, error) {
+	return grpcx.Invoke(ctx, r.TenantID, r, func(r port.GetSiteRequest) *v1.GetSiteRequest {
+		return &v1.GetSiteRequest{TenantId: grpcx.IDString(r.TenantID), SiteId: grpcx.IDString(r.SiteID)}
+	}, c.rpc.GetSite, func(in *v1.GetSiteResponse) (port.GetSiteResponse, error) {
+		st := in.GetSite()
+		out := port.SiteInfo{Name: st.GetName(), Description: st.GetDescription(), DeviceCount: st.GetDeviceCount(),
+			CreatedAt: grpcx.Time(st.GetCreatedAt()), ETag: st.GetEtag()}
+		err := grpcx.ParseIDs(grpcx.IDField{Value: st.GetSiteId(), Into: &out.SiteID},
+			grpcx.IDField{Value: st.GetTenantId(), Into: &out.TenantID})
+		return port.GetSiteResponse{Site: out}, err
 	})
 }
 

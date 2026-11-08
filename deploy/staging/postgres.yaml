@@ -146,6 +146,8 @@ spec:
         - GRANT CONNECT ON DATABASE alveola TO alveola_monitoring
         - CREATE ROLE alveola_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT
         - GRANT CONNECT ON DATABASE alveola TO alveola_runtime
+        - CREATE ROLE alveola_devices NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT
+        - GRANT CONNECT ON DATABASE alveola TO alveola_devices
   managed:
     roles:
       # Пользователь приложения (R1.8.6). inRoles — все роли, которые
@@ -156,10 +158,12 @@ spec:
       # (сверка — TestStep9_ManagedRolesManifest набора изоляции).
       # Исключение — роли схем выделенных сервисов (alveola_svc_notifications,
       # alveola_notifications_eraser, alveola_svc_ingestion, alveola_svc_rules,
-      # alveola_rules_eraser, alveola_svc_runtime, alveola_runtime_eraser): их
+      # alveola_rules_eraser, alveola_svc_runtime, alveola_runtime_eraser,
+      # alveola_runtime_seeder, alveola_svc_devices, alveola_binder,
+      # alveola_platform_admin, alveola_validator, alveola_provisioner): их
       # выдаёт и отзывает migrate service-access по services.notifications,
-      # services.telemetry_ingestion, services.monitoring и
-      # services.device_runtime (R2.5.2–R2.5.4). В inRoles оператор
+      # services.telemetry_ingestion, services.monitoring,
+      # services.device_runtime и services.devices (R2.5.2–R2.5.5). В inRoles оператор
       # вернул бы отозванное; лишнее он не отзовёт, потому что выдано оно не
       # им (REVOKE суперпользователя снимает только его собственную выдачу).
       # inherit: false — умолчание для членства, которое выдаст сам
@@ -178,17 +182,13 @@ spec:
         inherit: false
         inRoles:
           - alveola_app
-          - alveola_binder
-          - alveola_platform_admin
           - alveola_outbox_publisher
-          - alveola_validator
           - alveola_invitation_reader
           - alveola_tenant_scanner
           - alveola_dlq_writer
           - alveola_liveness_seeder
           - alveola_audit_reader
           - alveola_audit_writer
-          - alveola_provisioner
           - alveola_dlq_reader
           - alveola_outbox_cleaner
           - alveola_data_eraser
@@ -197,6 +197,7 @@ spec:
           - alveola_ingestion_publisher
           - alveola_rules_publisher
           - alveola_runtime_publisher
+          - alveola_devices_publisher
         passwordSecret:
           name: alveola-pg-app
       # Пользователь сервиса Notifications (R2.5.1, G1-43): свой пул, права
@@ -244,7 +245,7 @@ spec:
       # Пользователи сервисов Monitoring & Rules и Device Runtime (R2.5.4) по
       # тому же уговору: группа схемы, публикатор своей таблицы (И-18, И-20),
       # удаление данных организации в своей схеме (И-19, И-21) и запись
-      # отказов (И-7); Device Runtime — ещё засев индекса обхода (И-8).
+      # отказов (И-7); Device Runtime — ещё засев отметок команд (И-22).
       - name: alveola_monitoring
         ensure: present
         login: true
@@ -275,9 +276,34 @@ spec:
           - alveola_runtime_publisher
           - alveola_runtime_eraser
           - alveola_dlq_writer
-          - alveola_liveness_seeder
+          - alveola_runtime_seeder
         passwordSecret:
           name: alveola-pg-runtime
+      # Пользователь сервиса devices (R2.5.5): Device Identity и Device
+      # Provisioning — группа схемы devices, публикатор devices.outbox
+      # (И-23), служебные роли модулей (И-1, И-2, И-4, И-8, И-10) и отказы
+      # обработки (И-7, И-11).
+      - name: alveola_devices
+        ensure: present
+        login: true
+        createrole: false
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: false
+        inRoles:
+          - alveola_svc_devices
+          - alveola_devices_publisher
+          - alveola_binder
+          - alveola_platform_admin
+          - alveola_validator
+          - alveola_liveness_seeder
+          - alveola_provisioner
+          - alveola_dlq_writer
+          - alveola_dlq_reader
+        passwordSecret:
+          name: alveola-pg-devices
       # Владелец базы keycloak (Database ниже); пароль — Secret keycloak-db.
       - name: keycloak
         ensure: present

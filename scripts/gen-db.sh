@@ -51,7 +51,7 @@ docker exec "$NAME" pg_isready -q -h 127.0.0.1 -U postgres
 
 docker exec "$NAME" psql -q -v ON_ERROR_STOP=1 -U postgres -d postgres \
     -v owner_password="$OWNER_PASSWORD" -v app_password="$APP_PASSWORD" -v notifications_password="$APP_PASSWORD" -v ingestion_password="$APP_PASSWORD" \
-    -v monitoring_password="$APP_PASSWORD" -v runtime_password="$APP_PASSWORD" \
+    -v monitoring_password="$APP_PASSWORD" -v runtime_password="$APP_PASSWORD" -v devices_password="$APP_PASSWORD" \
     -f /alveola/bootstrap.sql
 
 PORT="$(docker port "$NAME" 5432/tcp | head -n1 | sed 's/.*://')"

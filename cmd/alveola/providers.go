@@ -19,15 +19,12 @@ import (
 	adminactivity "alveola/internal/admin/app/activity"
 	adminhealth "alveola/internal/admin/app/health"
 	adminport "alveola/internal/admin/port"
+	identityassembly "alveola/internal/device/identity/adapter/assembly"
 	devicebus "alveola/internal/device/identity/adapter/bus"
+	deviceclient "alveola/internal/device/identity/adapter/grpcclient"
 	devicegrpc "alveola/internal/device/identity/adapter/grpcin"
-	devicerepo "alveola/internal/device/identity/adapter/repo"
-	deviceapp "alveola/internal/device/identity/app"
 	"alveola/internal/device/identity/app/binding"
-	"alveola/internal/device/identity/app/claim"
 	devicediagnostics "alveola/internal/device/identity/app/diagnostics"
-	"alveola/internal/device/identity/app/interval"
-	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/device/provisioning/adapter/crl"
 	runtimeassembly "alveola/internal/device/runtime/adapter/assembly"
@@ -88,7 +85,6 @@ import (
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
 	"alveola/internal/platform/authz/permify"
-	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -257,7 +253,7 @@ func newMonitoringClient(cfg config.Config) (MonitoringClient, func(), error) {
 // жизненный цикл тревог, R0.7.3), чтение тревог (R0.6.7, R0.7.2) и
 // подтверждение (R0.7.5); monitoringassembly.Rules. При выделенном
 // модуле — клиент сервиса (R2.5.4).
-func newMonitoringRules(pool *pg.Pool, bus EventBus, tenants tenantport.Tenant, devices *deviceapp.Service,
+func newMonitoringRules(pool *pg.Pool, bus EventBus, tenants tenantport.Tenant, devices DeviceLookup,
 	alerts *monitoringalerts.Service, client MonitoringClient, clk clock.Clock) (monitoringport.MonitoringRules, error) {
 	if client.Client != nil {
 		return client.Client, nil
@@ -305,7 +301,7 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 // приглашений — шифротекстом ключом организации и имитовставкой с ключом
 // crypto.hmac_key (FR-28c, R0.10.8).
 func newTenantModule(cfg config.Config, pool *pg.Pool, bus EventBus, cipher *crypto.Cipher, keys *crypto.TenantKeys,
-	devices *deviceapp.Service, rules RuleRegistry, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
+	devices DeviceLookup, rules RuleRegistry, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
 		return nil, err
@@ -315,7 +311,7 @@ func newTenantModule(cfg config.Config, pool *pg.Pool, bus EventBus, cipher *cry
 		return nil, err
 	}
 	emails := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
-	return newTenantService(pool, events, cipher, emails, devices, rules.MonitoringRules, clk, logger)
+	return newTenantService(pool, events, cipher, emails, devices.DeviceRegistry, rules.MonitoringRules, clk, logger)
 }
 
 // newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):
@@ -334,13 +330,13 @@ func newTenantJobs(pool *pg.Pool, svc *tenantapp.Service, logger *slog.Logger) (
 
 // newDeviceTenantStatus — подписчик tenant.status.changed модуля
 // device/identity (R0.4.4): копия статуса организации у устройств
-// (devices.tenant_status, И-4). Подписка регистрируется до запуска шины.
-func newDeviceTenantStatus(pool *pg.Pool, bus EventBus) (*devicebus.TenantStatus, error) {
-	c := devicebus.NewTenantStatus(tenantstatus.New(pool, devicerepo.NewDeviceRepo()))
-	if err := bus.Subscribe(c.Subscription()); err != nil {
-		return nil, err
+// (devices.tenant_status, И-4). Подписка регистрируется до запуска шины;
+// nil — модуль выделен в сервис devices (R2.5.5).
+func newDeviceTenantStatus(cfg config.Config, pool *pg.Pool, bus EventBus) (*devicebus.TenantStatus, error) {
+	if devicesRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	return c, nil
+	return identityassembly.TenantStatus(pool, bus)
 }
 
 // newSchedulerRetention — подписка планировщика на tenant.status.changed
@@ -367,10 +363,10 @@ func newTenants(svc *tenantapp.Service) tenantport.Tenant { return svc }
 // 10a/07). Вызывающий код (httpin, authz.Require) один для обеих.
 // Принадлежность площадок встроенной реализации — модуль tenant
 // (R1.3.5).
-func newAuthorizer(cfg config.Config, svc *tenantapp.Service, devices *deviceapp.Service, cache *gatewaycache.RedisCache,
+func newAuthorizer(cfg config.Config, svc *tenantapp.Service, devices DeviceLookup, cache *gatewaycache.RedisCache,
 	tel *otel.Telemetry) (authz.Authorizer, error) {
 	if cfg.Authz.Engine != "permify" {
-		return authz.NewEmbedded(svc.RoleSource(), authz.Locators{Device: devices.Locator(), Site: svc.SiteLocator()}), nil
+		return authz.NewEmbedded(svc.RoleSource(), authz.Locators{Device: devices.Locator, Site: svc.SiteLocator()}), nil
 	}
 	client, err := permify.New(cfg.Permify, nil)
 	if err != nil {
@@ -601,14 +597,14 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	identity identityport.Identity, rdb redis.UniversalClient, telemetry aggregationport.TelemetryAggregation,
 	devices deviceport.DeviceRegistry, limiter *ratelimit.Limiter, runtime runtimeport.DeviceRuntime,
 	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
-	links httpin.ExportLinks, prov Provisioning, health adminport.PlatformHealth,
+	links httpin.ExportLinks, revoker httpin.CertificateRevoker, health adminport.PlatformHealth,
 	activity adminport.ActivityLog) (PublicServer, error) {
 	mux := http.NewServeMux()
 	cookies := session.NewCookies(cfg.Session)
 	bff := httpin.NewBFF(sessions, cookies, pw)
 	srv := httpin.NewServer(httpin.Deps{
 		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
-		Provisioning: prov.Port, Notifications: notifications,
+		Provisioning: revoker, Notifications: notifications,
 		Authz: authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links, Identity: identity,
 		Activity: activity,
 	})
@@ -714,8 +710,12 @@ func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, 
 	mux.Handle("GET /healthz", health.Liveness())
 	mux.Handle("GET /readyz", health.Readiness())
 	mux.Handle("GET /metrics", tel.MetricsHandler())
-	// Hook брокера (R0.6.1) с проверкой сертификата сессии (R1.1.6).
-	mux.Handle("POST "+brokerauthz.Path, provisioning.Hook(hook, tel.Logger))
+	// Hook брокера (R0.6.1) с проверкой сертификата сессии (R1.1.6). При
+	// выделенном Device Identity (R2.5.5) hook и список отзыва — на
+	// служебном слушателе сервиса devices.
+	if !devicesRemote(cfg) {
+		mux.Handle("POST "+brokerauthz.Path, provisioning.Hook(hook, tel.Logger))
+	}
 	// Вебхук присутствия брокера (R1.2.5): подключение и отключение
 	// клиентов — тем же путём сети, что hook. При выделенном Device Runtime
 	// (R2.5.4) вебхук — на служебном слушателе сервиса.
@@ -752,57 +752,91 @@ func newClickHouse(ctx context.Context, cfg config.Config) (driver.Conn, func(),
 	return ch.New(ctx, cfg.CH)
 }
 
-// newDeviceRegistry — модуль device/identity (R0.3.2) без привязки по
-// коду: разрешение устройства для конвейера приёма, число устройств для
-// отчёта об использовании модуля tenant (R0.4.12), принадлежность
-// устройств для решений о доступе (R0.5.2). Здесь же регистрируется
-// публикатор исходящей таблицы devices.outbox: события привязки — и
-// записанные служебной подкомандой alveola device register — передаёт
-// подписчикам шина этого процесса.
-func newDeviceRegistry(pool *pg.Pool, bus EventBus) (*deviceapp.Service, error) {
-	if _, err := bus.Publisher(devicesOutbox); err != nil {
-		return nil, err
+// devicesRemote — модули Device Identity и Device Provisioning работают
+// выделенным сервисом devices (services.devices, R2.5.5): реестр, привязка
+// по коду, подписки модулей, выпуск и отзыв сертификатов, точка входа
+// устройств, hook брокера, список отзыва и публикатор devices.outbox в
+// этом процессе не собираются, а Gateway, Tenant, планировщик, решения о
+// доступе и hook конвейера вызывают сервис. Пустое значение возвращает
+// модули в процесс (откат, 13-runbook.md, 4.55).
+func devicesRemote(cfg config.Config) bool { return cfg.Services.Devices != "" }
+
+// errDevicesNeedsKafka — сервис на внутрипроцессной шине не получил бы ни
+// смен статуса организаций, ни команд, а его события привязки — никто.
+var errDevicesNeedsKafka = errors.New("services.devices: выделенному сервису нужна шина Kafka (bus.driver=kafka)")
+
+// DevicesClient — клиент сервиса devices; nil в поле — модули в процессе.
+// Одно соединение на процесс: его берут реестр, порт для Gateway, засев
+// обхода Device Runtime и отзыв сертификатов.
+type DevicesClient struct{ *deviceclient.Client }
+
+// newDevicesClient — соединение с сервисом devices при выделенных модулях.
+func newDevicesClient(cfg config.Config) (DevicesClient, func(), error) {
+	if !devicesRemote(cfg) {
+		return DevicesClient{}, func() {}, nil
 	}
-	return deviceapp.New(pool, devicerepo.NewDeviceRepo(), nil), nil
+	if cfg.Bus.Driver != kafkaDriver {
+		return DevicesClient{}, nil, errDevicesNeedsKafka
+	}
+	c, closeConn, err := deviceclient.Dial(cfg.Services.Devices, cfg.GRPC)
+	if err != nil {
+		return DevicesClient{}, nil, err
+	}
+	return DevicesClient{c}, closeConn, nil
 }
 
-// newDeviceBinding — привязка устройства по коду (R0.5.2): статус
-// организации и предел устройств — из порта модуля tenant, событие BOUND
-// — в devices.outbox, коды — имитовставкой с ключом crypto.hmac_key
-// (обязателен процессу serve). Отдельно от newDeviceRegistry: модуль
-// tenant сам зависит от реестра устройств (отчёт об использовании), и
-// один провайдер замкнул бы граф Wire в цикл.
-//
-// Неуспешные попытки ограничиваются по устройству (счётчик в
-// devices.device_claims) и по пользователю, организации и адресу
-// (счётчики Redis общего ограничителя частоты, R0.5.3). Здесь же —
-// подписка device.compromised: блокировка устройства, сертификат которого
-// отозван как скомпрометированный (R1.6.2).
+// DeviceLookup — реестр устройств без привязки по коду: разрешение
+// устройства для конвейера приёма и hook брокера, перечень устройств
+// площадки для модуля tenant (FR-59), карточка для правил и
+// принадлежность устройств для встроенной реализации решений о доступе
+// (R0.5.2). Свой тип: Wire различает компоненты по типу, а полный порт
+// (newDevices) зависит от модуля tenant.
+type DeviceLookup struct {
+	deviceport.DeviceRegistry
+	// Locator — принадлежность устройства площадке (authz.Locators).
+	Locator authz.ResourceLocator
+}
+
+// newDeviceRegistry — модуль device/identity (R0.3.2) без привязки по
+// коду (identityassembly.Registry): здесь же регистрируется публикатор
+// исходящей таблицы devices.outbox — события привязки, и записанные
+// служебной подкомандой alveola device register, передаёт подписчикам
+// шина этого процесса. При выделенном модуле — клиент сервиса devices.
+func newDeviceRegistry(pool *pg.Pool, bus EventBus, client DevicesClient) (DeviceLookup, error) {
+	if client.Client != nil {
+		return DeviceLookup{DeviceRegistry: client.Client, Locator: client.Locator()}, nil
+	}
+	svc, err := identityassembly.Registry(pool, bus)
+	if err != nil {
+		return DeviceLookup{}, err
+	}
+	return DeviceLookup{DeviceRegistry: svc, Locator: svc.Locator()}, nil
+}
+
+// newDeviceBinding — привязка устройства по коду (R0.5.2;
+// identityassembly.Binding): статус организации, предел устройств и
+// площадка — из порта модуля tenant, коды — имитовставкой с ключом
+// crypto.hmac_key (обязателен процессу serve), попытки — общим
+// ограничителем частоты (R0.5.3), подписка device.compromised (R1.6.2).
+// Отдельно от newDeviceRegistry: модуль tenant сам зависит от реестра
+// устройств (перечень площадки), и один провайдер замкнул бы граф Wire в
+// цикл. nil — модуль выделен в сервис devices.
 func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus EventBus, tenants tenantport.Tenant,
 	limiter *ratelimit.Limiter, clk clock.Clock, logger *slog.Logger) (*binding.Manager, error) {
-	mac, err := crypto.MACFromConfig(cfg.Crypto)
-	if err != nil {
-		return nil, err
+	if devicesRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	events, err := bus.Publisher(devicesOutbox)
-	if err != nil {
-		return nil, err
+	return identityassembly.Binding(cfg, pool, bus, tenants, limiter, clk, logger)
+}
+
+// newBoundDevices — привязанные устройства для засева индекса обхода
+// Device Runtime (R2.5.5, И-8 у владельца схемы devices): модуль в
+// процессе или клиент сервиса devices.
+func newBoundDevices(pool *pg.Pool, client DevicesClient) deviceport.BoundDevices {
+	if client.Client != nil {
+		return client.Client
 	}
-	// Отношения движка авторизации (R1.3.2) — в ту же таблицу; публикует их
-	// не шина, а отдельный процесс alveola outbox-publisher device.
-	relations, err := relation.NewWriter(devicesOutbox, clk)
-	if err != nil {
-		return nil, err
-	}
-	repo := devicerepo.NewDeviceRepo()
-	attempts := claim.New(pool, repo, limiter, clk, logger)
-	m := binding.New(pool, repo, tenants, events, relations, mac, attempts, clk)
-	// Отзыв сертификата с причиной COMPROMISED блокирует устройство
-	// (R1.6.2, T-18c).
-	if err := bus.Subscribe(devicebus.NewCompromised(m).Subscription()); err != nil {
-		return nil, err
-	}
-	return m, nil
+	return identityassembly.Bound(pool)
 }
 
 // runtimeOutbox — исходящая таблица модуля device/runtime
@@ -836,12 +870,13 @@ type DeviceRuntime = runtimeassembly.Loops
 // (R2.5.4), подписки на привязки и отзывы сертификатов. nil — модуль
 // выделен в сервис.
 func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus EventBus, rdb redis.UniversalClient,
-	store *runtimecache.RedisStatusStore, cmds *commands.Service, clk clock.Clock, tel *otel.Telemetry) (*DeviceRuntime, error) {
+	store *runtimecache.RedisStatusStore, cmds *commands.Service, bound deviceport.BoundDevices, clk clock.Clock,
+	tel *otel.Telemetry) (*DeviceRuntime, error) {
 	if runtimeRemote(cfg) {
 		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
 	return runtimeassembly.NewLoops(runtimeassembly.Deps{Config: cfg, Pool: pool, Bus: bus, Redis: rdb, Store: store,
-		Commands: cmds, Clock: clk, Telemetry: tel, ClientID: "alveola/" + version})
+		Commands: cmds, Bound: bound, Clock: clk, Telemetry: tel, ClientID: "alveola/" + version})
 }
 
 // newRuntimeCommands — команды устройствам модуля device/runtime (R1.2.3;
@@ -856,13 +891,13 @@ func newRuntimeCommands(cfg config.Config, pool *pg.Pool, bus EventBus, store *r
 
 // newDeviceCommands — подписчик device.command.changed модуля
 // device/identity (R1.2.3): запрошенный и подтверждённый интервал в
-// карточке устройства. Подписка регистрируется до запуска шины.
-func newDeviceCommands(pool *pg.Pool, bus EventBus) (*devicebus.Commands, error) {
-	c := devicebus.NewCommands(interval.New(pool, devicerepo.NewDeviceRepo()))
-	if err := bus.Subscribe(c.Subscription()); err != nil {
-		return nil, err
+// карточке устройства. Подписка регистрируется до запуска шины; nil —
+// модуль выделен в сервис devices (R2.5.5).
+func newDeviceCommands(cfg config.Config, pool *pg.Pool, bus EventBus) (*devicebus.Commands, error) {
+	if devicesRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	return c, nil
+	return identityassembly.Commands(pool, bus)
 }
 
 // newDeviceRuntimePort — порт Device Runtime для Gateway и планировщика:
@@ -890,15 +925,31 @@ func newRateLimiter(rdb redis.UniversalClient, clk clock.Clock) *ratelimit.Limit
 // привязка по коду, карточка и перечень устройств; поиск по серийному
 // номеру для консоли поддержки (R1.4.4) — реестр, сертификат (порт Device
 // Provisioning; выпуск выключен — без сертификата), организация и отказы
-// обработки из очереди неразобранных (роль alveola_dlq_reader).
+// обработки из очереди неразобранных (роль alveola_dlq_reader). При
+// выделенном модуле — клиент сервиса devices (R2.5.5).
 func newDevices(pool *pg.Pool, b *binding.Manager, tenants tenantport.Tenant, provisioning Provisioning,
-	dlq *msgbus.FailedMessages, clk clock.Clock) deviceport.DeviceRegistry {
-	repo := devicerepo.NewDeviceRepo()
+	dlq *msgbus.FailedMessages, client DevicesClient, clk clock.Clock) deviceport.DeviceRegistry {
+	if client.Client != nil {
+		return client.Client
+	}
 	var certs devicediagnostics.Certificates
 	if provisioning.Port != nil {
 		certs = provisioning.Port
 	}
-	return deviceapp.New(pool, repo, b, deviceapp.WithDiagnostics(devicediagnostics.New(pool, repo, certs, dlq, tenants, clk)))
+	return identityassembly.Devices(pool, b, tenants, certs, dlq, clk)
+}
+
+// newCertificateRevoker — отзыв сертификата по запросу организации для
+// Gateway (R1.6.2): модуль выпуска в процессе либо сервис devices
+// (R2.5.5); nil — точка входа устройств выключена.
+func newCertificateRevoker(provisioning Provisioning, client DevicesClient) httpin.CertificateRevoker {
+	if client.Client != nil {
+		return client.NewProvisioning()
+	}
+	if provisioning.Port == nil {
+		return nil
+	}
+	return provisioning.Port
 }
 
 // ingestionOutbox — исходящая таблица конвейера приёма
@@ -942,7 +993,7 @@ func newIngestionCache(cfg config.Config, shared *ingestioncache.Resolutions) (I
 // hook брокера (R0.6.1), чтобы оба решали по одному разрешению. Кэш
 // разрешения — Redis с номером привязки (R0.6.3) и, на шине Kafka,
 // процессный уровень (R2.5.3); их инвалидацию регистрирует newIngestion.
-func newIngestionValidator(devices *deviceapp.Service, c IngestionCache,
+func newIngestionValidator(devices DeviceLookup, c IngestionCache,
 	tel *otel.Telemetry) (*validate.Validator, error) {
 	return ingestionassembly.Validator(devices, c.Cache, tel)
 }
@@ -1164,11 +1215,13 @@ func newNotificationPort(cfg config.Config, pool *pg.Pool, ch *notificationchann
 // устройства — для сервисов monitoring и device-runtime; контракт
 // Monitoring — только пока модуль в процессе (иначе его обслуживает
 // сервис, а монолит лишь клиент).
-func newGRPCServer(cfg config.Config, tenants tenantport.Tenant, devices *deviceapp.Service,
-	rules monitoringport.MonitoringRules, logger *slog.Logger) GRPCServer {
+func newGRPCServer(cfg config.Config, tenants tenantport.Tenant, devices deviceport.DeviceRegistry,
+	bound deviceport.BoundDevices, rules monitoringport.MonitoringRules, logger *slog.Logger) GRPCServer {
 	s := grpcx.NewServer(cfg.GRPC, logger, grpcx.WithoutTenant(devicegrpc.SystemMethods...))
 	tenantgrpc.New(tenants).Register(s.Registrar())
-	devicegrpc.New(devices).Register(s.Registrar())
+	if !devicesRemote(cfg) {
+		devicegrpc.New(devices, bound).Register(s.Registrar())
+	}
 	if !monitoringRemote(cfg) {
 		monitoringgrpc.New(rules).Register(s.Registrar())
 	}

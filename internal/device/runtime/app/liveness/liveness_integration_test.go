@@ -18,7 +18,6 @@ import (
 
 	"alveola/internal/device/runtime/adapter/bus"
 	"alveola/internal/device/runtime/adapter/cache"
-	"alveola/internal/device/runtime/adapter/repo"
 	"alveola/internal/device/runtime/app/liveness"
 	"alveola/internal/device/runtime/domain"
 	"alveola/internal/platform/clock"
@@ -43,6 +42,7 @@ type env struct {
 	store   *cache.RedisStatusStore
 	pool    *pg.Pool
 	prod    *bus.StatusChangeProducer
+	bound   boundLister
 }
 
 // newEnv — база с фикстурой двух организаций (у каждой одно привязанное
@@ -65,11 +65,33 @@ func newEnv(t *testing.T) *env {
 	require.NoError(t, err)
 	store := cache.New(rdb)
 	producer := bus.NewStatusChangeProducer(pool, events)
+	lister, err := pgx.Connect(t.Context(), db.AdminDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, lister.Close(context.Background())) })
 	return &env{
 		tenants: tenants, admin: admin, rdb: rdb, clock: clk, store: store, pool: pool, prod: producer,
 		tracker: liveness.NewTracker(store, producer, clk, nil),
-		sweeper: liveness.NewSweeper(store, producer, pool, repo.BoundDevices{}, clk, nil),
+		bound:   boundLister{lister},
+		sweeper: liveness.NewSweeper(store, producer, boundLister{lister}, clk, nil),
 	}
+}
+
+// boundLister — привязанные устройства, как их отдаёт порт Device
+// Identity (ListBoundDevices, R2.5.5): засев обхода читает их не из
+// схемы devices, а у владельца схемы; тесту модуля runtime достаточно
+// той же выборки.
+type boundLister struct{ conn *pgx.Conn }
+
+func (l boundLister) ListBound(ctx context.Context) ([]domain.DeviceRef, error) {
+	rows, err := l.conn.Query(ctx, `SELECT device_id, tenant_id, coalesce(site_id, '00000000-0000-0000-0000-000000000000')
+		FROM devices.devices WHERE status = 'BOUND' ORDER BY device_id`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (domain.DeviceRef, error) {
+		var ref domain.DeviceRef
+		return ref, r.Scan(&ref.DeviceID, &ref.TenantID, &ref.SiteID)
+	})
 }
 
 // event — событие device.status.changed из runtime.outbox.
@@ -433,7 +455,7 @@ func TestCoordinator_TwoReplicasSplitShards(t *testing.T) {
 	ca := liveness.NewCoordinator(lease, "replica-a", e.clock, nil)
 	cb := liveness.NewCoordinator(lease, "replica-b", e.clock, nil)
 	e.sweeper.WithCoordinator(ca)
-	sb := liveness.NewSweeper(e.store, e.prod, e.pool, repo.BoundDevices{}, e.clock, nil).WithCoordinator(cb)
+	sb := liveness.NewSweeper(e.store, e.prod, e.bound, e.clock, nil).WithCoordinator(cb)
 
 	_, err := e.sweeper.SweepOnce(ctx) // засев; в составе одна реплика
 	require.NoError(t, err)

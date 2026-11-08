@@ -23,6 +23,7 @@ type Tenants interface {
 	ListMembers(ctx context.Context, req port.ListMembersRequest) (port.ListMembersResponse, error)
 	GetTenant(ctx context.Context, req port.GetTenantRequest) (port.GetTenantResponse, error)
 	GetPlanLimits(ctx context.Context, req port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error)
+	GetSite(ctx context.Context, req port.GetSiteRequest) (port.GetSiteResponse, error)
 }
 
 // Server — реализация контракта поверх порта.
@@ -63,6 +64,24 @@ func (s *Server) GetPlanLimits(ctx context.Context, in *v1.GetPlanLimitsRequest)
 				HistoryRetentionDays: r.HistoryRetentionDays, AvailableChannels: Channels.WireAll(r.AvailableChannels),
 				SmsQuotaPerMonth: r.SMSQuotaPerMonth, LimitsOverridden: r.LimitsOverridden,
 				OverrideExpiresAt: grpcx.Timestamp(r.OverrideExpiresAt)}
+		})
+}
+
+// GetSite — RPC: проверка площадки при записи ссылки на неё (сервис
+// devices, R2.5.5). Число устройств площадки — из проекции модуля, без
+// обратного вызова Device Identity.
+func (s *Server) GetSite(ctx context.Context, in *v1.GetSiteRequest) (*v1.GetSiteResponse, error) {
+	return grpcx.Handle(ctx, in, func(in *v1.GetSiteRequest) (port.GetSiteRequest, error) {
+		var out port.GetSiteRequest
+		err := grpcx.ParseIDs(grpcx.IDField{Value: in.GetTenantId(), Into: &out.TenantID},
+			grpcx.IDField{Value: in.GetSiteId(), Into: &out.SiteID})
+		return out, err
+	}, func(r port.GetSiteRequest) uuid.UUID { return r.TenantID }, s.tenants.GetSite,
+		func(r port.GetSiteResponse) *v1.GetSiteResponse {
+			st := r.Site
+			return &v1.GetSiteResponse{Site: &v1.Site{SiteId: grpcx.IDString(st.SiteID), TenantId: grpcx.IDString(st.TenantID),
+				Name: st.Name, Description: st.Description, DeviceCount: st.DeviceCount,
+				CreatedAt: grpcx.Timestamp(st.CreatedAt), Etag: st.ETag}}
 		})
 }
 

@@ -41,7 +41,9 @@
 # Переменные:
 #   ALVEOLA            команда запуска alveola в окружении
 #                      (kubectl -n gateway exec -i deploy/alveola -- /alveola;
-#                      в prod — слот: deploy/alveola-blue или -green)
+#                      в prod — слот: deploy/alveola-blue или -green; при
+#                      выделенном сервисе devices, R2.5.5 — kubectl -n devices
+#                      exec -i svc/devices -c devices -- /service)
 #   RELEASE_DIR        каталог выпуска (R1.0.3, раздел 4.5): app-signed.bin,
 #                      digests.txt (дайджесты ключей 0 и 1 — выжжены в
 #                      устройствах партии при подготовке)

@@ -21,6 +21,8 @@ import (
 )
 
 type fake struct {
+	port.DeviceRegistry
+
 	resolved port.ResolveDeviceResponse
 	devices  port.ListDevicesResponse
 	batch    port.ResolveDevicesRequest
@@ -60,7 +62,7 @@ func dial(t *testing.T, f *fake) *grpcclient.Client {
 	t.Helper()
 	cfg := config.GRPC{Addr: "127.0.0.1:0", ShutdownTimeout: time.Second, CallTimeout: 5 * time.Second}
 	s := grpcx.NewServer(cfg, slog.New(slog.DiscardHandler), grpcx.WithoutTenant(grpcin.SystemMethods...))
-	grpcin.New(f).Register(s.Registrar())
+	grpcin.New(f, nil).Register(s.Registrar())
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go func() { _ = s.Serve(ctx) }() //nolint:errcheck // отмена контекста теста
@@ -136,7 +138,7 @@ func TestListDevices_NeedsTenantHeader(t *testing.T) {
 	t.Parallel()
 	cfg := config.GRPC{Addr: "127.0.0.1:0", ShutdownTimeout: time.Second, CallTimeout: 5 * time.Second}
 	s := grpcx.NewServer(cfg, slog.New(slog.DiscardHandler), grpcx.WithoutTenant(grpcin.SystemMethods...))
-	grpcin.New(&fake{}).Register(s.Registrar())
+	grpcin.New(&fake{}, nil).Register(s.Registrar())
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go func() { _ = s.Serve(ctx) }() //nolint:errcheck // отмена контекста теста

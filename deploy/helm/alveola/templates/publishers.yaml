@@ -90,8 +90,10 @@ spec:
             # (тот же config, что у serve: адрес возврата BFF требует
             # секрет клиента). Секрет приложения alveola-app публикатору не
             # выдаётся.
+            # Публикатор devices.outbox при выделенных модулях устройств —
+            # пользователем сервиса devices (secrets.devicePublisher, R2.5.5).
             - secretRef:
-                name: {{ $root.Values.secrets.publisher }}
+                name: {{ if and (eq $kind "device") $root.Values.secrets.devicePublisher }}{{ $root.Values.secrets.devicePublisher }}{{ else }}{{ $root.Values.secrets.publisher }}{{ end }}
           livenessProbe:
             httpGet:
               path: /healthz

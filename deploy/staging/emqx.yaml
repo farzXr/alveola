@@ -85,13 +85,14 @@ spec:
             - name: EMQX_DASHBOARD__DEFAULT_PASSWORD
               valueFrom:
                 secretKeyRef: {name: emqx, key: dashboard-password}
-            # Авторизационный hook приложения (R0.6.1): служебный слушатель
-            # сервиса alveola (чарт deploy/helm/alveola, порт ops) в
-            # пространстве имён gateway (R2.1.1) — полным именем. Вход
-            # брокера на этот порт разрешает NetworkPolicy чарта
-            # (networkPolicy.brokerHookFrom).
+            # Авторизационный hook (R0.6.1): служебный слушатель сервиса
+            # devices (R2.5.5, deploy/helm/devices, порт ops) в том же
+            # пространстве имён; вход брокера на этот порт разрешает
+            # opsPlaintextFrom чарта. Откат модулей устройств в монолит
+            # (services.devices пуст) возвращает сюда
+            # http://alveola.gateway.svc:9090/broker/authz.
             - name: EMQX_AUTHORIZATION__SOURCES__1__URL
-              value: http://alveola.gateway.svc:9090/broker/authz
+              value: http://devices.devices.svc:9090/broker/authz
             # Вебхук присутствия (R1.2.5): служебный слушатель сервиса
             # Device Runtime (R2.5.4, deploy/helm/device-runtime) в том же
             # пространстве имён, POST /broker/presence; путь задан действием
@@ -263,9 +264,10 @@ spec:
 # список по адресу из сертификата и сверяет его с IDP. С переносом
 # приложения в gateway короткое имя из devices не разрешалось бы, а смена
 # адреса развела бы CDP прежних сертификатов и IDP нового списка. Поэтому
-# адрес не меняется, а имя alveola здесь — псевдоним (CNAME) сервиса
-# приложения; сетевая политика брокера пускает его к подам приложения
-# (allow-emqx-egress).
+# адрес не меняется, а имя alveola здесь — псевдоним (CNAME) сервиса,
+# который раздаёт список: с R2.5.5 — сервиса devices (модуль выпуска), при
+# откате в монолит — alveola.gateway.svc.cluster.local. Сетевая политика
+# брокера пускает его к подам обоих (allow-emqx-egress).
 apiVersion: v1
 kind: Service
 metadata:
@@ -276,4 +278,4 @@ metadata:
     app.kubernetes.io/component: crl-alias
 spec:
   type: ExternalName
-  externalName: alveola.gateway.svc.cluster.local
+  externalName: devices.devices.svc.cluster.local

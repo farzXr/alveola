@@ -16,11 +16,12 @@ import (
 	"alveola/internal/platform/pg"
 )
 
-// Шаг 13 для сервисов Monitoring & Rules и Device Runtime (R2.5.4): права
+// Шаг 13 для сервисов Monitoring & Rules и Device Runtime (R2.5.4) и
+// сервиса devices (R2.5.5): права
 // пользователя сервиса — только своя схема, журнал доставок своих
 // потребителей и служебные роли своей строки реестра (публикатор, удаление
-// данных организации, запись отказа; у Device Runtime — засев индекса
-// обхода И-8). Шаблон тот же, что у Telemetry Ingestion (шаг 13), но схема
+// данных организации, запись отказа; у Device Runtime — засев отметок
+// команд И-22). Шаблон тот же, что у Telemetry Ingestion (шаг 13), но схема
 // модуля переходит к сервису целиком.
 
 // serviceUser — пользователь выделенного сервиса со схемой.
@@ -40,7 +41,16 @@ var schemaServiceUsers = []serviceUser{
 		set: []pg.SystemRole{pg.RoleRulesPublisher, pg.RoleRulesEraser, pg.RoleDLQWriter}},
 	{user: pg.RuntimeUser, schema: "runtime", group: pg.RuntimeGroup, consumer: "runtime.",
 		dsn: func(e *env) string { return e.db.RuntimeDSN },
-		set: []pg.SystemRole{pg.RoleRuntimePublisher, pg.RoleRuntimeEraser, pg.RoleDLQWriter, pg.RoleLivenessSeeder}},
+		set: []pg.SystemRole{pg.RoleRuntimePublisher, pg.RoleRuntimeEraser, pg.RoleDLQWriter, pg.RoleRuntimeSeeder}},
+	// Сервис devices (R2.5.5): Device Identity и Device Provisioning —
+	// публикатор devices.outbox (И-23) и служебные роли модулей: привязка
+	// (И-1), служебные функции (И-2), проверка устройства для hook брокера
+	// (И-4), привязанные устройства (И-8), выпуск (И-10), отказы обработки
+	// в консоли поддержки (И-7, И-11).
+	{user: pg.DevicesUser, schema: "devices", group: pg.DevicesGroup, consumer: "device.",
+		dsn: func(e *env) string { return e.db.DevicesDSN },
+		set: []pg.SystemRole{pg.RoleDevicesPublisher, pg.RoleBinder, pg.RolePlatformAdmin, pg.RoleValidator,
+			pg.RoleLivenessSeeder, pg.RoleProvisioner, pg.RoleDLQWriter, pg.RoleDLQReader}},
 }
 
 func schemaUserConn(t *testing.T, dsn string) *pgx.Conn {
@@ -105,6 +115,9 @@ func TestStep14_ServiceUserHasOnlyItsSchema(t *testing.T) {
 			`SELECT count(*) FROM notifications.contact_channels`,
 			`SELECT count(*) FROM ingestion.outbox`,
 		} {
+			if strings.Contains(stmt, " "+u.schema+".") {
+				continue
+			}
 			_, err := conn.Exec(t.Context(), stmt)
 			assert.Equal(t, "42501", pgCode(err), "%s: %s", u.user, stmt)
 		}
@@ -157,7 +170,24 @@ func TestStep14_SchemaBelongsToGroup(t *testing.T) {
 		require.NoError(t, err)
 		noGrant, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		require.NoError(t, err)
-		assert.Empty(t, noGrant, "%s: таблица схемы без прав группы", u.schema)
+		// Таблица без прав группы допустима, только если до неё доходит
+		// служебная роль сервиса (devices: коды привязки, сертификаты,
+		// прошивка — только через И-1, роль выпуска, R2.5.5): иначе сервису
+		// таблица недоступна вовсе.
+		var orphans []string
+		for _, table := range noGrant {
+			reachable := false
+			for _, role := range u.set {
+				var ok bool
+				require.NoError(t, e.admin.QueryRow(ctx, `SELECT has_table_privilege($1, $2, 'SELECT, INSERT, UPDATE, DELETE')`,
+					string(role), u.schema+"."+table).Scan(&ok))
+				reachable = reachable || ok
+			}
+			if !reachable {
+				orphans = append(orphans, table)
+			}
+		}
+		assert.Empty(t, orphans, "%s: таблица схемы без прав группы и служебных ролей сервиса", u.schema)
 
 		rows, err = e.admin.Query(ctx, `
 			SELECT p.oid::regprocedure::text FROM pg_proc p

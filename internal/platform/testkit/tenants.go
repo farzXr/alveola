@@ -165,6 +165,13 @@ func seedTenant(ctx context.Context, conn *pgx.Conn, tenant *Tenant) (err error)
 		return err
 	}
 	tenant.DeviceIDs = append(tenant.DeviceIDs, deviceID)
+	// Проекция закреплённых устройств (R2.5.5) — как после засева
+	// миграцией 2079907: отчёт об использовании считает по ней.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO tenants.device_usage (tenant_id, device_id, bound, generation, changed_at)
+		VALUES ($1, $2, true, 1, now())`, tenant.ID, deviceID); err != nil {
+		return err
+	}
 
 	// Площадка (R1.3.5) — пустая: устройство фикстуры остаётся
 	// нераспределённым, как после служебной регистрации.

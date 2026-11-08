@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"alveola/internal/device/runtime/domain"
 )
@@ -94,10 +93,9 @@ type Producer interface {
 }
 
 // BoundLister — привязанные устройства всех организаций для засева
-// (исходящий порт; реализация — internal/device/runtime/adapter/repo;
-// 10f/13, BoundDeviceLister; строка И-8 реестра).
+// (исходящий порт; реализация — internal/device/runtime/adapter/registry
+// поверх порта Device Identity, R2.5.5; 10f/13, BoundDeviceLister).
 type BoundLister interface {
-	// ListBound читает привязанные устройства в транзакции под ролью
-	// alveola_liveness_seeder.
-	ListBound(ctx context.Context, tx pgx.Tx) ([]domain.DeviceRef, error)
+	// ListBound — все привязанные устройства.
+	ListBound(ctx context.Context) ([]domain.DeviceRef, error)
 }

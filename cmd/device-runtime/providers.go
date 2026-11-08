@@ -71,8 +71,9 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 	return c, func() { _ = c.Close() } //nolint:errcheck // закрытие при остановке процесса
 }
 
-// newDevices — Device Identity по gRPC: принадлежность устройства команды.
-// В готовность не входит.
+// newDevices — Device Identity по gRPC: принадлежность устройства команды
+// и привязанные устройства для засева индекса обхода (R2.5.5, И-8 у
+// владельца схемы devices). В готовность не входит.
 func newDevices(cfg config.Config) (*devicegrpc.Client, func(), error) {
 	if cfg.Services.Devices == "" {
 		return nil, nil, errNoDevices
@@ -113,12 +114,13 @@ func newCommands(cfg config.Config, pool *pg.Pool, bus *kafka.Bus, store *runtim
 	return runtimeassembly.Commands(cfg, pool, bus, store, rdb, devices, clk, logger)
 }
 
-// newLoops — циклы модуля, те же, что у монолита.
+// newLoops — циклы модуля, те же, что у монолита; засев обхода — через
+// порт Device Identity.
 func newLoops(cfg config.Config, pool *pg.Pool, bus *kafka.Bus, rdb redis.UniversalClient,
-	store *runtimecache.RedisStatusStore, cmds *commands.Service, clk clock.Clock,
+	store *runtimecache.RedisStatusStore, cmds *commands.Service, devices *devicegrpc.Client, clk clock.Clock,
 	tel *otel.Telemetry) (*runtimeassembly.Loops, error) {
 	return runtimeassembly.NewLoops(runtimeassembly.Deps{Config: cfg, Pool: pool, Bus: bus, Redis: rdb, Store: store,
-		Commands: cmds, Clock: clk, Telemetry: tel, ClientID: "device-runtime/" + version})
+		Commands: cmds, Bound: devices, Clock: clk, Telemetry: tel, ClientID: "device-runtime/" + version})
 }
 
 // newWorkers — шина и циклы модуля. Подписки зарегистрированы к этому

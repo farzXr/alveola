@@ -45,11 +45,18 @@ type Relations interface {
 	BindDevice(ctx context.Context, tx pgx.Tx, tenantID, deviceID uuid.UUID) error
 }
 
+// Tenants — часть порта модуля tenant, нужная регистрации: модуль в
+// процессе монолита или его gRPC у сервиса devices (R2.5.5).
+type Tenants interface {
+	GetTenant(ctx context.Context, req tenantport.GetTenantRequest) (tenantport.GetTenantResponse, error)
+	GetPlanLimits(ctx context.Context, req tenantport.GetPlanLimitsRequest) (tenantport.GetPlanLimitsResponse, error)
+}
+
 // Service — служебные записи реестра.
 type Service struct {
 	pool      *pg.Pool
 	repo      Repository
-	tenants   tenantport.Tenant
+	tenants   Tenants
 	events    msgbus.Publisher
 	relations Relations
 	clock     clock.Clock
@@ -59,7 +66,7 @@ type Service struct {
 // организации и срок хранения по её тарифу денормализуются в строку
 // устройства (И-4, Р-7). events — публикатор исходящей таблицы
 // devices.outbox, relations — запись отношений в неё же (R1.3.2).
-func New(pool *pg.Pool, repo Repository, tenants tenantport.Tenant, events msgbus.Publisher, relations Relations,
+func New(pool *pg.Pool, repo Repository, tenants Tenants, events msgbus.Publisher, relations Relations,
 	clk clock.Clock) *Service {
 	return &Service{pool: pool, repo: repo, tenants: tenants, events: events, relations: relations, clock: clk}
 }

@@ -10,7 +10,8 @@ package pg
 // 2079901_notifications_service_user.sql, И-17 —
 // 2079903_ingestion_service_user.sql, И-18 и И-19 —
 // 2079905_rules_service_user.sql, И-20 и И-21 —
-// 2079906_runtime_service_user.sql);
+// 2079906_runtime_service_user.sql, И-22 и И-23 —
+// 2079908_devices_service_user.sql);
 // пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
 // SET TRUE).
 type SystemRole string
@@ -33,7 +34,10 @@ const (
 	RoleTenantScanner SystemRole = "alveola_tenant_scanner"
 	// RoleDLQWriter — И-7: запись в platform.failed_messages.
 	RoleDLQWriter SystemRole = "alveola_dlq_writer"
-	// RoleLivenessSeeder — И-8: засев индекса обхода живости (FR-23).
+	// RoleLivenessSeeder — И-8: привязанные устройства всех организаций —
+	// засев индекса обхода живости (FR-23) через порт Device Identity и
+	// сверка отношений устройств (R1.3.4). С R2.5.5 — только схема
+	// devices: отметки команд засевает И-22.
 	RoleLivenessSeeder SystemRole = "alveola_liveness_seeder"
 	// RoleAuditReader — И-9: чтение журнала аудита поперёк организаций (FR-35).
 	RoleAuditReader SystemRole = "alveola_audit_reader"
@@ -84,9 +88,18 @@ const (
 	// RoleRuntimeEraser — И-21: удаление команд организации в схеме runtime
 	// (FR-47, R2.5.4) — только с контекстом организации.
 	RoleRuntimeEraser SystemRole = "alveola_runtime_eraser"
+	// RoleRuntimeSeeder — И-22: засев отметок недоставленных команд из
+	// runtime.device_commands после утраты хранилища живости (FR-19,
+	// R2.5.5). До R2.5.5 — часть И-8; отделена, чтобы роль чтения
+	// devices.devices не входила в пользователя Device Runtime.
+	RoleRuntimeSeeder SystemRole = "alveola_runtime_seeder"
+	// RoleDevicesPublisher — И-23: аренда и отметка записей devices.outbox
+	// публикатором шины выделенного сервиса devices и публикатором
+	// отношений устройств (R2.5.5).
+	RoleDevicesPublisher SystemRole = "alveola_devices_publisher"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-21.
+// SystemRoles — все роли реестра в порядке строк И-1…И-23.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -109,6 +122,8 @@ var SystemRoles = []SystemRole{
 	RoleRulesEraser,
 	RoleRuntimePublisher,
 	RoleRuntimeEraser,
+	RoleRuntimeSeeder,
+	RoleDevicesPublisher,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики
@@ -128,9 +143,14 @@ const IngestionUser = "alveola_ingestion"
 const MonitoringUser = "alveola_monitoring"
 
 // RuntimeUser — пользователь входа сервиса Device Runtime (R2.5.4): права
-// только на схему runtime (группа alveola_svc_runtime) и засев индекса
-// обхода (И-8).
+// только на схему runtime (группа alveola_svc_runtime) и засев отметок
+// команд (И-22, R2.5.5).
 const RuntimeUser = "alveola_runtime"
+
+// DevicesUser — пользователь входа сервиса devices (R2.5.5): Device
+// Identity и Device Provisioning, права только на схему devices (группа
+// alveola_svc_devices) и роли модулей устройств.
+const DevicesUser = "alveola_devices"
 
 func (r SystemRole) valid() bool {
 	for _, known := range SystemRoles {

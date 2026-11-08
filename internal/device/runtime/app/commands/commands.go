@@ -49,7 +49,7 @@ type Repository interface {
 	// before (uuid.Nil — с начала).
 	List(ctx context.Context, tx pgx.Tx, deviceID, before uuid.UUID, limit int) ([]domain.Command, error)
 	// PendingDevices — устройства с недоставленными командами всех
-	// организаций (засев отметок; роль alveola_liveness_seeder, И-8).
+	// организаций (засев отметок; роль alveola_runtime_seeder, И-22).
 	PendingDevices(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
 	// DeleteTenant удаляет команды организации контекста транзакции (роль
 	// alveola_runtime_eraser, И-21) и возвращает их число.
@@ -446,12 +446,12 @@ func (s *Service) tenantOf(ctx context.Context, id uuid.UUID) (uuid.UUID, error)
 }
 
 // RestoreMarks засевает отметки недоставленных команд из базы — после
-// утраты хранилища состояний (liveness.Sweeper.Seed). И-8
-// tenant-isolation.md: устройства с недоставленными командами всех
-// организаций, три колонки.
+// утраты хранилища состояний (liveness.Sweeper.Seed). И-22
+// tenant-isolation.md (до R2.5.5 — часть И-8): устройства с
+// недоставленными командами всех организаций, три колонки.
 func (s *Service) RestoreMarks(ctx context.Context) error {
 	var ids []uuid.UUID
-	err := s.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) (err error) {
+	err := s.pool.InSystemTx(ctx, pg.RoleRuntimeSeeder, func(tx pgx.Tx) (err error) {
 		ids, err = s.repo.PendingDevices(ctx, tx)
 		return err
 	})

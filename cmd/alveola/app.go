@@ -64,6 +64,9 @@ type App struct {
 	// TenantRuleUsage — подписка модуля tenant на rules.changed: проекция
 	// занятого правилами (R2.5.4); цикл — у шины.
 	TenantRuleUsage *tenantbus.Rules
+	// TenantDeviceUsage — подписка модуля tenant на device.binding.changed:
+	// проекция закреплённых устройств (R2.5.5); цикл — у шины.
+	TenantDeviceUsage *tenantbus.Devices
 	// Notifications — подписка модуля Notifications на alerts.events
 	// (R0.3.6); как и у Monitoring, цикл — у шины.
 	Notifications *notificationbus.Consumer

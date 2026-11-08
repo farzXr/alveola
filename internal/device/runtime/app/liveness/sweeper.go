@@ -7,12 +7,10 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"go.opentelemetry.io/otel/metric"
 
 	"alveola/internal/device/runtime/domain"
 	"alveola/internal/platform/clock"
-	"alveola/internal/platform/pg"
 )
 
 // claimBatch — устройств за одну операцию отбора шарда (10h/04,
@@ -29,7 +27,6 @@ const claimBatch = 500
 type Sweeper struct {
 	store     Store
 	producer  Producer
-	pool      *pg.Pool
 	lister    BoundLister
 	clock     clock.Clock
 	interval  time.Duration
@@ -75,13 +72,14 @@ func (s *Sweeper) WithMetrics(mp metric.MeterProvider) (*Sweeper, error) {
 // живут в том же хранилище и утрачиваются вместе с ним.
 func (s *Sweeper) OnSeed(f func(context.Context) error) { s.afterSeed = f }
 
-// NewSweeper возвращает обход. pool и lister — засев индекса из реестра
-// под ролью alveola_liveness_seeder (И-8).
-func NewSweeper(store Store, producer Producer, pool *pg.Pool, lister BoundLister, clk clock.Clock, logger *slog.Logger) *Sweeper {
+// NewSweeper возвращает обход. lister — засев индекса привязанными
+// устройствами реестра: порт Device Identity (R2.5.5, И-8 — у владельца
+// схемы devices).
+func NewSweeper(store Store, producer Producer, lister BoundLister, clk clock.Clock, logger *slog.Logger) *Sweeper {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Sweeper{store: store, producer: producer, pool: pool, lister: lister, clock: clk,
+	return &Sweeper{store: store, producer: producer, lister: lister, clock: clk,
 		interval: domain.SweepInterval, logger: logger}
 }
 
@@ -192,13 +190,9 @@ func (s *Sweeper) SweepOnce(ctx context.Context) (int, error) {
 // отметиться, засев сам не порождает тревог по всему парку) и отмечает
 // засев. Возвращает число новых записей.
 func (s *Sweeper) Seed(ctx context.Context) (int, error) {
-	var refs []domain.DeviceRef
-	// И-8 tenant-isolation.md: засев индекса обхода — привязанные
-	// устройства всех организаций, четыре колонки.
-	err := s.pool.InSystemTx(ctx, pg.RoleLivenessSeeder, func(tx pgx.Tx) (err error) {
-		refs, err = s.lister.ListBound(ctx, tx)
-		return err
-	})
+	// Привязанные устройства всех организаций — у Device Identity через
+	// порт (R2.5.5): роль И-8 у владельца схемы devices, а не здесь.
+	refs, err := s.lister.ListBound(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("runtime: привязанные устройства для засева: %w", err)
 	}

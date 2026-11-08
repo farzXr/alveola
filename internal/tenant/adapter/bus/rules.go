@@ -1,5 +1,6 @@
-// Package bus — подписки модуля Tenant Management на события шины (R2.5.4):
-// проекция правил по rules.changed.
+// Package bus — подписки модуля Tenant Management на события шины: проекция
+// правил по rules.changed (R2.5.4) и устройств по device.binding.changed
+// (R2.5.5).
 package bus
 
 import (

@@ -13,11 +13,13 @@ import (
 	"github.com/redis/go-redis/v9"
 	"golang.org/x/sync/errgroup"
 
+	deviceport "alveola/internal/device/identity/port"
 	runtimebroker "alveola/internal/device/runtime/adapter/broker"
 	runtimebus "alveola/internal/device/runtime/adapter/bus"
 	runtimecache "alveola/internal/device/runtime/adapter/cache"
 	"alveola/internal/device/runtime/adapter/heartbeats"
 	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
+	"alveola/internal/device/runtime/adapter/registry"
 	runtimerepo "alveola/internal/device/runtime/adapter/repo"
 	runtimeapp "alveola/internal/device/runtime/app"
 	"alveola/internal/device/runtime/app/commands"
@@ -111,12 +113,16 @@ func (r *Loops) Run(ctx context.Context) error {
 
 // Deps — зависимости циклов модуля.
 type Deps struct {
-	Config    config.Config
-	Pool      *pg.Pool
-	Bus       Bus
-	Redis     redis.UniversalClient
-	Store     *runtimecache.RedisStatusStore
-	Commands  *commands.Service
+	Config   config.Config
+	Pool     *pg.Pool
+	Bus      Bus
+	Redis    redis.UniversalClient
+	Store    *runtimecache.RedisStatusStore
+	Commands *commands.Service
+	// Bound — привязанные устройства для засева индекса обхода: порт
+	// Device Identity (R2.5.5; в процессе — модуль, в сервисе — клиент
+	// gRPC).
+	Bound     deviceport.BoundDevices
 	Clock     clock.Clock
 	Telemetry *otel.Telemetry
 	// ClientID — имя клиента Kafka процесса (alveola/<версия>,
@@ -125,7 +131,7 @@ type Deps struct {
 }
 
 // NewLoops собирает циклы (R0.5.5): индекс присутствия в Redis, обход раз
-// в 5 с с засевом из реестра (И-8), device.status.changed через
+// в 5 с с засевом из реестра через порт Device Identity (R2.5.5), device.status.changed через
 // runtime.outbox, подписки на привязки и отзывы сертификатов (R1.6.2) до
 // запуска шины, гистограмма задержки обнаружения потери связи (R1.7.3).
 //
@@ -165,7 +171,7 @@ func NewLoops(d Deps) (*Loops, error) {
 	if err := coord.WithMetrics(d.Telemetry.MeterProvider); err != nil {
 		return nil, err
 	}
-	sweeper, err := liveness.NewSweeper(d.Store, producer, d.Pool, runtimerepo.BoundDevices{}, d.Clock, logger).
+	sweeper, err := liveness.NewSweeper(d.Store, producer, registry.New(d.Bound), d.Clock, logger).
 		WithCoordinator(coord).WithMetrics(d.Telemetry.MeterProvider)
 	if err != nil {
 		return nil, err

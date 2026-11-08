@@ -1,9 +1,11 @@
-// Package grpcin — сервер alveola.deviceidentity.v1.DeviceRegistryService
-// поверх порта модуля (R2.5.3). Только то, что нужно уже выделенным
-// сервисам: разрешение устройства конвейеру приёма, перечень устройств
-// сервису агрегации, карточка устройства сервисам Monitoring и Device
-// Runtime (R2.5.4); остальные методы — UNIMPLEMENTED до выделения Device
-// Identity (R2.5.5).
+// Package grpcin — серверы alveola.deviceidentity.v1.DeviceRegistryService
+// и DeviceProvisioningService поверх портов модулей Device Identity и
+// Device Provisioning (R2.5.3–R2.5.5). Реестр — все методы порта и
+// перечень привязанных устройств для засева индекса обхода Device Runtime
+// (ListBoundDevices); выпуск — отзыв, состояние сертификата и перевыпуск
+// кода привязки. Выпуск и ротация сертификата устройством — только на
+// точке входа устройств сервиса devices (mTLS, R1.1.2): по gRPC их не
+// вызывает никто.
 package grpcin
 
 import (
@@ -19,32 +21,42 @@ import (
 	"alveola/internal/platform/grpcx"
 )
 
-// Devices — используемая часть порта.
+// Devices — порт реестра (deviceport.DeviceRegistry).
 type Devices interface {
-	ResolveDevice(ctx context.Context, req port.ResolveDeviceRequest) (port.ResolveDeviceResponse, error)
-	ResolveDevices(ctx context.Context, req port.ResolveDevicesRequest) (port.ResolveDevicesResponse, error)
-	ListDevices(ctx context.Context, req port.ListDevicesRequest) (port.ListDevicesResponse, error)
-	GetDevice(ctx context.Context, req port.GetDeviceRequest) (port.GetDeviceResponse, error)
+	port.DeviceRegistry
 }
 
-// Server — реализация контракта поверх порта.
+// Server — реализация контракта реестра поверх порта.
 type Server struct {
 	v1.UnimplementedDeviceRegistryServiceServer
 
 	devices Devices
+	bound   port.BoundDevices
 }
 
-// New собирает сервер.
-func New(devices Devices) *Server { return &Server{devices: devices} }
+// New собирает сервер. bound — перечень привязанных устройств для засева
+// индекса обхода; nil — ListBoundDevices не обслуживается (UNIMPLEMENTED).
+func New(devices Devices, bound port.BoundDevices) *Server {
+	return &Server{devices: devices, bound: bound}
+}
 
 // Register регистрирует сервер в общем gRPC-сервере процесса.
 func (s *Server) Register(r grpc.ServiceRegistrar) { v1.RegisterDeviceRegistryServiceServer(r, s) }
 
-// SystemMethods — методы без x-tenant-id (grpcx.WithoutTenant): организацию
-// устройства здесь и определяют (строка И-4 реестра служебных доступов).
+func method(service, name string) string { return "/" + service + "/" + name }
+
+// SystemMethods — методы без x-tenant-id (grpcx.WithoutTenant):
+// организацию устройства здесь и определяют (строка И-4 реестра служебных
+// доступов), операции консоли поддержки — сотрудник платформы вне
+// организации (И-2), перечень привязанных устройств — поперёк организаций
+// (И-8).
 var SystemMethods = []string{
-	"/" + v1.DeviceRegistryService_ServiceDesc.ServiceName + "/ResolveDevice",
-	"/" + v1.DeviceRegistryService_ServiceDesc.ServiceName + "/ResolveDevices",
+	method(v1.DeviceRegistryService_ServiceDesc.ServiceName, "ResolveDevice"),
+	method(v1.DeviceRegistryService_ServiceDesc.ServiceName, "ResolveDevices"),
+	method(v1.DeviceRegistryService_ServiceDesc.ServiceName, "FindDeviceBySerial"),
+	method(v1.DeviceRegistryService_ServiceDesc.ServiceName, "ForceRebindDevice"),
+	method(v1.DeviceRegistryService_ServiceDesc.ServiceName, "ListBoundDevices"),
+	method(v1.DeviceProvisioningService_ServiceDesc.ServiceName, "ResetClaimCode"),
 }
 
 // ResolveDevice — RPC.

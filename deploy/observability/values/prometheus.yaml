@@ -129,7 +129,7 @@ extraScrapeConfigs: |
           names: [notifications, telemetry, monitoring-rules, devices]
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_annotation_prometheus_io_scrape, __meta_kubernetes_pod_container_port_name]
-        regex: (notification|telemetry-ingestion|telemetry-aggregation|monitoring|device-runtime);true;ops
+        regex: (notification|telemetry-ingestion|telemetry-aggregation|monitoring|device-runtime|devices);true;ops
         action: keep
       - source_labels: [__meta_kubernetes_namespace]
         target_label: namespace

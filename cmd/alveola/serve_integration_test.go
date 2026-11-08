@@ -239,7 +239,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	chConn, closeCH, err := newClickHouse(t.Context(), cfg)
 	require.NoError(t, err)
 	defer closeCH()
-	devices, err := newDeviceRegistry(pool, bus)
+	devices, err := newDeviceRegistry(pool, bus, DevicesClient{})
 	require.NoError(t, err)
 	rdb, closeRedis := newRedis(cfg, health)
 	defer closeRedis()
@@ -284,16 +284,16 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	admin, err := newAdmin(pool, keys, newTenants(tenants), newClock(), tel)
 	require.NoError(t, err)
 	support, err := newSupportServer(cfg, tel, pw, authenticator, newClock(), ConsoleSessions{}, rdb, newTenants(tenants),
-		admin, newBinder(newTenants(tenants), newClock(), tel.Logger), devices, nil)
+		admin, newBinder(newTenants(tenants), newClock(), tel.Logger), devices.DeviceRegistry, nil)
 	require.NoError(t, err)
 	tenantJobs, err := newTenantJobs(pool, tenants, tel.Logger)
 	require.NoError(t, err)
 	kc, err := newKeycloakAdmin(cfg)
 	require.NoError(t, err)
 	store := newRuntimeStore(rdb)
-	cmds, err := newRuntimeCommands(cfg, pool, bus, store, rdb, devices, newClock(), tel.Logger)
+	cmds, err := newRuntimeCommands(cfg, pool, bus, store, rdb, devices.DeviceRegistry, newClock(), tel.Logger)
 	require.NoError(t, err)
-	runtime, err := newDeviceRuntime(cfg, pool, bus, rdb, store, cmds, newClock(), tel)
+	runtime, err := newDeviceRuntime(cfg, pool, bus, rdb, store, cmds, newBoundDevices(pool, DevicesClient{}), newClock(), tel)
 	require.NoError(t, err)
 	// Очередь планировщика (R1.5.1): App.Run запускает её наравне с
 	// остальными очередями. Заявок на данные тест не создаёт (R1.5.2):
