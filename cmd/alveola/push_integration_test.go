@@ -110,7 +110,7 @@ func TestServe_US606_NativePush(t *testing.T) {
 	verify(fcm, "fcm", fcmToken, "FCM …0002")
 
 	deviceID := registerDevice(t, orgID, "US606-1")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	for _, rule := range []string{
 		`{"scope":"device","deviceId":"` + deviceID + `","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`,
 		`{"scope":"device","deviceId":"` + deviceID + `","metric":"temperatureC","operator":"gt","value":30,"forDurationSec":0,"severity":"critical"}`,

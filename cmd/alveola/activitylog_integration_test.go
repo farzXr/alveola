@@ -56,7 +56,7 @@ func TestServe_US705_ActivityLog(t *testing.T) {
 	require.Equal(t, http.StatusAccepted, status, body)
 
 	deviceID := registerDevice(t, orgID, "US705-1")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, h, body := apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`, "")
 	require.Equal(t, http.StatusCreated, status, body)

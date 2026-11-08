@@ -52,7 +52,7 @@ func TestServe_R241_AlertEmailThroughRabbitMQ(t *testing.T) {
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
 	deviceID := registerDevice(t, orgID, "R241-1")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,
 		  "forDurationSec":0,"severity":"critical"}`, "")

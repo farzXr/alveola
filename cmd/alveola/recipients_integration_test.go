@@ -45,7 +45,7 @@ func TestServe_US605_RecipientsByScope(t *testing.T) {
 	deviceB := placedDevice(t, orgID, org, ownerToken, "US605-B", siteB)
 	operatorA := siteOnlyMember(t, a, base, org, orgID, ownerToken, siteA, "operator")
 	operatorB := siteOnlyMember(t, a, base, org, orgID, ownerToken, siteB, "operator")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, _, body := apiCall(t, http.MethodPost, org+"/rules", ownerToken,
 		`{"scope":"device","deviceId":"`+deviceB+`","metric":"co2Ppm","operator":"gt","value":1000,
 		  "forDurationSec":0,"severity":"critical"}`, "")

@@ -4,9 +4,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -55,6 +57,10 @@ type addrs struct {
 	mail testkit.MailpitServer
 	// idp — поставщик идентичности: токены клиентского API (R0.3.7).
 	idp *testkit.OIDCProvider
+	// broker, mqttClient — брокер MQTT и идентификатор клиента подписчика
+	// конвейера приёма: по ним waitIngestion находит подписку у брокера.
+	broker     testkit.EMQXBroker
+	mqttClient string
 }
 
 // setEnv задаёт конфигурацию приложения переменными окружения — так же,
@@ -87,7 +93,9 @@ func setEnv(t *testing.T) addrs {
 	t.Setenv("ALVEOLA_MQTT__BROKER_URL", broker.InternalURL)
 	t.Setenv("ALVEOLA_MQTT__USERNAME", broker.ServiceUsername)
 	t.Setenv("ALVEOLA_MQTT__PASSWORD", broker.ServicePassword)
-	t.Setenv("ALVEOLA_MQTT__CLIENT_ID", "alveola-ingestion-"+uuid.NewString())
+	a.broker = broker
+	a.mqttClient = "alveola-ingestion-" + uuid.NewString()
+	t.Setenv("ALVEOLA_MQTT__CLIENT_ID", a.mqttClient)
 	// Оповещения (R0.3.6): Mailpit общий для пакета; адресаты — участники
 	// организации теста со своими адресами (R0.8.3).
 	a.mail = testkit.Mailpit(t)
@@ -191,6 +199,32 @@ func startRun(t *testing.T, a addrs) <-chan error {
 		return err == nil && code == http.StatusOK
 	}, 10*time.Second, 50*time.Millisecond, "приложение не стало готовым")
 	return done
+}
+
+// waitIngestion ждёт, пока подписчик конвейера приёма оформит подписку у
+// брокера. Готовность процесса её не ждёт: подписка оформляется в фоне
+// после подключения, и показание, отправленное раньше, брокер никому не
+// доставит. Пауза фиксированной длины под нагрузкой полного прогона
+// иногда оказывалась короче.
+func waitIngestion(t *testing.T, a addrs) {
+	t.Helper()
+	api := a.broker.DashboardURL + "/api/v5/subscriptions?clientid=" + url.QueryEscape(a.mqttClient)
+	require.Eventually(t, func() bool {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api, nil)
+		if err != nil {
+			return false
+		}
+		req.SetBasicAuth(a.broker.APIKey, a.broker.APISecret)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return false
+		}
+		defer resp.Body.Close() //nolint:errcheck // тест
+		var page struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&page) == nil && len(page.Data) > 0
+	}, 30*time.Second, 100*time.Millisecond, "подписка конвейера приёма у брокера")
 }
 
 // Результат задачи R0.2.3: по SIGTERM запрос в полёте завершается

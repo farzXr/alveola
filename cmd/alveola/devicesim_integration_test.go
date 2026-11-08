@@ -49,7 +49,7 @@ func TestServe_DeviceSimulatorEndToEnd(t *testing.T) {
 			t.Error("приложение не остановилось")
 		}
 	}()
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	adminWithCO2Rule(t, a, tenantID, deviceID)
 
 	// Заводской сертификат — заводским центром стенда, как станцией

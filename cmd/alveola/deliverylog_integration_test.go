@@ -31,7 +31,7 @@ func TestServe_US608_DeliveryLog(t *testing.T) {
 	viewer, viewerToken := joinWithToken(t, a, base, orgID, token, "viewer")
 	org := base + "/api/v1/organizations/" + orgID
 	deviceID := registerDevice(t, orgID, "US608-1")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, _, body := apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`, "")
 	require.Equal(t, http.StatusCreated, status, body)

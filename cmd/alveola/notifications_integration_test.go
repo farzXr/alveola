@@ -32,7 +32,7 @@ func TestServe_US601_AlertEmailToMembers(t *testing.T) {
 	operator, _ := joinWithToken(t, a, base, orgID, token, "operator")
 	org := base + "/api/v1/organizations/" + orgID
 	deviceID := registerDevice(t, orgID, "US601-1")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, _, body := apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,
 		  "forDurationSec":0,"severity":"critical"}`, "")

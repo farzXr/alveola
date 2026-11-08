@@ -42,7 +42,7 @@ func TestServe_US404_BufferedReadings(t *testing.T) {
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
 	deviceID := registerDevice(t, orgID, "US404-"+uuid.NewString()[:6])
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`, "")
 	require.Equal(t, http.StatusCreated, status, body)

@@ -35,7 +35,7 @@ func TestServe_US502_US508_AlertFromValidatedReading(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, body)
 	deviceID := registerDevice(t, orgID, "US502-1")
 	unboundID := registerDevice(t, orgID, "US502-2")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 
 	for _, d := range []string{deviceID, unboundID} {
 		status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
@@ -134,7 +134,7 @@ func TestServe_US602_AcknowledgeAlert(t *testing.T) {
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
 	deviceID := registerDevice(t, orgID, "US602-1")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0,"repeatIntervalSec":300}`, "")
 	require.Equal(t, http.StatusCreated, status, body)
@@ -209,7 +209,7 @@ func TestServe_US506_ManualResolve(t *testing.T) {
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
 	deviceID := registerDevice(t, orgID, "US506-1")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0,"repeatIntervalSec":300}`, "")
 	require.Equal(t, http.StatusCreated, status, body)
@@ -285,7 +285,7 @@ func TestServe_DeviceUnbindClosesAlerts(t *testing.T) {
 	status, _, body := apiCall(t, http.MethodGet, org+"/devices", token, "", "")
 	require.Equal(t, http.StatusOK, status, body)
 	deviceID := registerDevice(t, orgID, "R077-1")
-	time.Sleep(2 * time.Second) // подписчик MQTT подключается в фоне
+	waitIngestion(t, a)
 	status, _, body = apiCall(t, http.MethodPost, org+"/rules", token,
 		`{"scope":"device","deviceId":"`+deviceID+`","metric":"co2Ppm","operator":"gt","value":1000,"forDurationSec":0}`, "")
 	require.Equal(t, http.StatusCreated, status, body)
