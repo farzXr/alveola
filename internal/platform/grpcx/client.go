@@ -8,6 +8,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 
@@ -19,6 +20,29 @@ import (
 const (
 	clientKeepaliveTime    = 30 * time.Second
 	clientKeepaliveTimeout = 10 * time.Second
+)
+
+// Переподключение после отказа соединения. По умолчанию grpc-go ждёт
+// 1 с ×1,6 до 120 с, а вызов без WaitForReady в этом окне сразу получает
+// прежнюю ошибку («connection refused»), хотя сервис уже слушает: после
+// перезапуска реплики клиенты отвечали бы 503 до двух минут (R2.5.5,
+// TestServe_DevicesService). Потолок 2 с: восстановленный сервис виден
+// вызывающему не позже чем через 2,4 с (с разбросом), это меньше срока
+// вызова (grpc.call_timeout) и периода проб готовности. Цена — одна
+// попытка соединения в 2 с от каждого клиента к лежащему сервису.
+// Первая попытка через 100 мс, как у повтора методов. Попытка
+// соединения длится до 5 с: рукопожатие через ztunnel укладывается в
+// доли секунды, а зависшая попытка не держит переподключение 20 с.
+//
+// WaitForReady не включается: вызов к лежащему сервису должен быстро
+// получить Unavailable (503 у Gateway), а не ждать срока вызова, копя
+// запросы.
+const (
+	reconnectBase       = 100 * time.Millisecond
+	reconnectMultiplier = 1.6
+	reconnectJitter     = 0.2
+	reconnectMax        = 2 * time.Second
+	reconnectAttempt    = 5 * time.Second
 )
 
 // Повтор идемпотентных методов: перезапуск реплики и переключение сетки
@@ -46,6 +70,10 @@ func Dial(addr string, cfg config.GRPC, service string, retry ...string) (*grpc.
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithChainUnaryInterceptor(deadline(cfg.CallTimeout), portErrors),
 		grpc.WithDefaultServiceConfig(sc),
+		grpc.WithConnectParams(grpc.ConnectParams{
+			Backoff: backoff.Config{BaseDelay: reconnectBase, Multiplier: reconnectMultiplier,
+				Jitter: reconnectJitter, MaxDelay: reconnectMax},
+			MinConnectTimeout: reconnectAttempt}),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time: clientKeepaliveTime, Timeout: clientKeepaliveTimeout, PermitWithoutStream: true}),
 	)

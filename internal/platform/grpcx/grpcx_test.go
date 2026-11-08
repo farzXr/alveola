@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -240,6 +241,42 @@ func TestClient_LazyConnection(t *testing.T) {
 	defer cancel()
 	_, err = testgrpc.NewTestServiceClient(conn).EmptyCall(WithTenant(ctx, uuid.New()), &testgrpc.Empty{})
 	assert.Equal(t, apperr.Unavailable, apperr.KindOf(err))
+}
+
+// Сервис поднялся после неудачного вызова: клиент переподключается не
+// позже потолка ожидания, а не через растущий до 120 с интервал по
+// умолчанию (R2.5.5: 503 после перезапуска сервиса). Перед подъёмом
+// клиент 10 с получает отказы: интервал по умолчанию к этому времени —
+// около 6,5 с, наш — не больше 2,4 с.
+func TestClient_ReconnectsWithinMaxDelay(t *testing.T) {
+	t.Parallel()
+	free, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := free.Addr().String()
+	require.NoError(t, free.Close())
+	conn, err := Dial(addr, testCfg, "grpc.testing.TestService")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	client := testgrpc.NewTestServiceClient(conn)
+	call := func() error {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		_, err := client.EmptyCall(WithTenant(ctx, uuid.New()), &testgrpc.Empty{})
+		return err
+	}
+	require.Equal(t, apperr.Unavailable, apperr.KindOf(call()))
+	time.Sleep(10 * time.Second)
+
+	s := NewServer(config.GRPC{Addr: addr, ShutdownTimeout: time.Second}, slog.New(slog.DiscardHandler))
+	testgrpc.RegisterTestServiceServer(s.Registrar(), &backend{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx) }()
+	t.Cleanup(func() { cancel(); assert.NoError(t, <-done) })
+	<-s.Listening()
+
+	time.Sleep(time.Duration(float64(reconnectMax)*(1+reconnectJitter)) + 500*time.Millisecond)
+	require.NoError(t, call(), "клиент не переподключился за потолок ожидания")
 }
 
 // Остановка дожидается вызова в полёте, и его ответ доходит.
