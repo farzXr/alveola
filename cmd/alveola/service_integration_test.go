@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -38,6 +37,8 @@ type notificationService struct {
 	env                    []string
 	cmd                    *exec.Cmd
 	exited                 chan error
+	// logPath — журнал процесса за все запуски (start дописывает в конец).
+	logPath string
 }
 
 func buildNotification(t *testing.T) string {
@@ -50,30 +51,48 @@ func buildNotification(t *testing.T) string {
 
 func (s *notificationService) start(t *testing.T) {
 	t.Helper()
+	if s.logPath == "" {
+		s.logPath = filepath.Join(t.TempDir(), filepath.Base(s.bin)+".log")
+	}
+	log, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // #nosec G304 -- путь из t.TempDir
+	require.NoError(t, err)
 	// Контекст теста отменяется раньше очистки, а остановку ведёт stop.
 	s.cmd = exec.CommandContext(context.Background(), s.bin) // #nosec G204 -- файл собран тестом
 	s.cmd.Env = s.env
-	path := filepath.Join(t.TempDir(), filepath.Base(s.bin)+".log")
-	log, err := os.Create(path) // #nosec G304 -- путь из t.TempDir
-	require.NoError(t, err)
 	s.cmd.Stdout, s.cmd.Stderr = log, log
-	require.NoError(t, s.cmd.Start())
+	err = s.cmd.Start()
+	require.NoError(t, log.Close())
+	require.NoError(t, err)
 	s.exited = make(chan error, 1)
 	go func() { s.exited <- s.cmd.Wait() }()
+	// Процесс, вышедший до готовности (например, порт gRPC занят), — сразу
+	// ошибка, без ожидания до конца срока.
+	died := make(chan error, 1)
 	ready := assert.Eventually(t, func() bool {
+		select {
+		case err := <-s.exited:
+			died <- err
+			return true
+		default:
+		}
 		code, err := get(t.Context(), "http://"+s.opsAddr+"/readyz")
 		return err == nil && code == http.StatusOK
 	}, 15*time.Second, 50*time.Millisecond, "сервис не стал готовым")
+	select {
+	case err := <-died:
+		s.cmd = nil
+		s.dumpLog(t)
+		t.Fatalf("сервис %s завершился до готовности: %v", filepath.Base(s.bin), err)
+	default:
+	}
 	if !ready {
-		// Журнал — только для отчёта: ошибки чтения не важны.
-		_, _ = log.Seek(0, io.SeekStart) //nolint:errcheck // см. выше
-		out, _ := io.ReadAll(log)        //nolint:errcheck // см. выше
-		t.Fatalf("журнал %s:\n%s", filepath.Base(s.bin), out)
+		s.stop(t)
+		t.FailNow()
 	}
 }
 
 // stop — остановка по SIGTERM, как в кластере: процесс завершается сам и с
-// кодом 0.
+// кодом 0. Если тест к этому моменту упал, журнал процесса — в t.Log.
 func (s *notificationService) stop(t *testing.T) {
 	t.Helper()
 	if s.cmd == nil {
@@ -88,6 +107,21 @@ func (s *notificationService) stop(t *testing.T) {
 		t.Error("сервис не остановился по SIGTERM")
 	}
 	s.cmd = nil
+	if t.Failed() {
+		s.dumpLog(t)
+	}
+}
+
+// dumpLog — журнал процесса в t.Log: по нему видно, почему сервис не
+// поднялся или не отвечал.
+func (s *notificationService) dumpLog(t *testing.T) {
+	t.Helper()
+	out, err := os.ReadFile(s.logPath)
+	if err != nil {
+		t.Logf("журнал %s не прочитан: %v", filepath.Base(s.bin), err)
+		return
+	}
+	t.Logf("журнал %s:\n%s", filepath.Base(s.bin), out)
 }
 
 // Шина Kafka с принципалами кластера, как в TestServe_KafkaBusEndToEnd, но
