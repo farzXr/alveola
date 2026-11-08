@@ -249,6 +249,11 @@ message ListRulesRequest {
   // плюс унаследованные от площадки, с отметкой inherited_from_site.
   // Правило устройства вытесняет правило площадки по той же метрике.
   bool include_inherited = 6;
+  // При непустом site_ids — ещё и правила нераспределённых устройств
+  // (R1.3.7; доступно роли уровня организации, FR-10a). Добавлено при
+  // выделении Monitoring & Rules (R2.5.4): Gateway передаёт отбор порта
+  // целиком.
+  bool include_unassigned = 7;
 }
 
 message ListRulesBySiteRequest {

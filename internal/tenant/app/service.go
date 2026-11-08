@@ -38,10 +38,10 @@ type Devices interface {
 	sites.Devices
 }
 
-// Rules — порт Monitoring & Rules: занятое правилами (R0.7.1) и правила
-// площадки, блокирующие её удаление (R1.3.5).
+// Rules — порт Monitoring & Rules: правила площадки, блокирующие её
+// удаление (R1.3.5). Занятое правилами — из проекции (Deps.RuleUsage,
+// R2.5.4).
 type Rules interface {
-	quota.Rules
 	sites.Rules
 }
 
@@ -68,10 +68,14 @@ type Deps struct {
 	// (GetUsageReport, R0.4.12) и устройства площадок (R1.3.5): порт
 	// Device Identity (deviceport.DeviceRegistry).
 	Devices Devices
-	// Rules — занятое правилами для отчёта об использовании (R0.7.1) и
-	// правила площадок (R1.3.5): порт Monitoring & Rules
+	// Rules — правила площадок для запрета удаления непустой площадки
+	// (R1.3.5, FR-59): порт Monitoring & Rules
 	// (monitoringport.MonitoringRules).
 	Rules Rules
+	// RuleUsage — занятое правилами для отчёта об использовании: проекция
+	// rules.changed в схеме tenants (ruleusage.Projection, R2.5.4); nil —
+	// отчёт без правил недоступен (служебные подкоманды).
+	RuleUsage quota.Rules
 	// Sites — хранилище площадок (R1.3.5). Реализация —
 	// internal/tenant/adapter/repo.SiteRepo.
 	Sites sites.Repository
@@ -140,7 +144,10 @@ func New(d Deps) *Service {
 		qd, sd = d.Devices, d.Devices
 	}
 	if d.Rules != nil {
-		qr, sr = d.Rules, d.Rules
+		sr = d.Rules
+	}
+	if d.RuleUsage != nil {
+		qr = d.RuleUsage
 	}
 	q := quota.New(d.Pool, d.Tenants, d.Members, qd, qr, d.Plans, d.Clock)
 	var emails siteroles.Emails

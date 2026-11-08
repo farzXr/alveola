@@ -1,0 +1,12 @@
+# Сервис Device Runtime (R2.5.4) на шаблоне deploy/helm/alveola-service.
+apiVersion: v2
+name: device-runtime
+description: Сервис Device Runtime платформы Alveola
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+dependencies:
+  - name: alveola-service
+    version: 1.3.0
+    repository: file://../alveola-service

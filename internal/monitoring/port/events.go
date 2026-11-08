@@ -110,3 +110,31 @@ type AlertStateChanged struct {
 	// ActorID — пользователь; nil при ActorType = SYSTEM.
 	ActorID *uuid.UUID `json:"actor_id"`
 }
+
+// TopicRulesChanged — топик изменений правил (06-data-contracts.md,
+// раздел 3.7f; R2.5.4): проекция правил Tenant Management.
+const TopicRulesChanged = "rules.changed.v1"
+
+// EventTypeRulesChanged — тип события (заголовок конверта).
+const EventTypeRulesChanged = "alveola.rules.v1.RulesChanged"
+
+// Виды изменения правила (RuleChange).
+const (
+	RuleCreated = "CREATED"
+	RuleUpdated = "UPDATED"
+	RuleDeleted = "DELETED"
+)
+
+// RulesChanged — тело события rules.changed (RulesChanged.avsc).
+type RulesChanged struct {
+	RuleID   uuid.UUID `json:"rule_id"`
+	TenantID uuid.UUID `json:"tenant_id"`
+	Change   string    `json:"change"`
+	// DeviceID — устройство правила устройства; nil у правила площадки и
+	// в событии удаления (удаление правило не читает).
+	DeviceID *uuid.UUID `json:"device_id"`
+	// SiteID — площадка правила площадки.
+	SiteID    *uuid.UUID    `json:"site_id"`
+	Enabled   bool          `json:"enabled"`
+	ChangedAt msgbus.Millis `json:"changed_at"`
+}

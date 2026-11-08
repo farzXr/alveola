@@ -1,5 +1,6 @@
 // Package grpcclient — часть порта Device Identity вызовами gRPC (R2.5.3):
-// то, что нужно выделенным сервисам телеметрии. Полная реализация порта —
+// то, что нужно выделенным сервисам телеметрии, Monitoring и Device Runtime
+// (GetDevice, R2.5.4). Полная реализация порта —
 // с выделением Device Identity (R2.5.5).
 package grpcclient
 
@@ -29,11 +30,11 @@ func New(conn grpc.ClientConnInterface) *Client {
 	return &Client{rpc: v1.NewDeviceRegistryServiceClient(conn)}
 }
 
-// Dial — соединение с Device Identity и клиент поверх него. Все три метода
-// — чтения и повторяются при обрыве.
+// Dial — соединение с Device Identity и клиент поверх него. Все методы —
+// чтения и повторяются при обрыве.
 func Dial(addr string, cfg config.GRPC) (*Client, func(), error) {
 	conn, err := grpcx.Dial(addr, cfg, v1.DeviceRegistryService_ServiceDesc.ServiceName,
-		"ResolveDevice", "ResolveDevices", "ListDevices")
+		"ResolveDevice", "ResolveDevices", "ListDevices", "GetDevice")
 	if err != nil {
 		return nil, nil, fmt.Errorf("соединение с Device Identity: %w", err)
 	}
@@ -85,27 +86,23 @@ func encResolveDevice(r port.ResolveDeviceRequest) *v1.ResolveDeviceRequest {
 	return &v1.ResolveDeviceRequest{DeviceId: grpcx.IDString(r.DeviceID), CertificateSerialHex: r.CertificateSerialHex}
 }
 
+// GetDevice — порт.
+func (c *Client) GetDevice(ctx context.Context, r port.GetDeviceRequest) (port.GetDeviceResponse, error) {
+	return grpcx.Invoke(ctx, r.TenantID, r, func(r port.GetDeviceRequest) *v1.GetDeviceRequest {
+		return &v1.GetDeviceRequest{DeviceId: grpcx.IDString(r.DeviceID), TenantId: grpcx.IDString(r.TenantID)}
+	}, c.rpc.GetDevice, func(in *v1.GetDeviceResponse) (port.GetDeviceResponse, error) {
+		d, err := grpcin.DecDevice(in.GetDevice())
+		return port.GetDeviceResponse{Device: d}, err
+	})
+}
+
 func decListDevices(in *v1.ListDevicesResponse) (port.ListDevicesResponse, error) {
 	out := port.ListDevicesResponse{Devices: make([]port.Device, 0, len(in.GetDevices())),
 		Page: port.PageResponse{NextCursor: in.GetPage().GetNextCursor()}}
 	for _, d := range in.GetDevices() {
-		pd := port.Device{SerialNumber: d.GetSerialNumber(), Room: d.GetRoom(), Status: grpcin.Statuses.Port(d.GetStatus()),
-			BindingGeneration: d.GetBindingGeneration(), RequestedTelemetryIntervalSec: d.GetRequestedTelemetryIntervalSec(),
-			ReportedTelemetryIntervalSec: d.GetReportedTelemetryIntervalSec(), ProvisionedAt: grpcx.Time(d.GetProvisionedAt()),
-			BoundAt: grpcx.Time(d.GetBoundAt()), UnboundAt: grpcx.Time(d.GetUnboundAt())}
-		var err error
-		if pd.DeviceID, err = grpcx.ParseID(d.GetDeviceId()); err != nil {
+		pd, err := grpcin.DecDevice(d)
+		if err != nil {
 			return out, err
-		}
-		if d.GetTenantId() != "" {
-			if pd.TenantID, err = grpcx.ParseID(d.GetTenantId()); err != nil {
-				return out, err
-			}
-		}
-		if d.GetSiteId() != "" {
-			if pd.SiteID, err = grpcx.ParseID(d.GetSiteId()); err != nil {
-				return out, err
-			}
 		}
 		out.Devices = append(out.Devices, pd)
 	}

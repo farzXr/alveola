@@ -1,7 +1,7 @@
 # Deployment Plan (Infrastructure as Code)
 
 **Проект:** Alveola
-**Версия документа:** 1.19
+**Версия документа:** 1.20
 **Связанные документы:** SA (`docs/SA/`), `04-sla.md` (RPO/RTO), `11-cicd-and-environments.md`, `09-reliability-model.md`, `13a-technology-stack.md`, `16-roadmap-backlog.md` (раздел 2.1 — состав по релизам)
 
 > **Изменения в v1.2.** (1) В топологию добавлены Keycloak, движок
@@ -90,6 +90,23 @@ Service, waypoint и перечня вызывающих, только служ�
 (`services.telemetry_aggregation`). Пользователь ClickHouse общий,
 `alveola`. Брокер Kafka и ClickHouse — вне сетки, реестр схем и gRPC
 монолита — через сетку (`13-runbook.md`, плейбук 4.53).
+
+**С R2.5.4** сервис `monitoring` (Monitoring & Rules) работает в своём
+пространстве имён `monitoring-rules`, `device-runtime` — в `devices` рядом с
+брокером; у обоих waypoint своего пространства имён. Вызывающие Monitoring &
+Rules — монолит (Gateway, реестр правил Tenant) и `telemetry-aggregation`
+(тревоги), Device Runtime — монолит. Пользователи базы `alveola_monitoring` и
+`alveola_runtime`, принципалы Kafka `monitoring-rules` и `device-runtime`
+(Secret `monitoring-kafka`, `device-runtime-kafka`). Device Runtime — две
+реплики на разных узлах: они делят 16 шардов индекса присутствия
+координатором в Redis. Вебхук присутствия EMQX (под вне сетки) идёт на
+служебный порт `device-runtime` открытым текстом: порт открыт подам брокера
+политикой и `PeerAuthentication` с `PERMISSIVE` только на нём
+(`opsPlaintextFrom` чарта). Подписка на подтверждения команд — слушатель
+сервисов брокера 1884, доставка команд — его HTTP API 18083. Монолит в
+таких окружениях не держит ни правил, ни циклов Device Runtime
+(`services.monitoring`, `services.device_runtime`; `13-runbook.md`,
+плейбук 4.54).
 
 **С R2.6.1** `observability` развёрнут стеком `deploy/observability`
 (`install.sh`): OTel Collector (contrib, одна реплика — tail sampling
@@ -764,3 +781,4 @@ R0.0.4). Ограничение проверено чек-листом NFR-SEC-3
 | 1.17 | 2026-11-02. R2.5.1: раздел 1.1 — первый выделенный сервис `notification`: `Rollout`, waypoint, перечень вызывающих, gRPC монолита за политикой ztunnel, свой пользователь базы; контроллер Argo Rollouts |
 | 1.18 | 2026-11-02. R2.5.2: раздел 1.1 — сервис `notification` читает Kafka своим принципалом, выполняет доставку; права монолита на схему отзываются шагом задачи миграций. |
 | 1.19 | 2026-11-07. R2.5.3: раздел 1.1 — сервисы `telemetry-ingestion` (без входящего контракта) и `telemetry-aggregation` в пространстве имён `telemetry`. |
+| 1.20 | 2026-11-08. R2.5.4: раздел 1.1 — сервисы `monitoring` (`monitoring-rules`) и `device-runtime` (`devices`), вебхук присутствия EMQX на служебный порт сервиса. |

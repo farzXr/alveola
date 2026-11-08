@@ -1,7 +1,8 @@
 // Package grpcin — сервер alveola.deviceidentity.v1.DeviceRegistryService
 // поверх порта модуля (R2.5.3). Только то, что нужно уже выделенным
-// сервисам: разрешение устройства конвейеру приёма и перечень устройств
-// сервису агрегации; остальные методы — UNIMPLEMENTED до выделения Device
+// сервисам: разрешение устройства конвейеру приёма, перечень устройств
+// сервису агрегации, карточка устройства сервисам Monitoring и Device
+// Runtime (R2.5.4); остальные методы — UNIMPLEMENTED до выделения Device
 // Identity (R2.5.5).
 package grpcin
 
@@ -23,6 +24,7 @@ type Devices interface {
 	ResolveDevice(ctx context.Context, req port.ResolveDeviceRequest) (port.ResolveDeviceResponse, error)
 	ResolveDevices(ctx context.Context, req port.ResolveDevicesRequest) (port.ResolveDevicesResponse, error)
 	ListDevices(ctx context.Context, req port.ListDevicesRequest) (port.ListDevicesResponse, error)
+	GetDevice(ctx context.Context, req port.GetDeviceRequest) (port.GetDeviceResponse, error)
 }
 
 // Server — реализация контракта поверх порта.
@@ -66,6 +68,19 @@ func (s *Server) ResolveDevices(ctx context.Context, in *v1.ResolveDevicesReques
 func (s *Server) ListDevices(ctx context.Context, in *v1.ListDevicesRequest) (*v1.ListDevicesResponse, error) {
 	return grpcx.Handle(ctx, in, decListDevices, func(r port.ListDevicesRequest) uuid.UUID { return r.TenantID },
 		s.devices.ListDevices, encListDevices)
+}
+
+// GetDevice — RPC.
+func (s *Server) GetDevice(ctx context.Context, in *v1.GetDeviceRequest) (*v1.GetDeviceResponse, error) {
+	return grpcx.Handle(ctx, in, func(in *v1.GetDeviceRequest) (port.GetDeviceRequest, error) {
+		var out port.GetDeviceRequest
+		err := grpcx.ParseIDs(grpcx.IDField{Value: in.GetDeviceId(), Into: &out.DeviceID},
+			grpcx.IDField{Value: in.GetTenantId(), Into: &out.TenantID})
+		return out, err
+	}, func(r port.GetDeviceRequest) uuid.UUID { return r.TenantID }, s.devices.GetDevice,
+		func(r port.GetDeviceResponse) *v1.GetDeviceResponse {
+			return &v1.GetDeviceResponse{Device: EncDevice(&r.Device)}
+		})
 }
 
 func decResolveDevice(in *v1.ResolveDeviceRequest) (port.ResolveDeviceRequest, error) {
@@ -137,19 +152,40 @@ func encListDevices(r port.ListDevicesResponse) *v1.ListDevicesResponse {
 	out := &v1.ListDevicesResponse{Devices: make([]*v1.Device, 0, len(r.Devices)),
 		Page: &commonv1.PageResponse{NextCursor: r.Page.NextCursor}}
 	for i := range r.Devices {
-		d := &r.Devices[i]
-		w := &v1.Device{DeviceId: grpcx.IDString(d.DeviceID), TenantId: grpcx.IDString(d.TenantID),
-			SerialNumber: d.SerialNumber, Room: d.Room, Status: Statuses.Wire(d.Status),
-			ProvisionedAt: grpcx.Timestamp(d.ProvisionedAt), BoundAt: grpcx.Timestamp(d.BoundAt),
-			UnboundAt: grpcx.Timestamp(d.UnboundAt), SiteId: grpcx.IDString(d.SiteID),
-			BindingGeneration: d.BindingGeneration, RequestedTelemetryIntervalSec: d.RequestedTelemetryIntervalSec}
-		if d.ReportedTelemetryIntervalSec != 0 {
-			v := d.ReportedTelemetryIntervalSec
-			w.ReportedTelemetryIntervalSec = &v
-		}
-		out.Devices = append(out.Devices, w)
+		out.Devices = append(out.Devices, EncDevice(&r.Devices[i]))
 	}
 	return out
+}
+
+// EncDevice — карточка устройства в контракте (общая с клиентом).
+func EncDevice(d *port.Device) *v1.Device {
+	w := &v1.Device{DeviceId: grpcx.IDString(d.DeviceID), TenantId: grpcx.IDString(d.TenantID),
+		SerialNumber: d.SerialNumber, Room: d.Room, Status: Statuses.Wire(d.Status),
+		ProvisionedAt: grpcx.Timestamp(d.ProvisionedAt), BoundAt: grpcx.Timestamp(d.BoundAt),
+		UnboundAt: grpcx.Timestamp(d.UnboundAt), SiteId: grpcx.IDString(d.SiteID),
+		BindingGeneration: d.BindingGeneration, RequestedTelemetryIntervalSec: d.RequestedTelemetryIntervalSec}
+	if d.ReportedTelemetryIntervalSec != 0 {
+		v := d.ReportedTelemetryIntervalSec
+		w.ReportedTelemetryIntervalSec = &v
+	}
+	return w
+}
+
+// DecDevice — карточка устройства в типах порта (общая с клиентом).
+func DecDevice(d *v1.Device) (port.Device, error) {
+	pd := port.Device{SerialNumber: d.GetSerialNumber(), Room: d.GetRoom(), Status: Statuses.Port(d.GetStatus()),
+		BindingGeneration: d.GetBindingGeneration(), RequestedTelemetryIntervalSec: d.GetRequestedTelemetryIntervalSec(),
+		ReportedTelemetryIntervalSec: d.GetReportedTelemetryIntervalSec(), ProvisionedAt: grpcx.Time(d.GetProvisionedAt()),
+		BoundAt: grpcx.Time(d.GetBoundAt()), UnboundAt: grpcx.Time(d.GetUnboundAt())}
+	var err error
+	if pd.DeviceID, err = grpcx.ParseID(d.GetDeviceId()); err != nil {
+		return pd, err
+	}
+	if pd.TenantID, err = optionalID(d.GetTenantId()); err != nil {
+		return pd, err
+	}
+	pd.SiteID, err = optionalID(d.GetSiteId())
+	return pd, err
 }
 
 // Перечисления контракта, общие с клиентом (grpcclient).

@@ -122,9 +122,17 @@ type Services struct {
 	// Devices — alveola.deviceidentity.v1.DeviceRegistryService (процесс
 	// serve до R2.5.5); вызывают выделенные сервисы телеметрии (R2.5.3).
 	Devices string `koanf:"devices" validate:"omitempty,hostname_port"`
-	// Monitoring — alveola.monitoringrules.v1.MonitoringRulesService
-	// (процесс serve до R2.5.4); вызывает сервис агрегации (R2.5.3).
+	// Monitoring — alveola.monitoringrules.v1.MonitoringRulesService:
+	// сервис monitoring (R2.5.4). Вызывают сервис агрегации (R2.5.3), а в
+	// процессе serve заданный адрес выключает модуль: правила, тревоги,
+	// подписки и очередь напоминаний — у сервиса, Gateway, планировщик и
+	// Tenant вызывают его.
 	Monitoring string `koanf:"monitoring" validate:"omitempty,hostname_port"`
+	// DeviceRuntime — alveola.deviceruntime.v1.DeviceRuntimeService: сервис
+	// device-runtime (R2.5.4). В процессе serve заданный адрес выключает
+	// модуль: признаки живости, обход индекса присутствия, команды и вебхук
+	// присутствия брокера — у сервиса, Gateway и планировщик вызывают его.
+	DeviceRuntime string `koanf:"device_runtime" validate:"omitempty,hostname_port"`
 	// TelemetryAggregation —
 	// alveola.aggregation.v1.TelemetryAggregationService; вызывают Gateway
 	// и планировщик монолита (R2.5.3).

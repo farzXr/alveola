@@ -1,0 +1,58 @@
+{
+  "type": "record",
+  "name": "RulesChanged",
+  "namespace": "alveola.rules.v1",
+  "fields": [
+    {
+      "name": "rule_id",
+      "type": "string"
+    },
+    {
+      "name": "tenant_id",
+      "type": "string"
+    },
+    {
+      "name": "change",
+      "type": {
+        "type": "enum",
+        "name": "RuleChange",
+        "symbols": [
+          "UNKNOWN",
+          "CREATED",
+          "UPDATED",
+          "DELETED"
+        ],
+        "default": "UNKNOWN"
+      }
+    },
+    {
+      "name": "device_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Устройство правила устройства; null у правила площадки"
+    },
+    {
+      "name": "site_id",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null,
+      "doc": "Площадка правила площадки; null у правила устройства"
+    },
+    {
+      "name": "enabled",
+      "type": "boolean"
+    },
+    {
+      "name": "changed_at",
+      "type": {
+        "type": "long",
+        "logicalType": "timestamp-millis"
+      }
+    }
+  ]
+}

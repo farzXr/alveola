@@ -224,6 +224,9 @@ func (m *Manager) CreateRule(ctx context.Context, req port.CreateRuleRequest) (p
 		if err := m.publishThreshold(ctx, tx, req.TenantID, req.DeviceID, used, limits.RulesPerDeviceLimit); err != nil {
 			return err
 		}
+		if err := m.publishChanged(ctx, tx, rule, port.RuleCreated); err != nil {
+			return err
+		}
 		// Журнал действий организации (FR-35a, R2.7.1): площадка записи —
 		// площадка правила в области действия.
 		return adminport.PublishActivity(ctx, tx, m.events, adminport.UserActivity(req.TenantID, req.CreatedByUserID,
@@ -258,6 +261,35 @@ func (m *Manager) publishThreshold(ctx context.Context, tx pgx.Tx, tenantID, dev
 	})
 }
 
+// publishChanged публикует rules.changed в транзакции изменения правила
+// (06-data-contracts.md, раздел 3.7f; R2.5.4): по нему Tenant Management
+// ведёт проекцию занятого правилами. Момент изменения — UpdatedAt правила:
+// проекция по нему отбрасывает опоздавшие события. Без публикатора
+// ничего не делает.
+func (m *Manager) publishChanged(ctx context.Context, tx pgx.Tx, r domain.Rule, change string) error {
+	if m.events == nil {
+		return nil
+	}
+	ev := port.RulesChanged{RuleID: r.ID, TenantID: r.TenantID, Change: change, Enabled: r.Enabled,
+		ChangedAt: msgbus.At(r.UpdatedAt)}
+	if r.DeviceID != uuid.Nil {
+		d := r.DeviceID
+		ev.DeviceID = &d
+	}
+	if r.SiteID != uuid.Nil {
+		s := r.SiteID
+		ev.SiteID = &s
+	}
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("monitoring: тело события изменения правила: %w", err)
+	}
+	return m.events.Publish(ctx, tx, msgbus.Event{
+		Topic: port.TopicRulesChanged, Type: port.EventTypeRulesChanged, TenantID: r.TenantID,
+		Key: msgbus.PartitionKey(r.TenantID, uuid.Nil), Payload: payload, OccurredAt: r.UpdatedAt,
+	})
+}
+
 // UpdateRule — port.MonitoringRules: под блокировкой строки правила
 // сверяется версия, применяются поля маски и проверяются инварианты
 // нового состояния целиком (изменение одного порога может нарушить
@@ -289,6 +321,9 @@ func (m *Manager) UpdateRule(ctx context.Context, req port.UpdateRuleRequest) (p
 		}
 		next.UpdatedAt = m.clock.Now().UTC().Truncate(time.Microsecond)
 		if err := m.repo.UpdateRule(ctx, tx, next); err != nil {
+			return err
+		}
+		if err := m.publishChanged(ctx, tx, next, port.RuleUpdated); err != nil {
 			return err
 		}
 		out = next
@@ -417,6 +452,10 @@ func (m *Manager) DeleteRule(ctx context.Context, req port.DeleteRuleRequest) (p
 			return err
 		}
 		if err := m.alerts.CloseRuleAlerts(ctx, tx, req.RuleID); err != nil {
+			return err
+		}
+		if err := m.publishChanged(ctx, tx, domain.Rule{ID: req.RuleID, TenantID: req.TenantID, UpdatedAt: now},
+			port.RuleDeleted); err != nil {
 			return err
 		}
 		// Журнал действий организации (FR-35a, R2.7.1). Площадки в записи

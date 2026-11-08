@@ -22,11 +22,10 @@ const claimBatch = 500
 // Sweeper — обход индекса (10h/04, Timeout Sweeper) и засев индекса из
 // реестра (10h/03, seedRule).
 //
-// Решение реализации: координатора шардов (10h/05) на R0 нет — каждая
-// реплика обходит все шарды. Правильность обеспечивает атомарность
-// отбора в хранилище, а не координатор: две реплики, отобравшие одно
-// устройство, получат переход ровно одна (TestSweep_ConcurrentClaimsOnce).
-// Координатор экономит работу и нужен при десятках тысяч устройств (R2).
+// Шарды распределяет координатор (10h/05, R2.5.4): без него каждая реплика
+// обходит все шарды. Правильность обеспечивает атомарность отбора в
+// хранилище, а не координатор: две реплики, отобравшие одно устройство,
+// получат переход ровно одна (TestSweep_ConcurrentClaimsOnce).
 type Sweeper struct {
 	store     Store
 	producer  Producer
@@ -37,6 +36,13 @@ type Sweeper struct {
 	logger    *slog.Logger
 	afterSeed func(context.Context) error
 	detection metric.Float64Histogram
+	coord     *Coordinator
+}
+
+// WithCoordinator — обход только своих шардов (10h/05).
+func (s *Sweeper) WithCoordinator(c *Coordinator) *Sweeper {
+	s.coord = c
+	return s
 }
 
 // DetectionMetric — задержка обнаружения потери связи (R1.7.3): от
@@ -91,10 +97,39 @@ func (s *Sweeper) Run(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
+			s.leave(ctx)
 			return nil
 		case <-ticker.C:
 		}
 	}
+}
+
+// leave выводит реплику из состава при остановке: ctx уже отменён, выход
+// идёт под своим сроком.
+func (s *Sweeper) leave(parent context.Context) {
+	if s.coord == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
+	defer cancel()
+	if err := s.coord.Leave(ctx); err != nil {
+		s.logger.WarnContext(ctx, "runtime: выход из состава обхода", "err", err)
+	}
+}
+
+// shards — шарды этого шага и ограждающий номер.
+func (s *Sweeper) shards(ctx context.Context) ([]int, int64) {
+	if s.coord == nil {
+		all := make([]int, domain.ShardCount)
+		for i := range all {
+			all[i] = i
+		}
+		return all, 0
+	}
+	if err := s.coord.Refresh(ctx); err != nil && ctx.Err() == nil {
+		s.logger.WarnContext(ctx, "runtime: состав обхода не прочитан, шарды прежние", "err", err)
+	}
+	return s.coord.Shards()
 }
 
 // SweepOnce — один обход: засев при утрате хранилища (отметки засева
@@ -110,11 +145,17 @@ func (s *Sweeper) SweepOnce(ctx context.Context) (int, error) {
 			return 0, err
 		}
 	}
+	shards, fence := s.shards(ctx)
 	now := s.clock.Now()
 	published := 0
 	var errs []error
-	for shard := range domain.ShardCount {
-		claimed, err := s.store.ClaimExpired(ctx, shard, now, claimBatch)
+	for _, shard := range shards {
+		claimed, err := s.store.ClaimExpired(ctx, shard, now, claimBatch, fence)
+		if errors.Is(err, ErrStaleFence) {
+			s.coord.Lost(shard)
+			s.logger.InfoContext(ctx, "runtime: шард обходит другая реплика", "shard", shard, "fence", fence)
+			continue
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("шард %d: %w", shard, err))
 			continue

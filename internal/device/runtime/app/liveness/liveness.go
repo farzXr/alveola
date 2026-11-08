@@ -44,7 +44,9 @@ type Store interface {
 	// ClaimExpired — отбор устройств шарда со сроком не позже now (не
 	// больше batch), перевод в OFFLINE и удаление из индекса — одной
 	// атомарной операцией; возвращает только фактические переходы.
-	ClaimExpired(ctx context.Context, shard int, now time.Time, batch int) ([]domain.Transition, error)
+	// fence — ограждающий номер координатора (10h/05): номер меньше
+	// виденного по шарду — ErrStaleFence без отбора; 0 — без проверки.
+	ClaimExpired(ctx context.Context, shard int, now time.Time, batch int, fence int64) ([]domain.Transition, error)
 	// CleanDisconnect — штатное отключение устройства id в момент at
 	// (вебхук присутствия брокера, R1.2.5): OFFLINE с причиной
 	// CLEAN_DISCONNECT и срок возврата at + window в индексе. tracked =

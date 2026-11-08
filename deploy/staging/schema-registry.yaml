@@ -319,6 +319,19 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/name: telemetry-ingestion
+        # Сервисы Monitoring & Rules и Device Runtime (R2.5.4).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring-rules
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: device-runtime
       ports:
         - port: 8080
         - port: 15008

@@ -19,6 +19,8 @@ import (
 )
 
 type fake struct {
+	port.MonitoringRules // методы, которые тест не вызывает
+
 	page  port.ListAlertsResponse
 	asked port.ListAlertsRequest
 }

@@ -53,9 +53,10 @@ type TenantsQuery = *psql.ViewQuery[*Tenant, TenantSlice]
 
 // tenantR is where relationships are stored.
 type tenantR struct {
-	Invitations InvitationSlice // tenants.invitations.invitations_tenant_id_fkey
-	Sites       SiteSlice       // tenants.sites.sites_tenant_id_fkey
-	Users       UserSlice       // tenants.users.users_tenant_id_fkey
+	Invitations InvitationSlice       // tenants.invitations.invitations_tenant_id_fkey
+	RuleUsages  TenantsRuleUsageSlice // tenants.rule_usage.rule_usage_tenant_id_fkey
+	Sites       SiteSlice             // tenants.sites.sites_tenant_id_fkey
+	Users       UserSlice             // tenants.users.users_tenant_id_fkey
 	// Loaded reports whether each relationship has been loaded.
 	// A relationship's bool is set by Load*, Preload, ThenLoad, factory builds,
 	// and to-one Attach/Insert operations. To-many Attach/Insert operations leave it unchanged.
@@ -65,6 +66,7 @@ type tenantR struct {
 // tenantRLoaded tracks which relationships on Tenant have been loaded.
 type tenantRLoaded struct {
 	Invitations bool // tenants.invitations.invitations_tenant_id_fkey
+	RuleUsages  bool // tenants.rule_usage.rule_usage_tenant_id_fkey
 	Sites       bool // tenants.sites.sites_tenant_id_fkey
 	Users       bool // tenants.users.users_tenant_id_fkey
 }
@@ -809,6 +811,29 @@ func (os TenantSlice) Invitations(mods ...bob.Mod[*dialect.SelectQuery]) Invitat
 	)...)
 }
 
+// RuleUsages starts a query for related objects on tenants.rule_usage
+func (o *Tenant) RuleUsages(mods ...bob.Mod[*dialect.SelectQuery]) TenantsRuleUsagesQuery {
+	return TenantsRuleUsages.Query(append(mods,
+		sm.Where(TenantsRuleUsages.Columns.TenantID.EQ(psql.Arg(o.TenantID))),
+	)...)
+}
+
+func (os TenantSlice) RuleUsages(mods ...bob.Mod[*dialect.SelectQuery]) TenantsRuleUsagesQuery {
+	pkTenantID := make(pgtypes.Array[uuid.UUID], 0, len(os))
+
+	for _, o := range os {
+		if o == nil {
+			continue
+		}
+		pkTenantID = append(pkTenantID, o.TenantID)
+	}
+	PKArgExpr := psql.Any(psql.Cast(psql.Arg(pkTenantID), "uuid[]"))
+
+	return TenantsRuleUsages.Query(append(mods,
+		sm.Where(TenantsRuleUsages.Columns.TenantID.EQ(PKArgExpr)),
+	)...)
+}
+
 // Sites starts a query for related objects on tenants.sites
 func (o *Tenant) Sites(mods ...bob.Mod[*dialect.SelectQuery]) SitesQuery {
 	return Sites.Query(append(mods,
@@ -916,6 +941,76 @@ func (tenant0 *Tenant) AttachInvitations(ctx context.Context, exec bob.Executor,
 	}
 
 	tenant0.R.Invitations = append(tenant0.R.Invitations, invitations1...)
+
+	for _, rel := range related {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+
+	return nil
+}
+
+func insertTenantRuleUsages0(ctx context.Context, exec bob.Executor, tenantsRuleUsages1 []*TenantsRuleUsageSetter, tenant0 *Tenant) (TenantsRuleUsageSlice, error) {
+	for i := range tenantsRuleUsages1 {
+		tenantsRuleUsages1[i].TenantID = func() *uuid.UUID { return &tenant0.TenantID }()
+	}
+
+	ret, err := TenantsRuleUsages.Insert(bob.ToMods(tenantsRuleUsages1...)).All(ctx, exec)
+	if err != nil {
+		return ret, fmt.Errorf("insertTenantRuleUsages0: %w", err)
+	}
+
+	return ret, nil
+}
+
+func attachTenantRuleUsages0(ctx context.Context, exec bob.Executor, count int, tenantsRuleUsages1 TenantsRuleUsageSlice, tenant0 *Tenant) (TenantsRuleUsageSlice, error) {
+	setter := &TenantsRuleUsageSetter{
+		TenantID: func() *uuid.UUID { return &tenant0.TenantID }(),
+	}
+
+	err := tenantsRuleUsages1.UpdateAll(ctx, exec, *setter)
+	if err != nil {
+		return nil, fmt.Errorf("attachTenantRuleUsages0: %w", err)
+	}
+
+	return tenantsRuleUsages1, nil
+}
+
+func (tenant0 *Tenant) InsertRuleUsages(ctx context.Context, exec bob.Executor, related ...*TenantsRuleUsageSetter) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+
+	tenantsRuleUsages1, err := insertTenantRuleUsages0(ctx, exec, related, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.RuleUsages = append(tenant0.R.RuleUsages, tenantsRuleUsages1...)
+
+	for _, rel := range tenantsRuleUsages1 {
+		rel.R.Tenant = tenant0
+		rel.R.Loaded.Tenant = true
+	}
+	return nil
+}
+
+func (tenant0 *Tenant) AttachRuleUsages(ctx context.Context, exec bob.Executor, related ...*TenantsRuleUsage) error {
+	if len(related) == 0 {
+		return nil
+	}
+
+	var err error
+	tenantsRuleUsages1 := TenantsRuleUsageSlice(related)
+
+	_, err = attachTenantRuleUsages0(ctx, exec, len(related), tenantsRuleUsages1, tenant0)
+	if err != nil {
+		return err
+	}
+
+	tenant0.R.RuleUsages = append(tenant0.R.RuleUsages, tenantsRuleUsages1...)
 
 	for _, rel := range related {
 		rel.R.Tenant = tenant0
@@ -1117,6 +1212,20 @@ func (w tenantWhereR[Q]) HasInvitations(filters ...bob.Mod[*dialect.SelectQuery]
 		sm.Columns(psql.Raw("1")),
 		sm.From(Invitations.NameExpr()),
 		sm.Where(Invitations.Columns.TenantID.EQ(w.cols.TenantID)),
+	)
+	q.Apply(filters...)
+	return mods.Where[Q]{E: psql.Exists(q)}
+}
+
+// HasRuleUsages filters parents that have a matching RuleUsages using a
+// correlated EXISTS subquery (semi-join). Unlike an INNER JOIN it does not
+// multiply parent rows, so no DISTINCT is needed. The optional filters are
+// applied to the subquery (i.e. to TenantsRuleUsages).
+func (w tenantWhereR[Q]) HasRuleUsages(filters ...bob.Mod[*dialect.SelectQuery]) mods.Where[Q] {
+	q := psql.Select(
+		sm.Columns(psql.Raw("1")),
+		sm.From(TenantsRuleUsages.NameExpr()),
+		sm.Where(TenantsRuleUsages.Columns.TenantID.EQ(w.cols.TenantID)),
 	)
 	q.Apply(filters...)
 	return mods.Where[Q]{E: psql.Exists(q)}

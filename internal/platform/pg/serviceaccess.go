@@ -15,6 +15,14 @@ const NotificationsGroup = "alveola_svc_notifications"
 // таблица конвейера приёма.
 const IngestionGroup = "alveola_svc_ingestion"
 
+// RulesGroup — группа прав на схему rules (R2.5.4): правила, тревоги,
+// очередь напоминаний, исходящая таблица.
+const RulesGroup = "alveola_svc_rules"
+
+// RuntimeGroup — группа прав на схему runtime (R2.5.4): команды
+// устройствам и исходящая таблица.
+const RuntimeGroup = "alveola_svc_runtime"
+
 // ServiceAccess — членства пользователя alveola, переходящие к выделенному
 // сервису: Inherit — группы прав на схему (наследуются), Set — служебные
 // роли схемы (только SET ROLE).
@@ -28,6 +36,8 @@ type ServiceAccess struct {
 var ServiceAccesses = []ServiceAccess{
 	{Schema: "notifications", Inherit: []string{NotificationsGroup}, Set: []string{RoleNotificationsEraser.String()}},
 	{Schema: "ingestion", Inherit: []string{IngestionGroup}},
+	{Schema: "rules", Inherit: []string{RulesGroup}, Set: []string{RoleRulesEraser.String()}},
+	{Schema: "runtime", Inherit: []string{RuntimeGroup}, Set: []string{RoleRuntimeEraser.String()}},
 }
 
 // ServiceAccessRoles — роли alveola, членством в которых управляет не
@@ -53,7 +63,7 @@ var ServiceGroups = func() []string {
 }()
 
 // ApplyServiceAccess приводит права пользователя alveola на схемы
-// выделенных сервисов к месту работы модулей (R2.5.2, R2.5.3): схема в
+// выделенных сервисов к месту работы модулей (R2.5.2–R2.5.4): схема в
 // detached — модуль выделен в сервис, членство отзывается; иначе —
 // выдаётся, так откат к модулю в процессе возвращает права тем же шагом.
 // Выполняет владелец схем: роли созданы им, и членство выдано от его

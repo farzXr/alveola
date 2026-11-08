@@ -1,6 +1,7 @@
-// Package grpcclient — часть порта Monitoring & Rules вызовами gRPC
-// (R2.5.3): перечень тревог для сервиса агрегации. Полная реализация порта
-// — с выделением модуля (R2.5.4).
+// Package grpcclient — порт Monitoring & Rules вызовами gRPC: перечень
+// тревог для сервиса агрегации (R2.5.3), весь порт для Gateway и
+// планировщика монолита, когда модуль выделен (R2.5.4,
+// services.monitoring).
 package grpcclient
 
 import (
@@ -17,9 +18,9 @@ import (
 	"alveola/internal/platform/grpcx"
 )
 
-var _ grpcin.Alerts = (*Client)(nil)
+var _ port.MonitoringRules = (*Client)(nil)
 
-// Client — часть порта поверх соединения с Monitoring & Rules.
+// Client — порт поверх соединения с Monitoring & Rules.
 type Client struct {
 	rpc v1.MonitoringRulesServiceClient
 }
@@ -29,9 +30,11 @@ func New(conn grpc.ClientConnInterface) *Client {
 	return &Client{rpc: v1.NewMonitoringRulesServiceClient(conn)}
 }
 
-// Dial — соединение и клиент; ListAlerts — чтение и повторяется.
+// Dial — соединение и клиент. Повторяются при обрыве только чтения:
+// создание правила и смена состояния тревоги — нет.
 func Dial(addr string, cfg config.GRPC) (*Client, func(), error) {
-	conn, err := grpcx.Dial(addr, cfg, v1.MonitoringRulesService_ServiceDesc.ServiceName, "ListAlerts")
+	conn, err := grpcx.Dial(addr, cfg, v1.MonitoringRulesService_ServiceDesc.ServiceName,
+		"GetRule", "ListRules", "CountRules", "GetAlert", "ListAlerts")
 	if err != nil {
 		return nil, nil, fmt.Errorf("соединение с Monitoring & Rules: %w", err)
 	}
@@ -57,18 +60,8 @@ func decListAlerts(reply *v1.ListAlertsResponse) (port.ListAlertsResponse, error
 	out := port.ListAlertsResponse{Alerts: make([]port.Alert, 0, len(in.GetAlerts())),
 		Page: port.PageResponse{NextCursor: in.GetPage().GetNextCursor()}}
 	for _, a := range in.GetAlerts() {
-		pa := port.Alert{Kind: grpcin.AlertKinds.Port(a.GetKind()), State: grpcin.AlertStates.Port(a.GetState()),
-			Severity: grpcin.Severities.Port(a.GetSeverity()), Metric: grpcin.Metrics.Port(a.GetMetric()),
-			Value: a.GetValue(), Threshold: a.GetThreshold(), DedupKey: a.GetDedupKey(), RepeatIndex: a.GetRepeatIndex(),
-			Seq: a.GetSeq(), Resolution: grpcin.Resolutions.Port(a.GetResolution()),
-			TriggeredAt: grpcx.Time(a.GetTriggeredAt()), AcknowledgedAt: grpcx.Time(a.GetAcknowledgedAt()),
-			ResolvedAt: grpcx.Time(a.GetResolvedAt()), OfflineReason: port.OfflineReason(a.GetOfflineReason()),
-			ResolutionComment: a.GetResolutionComment()}
-		if err := grpcx.ParseIDs(grpcx.IDField{Value: a.GetAlertId(), Into: &pa.ID},
-			grpcx.IDField{Value: a.GetTenantId(), Into: &pa.TenantID}, grpcx.IDField{Value: a.GetDeviceId(), Into: &pa.DeviceID},
-			grpcx.IDField{Value: a.GetSiteId(), Into: &pa.SiteID}, grpcx.IDField{Value: a.GetRuleId(), Into: &pa.RuleID},
-			grpcx.IDField{Value: a.GetAcknowledgedByUserId(), Into: &pa.AcknowledgedBy},
-			grpcx.IDField{Value: a.GetResolvedByUserId(), Into: &pa.ResolvedBy}); err != nil {
+		pa, err := grpcin.DecAlert(a)
+		if err != nil {
 			return out, err
 		}
 		out.Alerts = append(out.Alerts, pa)

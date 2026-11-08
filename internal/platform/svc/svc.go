@@ -35,10 +35,26 @@ type App struct {
 // Без hook брокера и вебхуков монолита: их обслуживает тот, чья это
 // граница.
 func NewOps(cfg config.Config, tel *otel.Telemetry, health *httpx.Health) *httpx.Server {
+	return NewOpsWith(cfg, tel, health, nil)
+}
+
+// Route — маршрут границы сервиса на служебном слушателе: вебхук, который
+// вызывает инфраструктура кластера, а не клиент (R2.5.4: вебхук
+// присутствия брокера у Device Runtime).
+type Route struct {
+	Pattern string
+	Handler http.Handler
+}
+
+// NewOpsWith — NewOps с маршрутами routes.
+func NewOpsWith(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, routes []Route) *httpx.Server {
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", health.Liveness())
 	mux.Handle("GET /readyz", health.Readiness())
 	mux.Handle("GET /metrics", tel.MetricsHandler())
+	for _, r := range routes {
+		mux.Handle(r.Pattern, r.Handler)
+	}
 	if err := health.Instrument(tel.MeterProvider); err != nil {
 		tel.Logger.Warn("метрика доступности зависимостей не зарегистрирована", "err", err)
 	}

@@ -252,7 +252,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	hook, err := newBrokerAuthz(validator, tel)
 	require.NoError(t, err)
-	monitoringJobs, err := newMonitoringJobs(pool, tel.Logger)
+	monitoringJobs, err := newMonitoringJobs(cfg, pool, tel.Logger)
 	require.NoError(t, err)
 	notificationJobs, closeNotificationJobs, err := newNotificationJobs(cfg, pool, tel.Logger)
 	require.NoError(t, err)
@@ -263,7 +263,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	require.NoError(t, err)
 	keys, err := newTenantKeys(cfg, pool, nil)
 	require.NoError(t, err)
-	tenants, err := newTenantModule(cfg, pool, bus, cipher, keys, devices, newRuleRegistry(pool, newClock()), newClock(), tel.Logger)
+	tenants, err := newTenantModule(cfg, pool, bus, cipher, keys, devices, newRuleRegistry(pool, MonitoringClient{}, newClock()), newClock(), tel.Logger)
 	require.NoError(t, err)
 	// Исполнитель доставки регистрирует модуль Notifications: клиент river
 	// без исполнителей не запускается. Адресаты — участники организации
@@ -293,7 +293,7 @@ func TestApp_SIGTERMCompletesInFlightRequest(t *testing.T) {
 	store := newRuntimeStore(rdb)
 	cmds, err := newRuntimeCommands(cfg, pool, bus, store, rdb, devices, newClock(), tel.Logger)
 	require.NoError(t, err)
-	runtime, err := newDeviceRuntime(cfg, pool, bus, store, cmds, newClock(), tel)
+	runtime, err := newDeviceRuntime(cfg, pool, bus, rdb, store, cmds, newClock(), tel)
 	require.NoError(t, err)
 	// Очередь планировщика (R1.5.1): App.Run запускает её наравне с
 	// остальными очередями. Заявок на данные тест не создаёт (R1.5.2):

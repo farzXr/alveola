@@ -32,7 +32,7 @@ func TestEmbedded_CatalogAndRules(t *testing.T) {
 	assert.Equal(t, []string{
 		"activity.recorded.v1", "alerts.events.v1", "device.binding.changed.v1", "device.certificate.revoked.v1",
 		"device.command.changed.v1", "device.heartbeat.v1", "device.presence.v1",
-		"device.status.changed.v1", "notifications.requested.v1", "telemetry.raw.v1",
+		"device.status.changed.v1", "notifications.requested.v1", "rules.changed.v1", "telemetry.raw.v1",
 		"telemetry.validated.v1", "tenant.data-request.created.v1", "tenant.member.changed.v1",
 		"tenant.status.changed.v1", "usage.threshold.reached.v1",
 	}, events)
@@ -41,7 +41,7 @@ func TestEmbedded_CatalogAndRules(t *testing.T) {
 		s, _ := c.Schema(topic)
 		assert.Empty(t, CheckRules(s), topic)
 	}
-	_, ok := c.Schema("rules.changed.v1")
+	_, ok := c.Schema("site.lifecycle.changed.v1")
 	assert.False(t, ok, "у топика без подраздела схемы в 06 схемы нет")
 	assert.Equal(t, "alerts.events.v1-value", Subject("alerts.events.v1"))
 }

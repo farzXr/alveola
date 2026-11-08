@@ -22,8 +22,10 @@ import (
 	"alveola/internal/platform/msgbus/inproc"
 	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
+	tenantbus "alveola/internal/tenant/adapter/bus"
 	tenantrepo "alveola/internal/tenant/adapter/repo"
 	tenantapp "alveola/internal/tenant/app"
+	"alveola/internal/tenant/app/ruleusage"
 	tenantdomain "alveola/internal/tenant/domain"
 	tenantport "alveola/internal/tenant/port"
 )
@@ -123,6 +125,9 @@ func newTenantService(pool *pg.Pool, events msgbus.Publisher, sealer *crypto.Cip
 	if rules != nil {
 		d.Rules = rules
 	}
+	if pool != nil {
+		d.RuleUsage = ruleusage.New(pool, tenantrepo.RuleUsageRepo{})
+	}
 	return tenantapp.New(d), nil
 }
 
@@ -203,4 +208,16 @@ func printLimits(w io.Writer, l tenantport.GetPlanLimitsResponse) error {
 		l.DeviceLimit, l.RulesPerDeviceLimit, l.UserLimit, l.SiteLimit, l.HistoryRetentionDays,
 		strings.Join(channels, ","), l.SMSQuotaPerMonth, l.LimitsOverridden)
 	return err
+}
+
+// newTenantRuleUsage — подписка модуля tenant на rules.changed: проекция
+// занятого правилами для отчёта об использовании (R2.5.4, G7-07). Подписка
+// регистрируется до запуска шины и работает при любом месте модуля
+// monitoring: в процессе события идут через ту же шину.
+func newTenantRuleUsage(pool *pg.Pool, bus EventBus) (*tenantbus.Rules, error) {
+	r := tenantbus.NewRules(ruleusage.New(pool, tenantrepo.RuleUsageRepo{}))
+	if err := bus.Subscribe(r.Subscription()); err != nil {
+		return nil, err
+	}
+	return r, nil
 }

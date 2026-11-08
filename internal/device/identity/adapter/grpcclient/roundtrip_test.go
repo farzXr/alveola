@@ -25,7 +25,16 @@ type fake struct {
 	devices  port.ListDevicesResponse
 	batch    port.ResolveDevicesRequest
 	listed   port.ListDevicesRequest
+	got      port.GetDeviceRequest
 	err      error
+}
+
+func (f *fake) GetDevice(_ context.Context, r port.GetDeviceRequest) (port.GetDeviceResponse, error) {
+	f.got = r
+	if len(f.devices.Devices) == 0 {
+		return port.GetDeviceResponse{}, f.err
+	}
+	return port.GetDeviceResponse{Device: f.devices.Devices[0]}, f.err
 }
 
 func (f *fake) ResolveDevice(context.Context, port.ResolveDeviceRequest) (port.ResolveDeviceResponse, error) {
@@ -93,6 +102,12 @@ func TestRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, list, f.listed)
 	assert.Equal(t, f.devices, devices)
+
+	get := port.GetDeviceRequest{DeviceID: f.devices.Devices[0].DeviceID, TenantID: tenant}
+	card, err := c.GetDevice(t.Context(), get)
+	require.NoError(t, err)
+	assert.Equal(t, get, f.got)
+	assert.Equal(t, f.devices.Devices[0], card.Device)
 }
 
 // Отказ разрешения — не ошибка: причина доходит значением перечисления.

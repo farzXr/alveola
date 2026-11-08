@@ -58,6 +58,7 @@ func producedEvents() map[string][]any {
 		provisioningport.TopicDeviceCertificateRevoked: both(provisioningport.DeviceCertificateRevoked{}),
 		monitoringport.TopicAlertEvents: append(both(monitoringport.AlertTriggeredEvent{}),
 			both(monitoringport.AlertStateChangedEvent{})...),
+		monitoringport.TopicRulesChanged:      both(monitoringport.RulesChanged{Change: monitoringport.RuleCreated}),
 		tenantport.TopicTenantMemberChanged:   both(tenantport.TenantMemberChanged{}),
 		tenantport.TopicTenantStatusChanged:   both(tenantport.TenantStatusChanged{}),
 		tenantport.TopicUsageThresholdReached: both(tenantport.UsageThresholdReached{}),

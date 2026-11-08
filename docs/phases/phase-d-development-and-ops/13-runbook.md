@@ -1,7 +1,7 @@
 # Эксплуатационные процедуры и реагирование на инциденты
 
 **Проект:** Alveola
-**Версия документа:** 1.26
+**Версия документа:** 1.27
 **Связанные документы:** `04-sla.md` (уровни критичности, показатели восстановления), `07-slo-catalog.md` (реестр оповещений), `09-reliability-model.md`, `12-deployment-plan.md`, `08-threat-model-and-data-protection.md`
 
 ---
@@ -111,6 +111,7 @@ RabbitMQ, OpenBao), и отложенных с причиной (перечни 
 | `AL-SLO-BUDGET` | 4.50 Расход бюджета ошибок |
 | — (по решению человека) | 4.52 Выделенный сервис Notifications: отказ и переключение |
 | — (по решению человека) | 4.53 Сервисы телеметрии: отказ и переключение |
+| — (по решению человека) | 4.54 Monitoring & Rules и Device Runtime: отказ и переключение |
 | — (по решению человека) | 4.2 MQTT Broker Cluster: рост задержки/отказ соединений |
 | — (по решению человека) | 4.3 ClickHouse: диск заполнен / деградация записи |
 | — (по решению человека) | 4.5 Подозрение на нарушение изоляции |
@@ -1922,6 +1923,67 @@ ArgoCD `notification`, проверка `Rollout` Healthy, затем
 выделенным приёмом процессного уровня нет (его hook брокера читает только
 Redis до R2.5.5).
 
+### 4.54 Monitoring & Rules и Device Runtime: отказ и переключение
+
+Сервис `monitoring` в пространстве имён `monitoring-rules` (правила,
+вычисление, тревоги) и `device-runtime` в `devices` (состояние связи,
+команды, вебхук присутствия брокера), R2.5.4. Оба вызывают Tenant и Device
+Identity по gRPC монолита до R2.5.5–R2.5.6.
+
+**Симптом, Monitoring & Rules:** операции правил и тревог клиентского API
+отвечают 503, остальной API работает; показания копятся в группе
+`monitoring.readings` в Kafka и обрабатываются после возврата сервиса.
+**Симптом, Device Runtime:** операции состояния устройств и команд отвечают
+503; устройства не переходят в `offline` (обход стоит), а при отказе
+только вебхука — переходят в `online` и `offline` лишь по признакам живости
+и порогу 90 с.
+
+1. Состояние: `kubectl -n monitoring-rules get rollout monitoring`,
+   `kubectl -n devices get rollout device-runtime`, приложения ArgoCD
+   `monitoring` и `device-runtime`.
+2. Поды не готовы: `password authentication failed for user
+   "alveola_monitoring"` (`"alveola_runtime"`) — те же случаи, что в шаге 2
+   плейбука 4.52 (Secret `monitoring-env`, `alveola-pg-monitoring`;
+   `device-runtime-env`, `alveola-pg-runtime`). У Device Runtime в готовность
+   входит ещё Redis.
+3. Отказ при запуске: `services.tenant` и `services.devices` обязательны
+   (до R2.5.5–R2.5.6 — `alveola.gateway.svc:8090`); `bus.driver` — только
+   Kafka; `secret "monitoring-kafka"` (`"device-runtime-kafka"`) `not found`
+   — повторить `install.sh`.
+4. 503 с `PermissionDenied` от монолита — учётной записи сервиса нет в
+   `alveola-grpc-callers` (`deploy/staging/mesh.yaml`). Сервис отвечает
+   `RBAC: access denied` — вызывающего нет в `mesh.callers` его чарта
+   (Monitoring & Rules: монолит и `telemetry-aggregation`; Device Runtime:
+   монолит).
+5. Вебхук присутствия: метрики действия `http:alveola_presence` брокера
+   (`GET /api/v5/actions/http:alveola_presence/metrics`, растёт `failed`) —
+   проверить адрес `EMQX_CONNECTORS__HTTP__ALVEOLA_PRESENCE__URL`
+   (`deploy/staging/emqx.yaml`, `http://device-runtime.devices.svc:9090`) и
+   `PeerAuthentication` `device-runtime-ops-plaintext`: без него ztunnel
+   отклоняет открытый текст от пода брокера вне сетки.
+6. Обход: показатель `alveola_runtime_sweep_shards` по репликам в сумме 16.
+   Сумма меньше при живых репликах — участник не продлевает аренду в Redis
+   (журнал координатора); шарды ушедшей реплики переходят к остальным после
+   истечения её аренды.
+7. Откат версии: `make deploy-service SERVICE=<сервис> IMAGE_TAG=<sha>`.
+8. Переключение обратно в монолит: в значениях окружения чарта `alveola` —
+   пустые `config.services.monitoring` и `config.services.device_runtime`,
+   выкат; `migrate service-access` возвращает `alveola` права на схемы
+   `rules` и `runtime` и роли И-19, И-21 до замены реплик. Для Device Runtime
+   вернуть адрес вебхука присутствия `http://alveola.gateway.svc:9090` в
+   `deploy/staging/emqx.yaml`. Группы потребителей те же, позиции — в Kafka:
+   действие обратимо; сервисы затем остановить (`replicas: 0`).
+
+**Первый выкат.** `install.sh` (роли `alveola_monitoring` и
+`alveola_runtime`, Secret, SecretStore `monitoring-rules`; он же применяет
+`emqx.yaml` с новым адресом вебхука), выпуск монолита (миграции 2079904–2079906:
+проекция `tenants.rule_usage`, группы и роли И-18…И-21), приложения ArgoCD
+обоих сервисов, `Rollout` Healthy, затем значения монолита. До готовности
+`device-runtime` вызовы вебхука брокер повторяет из буфера `request_ttl`
+(60 с) и затем отбрасывает: состояние восстанавливают признаки живости. В
+переходе обход ведут монолит и сервис вместе — координатор делит шарды
+между всеми участниками.
+
 ## 5. Плановое обслуживание
 
 1. Уведомление организаций-клиентов не менее чем за 72 часа.
@@ -2011,3 +2073,4 @@ Post-mortem для Sev-1/Sev-2 публикуется не позднее 5 ра
 | 1.24 | 2026-11-02. R2.5.1: плейбук 4.52 — отказ выделенного сервиса Notifications, откат версии, переключение модуля обратно в монолит, порядок первого выката |
 | 1.25 | 2026-11-02. R2.5.2: плейбук 4.52 — сервис выполняет доставку и потребляет события: симптомы, отказы запуска, переключение с правами на схему. |
 | 1.26 | 2026-11-07. R2.5.3: плейбук 4.53 — сервисы Telemetry Ingestion и Telemetry Aggregation: симптомы, отказы запуска, вызовы Device Identity, переключение обратно в монолит, первый выкат. |
+| 1.27 | 2026-11-08. R2.5.4: плейбук 4.54 — сервисы Monitoring & Rules и Device Runtime: симптомы, вебхук присутствия, обход по шардам, переключение обратно в монолит, первый выкат. |

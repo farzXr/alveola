@@ -310,6 +310,14 @@ spec:
       ports:
         - port: ops
     {{- end }}
+    {{- with .Values.opsPlaintextFrom }}
+    # Вебхук источника вне сетки (брокер MQTT, R2.5.4): открытый текст на
+    # служебный порт, только от перечисленных подов.
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - port: ops
+    {{- end }}
   egress:
     - to:
         - namespaceSelector:
@@ -489,4 +497,33 @@ spec:
       to:
         - operation:
             ports: [{{ .Values.ports.ops | quote }}]
+    {{- if .Values.opsPlaintextFrom }}
+    # Источник вне сетки идентичности не предъявляет: служебный порт
+    # открыт на уровне сетки, а источники ограничивает NetworkPolicy
+    # (opsPlaintextFrom).
+    - to:
+        - operation:
+            ports: [{{ .Values.ports.ops | quote }}]
+    {{- end }}
+{{- if .Values.opsPlaintextFrom }}
+---
+# Служебный порт принимает открытый текст: источник opsPlaintextFrom вне
+# сетки (брокер MQTT, istio.io/dataplane-mode: none), остальные порты — только
+# mTLS.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: {{ $name }}-ops-plaintext
+  labels:
+    {{- include "alveola-service.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "alveola-service.selectorLabels" . | nindent 6 }}
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    {{ .Values.ports.ops | quote }}:
+      mode: PERMISSIVE
+{{- end }}
 {{- end -}}

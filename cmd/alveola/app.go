@@ -8,8 +8,6 @@ import (
 
 	adminbus "alveola/internal/admin/adapter/bus"
 	devicebus "alveola/internal/device/identity/adapter/bus"
-	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
-	"alveola/internal/device/runtime/app/liveness"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
 	"alveola/internal/gateway/app/session"
 	identitybus "alveola/internal/identity/adapter/bus"
@@ -22,6 +20,7 @@ import (
 	"alveola/internal/platform/pg"
 	schedulerbus "alveola/internal/scheduler/adapter/bus"
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
+	tenantbus "alveola/internal/tenant/adapter/bus"
 )
 
 // PublicServer — слушатель клиентского API и BFF (http.addr).
@@ -47,34 +46,6 @@ type GRPCServer struct{ *grpcx.Server }
 // их по типу.
 type TenantJobs struct{ *jobs.Client }
 
-// MonitoringJobs — очередь заданий модуля monitoring (схема rules,
-// R0.7.4): напоминания по неподтверждённым тревогам.
-type MonitoringJobs struct{ *jobs.Client }
-
-// DeviceRuntime — фоновые циклы модуля device/runtime (R0.5.5):
-// подписчик признаков живости и обход индекса присутствия с засевом.
-// Подписка на device.binding.changed — у шины.
-type DeviceRuntime struct {
-	// Heartbeats — подписчик признаков живости: MQTT в процессе либо топик
-	// device.heartbeat.v1 моста при bus.driver=kafka (R2.2.5).
-	Heartbeats interface{ Run(context.Context) error }
-	// Acks — подписчик подтверждений команд (R1.2.3).
-	Acks    *runtimemqtt.AckSubscriber
-	Sweeper *liveness.Sweeper
-	// Tracker — сигналы состояния связи: вебхук присутствия брокера на
-	// служебном слушателе (R1.2.5).
-	Tracker *liveness.Tracker
-}
-
-// Run выполняет циклы до отмены ctx.
-func (r *DeviceRuntime) Run(ctx context.Context) error {
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error { return r.Heartbeats.Run(gctx) })
-	g.Go(func() error { return r.Acks.Run(gctx) })
-	g.Go(func() error { return r.Sweeper.Run(gctx) })
-	return g.Wait()
-}
-
 // App — собранное приложение. Поля заполняет Wire (wire.Struct): у
 // каждого слушателя свой тип, потому что Wire различает зависимости по
 // типу, а три *httpx.Server для него неразличимы.
@@ -87,8 +58,12 @@ type App struct {
 	Ingestion *ingestionbus.RawConsumer
 	// Monitoring — подписки модуля Monitoring & Rules (R0.3.5). Своего
 	// цикла у них нет: события доставляет шина; поле нужно, чтобы граф
-	// Wire собрал модуль и зарегистрировал подписки до запуска шины.
+	// Wire собрал модуль и зарегистрировал подписки до запуска шины. nil —
+	// модуль выделен в сервис (R2.5.4).
 	Monitoring *monitoringbus.Consumers
+	// TenantRuleUsage — подписка модуля tenant на rules.changed: проекция
+	// занятого правилами (R2.5.4); цикл — у шины.
+	TenantRuleUsage *tenantbus.Rules
 	// Notifications — подписка модуля Notifications на alerts.events
 	// (R0.3.6); как и у Monitoring, цикл — у шины.
 	Notifications *notificationbus.Consumer
@@ -128,7 +103,8 @@ type App struct {
 	// TenantJobs — задания модуля tenant: окончание пробного периода
 	// (R0.4.4).
 	TenantJobs *TenantJobs
-	// MonitoringJobs — задания модуля monitoring: напоминания (R0.7.4).
+	// MonitoringJobs — задания модуля monitoring: напоминания (R0.7.4);
+	// nil — модуль выделен в сервис (R2.5.4).
 	MonitoringJobs *MonitoringJobs
 	// NotificationJobs — задания доставки оповещений (R0.8.2); nil — модуль
 	// выделен в сервис (R2.5.2). Run с nil сразу возвращается.
@@ -138,7 +114,8 @@ type App struct {
 	SchedulerJobs *SchedulerJobs
 	// Recovery — очередь восстановления доступа модуля identity (R0.4.5).
 	Recovery *recovery.Service
-	// Runtime — состояние связи устройств (R0.5.5).
+	// Runtime — состояние связи устройств (R0.5.5); nil — модуль выделен в
+	// сервис (R2.5.4).
 	Runtime *DeviceRuntime
 	Public  PublicServer
 	Support SupportServer

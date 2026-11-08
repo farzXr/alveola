@@ -61,9 +61,9 @@ func TestStep9_ManagedRolesManifest(t *testing.T) {
 		"inRoles пользователя alveola (deploy/staging/postgres.yaml) — роли, которые выдают миграции")
 	assertOnlyAppInherited(t, got)
 
-	// Пользователи сервисов (R2.5.1, R2.5.3): тот же уговор — наследуется
+	// Пользователи сервисов (R2.5.1, R2.5.3, R2.5.4): тот же уговор — наследуется
 	// только рабочая группа сервиса, служебные роли — только SET ROLE.
-	for _, user := range []string{pg.NotificationsUser, pg.IngestionUser} {
+	for _, user := range []string{pg.NotificationsUser, pg.IngestionUser, pg.MonitoringUser, pg.RuntimeUser} {
 		svc, ok := roles[user]
 		require.True(t, ok, "пользователь %s в managed.roles", user)
 		assert.False(t, svc.Inherit, "inherit пользователя %s", user)

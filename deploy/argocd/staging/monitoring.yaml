@@ -1,0 +1,40 @@
+# Приложение staging сервиса monitoring (R2.5.4; шаблон R2.5.1): свой
+# чарт, своя версия, свой тег образа: сервис выкатывается независимо от монолита. Подстановки
+# @…@ — deploy/staging/install.sh; как выкатывается и что разрешено конвейеру
+# — deploy/argocd/staging/application.yaml и alveola-ci-argocd.
+#
+# Миграций у сервиса нет: схема общая, задача миграций монолита выполняется
+# до его выката, и порядок номеров один (R2.5.1, раздел «Как устроено»).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+spec:
+  project: alveola
+  source:
+    repoURL: "@REPO_URL@"
+    targetRevision: "@REVISION@"
+    path: deploy/helm/monitoring
+    helm:
+      releaseName: monitoring
+      valueFiles:
+        - values-staging.yaml
+      parameters:
+        - name: image.repository
+          value: "@IMAGE_REPOSITORY@"
+        - name: image.tag
+          value: "@IMAGE_TAG@"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring-rules
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 3
+      backoff:
+        duration: 30s
+        factor: 2
+        maxDuration: 5m

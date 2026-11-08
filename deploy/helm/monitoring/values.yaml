@@ -1,0 +1,156 @@
+# Значения сервиса Monitoring & Rules по умолчанию (prod). Состав ключей —
+# шаблон deploy/helm/alveola-service; окружения — values-staging.yaml,
+# values-prod.yaml.
+image:
+  repository: cr.selcloud.ru/alveola/monitoring
+  # Версия сервиса либо SHA коммита; задаётся при выкате. latest запрещён.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: registry-pull
+
+replicas: 2
+podAntiAffinity: required
+
+ports:
+  grpc: 8090
+  ops: 9090
+
+# Secret с ALVEOLA_*: ALVEOLA_PG__DSN (пользователь alveola_monitoring),
+# ALVEOLA_CRYPTO__MASTER_KEY (тела очереди неразобранных). Создаёт install.sh.
+secret: monitoring-env
+
+# CA и пароль принципала monitoring-rules; копию создаёт install.sh.
+mounts:
+  - name: kafka
+    path: /etc/alveola/kafka
+    secret:
+      secretName: monitoring-kafka
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 192Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# Конфигурация без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>.
+config:
+  app:
+    env: prod
+  log:
+    level: info
+    format: json
+  pg:
+    # Свой пул сервиса: оценка показаний и очередь напоминаний.
+    max_conns: 20
+  # Показания и события приходят из других процессов: шина — только Kafka.
+  bus:
+    driver: kafka
+  kafka:
+    brokers: alveola-kafka-bootstrap.telemetry.svc:9093
+    ca_file: /etc/alveola/kafka/ca.crt
+    credentials_dir: /etc/alveola/kafka
+    schema_registry_url: http://schema-registry.telemetry.svc:8080
+  # Tenant (предел правил) и Device Identity (карточка устройства) — в
+  # монолите до R2.5.5–R2.5.6.
+  services:
+    tenant: alveola.gateway.svc:8090
+    devices: alveola.gateway.svc:8090
+  otel:
+    endpoint: http://otel-collector.observability.svc:4317
+
+openbao:
+  enabled: false
+
+# Вызывающие: Gateway, планировщик и Tenant монолита; сервис агрегации
+# (ListAlerts, R2.5.3). Waypoint пространства имён monitoring-rules создаёт
+# этот чарт.
+mesh:
+  enabled: true
+  callers:
+    - cluster.local/ns/gateway/sa/alveola
+    - cluster.local/ns/telemetry/sa/telemetry-aggregation
+  waypoint:
+    create: true
+    replicas: 2
+    spreadPolicy: DoNotSchedule
+
+networkPolicy:
+  enabled: true
+  callersFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: alveola
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: telemetry
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: telemetry-aggregation
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+  # Выход. mesh: true — обе стороны в сетке (HBONE 15008).
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    # Kafka: слушатель tls брокеров, вне сетки (его networkPolicyPeers
+    # пускают под сервиса, deploy/staging/kafka.yaml).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/kind: Kafka
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9093
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: schema-registry
+      ports:
+        - port: 8080
+    # Tenant и Device Identity — порт gRPC монолита.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: alveola
+      ports:
+        - port: 8090
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+  extraDependencies: []

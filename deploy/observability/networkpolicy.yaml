@@ -265,7 +265,7 @@ spec:
       ports:
         - port: 9090
         - port: 15008
-    # Выделенные сервисы (R2.5.2, R2.5.3): задание alveola-services.
+    # Выделенные сервисы (R2.5.2–R2.5.4): задание alveola-services.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -281,6 +281,18 @@ spec:
               - key: app.kubernetes.io/name
                 operator: In
                 values: [telemetry-ingestion, telemetry-aggregation]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring-rules
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: device-runtime
       ports:
         - port: 9090
         - port: 15008

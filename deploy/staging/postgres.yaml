@@ -142,6 +142,10 @@ spec:
         - GRANT CONNECT ON DATABASE alveola TO alveola_notifications
         - CREATE ROLE alveola_ingestion NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT
         - GRANT CONNECT ON DATABASE alveola TO alveola_ingestion
+        - CREATE ROLE alveola_monitoring NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT
+        - GRANT CONNECT ON DATABASE alveola TO alveola_monitoring
+        - CREATE ROLE alveola_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT
+        - GRANT CONNECT ON DATABASE alveola TO alveola_runtime
   managed:
     roles:
       # Пользователь приложения (R1.8.6). inRoles — все роли, которые
@@ -151,9 +155,11 @@ spec:
       # служебная роль добавляется сюда в той же задаче, что и миграция
       # (сверка — TestStep9_ManagedRolesManifest набора изоляции).
       # Исключение — роли схем выделенных сервисов (alveola_svc_notifications,
-      # alveola_notifications_eraser, alveola_svc_ingestion): их выдаёт и
-      # отзывает migrate service-access по services.notifications и
-      # services.telemetry_ingestion (R2.5.2, R2.5.3). В inRoles оператор
+      # alveola_notifications_eraser, alveola_svc_ingestion, alveola_svc_rules,
+      # alveola_rules_eraser, alveola_svc_runtime, alveola_runtime_eraser): их
+      # выдаёт и отзывает migrate service-access по services.notifications,
+      # services.telemetry_ingestion, services.monitoring и
+      # services.device_runtime (R2.5.2–R2.5.4). В inRoles оператор
       # вернул бы отозванное; лишнее он не отзовёт, потому что выдано оно не
       # им (REVOKE суперпользователя снимает только его собственную выдачу).
       # inherit: false — умолчание для членства, которое выдаст сам
@@ -189,6 +195,8 @@ spec:
           - alveola_key_shredder
           - alveola_activity_cleaner
           - alveola_ingestion_publisher
+          - alveola_rules_publisher
+          - alveola_runtime_publisher
         passwordSecret:
           name: alveola-pg-app
       # Пользователь сервиса Notifications (R2.5.1, G1-43): свой пул, права
@@ -233,6 +241,43 @@ spec:
           - alveola_dlq_writer
         passwordSecret:
           name: alveola-pg-ingestion
+      # Пользователи сервисов Monitoring & Rules и Device Runtime (R2.5.4) по
+      # тому же уговору: группа схемы, публикатор своей таблицы (И-18, И-20),
+      # удаление данных организации в своей схеме (И-19, И-21) и запись
+      # отказов (И-7); Device Runtime — ещё засев индекса обхода (И-8).
+      - name: alveola_monitoring
+        ensure: present
+        login: true
+        createrole: false
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: false
+        inRoles:
+          - alveola_svc_rules
+          - alveola_rules_publisher
+          - alveola_rules_eraser
+          - alveola_dlq_writer
+        passwordSecret:
+          name: alveola-pg-monitoring
+      - name: alveola_runtime
+        ensure: present
+        login: true
+        createrole: false
+        createdb: false
+        superuser: false
+        replication: false
+        bypassrls: false
+        inherit: false
+        inRoles:
+          - alveola_svc_runtime
+          - alveola_runtime_publisher
+          - alveola_runtime_eraser
+          - alveola_dlq_writer
+          - alveola_liveness_seeder
+        passwordSecret:
+          name: alveola-pg-runtime
       # Владелец базы keycloak (Database ниже); пароль — Secret keycloak-db.
       - name: keycloak
         ensure: present

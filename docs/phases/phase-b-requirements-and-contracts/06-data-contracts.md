@@ -1,7 +1,7 @@
 # Data Contracts — Kafka-схемы, модель данных и определение AQI
 
 **Проект:** Alveola
-**Версия документа:** 1.12
+**Версия документа:** 1.13
 **Связанные документы:** SA (`docs/SA/`), `03-srs.md`, `13a-technology-stack.md`, `docs/diagrams/09-c4-container/09b-data-messaging-observability.puml`, `docs/diagrams/11-c4-code/00-cross-cutting/tenant-isolation.md`
 
 ---
@@ -1018,6 +1018,41 @@ Management — приглашение, место пользователя (`ten
     { "name": "site_id", "type": ["null", "string"], "default": null, "doc": "Площадка объекта; нет — объект вне площадок либо площадка неизвестна (удаление правила)" },
     { "name": "reason_code", "type": ["null", "string"], "default": null, "doc": "Причина отзыва сертификата, основание закрытия тревоги" },
     { "name": "occurred_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
+  ]
+}
+```
+
+### 3.7f `rules.changed` — RulesChanged (R2.5.4)
+
+Правило создано, изменено или удалено. Событие пишет Monitoring & Rules в
+`rules.outbox` в транзакции изменения. Tenant Management ведёт по нему
+проекцию правил в схеме `tenants` и считает из неё занятое правилами в
+отчёте об использовании (FR-11; решение о цикле вызовов, раздел 2): вызова
+`CountRules` из Tenant больше нет. Запрет удаления непустой площадки
+(FR-59) остаётся синхронным `ListRules`.
+
+Проекция применяет событие правила, только если его `changed_at` не
+старше записанного: повтор и опоздавшее сообщение её не откатывают. В
+проекции — правила и удалённые правила, и удалённое правило не
+возвращается поздним `CREATED`.
+
+Своей подписки у Monitoring & Rules на R2.5.4 нет: кэша правил в модуле
+нет, оценка читает правила из базы. Рассылка инвалидации из таблицы
+топиков понадобится вместе с кэшем.
+
+```json
+{
+  "type": "record",
+  "name": "RulesChanged",
+  "namespace": "alveola.rules.v1",
+  "fields": [
+    { "name": "rule_id", "type": "string" },
+    { "name": "tenant_id", "type": "string" },
+    { "name": "change", "type": { "type": "enum", "name": "RuleChange", "symbols": ["UNKNOWN", "CREATED", "UPDATED", "DELETED"], "default": "UNKNOWN" } },
+    { "name": "device_id", "type": ["null", "string"], "default": null, "doc": "Устройство правила устройства; null у правила площадки" },
+    { "name": "site_id", "type": ["null", "string"], "default": null, "doc": "Площадка правила площадки; null у правила устройства" },
+    { "name": "enabled", "type": "boolean" },
+    { "name": "changed_at", "type": { "type": "long", "logicalType": "timestamp-millis" } }
   ]
 }
 ```
@@ -2682,3 +2717,4 @@ CO₂, температуре и влажности не существует, �
 | 1.10 | 2026-11-02. R2.5.1: решение G7-07 — чтения Tenant Management из проекции, запрет удаления площадки остаётся синхронным опросом (раздел 3); потребитель `device.binding.changed` Tenant Management с R2.5.5 |
 | 1.11 | 2026-11-02. R2.5.2: `GetPushConfig` и `PushPolicy.owner_notice` — параметры push из контракта модуля. |
 | 1.12 | 2026-11-07. R2.5.3: `ResolveDevices` — пакетное разрешение устройств; `ExportHistory` — CSV частями и число строк. |
+| 1.13 | 2026-11-08. R2.5.4: раздел 3.7f — событие `rules.changed` и проекция правил Tenant; `ListRulesRequest.include_unassigned`. |

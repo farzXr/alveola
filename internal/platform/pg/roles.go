@@ -8,7 +8,9 @@ package pg
 // 1050301_platform_data_eraser.sql, И-15 —
 // 2070101_audit_activity_log.sql, И-16 —
 // 2079901_notifications_service_user.sql, И-17 —
-// 2079903_ingestion_service_user.sql);
+// 2079903_ingestion_service_user.sql, И-18 и И-19 —
+// 2079905_rules_service_user.sql, И-20 и И-21 —
+// 2079906_runtime_service_user.sql);
 // пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
 // SET TRUE).
 type SystemRole string
@@ -69,9 +71,22 @@ const (
 	// Ingestion (R2.5.3). Отдельна от И-3: та охватывает исходящие таблицы
 	// всех модулей.
 	RoleIngestionPublisher SystemRole = "alveola_ingestion_publisher"
+	// RoleRulesPublisher — И-18: аренда и отметка записей rules.outbox
+	// публикатором шины выделенного сервиса Monitoring & Rules (R2.5.4).
+	RoleRulesPublisher SystemRole = "alveola_rules_publisher"
+	// RoleRulesEraser — И-19: удаление данных организации в схеме rules
+	// (FR-47, R2.5.4) — только с контекстом организации. Отдельна от И-13
+	// по той же причине, что И-16.
+	RoleRulesEraser SystemRole = "alveola_rules_eraser"
+	// RoleRuntimePublisher — И-20: аренда и отметка записей runtime.outbox
+	// публикатором шины выделенного сервиса Device Runtime (R2.5.4).
+	RoleRuntimePublisher SystemRole = "alveola_runtime_publisher"
+	// RoleRuntimeEraser — И-21: удаление команд организации в схеме runtime
+	// (FR-47, R2.5.4) — только с контекстом организации.
+	RoleRuntimeEraser SystemRole = "alveola_runtime_eraser"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-17.
+// SystemRoles — все роли реестра в порядке строк И-1…И-21.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -90,6 +105,10 @@ var SystemRoles = []SystemRole{
 	RoleActivityCleaner,
 	RoleNotificationsEraser,
 	RoleIngestionPublisher,
+	RoleRulesPublisher,
+	RoleRulesEraser,
+	RoleRuntimePublisher,
+	RoleRuntimeEraser,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики
@@ -103,6 +122,15 @@ const NotificationsUser = "alveola_notifications"
 // IngestionUser — пользователь входа сервиса Telemetry Ingestion (R2.5.3):
 // права только на исходящую таблицу ingestion.outbox.
 const IngestionUser = "alveola_ingestion"
+
+// MonitoringUser — пользователь входа сервиса Monitoring & Rules (R2.5.4):
+// права только на схему rules (группа alveola_svc_rules).
+const MonitoringUser = "alveola_monitoring"
+
+// RuntimeUser — пользователь входа сервиса Device Runtime (R2.5.4): права
+// только на схему runtime (группа alveola_svc_runtime) и засев индекса
+// обхода (И-8).
+const RuntimeUser = "alveola_runtime"
 
 func (r SystemRole) valid() bool {
 	for _, known := range SystemRoles {

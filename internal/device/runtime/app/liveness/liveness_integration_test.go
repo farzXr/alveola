@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -40,6 +41,8 @@ type env struct {
 	tracker *liveness.Tracker
 	sweeper *liveness.Sweeper
 	store   *cache.RedisStatusStore
+	pool    *pg.Pool
+	prod    *bus.StatusChangeProducer
 }
 
 // newEnv — база с фикстурой двух организаций (у каждой одно привязанное
@@ -63,7 +66,7 @@ func newEnv(t *testing.T) *env {
 	store := cache.New(rdb)
 	producer := bus.NewStatusChangeProducer(pool, events)
 	return &env{
-		tenants: tenants, admin: admin, rdb: rdb, clock: clk, store: store,
+		tenants: tenants, admin: admin, rdb: rdb, clock: clk, store: store, pool: pool, prod: producer,
 		tracker: liveness.NewTracker(store, producer, clk, nil),
 		sweeper: liveness.NewSweeper(store, producer, pool, repo.BoundDevices{}, clk, nil),
 	}
@@ -416,4 +419,69 @@ func TestCertificateRevokedStopsSweeping(t *testing.T) {
 	require.Len(t, evs, 1, "записи нет — событие всё равно")
 	assert.Equal(t, "CERTIFICATE_REVOKED", evs[0].Reason)
 	assert.Equal(t, e.tenants.B.ID, evs[0].TenantID)
+}
+
+// Две реплики с координатором (10h/05, R2.5.4) делят шарды без
+// пересечений и вместе обходят все: каждое замолчавшее устройство даёт
+// ровно одно событие. Реплика с номером состава до входа второй узнаёт о
+// потере шарда из отказа хранилища.
+func TestCoordinator_TwoReplicasSplitShards(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	ctx := t.Context()
+	lease := cache.NewLease(e.rdb)
+	ca := liveness.NewCoordinator(lease, "replica-a", e.clock, nil)
+	cb := liveness.NewCoordinator(lease, "replica-b", e.clock, nil)
+	e.sweeper.WithCoordinator(ca)
+	sb := liveness.NewSweeper(e.store, e.prod, e.pool, repo.BoundDevices{}, e.clock, nil).WithCoordinator(cb)
+
+	_, err := e.sweeper.SweepOnce(ctx) // засев; в составе одна реплика
+	require.NoError(t, err)
+	all, staleFence := ca.Shards()
+	require.Len(t, all, domain.ShardCount)
+
+	require.NoError(t, cb.Refresh(ctx))
+	require.NoError(t, ca.Refresh(ctx))
+	during, _ := ca.Shards()
+	assert.Len(t, during, domain.ShardCount, "отданные шарды — ещё льготный период")
+	e.clock.Advance(liveness.HandoverGrace)
+	require.NoError(t, ca.Refresh(ctx))
+	require.NoError(t, cb.Refresh(ctx))
+	a, fa := ca.Shards()
+	b, fb := cb.Shards()
+	assert.Equal(t, fa, fb, "один состав — один номер")
+	assert.Greater(t, fa, staleFence)
+	assert.Len(t, append(slices.Clone(a), b...), domain.ShardCount)
+	for _, s := range a {
+		assert.NotContains(t, b, s)
+	}
+
+	devices := []uuid.UUID{e.tenants.A.DeviceIDs[0], e.tenants.B.DeviceIDs[0]}
+	for _, d := range devices {
+		require.NoError(t, e.tracker.OnHeartbeat(ctx, d, e.clock.Now()))
+	}
+	// Обе реплики обходят каждые 5 с, как Run, и продлевают аренду.
+	deadline := e.clock.Now().Add(domain.HeartbeatTimeout + domain.SweepInterval)
+	for !e.clock.Now().After(deadline) {
+		e.clock.Advance(domain.SweepInterval)
+		_, err = e.sweeper.SweepOnce(ctx)
+		require.NoError(t, err)
+		_, err = sb.SweepOnce(ctx)
+		require.NoError(t, err)
+		_, f := ca.Shards()
+		require.Equal(t, fa, f, "состав не менялся")
+	}
+	for _, d := range devices {
+		offline := 0
+		for _, ev := range e.events(t, d) {
+			if ev.Status == "OFFLINE" {
+				offline++
+			}
+		}
+		assert.Equal(t, 1, offline, "устройство %s: одно событие от двух реплик", d)
+	}
+
+	// Обход с номером прежнего состава отклоняется.
+	_, err = e.store.ClaimExpired(ctx, b[0], e.clock.Now(), 10, staleFence)
+	require.ErrorIs(t, err, liveness.ErrStaleFence)
 }

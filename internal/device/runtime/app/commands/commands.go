@@ -52,7 +52,7 @@ type Repository interface {
 	// организаций (засев отметок; роль alveola_liveness_seeder, И-8).
 	PendingDevices(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
 	// DeleteTenant удаляет команды организации контекста транзакции (роль
-	// alveola_data_eraser, И-13) и возвращает их число.
+	// alveola_runtime_eraser, И-21) и возвращает их число.
 	DeleteTenant(ctx context.Context, tx pgx.Tx) (int64, error)
 }
 
@@ -503,8 +503,8 @@ func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataR
 		return port.PurgeTenantDataResponse{}, apperr.New(apperr.Invalid, "runtime: не задана организация")
 	}
 	var n int64
-	// И-13 tenant-isolation.md: удаление данных организации по заявке.
-	err := s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) (err error) {
+	// И-21 tenant-isolation.md: удаление данных организации по заявке.
+	err := s.pool.InSystemTenantTx(ctx, pg.RoleRuntimeEraser, req.TenantID, func(tx pgx.Tx) (err error) {
 		n, err = s.repo.DeleteTenant(ctx, tx)
 		return err
 	})

@@ -729,6 +729,15 @@ spec:
       ports:
         - port: 1884
         - port: 18083
+    # Сервис Device Runtime (R2.5.4): подтверждения команд (слушатель
+    # сервисов) и доставка команд (HTTP API).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: device-runtime
+      ports:
+        - port: 1884
+        - port: 18083
     # Слушатель сервисов — воркеры моста MQTT → Kafka (R2.2.5): при шине
     # Kafka подписчик телеметрии и признаков живости — они, а не приложение.
     - from:
@@ -787,9 +796,10 @@ spec:
         - port: 5369
 ---
 # EMQX: DNS; служебный слушатель приложения (gateway, порт ops 9090) —
-# авторизационный hook (R0.6.1), вебхук присутствия (R1.2.5) и список
-# отзыва сертификатов устройств http://alveola:9090/pki/device.crl
-# (R1.1.5; имя alveola в devices — псевдоним сервиса приложения, emqx.yaml).
+# авторизационный hook (R0.6.1) и список отзыва сертификатов устройств
+# http://alveola:9090/pki/device.crl (R1.1.5; имя alveola в devices —
+# псевдоним сервиса приложения, emqx.yaml); вебхук присутствия (R1.2.5) —
+# служебный слушатель сервиса Device Runtime (R2.5.4).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -818,6 +828,12 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+      ports:
+        - port: 9090
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: device-runtime
       ports:
         - port: 9090
 ---
@@ -1165,6 +1181,19 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: telemetry-ingestion
+        # Сервисы Monitoring & Rules и Device Runtime (R2.5.4).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring-rules
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: monitoring
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: device-runtime
         # Реплики между собой (prod: instances > 1).
         - podSelector:
             matchLabels:
@@ -1340,6 +1369,14 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: telemetry-ingestion
+        # Сервис Device Runtime (R2.5.4): индекс присутствия, состояния
+        # связи, отметки команд, состав участников обхода.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: device-runtime
       ports:
         - port: 6379
         - port: 26379

@@ -92,10 +92,13 @@ spec:
             # (networkPolicy.brokerHookFrom).
             - name: EMQX_AUTHORIZATION__SOURCES__1__URL
               value: http://alveola.gateway.svc:9090/broker/authz
-            # Вебхук присутствия (R1.2.5): тот же служебный слушатель,
-            # POST /broker/presence; путь задан действием в emqx.conf.
+            # Вебхук присутствия (R1.2.5): служебный слушатель сервиса
+            # Device Runtime (R2.5.4, deploy/helm/device-runtime) в том же
+            # пространстве имён, POST /broker/presence; путь задан действием
+            # в emqx.conf. Откат модуля в монолит (services.device_runtime
+            # пуст) возвращает сюда http://alveola.gateway.svc:9090.
             - name: EMQX_CONNECTORS__HTTP__ALVEOLA_PRESENCE__URL
-              value: http://alveola.gateway.svc:9090
+              value: http://device-runtime.devices.svc:9090
             # Сертификаты слушателя устройств (R1.1.4) — из каталогов томов,
             # а не файлами через subPath: файл subPath kubelet не обновляет,
             # и продлённый cert-manager сертификат (или новый набор доверия)

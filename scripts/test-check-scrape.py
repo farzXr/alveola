@@ -143,7 +143,8 @@ class CheckScrape(unittest.TestCase):
     def test_service_namespace_missing_in_discovery(self):
         # Одно задание на все выделенные сервисы: пропущенное пространство имён
         # сервисов телеметрии (R2.5.3) — отказ, хотя цель notification в нём есть.
-        self.tree.edit(VALUES, "names: [notifications, telemetry]", "names: [notifications]")
+        self.tree.edit(VALUES, "names: [notifications, telemetry, monitoring-rules, devices]",
+                       "names: [notifications, monitoring-rules, devices]")
         self.assertCaught("пространство имён цели telemetry")
 
     def test_wrong_namespace_in_discovery(self):

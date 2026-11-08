@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -143,9 +144,13 @@ func (s *RedisStatusStore) Heartbeat(ctx context.Context, id uuid.UUID, at time.
 }
 
 // ClaimExpired — liveness.Store.
-func (s *RedisStatusStore) ClaimExpired(ctx context.Context, shard int, now time.Time, batch int) ([]domain.Transition, error) {
-	res, err := sweepScript.Run(ctx, s.c, []string{indexKey(shard)}, now.UnixMilli(), batch, devicePrefix).StringSlice()
+func (s *RedisStatusStore) ClaimExpired(ctx context.Context, shard int, now time.Time, batch int, fence int64) ([]domain.Transition, error) {
+	res, err := sweepScript.Run(ctx, s.c, []string{indexKey(shard), fenceKey(shard)},
+		now.UnixMilli(), batch, devicePrefix, fence).StringSlice()
 	if err != nil {
+		if strings.Contains(err.Error(), "STALE_FENCE") {
+			return nil, fmt.Errorf("runtime: шард %d, номер %d: %w", shard, fence, liveness.ErrStaleFence)
+		}
 		return nil, fmt.Errorf("runtime: отбор просроченных в Redis: %w", err)
 	}
 	if len(res)%6 != 0 {

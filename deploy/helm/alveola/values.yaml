@@ -319,6 +319,20 @@ networkPolicy:
           - key: app.kubernetes.io/name
             operator: In
             values: [telemetry-ingestion, telemetry-aggregation]
+    # Monitoring & Rules (R2.5.4): участники, площадки, устройства.
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring-rules
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: monitoring
+    # Device Runtime (R2.5.4): принадлежность устройства команды.
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: devices
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: device-runtime
   dependencies:
     # PostgreSQL (CloudNativePG), ClickHouse и Redis — data.
     - to:

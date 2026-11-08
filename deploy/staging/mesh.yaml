@@ -267,6 +267,8 @@ spec:
               - cluster.local/ns/notifications/sa/notification
               - cluster.local/ns/telemetry/sa/telemetry-ingestion
               - cluster.local/ns/telemetry/sa/telemetry-aggregation
+              - cluster.local/ns/monitoring-rules/sa/monitoring
+              - cluster.local/ns/devices/sa/device-runtime
       to:
         - operation:
             ports: ["8090"]

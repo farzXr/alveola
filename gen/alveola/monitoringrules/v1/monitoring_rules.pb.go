@@ -684,8 +684,13 @@ type ListRulesRequest struct {
 	// плюс унаследованные от площадки, с отметкой inherited_from_site.
 	// Правило устройства вытесняет правило площадки по той же метрике.
 	IncludeInherited bool `protobuf:"varint,6,opt,name=include_inherited,json=includeInherited,proto3" json:"include_inherited,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// При непустом site_ids — ещё и правила нераспределённых устройств
+	// (R1.3.7; доступно роли уровня организации, FR-10a). Добавлено при
+	// выделении Monitoring & Rules (R2.5.4): Gateway передаёт отбор порта
+	// целиком.
+	IncludeUnassigned bool `protobuf:"varint,7,opt,name=include_unassigned,json=includeUnassigned,proto3" json:"include_unassigned,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *ListRulesRequest) Reset() {
@@ -749,6 +754,13 @@ func (x *ListRulesRequest) GetSiteIds() []string {
 func (x *ListRulesRequest) GetIncludeInherited() bool {
 	if x != nil {
 		return x.IncludeInherited
+	}
+	return false
+}
+
+func (x *ListRulesRequest) GetIncludeUnassigned() bool {
+	if x != nil {
+		return x.IncludeUnassigned
 	}
 	return false
 }
@@ -2239,13 +2251,14 @@ const file_alveola_monitoringrules_v1_monitoring_rules_proto_rawDesc = "" +
 	"\x12changed_by_user_id\x18\x0e \x01(\tR\x0fchangedByUserIdJ\x04\b\x06\x10\rR\boperatorR\x05valueR\x10hysteresis_valueR\x10for_duration_secR\x13repeat_interval_secR\bseverityR\aenabled\"F\n" +
 	"\x0eGetRuleRequest\x12\x17\n" +
 	"\arule_id\x18\x01 \x01(\tR\x06ruleId\x12\x1b\n" +
-	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"\xc8\x01\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\"\xf7\x01\n" +
 	"\x10ListRulesRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tdevice_id\x18\x02 \x01(\tR\bdeviceId\x122\n" +
 	"\x04page\x18\x03 \x01(\v2\x1e.alveola.common.v1.PageRequestR\x04page\x12\x19\n" +
 	"\bsite_ids\x18\x05 \x03(\tR\asiteIds\x12+\n" +
-	"\x11include_inherited\x18\x06 \x01(\bR\x10includeInherited\"\x82\x01\n" +
+	"\x11include_inherited\x18\x06 \x01(\bR\x10includeInherited\x12-\n" +
+	"\x12include_unassigned\x18\a \x01(\bR\x11includeUnassigned\"\x82\x01\n" +
 	"\x16ListRulesBySiteRequest\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\asite_id\x18\x02 \x01(\tR\x06siteId\x122\n" +

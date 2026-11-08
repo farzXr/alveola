@@ -321,7 +321,8 @@ gen-ts: web-install ## TS-типы клиента из OpenAPI → packages/api-
 
 .PHONY: gen-wire
 gen-wire: ## Граф зависимостей Wire → cmd/*/wire_gen.go
-	$(GO) tool wire gen ./cmd/alveola ./cmd/notification ./cmd/telemetry-ingestion ./cmd/telemetry-aggregation
+	$(GO) tool wire gen ./cmd/alveola ./cmd/notification ./cmd/telemetry-ingestion ./cmd/telemetry-aggregation \
+		./cmd/monitoring ./cmd/device-runtime
 
 .PHONY: gen-db
 gen-db: ## Модели Bob из схемы после миграций во временном PostgreSQL (нужен Docker)
@@ -347,7 +348,8 @@ gen-mocks: ## Моки портов (mockery) по .mockery.yaml → mocks/ ря
 # индексом git. Каталоги моделей Bob ищутся при выполнении (присваивание
 # «=», а не «:=»): к этому моменту gen-db уже создал новые.
 GENERATED = api gen cmd/alveola/wire_gen.go cmd/notification/wire_gen.go cmd/telemetry-ingestion/wire_gen.go \
-	cmd/telemetry-aggregation/wire_gen.go packages/api-client/src/schema.gen.ts \
+	cmd/telemetry-aggregation/wire_gen.go cmd/monitoring/wire_gen.go cmd/device-runtime/wire_gen.go \
+	packages/api-client/src/schema.gen.ts \
 	internal/gateway/adapter/httpin/unimplemented.gen.go deploy/monitoring/prometheus/modules.rules.yaml \
 	deploy/monitoring/prometheus/slo.rules.yaml \
 	$(shell find internal -type d \( -name models -o -name dberrors -o -name mocks \) -not -path '*/node_modules/*' 2>/dev/null)
@@ -432,8 +434,11 @@ lint-ci: ## actionlint по описаниям конвейера .github/workfl
 # Перечень выделенных сервисов: cmd/<сервис>, deploy/helm/<сервис>,
 # deploy/argocd/staging/<сервис>.yaml. Сверяет make lint-services.
 # Сервисы телеметрии — в пространстве имён telemetry (R2.5.3), Notifications
-# — в notifications.
-SERVICES := notification telemetry-ingestion telemetry-aggregation
+# — в notifications, Monitoring & Rules — в monitoring-rules, Device Runtime —
+# в devices рядом с брокером (R2.5.4); соответствие — service-ns.
+SERVICES := notification telemetry-ingestion telemetry-aggregation monitoring device-runtime
+service-ns = case $(1) in (notification) echo notifications;; (monitoring) echo monitoring-rules;; \
+	(device-runtime) echo devices;; (*) echo telemetry;; esac
 
 .PHONY: lint-services
 lint-services: ## Сверка шаблона сервисов: чарт, приложение ArgoCD, конвейер, версия (scripts/check-services.py)
@@ -465,7 +470,7 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 		$(HELM) dependency build deploy/helm/$$svc >/dev/null && \
 		$(HELM) lint deploy/helm/$$svc -f deploy/helm/$$svc/values-staging.yaml --set image.tag=lint && \
 		$(HELM) lint deploy/helm/$$svc -f deploy/helm/$$svc/values-prod.yaml --set image.tag=lint && \
-		ns=telemetry; if [ $$svc = notification ]; then ns=notifications; fi; \
+		ns=$$($(call service-ns,$$svc)); \
 		$(HELM) template $$svc deploy/helm/$$svc -n $$ns -f deploy/helm/$$svc/values-staging.yaml --set image.tag=lint \
 			| $(KUBECONFORM) $(KUBECONFORM_FLAGS) && \
 		$(HELM) template $$svc deploy/helm/$$svc -n $$ns -f deploy/helm/$$svc/values-prod.yaml --set image.tag=lint \
@@ -478,7 +483,8 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 	@# строки, схеме они не мешают) и значения чарта argo-cd.
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/argocd/project.yaml deploy/argocd/staging/application.yaml \
 		deploy/argocd/staging/notification.yaml deploy/argocd/staging/telemetry-ingestion.yaml \
-		deploy/argocd/staging/telemetry-aggregation.yaml
+		deploy/argocd/staging/telemetry-aggregation.yaml deploy/argocd/staging/monitoring.yaml \
+		deploy/argocd/staging/device-runtime.yaml
 	@# Стек наблюдаемости (R2.6.1): сетевые политики observability и
 	@# манифесты стенда проверки make test-observability.
 	$(KUBECONFORM) $(KUBECONFORM_FLAGS) deploy/observability/networkpolicy.yaml test/observability/k8s/*.yaml
@@ -528,17 +534,19 @@ lint-scrape: ## Метрика правила → задание опроса �
 		-f deploy/helm/kafka-connect/values-staging.yaml > $(DIST_DIR)/scrape/kafka-connect.yaml
 	@# Выделенные сервисы (R2.5.2, R2.5.3): их входящие политики — в чартах.
 	@for svc in $(SERVICES); do \
-		ns=telemetry; if [ $$svc = notification ]; then ns=notifications; fi; \
+		ns=$$($(call service-ns,$$svc)); \
 		$(HELM) dependency build deploy/helm/$$svc >/dev/null && \
 		$(HELM) template $$svc deploy/helm/$$svc -n $$ns -f deploy/helm/$$svc/values-staging.yaml \
 			--set image.tag=lint > $(DIST_DIR)/scrape/$$svc.yaml || exit 1; \
 	done
 	python3 scripts/test-check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml \
 		notifications=$(DIST_DIR)/scrape/notification.yaml telemetry=$(DIST_DIR)/scrape/telemetry-ingestion.yaml \
-		telemetry=$(DIST_DIR)/scrape/telemetry-aggregation.yaml
+		telemetry=$(DIST_DIR)/scrape/telemetry-aggregation.yaml monitoring-rules=$(DIST_DIR)/scrape/monitoring.yaml \
+		devices=$(DIST_DIR)/scrape/device-runtime.yaml
 	python3 scripts/check-scrape.py $(HELM_NAMESPACE)=$(DIST_DIR)/scrape/alveola.yaml telemetry=$(DIST_DIR)/scrape/kafka-connect.yaml \
 		notifications=$(DIST_DIR)/scrape/notification.yaml telemetry=$(DIST_DIR)/scrape/telemetry-ingestion.yaml \
-		telemetry=$(DIST_DIR)/scrape/telemetry-aggregation.yaml
+		telemetry=$(DIST_DIR)/scrape/telemetry-aggregation.yaml monitoring-rules=$(DIST_DIR)/scrape/monitoring.yaml \
+		devices=$(DIST_DIR)/scrape/device-runtime.yaml
 
 .PHONY: lint-dashboards
 lint-dashboards: ## Дашборды Grafana и выражения правил: устройство, синтаксис запросов (promtool), ряды и метки есть в коде или в записях правил

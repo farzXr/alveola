@@ -24,6 +24,12 @@ config:
     # выключает его в этом процессе и отзывает права на схему ingestion.
     telemetry_aggregation: telemetry-aggregation.telemetry.svc:8090
     telemetry_ingestion: true
+    # Monitoring & Rules и Device Runtime (R2.5.4, deploy/helm/monitoring,
+    # deploy/helm/device-runtime): адреса для Gateway, планировщика и Tenant;
+    # заданный адрес выключает модуль в этом процессе и отзывает права на
+    # схему. Вебхук присутствия брокера — у сервиса (deploy/staging/emqx.yaml).
+    monitoring: monitoring.monitoring-rules.svc:8090
+    device_runtime: device-runtime.devices.svc:8090
   app:
     env: staging
   log:
@@ -98,6 +104,24 @@ networkPolicy:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 8090
+    # Сервисы Monitoring & Rules и Device Runtime (R2.5.4): через waypoint
+    # пространств имён monitoring-rules и devices.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring-rules
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
           podSelector:
             matchLabels:
               gateway.networking.k8s.io/gateway-name: waypoint

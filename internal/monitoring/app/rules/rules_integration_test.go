@@ -485,3 +485,45 @@ func TestCreateRule_WarningThresholdEvent(t *testing.T) {
 	require.NotNil(t, ev.DeviceID)
 	assert.Equal(t, device, *ev.DeviceID)
 }
+
+// Создание, изменение и удаление правила пишут rules.changed в rules.outbox
+// в транзакции изменения (06-data-contracts.md, раздел 3.7f; R2.5.4): по
+// событиям Tenant Management ведёт проекцию занятого правилами. Момент
+// события — момент изменения правила, устройство — у создания и изменения.
+func TestRulesChangedEvents(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	device := e.device()
+	created, err := e.create(t, device)
+	require.NoError(t, err)
+	e.clock.Advance(time.Minute)
+	updated, err := e.m.UpdateRule(t.Context(), port.UpdateRuleRequest{RuleID: created.RuleID, TenantID: e.tenant,
+		Rule: port.ThresholdRule{Enabled: false}, UpdateMask: []string{port.FieldEnabled}})
+	require.NoError(t, err)
+	e.clock.Advance(time.Minute)
+	_, err = e.m.DeleteRule(t.Context(), port.DeleteRuleRequest{RuleID: created.RuleID, TenantID: e.tenant})
+	require.NoError(t, err)
+
+	rows, err := e.admin.Query(t.Context(), `
+		SELECT payload FROM rules.outbox WHERE topic = 'rules.changed.v1' AND tenant_id = $1 ORDER BY seq`, e.tenant)
+	require.NoError(t, err)
+	payloads, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	require.NoError(t, err)
+	require.Len(t, payloads, 3)
+	evs := make([]port.RulesChanged, len(payloads))
+	for i, p := range payloads {
+		require.NoError(t, json.Unmarshal(p, &evs[i]))
+		assert.Equal(t, created.RuleID, evs[i].RuleID)
+		assert.Equal(t, e.tenant, evs[i].TenantID)
+	}
+	assert.Equal(t, []string{port.RuleCreated, port.RuleUpdated, port.RuleDeleted},
+		[]string{evs[0].Change, evs[1].Change, evs[2].Change})
+	require.NotNil(t, evs[0].DeviceID)
+	assert.Equal(t, device, *evs[0].DeviceID)
+	assert.True(t, evs[0].Enabled)
+	assert.False(t, evs[1].Enabled)
+	assert.Equal(t, created.CreatedAt.Truncate(time.Millisecond), evs[0].ChangedAt.Time)
+	assert.Equal(t, updated.Rule.UpdatedAt.Truncate(time.Millisecond), evs[1].ChangedAt.Time)
+	assert.Nil(t, evs[2].DeviceID, "удаление правило не читает")
+	assert.Equal(t, e.clock.Now().Truncate(time.Millisecond), evs[2].ChangedAt.Time)
+}

@@ -81,7 +81,7 @@ func TestClaimExpired(t *testing.T) {
 	claim := func(at time.Time) []domain.Transition {
 		var out []domain.Transition
 		for shard := range domain.ShardCount {
-			c, err := s.ClaimExpired(ctx, shard, at, 500)
+			c, err := s.ClaimExpired(ctx, shard, at, 500, 0)
 			require.NoError(t, err)
 			out = append(out, c...)
 		}
@@ -126,7 +126,7 @@ func TestClaimExpired_ConcurrentOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for shard := range domain.ShardCount {
-				got, err := s.ClaimExpired(ctx, shard, t0.Add(2*time.Minute), 500)
+				got, err := s.ClaimExpired(ctx, shard, t0.Add(2*time.Minute), 500, 0)
 				assert.NoError(t, err)
 				mu.Lock()
 				total += len(got)
@@ -175,7 +175,7 @@ func TestSeed(t *testing.T) {
 	assert.Equal(t, domain.StatusUnknown, l.Status)
 	assert.Equal(t, fresh, l.Ref)
 
-	got, err := s.ClaimExpired(ctx, domain.ShardOf(fresh.DeviceID), t0.Add(domain.HeartbeatTimeout), 500)
+	got, err := s.ClaimExpired(ctx, domain.ShardOf(fresh.DeviceID), t0.Add(domain.HeartbeatTimeout), 500, 0)
 	require.NoError(t, err)
 	require.Len(t, got, 1, "молчащее засеянное устройство — OFFLINE по истечении льготного периода")
 	assert.Equal(t, domain.StatusUnknown, got[0].From)
@@ -212,14 +212,14 @@ func TestTrackRemoveRequeue(t *testing.T) {
 	assert.Equal(t, domain.StatusOnline, l.Status, "смена площадки состояние не меняет")
 	assert.Equal(t, site, l.Ref.SiteID)
 
-	got, err := s.ClaimExpired(ctx, domain.ShardOf(ref.DeviceID), t0.Add(time.Hour), 10)
+	got, err := s.ClaimExpired(ctx, domain.ShardOf(ref.DeviceID), t0.Add(time.Hour), 10, 0)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.NoError(t, s.Requeue(ctx, got[0]))
 	l, _, err = s.Get(ctx, ref.DeviceID)
 	require.NoError(t, err)
 	assert.Equal(t, domain.StatusOnline, l.Status, "переход возвращён")
-	again, err := s.ClaimExpired(ctx, domain.ShardOf(ref.DeviceID), t0.Add(time.Hour), 10)
+	again, err := s.ClaimExpired(ctx, domain.ShardOf(ref.DeviceID), t0.Add(time.Hour), 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, again, 1, "следующий обход отбирает снова")
 
@@ -280,12 +280,12 @@ func TestCleanDisconnect(t *testing.T) {
 	_, changed, _, err = s.Heartbeat(ctx, ref.DeviceID, off, domain.HeartbeatTimeout)
 	require.NoError(t, err)
 	assert.False(t, changed, "признак, принятый не позже отключения, — задержанный в пути")
-	got, err := s.ClaimExpired(ctx, shard, t0.Add(domain.HeartbeatTimeout+time.Minute), 10)
+	got, err := s.ClaimExpired(ctx, shard, t0.Add(domain.HeartbeatTimeout+time.Minute), 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, got, "срок признака живости штатно отключённое устройство не переводит")
 
 	deadline := off.Add(domain.MaintenanceWindow)
-	got, err = s.ClaimExpired(ctx, shard, deadline, 10)
+	got, err = s.ClaimExpired(ctx, shard, deadline, 10, 0)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, domain.Transition{Ref: ref, From: domain.StatusOffline, To: domain.StatusOffline,
@@ -294,11 +294,11 @@ func TestCleanDisconnect(t *testing.T) {
 	// Возврат перехода (событие не опубликовано): следующий обход
 	// повторяет его с той же причиной.
 	require.NoError(t, s.Requeue(ctx, got[0]))
-	again, err := s.ClaimExpired(ctx, shard, deadline.Add(time.Second), 10)
+	again, err := s.ClaimExpired(ctx, shard, deadline.Add(time.Second), 10, 0)
 	require.NoError(t, err)
 	require.Len(t, again, 1)
 	assert.Equal(t, domain.ReasonNotReturnedAfterMaintenance, again[0].Reason)
-	none, err := s.ClaimExpired(ctx, shard, deadline.Add(time.Hour), 10)
+	none, err := s.ClaimExpired(ctx, shard, deadline.Add(time.Hour), 10, 0)
 	require.NoError(t, err)
 	assert.Empty(t, none, "после перехода устройство вне индекса до признака живости")
 
@@ -329,7 +329,7 @@ func TestCleanDisconnect_Requeue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, domain.StatusOnline, l.Status)
 
-	got, err := s.ClaimExpired(ctx, domain.ShardOf(ref.DeviceID), t0.Add(domain.HeartbeatTimeout), 10)
+	got, err := s.ClaimExpired(ctx, domain.ShardOf(ref.DeviceID), t0.Add(domain.HeartbeatTimeout), 10, 0)
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	assert.Equal(t, domain.ReasonHeartbeatTimeout, got[0].Reason)

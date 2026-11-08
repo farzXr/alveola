@@ -30,17 +30,11 @@ import (
 	"alveola/internal/device/identity/app/tenantstatus"
 	deviceport "alveola/internal/device/identity/port"
 	"alveola/internal/device/provisioning/adapter/crl"
-	runtimebroker "alveola/internal/device/runtime/adapter/broker"
+	runtimeassembly "alveola/internal/device/runtime/adapter/assembly"
 	"alveola/internal/device/runtime/adapter/brokerpresence"
-	runtimebus "alveola/internal/device/runtime/adapter/bus"
 	runtimecache "alveola/internal/device/runtime/adapter/cache"
-	"alveola/internal/device/runtime/adapter/heartbeats"
-	runtimemqtt "alveola/internal/device/runtime/adapter/mqtt"
-	runtimerepo "alveola/internal/device/runtime/adapter/repo"
-	runtimeapp "alveola/internal/device/runtime/app"
+	runtimeclient "alveola/internal/device/runtime/adapter/grpcclient"
 	"alveola/internal/device/runtime/app/commands"
-	"alveola/internal/device/runtime/app/liveness"
-	runtimestatus "alveola/internal/device/runtime/app/status"
 	runtimeport "alveola/internal/device/runtime/port"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
 	gatewaycache "alveola/internal/gateway/adapter/cache"
@@ -69,14 +63,14 @@ import (
 	identitysso "alveola/internal/identity/app/sso"
 	identitydomain "alveola/internal/identity/domain"
 	identityport "alveola/internal/identity/port"
+	monitoringassembly "alveola/internal/monitoring/adapter/assembly"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
+	monitoringclient "alveola/internal/monitoring/adapter/grpcclient"
 	monitoringgrpc "alveola/internal/monitoring/adapter/grpcin"
-	monitoringjobs "alveola/internal/monitoring/adapter/jobs"
 	monitoringrepo "alveola/internal/monitoring/adapter/repo"
 	monitoringapp "alveola/internal/monitoring/app"
 	"alveola/internal/monitoring/app/alertquery"
 	monitoringalerts "alveola/internal/monitoring/app/alerts"
-	monitoringrepeat "alveola/internal/monitoring/app/repeat"
 	monitoringrules "alveola/internal/monitoring/app/rules"
 	monitoringport "alveola/internal/monitoring/port"
 	notificationassembly "alveola/internal/notification/adapter/assembly"
@@ -106,9 +100,7 @@ import (
 	"alveola/internal/platform/httpx"
 	"alveola/internal/platform/jobs"
 	"alveola/internal/platform/msgbus"
-	"alveola/internal/platform/msgbus/kafka"
 	"alveola/internal/platform/otel"
-	"alveola/internal/platform/outbox"
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/ratelimit"
 	"alveola/internal/platform/redisx"
@@ -227,33 +219,69 @@ func newTelemetryAggregation(cfg config.Config, conn driver.Conn, tenants tenant
 	return aggregationassembly.New(conn, tenants, devices, alerts, clk), func() {}, nil
 }
 
+// monitoringRemote — модуль Monitoring & Rules работает выделенным
+// сервисом monitoring (services.monitoring, R2.5.4): правила, тревоги,
+// подписки модуля, очередь напоминаний и публикатор rules.outbox в этом
+// процессе не собираются, а Gateway, планировщик и Tenant вызывают сервис.
+// Пустое значение возвращает модуль в процесс (откат, 13-runbook.md, 4.54).
+func monitoringRemote(cfg config.Config) bool { return cfg.Services.Monitoring != "" }
+
+// errMonitoringNeedsKafka — сервис на внутрипроцессной шине не получил бы
+// ни одного показания, и тревоги молча перестали бы порождаться.
+var errMonitoringNeedsKafka = errors.New("services.monitoring: выделенному сервису нужна шина Kafka (bus.driver=kafka)")
+
+// MonitoringClient — клиент сервиса monitoring; nil в поле — модуль в
+// процессе. Одно соединение на процесс: его берут и порт для Gateway, и
+// порт правил модуля tenant.
+type MonitoringClient struct{ *monitoringclient.Client }
+
+// newMonitoringClient — соединение с сервисом monitoring при выделенном
+// модуле.
+func newMonitoringClient(cfg config.Config) (MonitoringClient, func(), error) {
+	if !monitoringRemote(cfg) {
+		return MonitoringClient{}, func() {}, nil
+	}
+	if cfg.Bus.Driver != kafkaDriver {
+		return MonitoringClient{}, nil, errMonitoringNeedsKafka
+	}
+	c, closeConn, err := monitoringclient.Dial(cfg.Services.Monitoring, cfg.GRPC)
+	if err != nil {
+		return MonitoringClient{}, nil, err
+	}
+	return MonitoringClient{c}, closeConn, nil
+}
+
 // newMonitoringRules — порт модуля monitoring: правила (R0.7.1; предел
 // правил на устройство — из порта модуля tenant, принадлежность
 // устройства — из реестра устройств, закрытие тревог удалённого правила —
 // жизненный цикл тревог, R0.7.3), чтение тревог (R0.6.7, R0.7.2) и
-// подтверждение (R0.7.5). Создание правила, переведшее занятое на
-// устройстве через порог предупреждения, пишет usage.threshold.reached в
-// rules.outbox (R1.6.5).
+// подтверждение (R0.7.5); monitoringassembly.Rules. При выделенном
+// модуле — клиент сервиса (R2.5.4).
 func newMonitoringRules(pool *pg.Pool, bus EventBus, tenants tenantport.Tenant, devices *deviceapp.Service,
-	alerts *monitoringalerts.Service, clk clock.Clock) (monitoringport.MonitoringRules, error) {
-	repo := monitoringrepo.New()
-	events, err := bus.Publisher(rulesOutbox)
-	if err != nil {
-		return nil, err
+	alerts *monitoringalerts.Service, client MonitoringClient, clk clock.Clock) (monitoringport.MonitoringRules, error) {
+	if client.Client != nil {
+		return client.Client, nil
 	}
-	rules := monitoringrules.New(pool, repo, devices, tenants, alerts, clk)
-	rules.SetEvents(events)
-	return monitoringapp.New(rules, alertquery.New(pool, repo), alerts), nil
+	return monitoringassembly.Rules(pool, bus, tenants, devices, alerts, clk)
 }
 
+// RuleRegistry — правила для модуля tenant: перечень правил площадки
+// перед её удалением (FR-59). Свой тип: Wire различает компоненты по типу.
+type RuleRegistry struct{ monitoringport.MonitoringRules }
+
 // newRuleRegistry — модуль monitoring без порта пределов и реестра
-// устройств: подсчёт правил для отчёта об использовании модуля tenant
-// (R0.7.1). Отдельно от newMonitoringRules: правила зависят от модуля
-// tenant (предел), а модуль tenant — от числа правил, и один провайдер
-// замкнул бы граф Wire в цикл (как newDeviceRegistry и newDeviceBinding).
-func newRuleRegistry(pool *pg.Pool, clk clock.Clock) *monitoringapp.Service {
+// устройств. Отдельно от newMonitoringRules: правила зависят от модуля
+// tenant (предел), а модуль tenant — от перечня правил площадки, и один
+// провайдер замкнул бы граф Wire в цикл (как newDeviceRegistry и
+// newDeviceBinding). Занятое правилами для отчёта об использовании модуль
+// tenant читает из своей проекции rules.changed (R2.5.4). При выделенном
+// модуле — тот же клиент сервиса.
+func newRuleRegistry(pool *pg.Pool, client MonitoringClient, clk clock.Clock) RuleRegistry {
+	if client.Client != nil {
+		return RuleRegistry{client.Client}
+	}
 	repo := monitoringrepo.New()
-	return monitoringapp.New(monitoringrules.New(pool, repo, nil, nil, nil, clk), alertquery.New(pool, repo), nil)
+	return RuleRegistry{monitoringapp.New(monitoringrules.New(pool, repo, nil, nil, nil, clk), alertquery.New(pool, repo), nil)}
 }
 
 // newRedis — клиент Redis: серверные сессии BFF (R0.4.2), далее ключи
@@ -277,7 +305,7 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 // приглашений — шифротекстом ключом организации и имитовставкой с ключом
 // crypto.hmac_key (FR-28c, R0.10.8).
 func newTenantModule(cfg config.Config, pool *pg.Pool, bus EventBus, cipher *crypto.Cipher, keys *crypto.TenantKeys,
-	devices *deviceapp.Service, rules *monitoringapp.Service, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
+	devices *deviceapp.Service, rules RuleRegistry, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
 	events, err := bus.Publisher(tenantsOutbox)
 	if err != nil {
 		return nil, err
@@ -287,7 +315,7 @@ func newTenantModule(cfg config.Config, pool *pg.Pool, bus EventBus, cipher *cry
 		return nil, err
 	}
 	emails := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
-	return newTenantService(pool, events, cipher, emails, devices, rules, clk, logger)
+	return newTenantService(pool, events, cipher, emails, devices, rules.MonitoringRules, clk, logger)
 }
 
 // newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):
@@ -689,8 +717,11 @@ func newOpsServer(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, 
 	// Hook брокера (R0.6.1) с проверкой сертификата сессии (R1.1.6).
 	mux.Handle("POST "+brokerauthz.Path, provisioning.Hook(hook, tel.Logger))
 	// Вебхук присутствия брокера (R1.2.5): подключение и отключение
-	// клиентов — тем же путём сети, что hook.
-	mux.Handle("POST "+brokerpresence.Path, brokerpresence.Handler(runtime.Tracker, tel.Logger))
+	// клиентов — тем же путём сети, что hook. При выделенном Device Runtime
+	// (R2.5.4) вебхук — на служебном слушателе сервиса.
+	if runtime != nil {
+		mux.Handle("POST "+brokerpresence.Path, brokerpresence.Handler(runtime.Tracker, tel.Logger))
+	}
 	if provisioning.CRL != nil {
 		// Список отзыва сертификатов устройств (R1.1.5): его забирает брокер
 		// по адресу crlDistributionPoints сертификата — с того же
@@ -776,83 +807,51 @@ func newDeviceBinding(cfg config.Config, pool *pg.Pool, bus EventBus, tenants te
 
 // runtimeOutbox — исходящая таблица модуля device/runtime
 // (0050501_runtime_outbox.sql).
-const runtimeOutbox = outbox.Table("runtime")
+const runtimeOutbox = runtimeassembly.Outbox
+
+// runtimeRemote — модуль Device Runtime работает выделенным сервисом
+// device-runtime (services.device_runtime, R2.5.4): признаки живости,
+// обход индекса присутствия, команды, вебхук присутствия брокера и
+// публикатор runtime.outbox в этом процессе не собираются, а Gateway и
+// планировщик вызывают сервис. Пустое значение возвращает модуль в процесс.
+func runtimeRemote(cfg config.Config) bool { return cfg.Services.DeviceRuntime != "" }
+
+// errRuntimeNeedsKafka — сервис на внутрипроцессной шине не получил бы ни
+// привязок, ни отзывов сертификатов.
+var errRuntimeNeedsKafka = errors.New("services.device_runtime: выделенному сервису нужна шина Kafka (bus.driver=kafka)")
 
 // newRuntimeStore — хранилище состояний связи и индекс обхода в Redis
 // (R0.5.5).
 func newRuntimeStore(rdb redis.UniversalClient) *runtimecache.RedisStatusStore {
-	return runtimecache.New(rdb)
+	return runtimeassembly.Store(rdb)
 }
 
-// newDeviceRuntime собирает Device Runtime (R0.5.5): подписчик признаков
-// живости MQTT → индекс присутствия в Redis; обход индекса раз в 5 с с
-// засевом из реестра (И-8); device.status.changed — через runtime.outbox;
-// подписки на device.binding.changed и device.certificate.revoked
-// (R1.6.2) регистрируются в шине до её запуска; задержка обнаружения
-// потери связи — гистограмма (R1.7.3).
-func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus EventBus, store *runtimecache.RedisStatusStore,
-	cmds *commands.Service, clk clock.Clock, tel *otel.Telemetry) (*DeviceRuntime, error) {
-	logger := tel.Logger
-	events, err := bus.Publisher(runtimeOutbox)
-	if err != nil {
-		return nil, err
+// DeviceRuntime — фоновые циклы модуля device/runtime
+// (runtimeassembly.Loops); nil — модуль выделен в сервис (R2.5.4), Run с
+// nil сразу возвращается.
+type DeviceRuntime = runtimeassembly.Loops
+
+// newDeviceRuntime собирает циклы Device Runtime (runtimeassembly.NewLoops):
+// признаки живости, обход индекса присутствия с координатором шардов
+// (R2.5.4), подписки на привязки и отзывы сертификатов. nil — модуль
+// выделен в сервис.
+func newDeviceRuntime(cfg config.Config, pool *pg.Pool, bus EventBus, rdb redis.UniversalClient,
+	store *runtimecache.RedisStatusStore, cmds *commands.Service, clk clock.Clock, tel *otel.Telemetry) (*DeviceRuntime, error) {
+	if runtimeRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	producer := runtimebus.NewStatusChangeProducer(pool, events)
-	tracker := liveness.NewTracker(store, producer, clk, logger)
-	// Команды устройствам (R1.2.3): доставка по признаку живости и при
-	// возврате на связь.
-	tracker.SetCommands(cmds)
-	if err := bus.Subscribe(runtimebus.NewBindings(tracker).Subscription()); err != nil {
-		return nil, err
-	}
-	// Отзыв сертификата без отвязки (R1.6.2): OFFLINE с причиной
-	// CERTIFICATE_REVOKED.
-	if err := bus.Subscribe(runtimebus.NewRevocations(tracker).Subscription()); err != nil {
-		return nil, err
-	}
-	heartbeats, err := newHeartbeats(cfg, tracker, clk, logger)
-	if err != nil {
-		return nil, err
-	}
-	acks, err := runtimemqtt.NewAcks(cfg.MQTT, cmds, runtimemqtt.Options{
-		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: logger,
-	})
-	if err != nil {
-		return nil, err
-	}
-	// Задержка обнаружения потери связи (R1.7.3, AL-OFFLINE-DETECT).
-	sweeper, err := liveness.NewSweeper(store, producer, pool, runtimerepo.BoundDevices{}, clk, logger).
-		WithMetrics(tel.MeterProvider)
-	if err != nil {
-		return nil, err
-	}
-	sweeper.OnSeed(cmds.RestoreMarks)
-	return &DeviceRuntime{Heartbeats: heartbeats, Acks: acks, Sweeper: sweeper, Tracker: tracker}, nil
+	return runtimeassembly.NewLoops(runtimeassembly.Deps{Config: cfg, Pool: pool, Bus: bus, Redis: rdb, Store: store,
+		Commands: cmds, Clock: clk, Telemetry: tel, ClientID: "alveola/" + version})
 }
 
-// newRuntimeCommands — команды устройствам модуля device/runtime (R1.2.3):
-// runtime.device_commands, события device.command.changed в
-// runtime.outbox, доставка через HTTP API брокера (ключ — тот же, что у
-// отзыва сертификатов, provisioning.broker_api_*; без него команды
-// принимаются и ждут), отметки недоставленных — в Redis.
+// newRuntimeCommands — команды устройствам модуля device/runtime (R1.2.3;
+// runtimeassembly.Commands). nil — модуль выделен в сервис.
 func newRuntimeCommands(cfg config.Config, pool *pg.Pool, bus EventBus, store *runtimecache.RedisStatusStore,
 	rdb redis.UniversalClient, devices deviceport.DeviceRegistry, clk clock.Clock, logger *slog.Logger) (*commands.Service, error) {
-	events, err := bus.Publisher(runtimeOutbox)
-	if err != nil {
-		return nil, err
+	if runtimeRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	d := commands.Deps{Pool: pool, Repo: runtimerepo.Commands{}, Events: events, Marks: runtimecache.NewCommandMarks(rdb),
-		Locator: store, Devices: devices, Clock: clk, Logger: logger}
-	if p := cfg.Provisioning; p.BrokerAPIURL != "" {
-		broker, err := runtimebroker.New(runtimebroker.Config{URL: p.BrokerAPIURL, Key: p.BrokerAPIKey, Secret: p.BrokerAPISecret.Reveal()})
-		if err != nil {
-			return nil, err
-		}
-		d.Broker = broker
-	} else {
-		logger.Warn("команды устройствам не доставляются: provisioning.broker_api_url не задан")
-	}
-	return commands.New(d), nil
+	return runtimeassembly.Commands(cfg, pool, bus, store, rdb, devices, clk, logger)
 }
 
 // newDeviceCommands — подписчик device.command.changed модуля
@@ -866,10 +865,18 @@ func newDeviceCommands(pool *pg.Pool, bus EventBus) (*devicebus.Commands, error)
 	return c, nil
 }
 
-// newDeviceRuntimePort — порт Device Runtime для Gateway: состояние связи
-// устройств (R0.5.5) и команды (R1.2.3).
-func newDeviceRuntimePort(store *runtimecache.RedisStatusStore, cmds *commands.Service) runtimeport.DeviceRuntime {
-	return runtimeapp.New(runtimestatus.New(store), cmds)
+// newDeviceRuntimePort — порт Device Runtime для Gateway и планировщика:
+// состояние связи устройств (R0.5.5) и команды (R1.2.3). При выделенном
+// модуле — клиент сервиса device-runtime (R2.5.4).
+func newDeviceRuntimePort(cfg config.Config, store *runtimecache.RedisStatusStore,
+	cmds *commands.Service) (runtimeport.DeviceRuntime, func(), error) {
+	if runtimeRemote(cfg) {
+		if cfg.Bus.Driver != kafkaDriver {
+			return nil, nil, errRuntimeNeedsKafka
+		}
+		return runtimeclient.Dial(cfg.Services.DeviceRuntime, cfg.GRPC)
+	}
+	return runtimeassembly.Port(store, cmds), func() {}, nil
 }
 
 // newRateLimiter — общий ограничитель частоты на Redis (R0.5.3;
@@ -970,37 +977,30 @@ func newIngestion(cfg config.Config, pool *pg.Pool, bus EventBus, chConn driver.
 		ClientID: "alveola/" + version})
 }
 
-// newHeartbeats — подписчик признаков живости по bus.driver: подписчик MQTT
-// в процессе либо топик моста (R2.2.5).
-func newHeartbeats(cfg config.Config, tracker *liveness.Tracker, clk clock.Clock,
-	logger *slog.Logger) (interface{ Run(context.Context) error }, error) {
-	if cfg.Bus.Driver == kafkaDriver {
-		return heartbeats.New(func() (heartbeats.Reader, error) {
-			return openReader(cfg, "device-runtime", heartbeats.Topic, heartbeats.Group, true)
-		}, tracker, clk, logger), nil
-	}
-	return runtimemqtt.New(cfg.MQTT, tracker, runtimemqtt.Options{
-		InstanceID: cfg.App.InstanceID, Clock: clk, Logger: logger,
-	})
-}
-
-// openReader — чтение топика моста MQTT → Kafka принципалом контекста.
-func openReader(cfg config.Config, principal, topic, group string, startAtEnd bool) (*kafka.Reader, error) {
-	opts, err := kafkaOptions(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return kafka.NewReader(opts, principal, topic, group, startAtEnd)
-}
-
 // rulesOutbox — исходящая таблица модуля monitoring (0030501_rules_schema.sql).
-const rulesOutbox = outbox.Table("rules")
+const rulesOutbox = monitoringassembly.Outbox
+
+// MonitoringJobs — очередь заданий модуля monitoring (схема rules,
+// R0.7.4): напоминания по неподтверждённым тревогам. nil — модуль выделен
+// в сервис (R2.5.4): Run сразу возвращается.
+type MonitoringJobs struct{ *jobs.Client }
+
+// Run выполняет очередь до отмены ctx.
+func (q *MonitoringJobs) Run(ctx context.Context) error {
+	if q == nil {
+		return nil
+	}
+	return q.Client.Run(ctx)
+}
 
 // newMonitoringJobs — очередь заданий модуля monitoring в схеме rules
-// (решение Р-3, R0.7.4): напоминания по неподтверждённым тревогам.
-// Таблицы — Go-миграция 0030502_rules_river.go (R0.3.5).
-func newMonitoringJobs(pool *pg.Pool, logger *slog.Logger) (*MonitoringJobs, error) {
-	c, err := jobs.New(pool, jobs.Config{Schema: "rules", Logger: logger})
+// (решение Р-3, R0.7.4; monitoringassembly.NewJobs). nil — модуль выделен
+// в сервис.
+func newMonitoringJobs(cfg config.Config, pool *pg.Pool, logger *slog.Logger) (*MonitoringJobs, error) {
+	if monitoringRemote(cfg) {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
+	}
+	c, err := monitoringassembly.NewJobs(pool, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -1008,42 +1008,25 @@ func newMonitoringJobs(pool *pg.Pool, logger *slog.Logger) (*MonitoringJobs, err
 }
 
 // newAlertLifecycle — оценка показаний и жизненный цикл тревог модуля
-// Monitoring & Rules (R0.3.5, R0.7.3): один экземпляр на процесс для
-// подписчика показаний и для закрытия тревог удалённого правила
-// (newMonitoringRules). События тревог — в rules.outbox; напоминания —
-// задания очереди rules (R0.7.4), исполнитель регистрируется здесь, до
-// запуска очереди.
+// Monitoring & Rules (R0.3.5, R0.7.3; monitoringassembly.Alerts). nil —
+// модуль выделен в сервис.
 func newAlertLifecycle(pool *pg.Pool, bus EventBus, q *MonitoringJobs, clk clock.Clock) (*monitoringalerts.Service, error) {
-	events, err := bus.Publisher(rulesOutbox)
-	if err != nil {
-		return nil, err
+	if q == nil {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	repo := monitoringrepo.New()
-	svc := monitoringalerts.New(monitoringalerts.Deps{Pool: pool, Rules: repo, States: repo, Alerts: repo, Events: events,
-		Reminders: monitoringrepeat.New(q.Client, clk), Clock: clk})
-	if err := monitoringjobs.Register(q.Client, svc); err != nil {
-		return nil, err
-	}
-	return svc, nil
+	return monitoringassembly.Alerts(pool, bus, q.Client, clk)
 }
 
-// newMonitoring собирает модуль Monitoring & Rules (R0.3.5): оценка
-// telemetry.validated с порождением тревоги и AlertTriggered через
-// rules.outbox, сквозная гистограмма задержки «приём → тревога» (R0.3.8).
-// Правила создаёт пользователь (newMonitoringRules, R0.7.1). Подписки
-// регистрируются здесь, до запуска шины (App.Run).
+// newMonitoring — подписки модуля Monitoring & Rules (R0.3.5;
+// monitoringassembly.Consumers): оценка telemetry.validated, тревоги
+// потери связи, проекция площадки устройства. Регистрируются до запуска
+// шины (App.Run). nil — модуль выделен в сервис.
 func newMonitoring(alerts *monitoringalerts.Service, bus EventBus, clk clock.Clock,
 	tel *otel.Telemetry) (*monitoringbus.Consumers, error) {
-	consumers, err := monitoringbus.New(alerts, clk, tel.MeterProvider)
-	if err != nil {
-		return nil, err
+	if alerts == nil {
+		return nil, nil //nolint:nilnil // nil — модуль не в этом процессе
 	}
-	for _, s := range consumers.Subscriptions() {
-		if err := bus.Subscribe(s); err != nil {
-			return nil, err
-		}
-	}
-	return consumers, nil
+	return monitoringassembly.Consumers(alerts, bus, clk, tel)
 }
 
 // notificationsRemote — модуль Notifications работает выделенным сервисом
@@ -1176,14 +1159,19 @@ func newNotificationPort(cfg config.Config, pool *pg.Pool, ch *notificationchann
 // модулей, оставшихся здесь, для выделенных сервисов. Без grpc.addr
 // выключен.
 //
-// R2.5.3: реестр устройств (разрешение — без x-tenant-id, организацию
-// здесь и ищут) и тревоги — для сервисов телеметрии.
+// R2.5.3: реестр устройств (разрešение — без x-tenant-id, организацию
+// здесь и ищут) и тревоги — для сервисов телеметрии. R2.5.4: карточка
+// устройства — для сервисов monitoring и device-runtime; контракт
+// Monitoring — только пока модуль в процессе (иначе его обслуживает
+// сервис, а монолит лишь клиент).
 func newGRPCServer(cfg config.Config, tenants tenantport.Tenant, devices *deviceapp.Service,
 	rules monitoringport.MonitoringRules, logger *slog.Logger) GRPCServer {
 	s := grpcx.NewServer(cfg.GRPC, logger, grpcx.WithoutTenant(devicegrpc.SystemMethods...))
 	tenantgrpc.New(tenants).Register(s.Registrar())
 	devicegrpc.New(devices).Register(s.Registrar())
-	monitoringgrpc.New(rules).Register(s.Registrar())
+	if !monitoringRemote(cfg) {
+		monitoringgrpc.New(rules).Register(s.Registrar())
+	}
 	return GRPCServer{s}
 }
 

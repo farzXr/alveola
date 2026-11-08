@@ -90,7 +90,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	monitoringJobs, err := newMonitoringJobs(pool, logger)
+	monitoringJobs, err := newMonitoringJobs(cfg, pool, logger)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -107,6 +107,14 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	consumers, err := newMonitoring(alertsService, eventBus, clock, telemetry)
+	if err != nil {
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	rules, err := newTenantRuleUsage(pool, eventBus)
 	if err != nil {
 		cleanup4()
 		cleanup3()
@@ -159,8 +167,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	limiter := newRateLimiter(universalClient, clock)
-	appService := newRuleRegistry(pool, clock)
-	service2, err := newTenantModule(cfg, pool, eventBus, cipher, tenantKeys, service, appService, clock, logger)
+	monitoringClient, cleanup6, err := newMonitoringClient(cfg)
 	if err != nil {
 		cleanup5()
 		cleanup4()
@@ -169,9 +176,21 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	tenant := newTenants(service2)
+	ruleRegistry := newRuleRegistry(pool, monitoringClient, clock)
+	appService, err := newTenantModule(cfg, pool, eventBus, cipher, tenantKeys, service, ruleRegistry, clock, logger)
+	if err != nil {
+		cleanup6()
+		cleanup5()
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	tenant := newTenants(appService)
 	manager, err := newContactChannels(cfg, pool, tenantKeys, universalClient, limiter, tenant, providers, clock)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -181,8 +200,9 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	preferencesService := newNotificationPreferences(pool, clock)
 	redisCache := newDecisionCache(universalClient)
-	authorizer, err := newAuthorizer(cfg, service2, service, redisCache, telemetry)
+	authorizer, err := newAuthorizer(cfg, appService, service, redisCache, telemetry)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -193,6 +213,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	deps := newNotificationAssembly(pool, eventBus, v, adapter, providers, manager, preferencesService, tenant, authorizer, cipher, clock, telemetry)
 	consumer, err := newNotifications(cfg, deps)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -202,6 +223,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	system, err := newNotificationSystem(cfg, deps)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -211,6 +233,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	members, err := newNotificationMembers(cfg, deps)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -220,6 +243,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	keycloakAdmin, err := newKeycloakAdmin(cfg)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -229,6 +253,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	busMembers, err := newIdentityMembers(cfg, pool, keycloakAdmin, eventBus, clock, logger)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -238,6 +263,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	authenticator, err := newAuthenticator(cfg)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -248,6 +274,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	recoveryService := newRecovery(cfg, keycloakAdmin, logger)
 	flags, err := newFlags(ctx, cfg)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -258,6 +285,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	identity := newIdentity(cfg, pool, tenantKeys, recoveryService, keycloakAdmin, tenant, flags, clock, logger)
 	sessionManager, err := newSessions(cfg, universalClient, cipher, authenticator, identity, clock, logger)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -267,6 +295,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	members2, err := newGatewayMembers(sessionManager, redisCache, eventBus, logger)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -276,6 +305,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	bindings, err := newGatewayBindings(redisCache, eventBus)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -286,6 +316,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	binder := newBinder(tenant, clock, logger)
 	tenantStatus, err := newGatewayTenantStatus(binder, eventBus)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -295,6 +326,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	busTenantStatus, err := newDeviceTenantStatus(pool, eventBus)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -304,6 +336,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	commands, err := newDeviceCommands(pool, eventBus)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -313,6 +346,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	bindingManager, err := newDeviceBinding(cfg, pool, eventBus, tenant, limiter, clock, logger)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -322,6 +356,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	provisioning, err := newProvisioning(cfg, pool, eventBus, clock, telemetry)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -330,8 +365,9 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	deviceRegistry := newDevices(pool, bindingManager, tenant, provisioning, failedMessages, clock)
-	monitoringRules, err := newMonitoringRules(pool, eventBus, tenant, service, alertsService, clock)
+	monitoringRules, err := newMonitoringRules(pool, eventBus, tenant, service, alertsService, monitoringClient, clock)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -339,8 +375,9 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	telemetryAggregation, cleanup6, err := newTelemetryAggregation(cfg, conn, tenant, deviceRegistry, monitoringRules, clock)
+	telemetryAggregation, cleanup7, err := newTelemetryAggregation(cfg, conn, tenant, deviceRegistry, monitoringRules, clock)
 	if err != nil {
+		cleanup6()
 		cleanup5()
 		cleanup4()
 		cleanup3()
@@ -350,6 +387,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	tenantStatus2, err := newSchedulerRetention(tenant, telemetryAggregation, eventBus, logger)
 	if err != nil {
+		cleanup7()
 		cleanup6()
 		cleanup5()
 		cleanup4()
@@ -361,6 +399,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	activityService := newActivityLog(pool, tenant, clock, logger)
 	activity, err := newAdminActivity(activityService, eventBus)
 	if err != nil {
+		cleanup7()
 		cleanup6()
 		cleanup5()
 		cleanup4()
@@ -369,8 +408,9 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	tenantJobs, err := newTenantJobs(pool, service2, logger)
+	tenantJobs, err := newTenantJobs(pool, appService, logger)
 	if err != nil {
+		cleanup7()
 		cleanup6()
 		cleanup5()
 		cleanup4()
@@ -379,8 +419,9 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	notifications, cleanup7, err := newNotificationPort(cfg, pool, manager, preferencesService)
+	notifications, cleanup8, err := newNotificationPort(cfg, pool, manager, preferencesService)
 	if err != nil {
+		cleanup7()
 		cleanup6()
 		cleanup5()
 		cleanup4()
@@ -392,6 +433,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	redisStatusStore := newRuntimeStore(universalClient)
 	commandsService, err := newRuntimeCommands(cfg, pool, eventBus, redisStatusStore, universalClient, deviceRegistry, clock, logger)
 	if err != nil {
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -401,12 +443,25 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	deviceRuntime := newDeviceRuntimePort(redisStatusStore, commandsService)
+	deviceRuntime, cleanup9, err := newDeviceRuntimePort(cfg, redisStatusStore, commandsService)
+	if err != nil {
+		cleanup8()
+		cleanup7()
+		cleanup6()
+		cleanup5()
+		cleanup4()
+		cleanup3()
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
 	keyDestruction := newKeyDestruction(pool, clock, store)
 	activityLog := newActivityLogPort(activityService)
 	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity, keyDestruction, activityLog)
 	exportBucket, err := newExportBucket(cfg, telemetry)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -418,6 +473,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	schedulerJobs, err := newSchedulerJobs(cfg, pool, eventBus, schedulerSources, exportBucket, clock, telemetry)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -427,8 +484,10 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	mainDeviceRuntime, err := newDeviceRuntime(cfg, pool, eventBus, redisStatusStore, commandsService, clock, telemetry)
+	v2, err := newDeviceRuntime(cfg, pool, eventBus, universalClient, redisStatusStore, commandsService, clock, telemetry)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -443,6 +502,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	platformHealth := newPlatformHealth(cfg, pool, clock)
 	publicServer, err := newPublicServer(cfg, telemetry, problemWriter, authenticator, sessionManager, tenant, binder, authorizer, identity, universalClient, telemetryAggregation, deviceRegistry, limiter, deviceRuntime, monitoringRules, notifications, exportLinks, provisioning, platformHealth, activityLog)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -454,6 +515,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	consoleSessions, err := newConsoleSessions(cfg, universalClient, cipher, authenticator, clock, logger)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -465,6 +528,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	platformAdmin, err := newAdmin(pool, tenantKeys, tenant, clock, telemetry)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -476,6 +541,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	supportServer, err := newSupportServer(cfg, telemetry, problemWriter, authenticator, clock, consoleSessions, universalClient, tenant, platformAdmin, binder, deviceRegistry, deviceRuntime)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -487,6 +554,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	deviceServer, err := newDeviceServer(cfg, telemetry, problemWriter, limiter, provisioning)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -499,6 +568,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	grpcServer := newGRPCServer(cfg, tenant, service, monitoringRules, logger)
 	handler, err := newBrokerAuthz(validator, telemetry)
 	if err != nil {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()
@@ -508,7 +579,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning, mainDeviceRuntime, platformHealth)
+	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, provisioning, v2, platformHealth)
 	app := &App{
 		Logger:              logger,
 		Health:              health,
@@ -516,6 +587,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Bus:                 eventBus,
 		Ingestion:           rawConsumer,
 		Monitoring:          consumers,
+		TenantRuleUsage:     rules,
 		Notifications:       consumer,
 		NotificationSystem:  system,
 		NotificationMembers: members,
@@ -532,7 +604,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		NotificationJobs:    v,
 		SchedulerJobs:       schedulerJobs,
 		Recovery:            recoveryService,
-		Runtime:             mainDeviceRuntime,
+		Runtime:             v2,
 		Public:              publicServer,
 		Support:             supportServer,
 		Device:              deviceServer,
@@ -541,6 +613,8 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		Ops:                 opsServer,
 	}
 	return app, func() {
+		cleanup9()
+		cleanup8()
 		cleanup7()
 		cleanup6()
 		cleanup5()

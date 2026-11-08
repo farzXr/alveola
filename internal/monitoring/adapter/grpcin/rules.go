@@ -1,8 +1,8 @@
-// Package grpcin — входящий адаптер gRPC модуля Monitoring & Rules. Сервер
-// alveola.monitoringrules.v1.MonitoringRulesService целиком вводит задача
-// выделения R2.5.4; с R2.5.3 он отдаёт перечень тревог сервису агрегации
-// (server.go). Здесь — разбор запроса создания правила, чьё значение решено
-// в шаблоне выделения (R2.5.1, сверка R0.10.6 G5-07).
+// Package grpcin — входящий адаптер gRPC модуля Monitoring & Rules: сервер
+// alveola.monitoringrules.v1.MonitoringRulesService (server.go,
+// rules_server.go; R2.5.3 — перечень тревог, R2.5.4 — весь контракт). Здесь
+// — разбор запроса создания правила, чьё значение решено в шаблоне
+// выделения (R2.5.1, сверка R0.10.6 G5-07).
 package grpcin
 
 import (

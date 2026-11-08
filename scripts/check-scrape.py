@@ -79,7 +79,7 @@ TARGETS = {
         "labels": {"app.kubernetes.io/name": "alveola", "app.kubernetes.io/instance": "alveola"},
         "annotations": {"prometheus.io/scrape": "true"},
     },
-    # Выделенные сервисы (R2.5.2, R2.5.3): одно задание, цель на сервис.
+    # Выделенные сервисы (R2.5.2–R2.5.4): одно задание, цель на сервис.
     "alveola-services": [
         {
             "namespace": "notifications", "port": 9090, "port_name": "ops",
@@ -96,6 +96,16 @@ TARGETS = {
             "namespace": "telemetry", "port": 9090, "port_name": "ops",
             "labels": {"app.kubernetes.io/name": "telemetry-aggregation",
                        "app.kubernetes.io/instance": "telemetry-aggregation"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "monitoring-rules", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "monitoring", "app.kubernetes.io/instance": "monitoring"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "devices", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "device-runtime", "app.kubernetes.io/instance": "device-runtime"},
             "annotations": {"prometheus.io/scrape": "true"},
         },
     ],

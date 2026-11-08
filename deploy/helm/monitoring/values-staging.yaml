@@ -1,0 +1,7 @@
+podAntiAffinity: preferred
+
+config:
+  app:
+    env: staging
+  log:
+    level: debug

@@ -7,7 +7,8 @@
 -- изменение здесь повторяется там.
 --
 --   psql -v ON_ERROR_STOP=1 -v owner_password=... -v app_password=... \
---        -v notifications_password=... -v ingestion_password=... -d postgres -f bootstrap.sql
+--        -v notifications_password=... -v ingestion_password=... \
+--        -v monitoring_password=... -v runtime_password=... -d postgres -f bootstrap.sql
 --
 -- Здесь только пользователи входа и база. Групповые роли (alveola_app,
 -- служебные роли реестра tenant-isolation.md, раздел 5) создаются
@@ -75,6 +76,27 @@ SELECT format(
     'ALTER ROLE alveola_ingestion WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
     'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
     :'ingestion_password')
+\gexec
+
+-- alveola_monitoring и alveola_runtime — процессы сервисов Monitoring &
+-- Rules и Device Runtime (R2.5.4): права выдают миграции
+-- 2079905_rules_service_user.sql и 2079906_runtime_service_user.sql —
+-- только схемы rules и runtime.
+SELECT 'CREATE ROLE alveola_monitoring'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_monitoring')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_monitoring WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'monitoring_password')
+\gexec
+SELECT 'CREATE ROLE alveola_runtime'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_runtime')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_runtime WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'runtime_password')
 \gexec
 
 -- Одна база на все контексты, схема на контекст (06-data-contracts.md,

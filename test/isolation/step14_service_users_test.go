@@ -1,0 +1,205 @@
+//go:build isolation
+
+package isolation
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"alveola/internal/platform/pg"
+)
+
+// Шаг 13 для сервисов Monitoring & Rules и Device Runtime (R2.5.4): права
+// пользователя сервиса — только своя схема, журнал доставок своих
+// потребителей и служебные роли своей строки реестра (публикатор, удаление
+// данных организации, запись отказа; у Device Runtime — засев индекса
+// обхода И-8). Шаблон тот же, что у Telemetry Ingestion (шаг 13), но схема
+// модуля переходит к сервису целиком.
+
+// serviceUser — пользователь выделенного сервиса со схемой.
+type serviceUser struct {
+	user     string
+	schema   string
+	group    string
+	consumer string
+	dsn      func(e *env) string
+	// set — служебные роли пользователя (только SET ROLE).
+	set []pg.SystemRole
+}
+
+var schemaServiceUsers = []serviceUser{
+	{user: pg.MonitoringUser, schema: "rules", group: pg.RulesGroup, consumer: "monitoring.",
+		dsn: func(e *env) string { return e.db.MonitoringDSN },
+		set: []pg.SystemRole{pg.RoleRulesPublisher, pg.RoleRulesEraser, pg.RoleDLQWriter}},
+	{user: pg.RuntimeUser, schema: "runtime", group: pg.RuntimeGroup, consumer: "runtime.",
+		dsn: func(e *env) string { return e.db.RuntimeDSN },
+		set: []pg.SystemRole{pg.RoleRuntimePublisher, pg.RoleRuntimeEraser, pg.RoleDLQWriter, pg.RoleLivenessSeeder}},
+}
+
+func schemaUserConn(t *testing.T, dsn string) *pgx.Conn {
+	t.Helper()
+	conn, err := pgx.Connect(t.Context(), dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close(context.Background())) })
+	return conn
+}
+
+func TestStep14_ServiceUserAttributes(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	for _, u := range schemaServiceUsers {
+		var login, bypass, super, createRole, inherit bool
+		require.NoError(t, e.admin.QueryRow(t.Context(), `
+			SELECT rolcanlogin, rolbypassrls, rolsuper, rolcreaterole, rolinherit FROM pg_roles WHERE rolname = $1`,
+			u.user).Scan(&login, &bypass, &super, &createRole, &inherit))
+		assert.True(t, login, u.user)
+		assert.False(t, bypass, "%s: BYPASSRLS", u.user)
+		assert.False(t, super, "%s: SUPERUSER", u.user)
+		assert.False(t, createRole, "%s: CREATEROLE", u.user)
+		assert.False(t, inherit, "%s: умолчание для членства — без наследования", u.user)
+
+		want := map[string]bool{u.group: true}
+		for _, r := range u.set {
+			want[string(r)] = false
+		}
+		assert.Equal(t, want, userMemberships(t, e.admin, u.user), u.user)
+	}
+}
+
+// Перебор каталога: права вне своей схемы — только журнал доставок,
+// строки которого ограничены политикой.
+func TestStep14_ServiceUserHasOnlyItsSchema(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	for _, u := range schemaServiceUsers {
+		rows, err := e.admin.Query(t.Context(), `
+			SELECT n.nspname || '.' || c.relname
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S')
+			  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'testkit')
+			  AND n.nspname NOT LIKE 'pg\_%'
+			  AND (has_table_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+			       OR has_any_column_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))`, u.user)
+		require.NoError(t, err)
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		assert.Contains(t, got, u.schema+".outbox", u.user)
+		for _, rel := range got {
+			assert.True(t, strings.HasPrefix(rel, u.schema+".") || rel == "platform.bus_deliveries",
+				"%s: права на %s", u.user, rel)
+		}
+
+		conn := schemaUserConn(t, u.dsn(e))
+		for _, stmt := range []string{
+			`SELECT count(*) FROM tenants.tenants`,
+			`SELECT count(*) FROM devices.devices`,
+			`SELECT count(*) FROM platform.tenant_keys`,
+			`SELECT count(*) FROM platform.failed_messages`,
+			`SELECT count(*) FROM notifications.contact_channels`,
+			`SELECT count(*) FROM ingestion.outbox`,
+		} {
+			_, err := conn.Exec(t.Context(), stmt)
+			assert.Equal(t, "42501", pgCode(err), "%s: %s", u.user, stmt)
+		}
+	}
+}
+
+// Переключиться можно только на служебные роли своей строки реестра.
+func TestStep14_ServiceUserCannotSetForeignRole(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	for _, u := range schemaServiceUsers {
+		conn := schemaUserConn(t, u.dsn(e))
+		roles := []string{pg.AppRole, "alveola", "alveola_owner", u.group, pg.NotificationsGroup, pg.IngestionGroup}
+		for _, r := range pg.SystemRoles {
+			if !slices.Contains(u.set, r) {
+				roles = append(roles, string(r))
+			}
+		}
+		for _, role := range roles {
+			_, err := conn.Exec(t.Context(), `SET ROLE `+pgx.Identifier{role}.Sanitize())
+			assert.Error(t, err, "%s: %s", u.user, role)
+		}
+		for _, role := range u.set {
+			_, err := conn.Exec(t.Context(), `SET ROLE `+pgx.Identifier{string(role)}.Sanitize())
+			assert.NoError(t, err, "%s: %s", u.user, role)
+			_, err = conn.Exec(t.Context(), `RESET ROLE`)
+			require.NoError(t, err)
+		}
+	}
+}
+
+// Схема принадлежит группе: у рабочей роли прав на неё нет, у каждой
+// таблицы схемы есть права группы (у исходящей — только вставка), функции
+// river — у группы, политики рабочей роли адресованы и группе.
+func TestStep14_SchemaBelongsToGroup(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	ctx := t.Context()
+	for _, u := range schemaServiceUsers {
+		var appUsage bool
+		require.NoError(t, e.admin.QueryRow(ctx, `SELECT has_schema_privilege($1, $2, 'USAGE')`,
+			pg.AppRole, u.schema).Scan(&appUsage))
+		assert.False(t, appUsage, "рабочая роль: USAGE на схему %s", u.schema)
+
+		rows, err := e.admin.Query(ctx, `
+			SELECT c.relname FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = $2 AND c.relkind IN ('r', 'p')
+			  AND NOT has_table_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, DELETE')`, u.group, u.schema)
+		require.NoError(t, err)
+		noGrant, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		assert.Empty(t, noGrant, "%s: таблица схемы без прав группы", u.schema)
+
+		rows, err = e.admin.Query(ctx, `
+			SELECT p.oid::regprocedure::text FROM pg_proc p
+			JOIN pg_namespace n ON n.oid = p.pronamespace
+			WHERE n.nspname = $1 AND has_function_privilege($2, p.oid, 'EXECUTE')`, u.schema, pg.AppRole)
+		require.NoError(t, err)
+		appFuncs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		assert.Empty(t, appFuncs, "%s: функции схемы у рабочей роли", u.schema)
+
+		rows, err = e.admin.Query(ctx, `
+			SELECT polrelid::regclass::text || ' ' || polname FROM pg_policy p
+			JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = $2 AND 'alveola_app'::regrole = ANY (p.polroles)
+			  AND NOT $1::regrole = ANY (p.polroles)`, u.group, u.schema)
+		require.NoError(t, err)
+		missing, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		require.NoError(t, err)
+		assert.Empty(t, missing, "%s: политика рабочей роли без группы сервиса", u.schema)
+	}
+}
+
+// Журнал доставок: видны и пишутся только строки своих потребителей.
+func TestStep14_ServiceSeesOwnBusDeliveries(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	ctx := t.Context()
+	insert := `INSERT INTO platform.bus_deliveries (consumer, event_id, topic, partition_key, status, finished_at)
+		VALUES ($1, $2, 't', 'k', 'PROCESSED', now())`
+	foreign := "notification.step14-" + uuid.NewString()
+	_, err := e.admin.Exec(ctx, insert, foreign, uuid.New())
+	require.NoError(t, err)
+	for _, u := range schemaServiceUsers {
+		conn := schemaUserConn(t, u.dsn(e))
+		_, err = conn.Exec(ctx, insert, u.consumer+"step14-"+uuid.NewString(), uuid.New())
+		require.NoError(t, err, "%s: своя строка", u.user)
+		_, err = conn.Exec(ctx, insert, "ingestion.step14-write", uuid.New())
+		assert.Equal(t, "42501", pgCode(err), "%s: чужой потребитель", u.user)
+
+		var n int
+		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM platform.bus_deliveries WHERE consumer = $1`,
+			foreign).Scan(&n))
+		assert.Zero(t, n, "%s: чужая строка не видна", u.user)
+	}
+}

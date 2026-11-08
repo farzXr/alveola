@@ -44,7 +44,7 @@ type registryRow struct {
 	Check func(t *testing.T, e *env)
 }
 
-// registry — все строки реестра в порядке И-1…И-17.
+// registry — все строки реестра в порядке И-1…И-21.
 var registry = []registryRow{
 	// devices.device_claims — коды привязки (R0.5.1): их проверяет и
 	// гасит привязка, а заносит загрузка партии.
@@ -93,8 +93,27 @@ var registry = []registryRow{
 	{ID: "И-16", Role: pg.RoleNotificationsEraser, Tables: notificationsEraserTables, Check: checkNotificationsEraser},
 	// Публикатор шины сервиса Telemetry Ingestion (R2.5.3): только
 	// исходящая таблица конвейера.
-	{ID: "И-17", Role: pg.RoleIngestionPublisher, Tables: []string{"ingestion.outbox"}, Check: checkIngestionPublisher},
+	{ID: "И-17", Role: pg.RoleIngestionPublisher, Tables: []string{"ingestion.outbox"},
+		Check: servicePublisherCheck("И-17", pg.RoleIngestionPublisher, "ingestion.outbox")},
+	// Сервис Monitoring & Rules (R2.5.4): публикатор rules.outbox и удаление
+	// данных организации в схеме rules.
+	{ID: "И-18", Role: pg.RoleRulesPublisher, Tables: []string{"rules.outbox"},
+		Check: servicePublisherCheck("И-18", pg.RoleRulesPublisher, "rules.outbox")},
+	{ID: "И-19", Role: pg.RoleRulesEraser, Tables: rulesEraserTables,
+		Check: schemaEraserCheck("И-19", pg.RoleRulesEraser, rulesEraserTables)},
+	// Сервис Device Runtime (R2.5.4): публикатор runtime.outbox и удаление
+	// команд организации.
+	{ID: "И-20", Role: pg.RoleRuntimePublisher, Tables: []string{"runtime.outbox"},
+		Check: servicePublisherCheck("И-20", pg.RoleRuntimePublisher, "runtime.outbox")},
+	{ID: "И-21", Role: pg.RoleRuntimeEraser, Tables: runtimeEraserTables,
+		Check: schemaEraserCheck("И-21", pg.RoleRuntimeEraser, runtimeEraserTables)},
 }
+
+// rulesEraserTables — таблицы строки И-19.
+var rulesEraserTables = []string{"rules.rules", "rules.alerts", "rules.rule_eval_state", "rules.device_sites"}
+
+// runtimeEraserTables — таблицы строки И-21.
+var runtimeEraserTables = []string{"runtime.device_commands"}
 
 // notificationsEraserTables — таблицы строки И-16.
 var notificationsEraserTables = []string{
@@ -102,11 +121,11 @@ var notificationsEraserTables = []string{
 	"notifications.notification_preferences", "notifications.push_policies",
 }
 
-// eraserTables — таблицы строки И-13.
+// eraserTables — таблицы строки И-13. Таблицы схем выделенных сервисов —
+// у их ролей (И-16, И-19, И-21); исходящие таблицы остаются здесь.
 var eraserTables = []string{
 	"tenants.tenants", "tenants.users", "tenants.invitations", "tenants.sites", "tenants.user_site_roles",
-	"rules.rules", "rules.alerts", "rules.rule_eval_state", "rules.device_sites",
-	"profiles.profiles", "profiles.sso_configs", "runtime.device_commands", "platform.failed_messages", "audit.activity_log",
+	"profiles.profiles", "profiles.sso_configs", "platform.failed_messages", "audit.activity_log",
 	"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox", "testkit.outbox",
 }
 
@@ -357,78 +376,175 @@ func checkOutboxPublisher(t *testing.T, e *env) {
 	}
 }
 
+// serviceOutboxes — исходящие таблицы выделенных сервисов: группа прав
+// схемы и роль публикатора сервиса (R2.5.3, R2.5.4).
+var serviceOutboxes = map[string]struct {
+	group     string
+	publisher pg.SystemRole
+}{
+	"ingestion.outbox": {pg.IngestionGroup, pg.RoleIngestionPublisher},
+	"rules.outbox":     {pg.RulesGroup, pg.RoleRulesPublisher},
+	"runtime.outbox":   {pg.RuntimeGroup, pg.RoleRuntimePublisher},
+}
+
 // ownPolicies — политики образца для таблицы модуля. У выделенного сервиса
-// (R2.5.3) адресаты шире: рабочая политика — и группе прав сервиса,
-// публикатор — и своей роли публикатора (И-17).
+// адресаты шире: рабочая политика — и группе прав сервиса, публикатор — и
+// своей роли публикатора (И-17, И-18, И-20).
 func ownPolicies(table string, reference []string) []string {
-	if table != "ingestion.outbox" {
+	svc, ok := serviceOutboxes[table]
+	if !ok {
 		return reference
 	}
 	out := make([]string, 0, len(reference))
 	for _, p := range reference {
 		switch {
 		case strings.HasPrefix(p, "tenant_isolation:"):
-			p += "," + pg.IngestionGroup
+			p += "," + svc.group
 		case strings.HasPrefix(p, "publisher_read:"), strings.HasPrefix(p, "publisher_lease:"):
-			p += "," + string(pg.RoleIngestionPublisher)
+			p += "," + string(svc.publisher)
 		}
 		out = append(out, p)
 	}
 	return out
 }
 
-// checkIngestionPublisher — И-17 (R2.5.3): публикатор сервиса Telemetry
-// Ingestion читает и арендует записи ingestion.outbox всех организаций,
-// тело и организацию записи не меняет, записей не добавляет и не
-// удаляет, исходящих таблиц других модулей не читает.
-func checkIngestionPublisher(t *testing.T, e *env) {
-	t.Helper()
-	ctx := t.Context()
-	a, b := e.tenants.A.ID, e.tenants.B.ID
-	ids := []uuid.UUID{uuid.New(), uuid.New()}
-	for i, tenant := range []uuid.UUID{a, b} {
-		_, err := e.admin.Exec(ctx, `
-			INSERT INTO ingestion.outbox (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
-			VALUES ($1, $2, 'k', 'DOMAIN_EVENT', 'telemetry.validated.v1', 'e', '{}', now())`, ids[i], tenant)
-		require.NoError(t, err)
-	}
-	t.Cleanup(func() {
-		_, err := e.admin.Exec(context.Background(), `DELETE FROM ingestion.outbox WHERE id = ANY ($1)`, ids)
-		assert.NoError(t, err)
-	})
-
-	// И-17 tenant-isolation.md: чтение и аренда записей разных организаций.
-	require.NoError(t, e.pool.InSystemTx(ctx, pg.RoleIngestionPublisher, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT id FROM ingestion.outbox WHERE id = ANY ($1)`, ids)
-		if err != nil {
-			return err
+// servicePublisherCheck — публикатор выделенного сервиса (И-17, R2.5.3;
+// И-18, И-20, R2.5.4) читает и арендует записи своей исходящей таблицы
+// всех организаций, тело и организацию записи не меняет, записей не
+// добавляет и не удаляет, исходящих таблиц других модулей не читает.
+func servicePublisherCheck(id string, role pg.SystemRole, table string) func(t *testing.T, e *env) {
+	return func(t *testing.T, e *env) {
+		t.Helper()
+		ctx := t.Context()
+		a, b := e.tenants.A.ID, e.tenants.B.ID
+		ids := []uuid.UUID{uuid.New(), uuid.New()}
+		for i, tenant := range []uuid.UUID{a, b} {
+			_, err := e.admin.Exec(ctx, `
+				INSERT INTO `+table+` (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
+				VALUES ($1, $2, 'k', 'DOMAIN_EVENT', 't', 'e', '{}', now())`, ids[i], tenant)
+			require.NoError(t, err)
 		}
-		got, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
-		require.NoError(t, err)
-		assert.ElementsMatch(t, ids, got, "публикатор видит записи обеих организаций")
-		_, err = tx.Exec(ctx, `
-			UPDATE ingestion.outbox
-			SET locked_until = now(), attempts = attempts + 1, last_error = 'x', published_at = now()
-			WHERE id = ANY ($1)`, ids)
-		return err
-	}))
-
-	for _, stmt := range []string{
-		`UPDATE ingestion.outbox SET payload = '{"x":1}'`,
-		`UPDATE ingestion.outbox SET tenant_id = gen_random_uuid()`,
-		`INSERT INTO ingestion.outbox (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
-		 VALUES (gen_random_uuid(), gen_random_uuid(), 'k', 'DOMAIN_EVENT', 't', 'e', '{}', now())`,
-		`DELETE FROM ingestion.outbox`,
-		`SELECT id FROM testkit.outbox`,
-		`SELECT id FROM devices.outbox`,
-		`SELECT id FROM tenants.outbox`,
-	} {
-		// И-17 tenant-isolation.md: операция за пределами прав публикатора.
-		err := e.pool.InSystemTx(ctx, pg.RoleIngestionPublisher, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, stmt)
-			return err
+		t.Cleanup(func() {
+			_, err := e.admin.Exec(context.Background(), `DELETE FROM `+table+` WHERE id = ANY ($1)`, ids)
+			assert.NoError(t, err)
 		})
-		assert.Equal(t, "42501", pgCode(err), "публикатор сервиса: %s", stmt)
+
+		// И-17, И-18, И-20 tenant-isolation.md: чтение и аренда записей
+		// разных организаций.
+		require.NoError(t, e.pool.InSystemTx(ctx, role, func(tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, `SELECT id FROM `+table+` WHERE id = ANY ($1)`, ids)
+			if err != nil {
+				return err
+			}
+			got, err := pgx.CollectRows(rows, pgx.RowTo[uuid.UUID])
+			require.NoError(t, err)
+			assert.ElementsMatch(t, ids, got, "%s: публикатор видит записи обеих организаций", id)
+			_, err = tx.Exec(ctx, `
+				UPDATE `+table+`
+				SET locked_until = now(), attempts = attempts + 1, last_error = 'x', published_at = now()
+				WHERE id = ANY ($1)`, ids)
+			return err
+		}), id)
+
+		stmts := []string{
+			`UPDATE ` + table + ` SET payload = '{"x":1}'`,
+			`UPDATE ` + table + ` SET tenant_id = gen_random_uuid()`,
+			`INSERT INTO ` + table + ` (id, tenant_id, relation_key, kind, topic, event_type, payload, created_at)
+			 VALUES (gen_random_uuid(), gen_random_uuid(), 'k', 'DOMAIN_EVENT', 't', 'e', '{}', now())`,
+			`DELETE FROM ` + table,
+			`SELECT id FROM testkit.outbox`,
+		}
+		for other := range serviceOutboxes {
+			if other != table {
+				stmts = append(stmts, `SELECT id FROM `+other)
+			}
+		}
+		stmts = append(stmts, `SELECT id FROM devices.outbox`, `SELECT id FROM tenants.outbox`)
+		for _, stmt := range stmts {
+			// И-17, И-18, И-20 tenant-isolation.md: операция за пределами
+			// прав публикатора.
+			err := e.pool.InSystemTx(ctx, role, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, stmt)
+				return err
+			})
+			assert.Equal(t, "42501", pgCode(err), "%s: публикатор сервиса: %s", id, stmt)
+		}
+	}
+}
+
+// schemaEraserCheck — удаление данных организации в схеме выделенного
+// сервиса (И-19, И-21, R2.5.4): с контекстом организации A удаляются только
+// её строки таблиц tables; чтение данных, изменение и чужие схемы — отказ;
+// без контекста строк не видно.
+func schemaEraserCheck(id string, role pg.SystemRole, tables []string) func(t *testing.T, e *env) {
+	return func(t *testing.T, e *env) {
+		t.Helper()
+		ctx := t.Context()
+		a, b := e.tenants.A, e.tenants.B
+		if slices.Contains(tables, "rules.device_sites") {
+			// Проекции привязок в общей фикстуре нет: строки обеих
+			// организаций — здесь.
+			devs := []uuid.UUID{uuid.New(), uuid.New()}
+			for i, tenant := range []uuid.UUID{a.ID, b.ID} {
+				_, err := e.admin.Exec(ctx, `INSERT INTO rules.device_sites (tenant_id, device_id, changed_at)
+					VALUES ($1, $2, now())`, tenant, devs[i])
+				require.NoError(t, err)
+			}
+			t.Cleanup(func() {
+				_, err := e.admin.Exec(context.Background(), `DELETE FROM rules.device_sites WHERE device_id = ANY ($1)`, devs)
+				assert.NoError(t, err)
+			})
+		}
+		want := make(map[string]int64, len(tables))
+		for _, table := range tables {
+			var n int64
+			require.NoError(t, e.admin.QueryRow(ctx, `SELECT count(*) FROM `+table+` WHERE tenant_id = $1`, a.ID).Scan(&n))
+			require.Positive(t, n, "фикстура: строки A в %s", table)
+			want[table] = n
+		}
+
+		// И-19, И-21 tenant-isolation.md: удаление данных организации A.
+		err := e.pool.InSystemTenantTx(ctx, role, a.ID, func(tx pgx.Tx) error {
+			for _, table := range tables {
+				tag, err := tx.Exec(ctx, `DELETE FROM `+table+` WHERE tenant_id = $1 OR tenant_id = $2`, a.ID, b.ID)
+				require.NoError(t, err, table)
+				assert.Equal(t, want[table], tag.RowsAffected(), "%s: удалены только строки A", table)
+			}
+			return errRollback
+		})
+		require.ErrorIs(t, err, errRollback)
+
+		stmts := []string{
+			`SELECT device_id FROM ` + tables[0],
+			`UPDATE ` + tables[0] + ` SET tenant_id = tenant_id`,
+			`DELETE FROM notifications.contact_channels`,
+			`DELETE FROM tenants.users`,
+			`DELETE FROM platform.tenant_keys`,
+		}
+		for _, other := range append(append([]string{}, rulesEraserTables...), runtimeEraserTables...) {
+			if !slices.Contains(tables, other) {
+				stmts = append(stmts, `DELETE FROM `+other)
+			}
+		}
+		for _, stmt := range stmts {
+			// И-19, И-21 tenant-isolation.md: операция за пределами прав
+			// удаления.
+			err := e.pool.InSystemTenantTx(ctx, role, a.ID, func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, stmt)
+				return err
+			})
+			assert.Equal(t, "42501", pgCode(err), "%s: %s", id, stmt)
+		}
+
+		// И-19, И-21 tenant-isolation.md: без контекста организации — ни
+		// одной строки.
+		err = e.pool.InSystemTx(ctx, role, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, `DELETE FROM `+tables[0])
+			require.NoError(t, err)
+			assert.Zero(t, tag.RowsAffected(), "%s: без контекста роль строк не видит", id)
+			return errRollback
+		})
+		require.ErrorIs(t, err, errRollback)
 	}
 }
 
@@ -532,8 +648,7 @@ func checkDataEraser(t *testing.T, e *env) {
 			row.tenant, row.published, row.relation, row.leased)
 		require.NoError(t, err)
 	}
-	tables := []string{"rules.rule_eval_state", "rules.alerts", "rules.rules", "runtime.device_commands",
-		"profiles.sso_configs", "profiles.profiles", "tenants.invitations", "audit.activity_log",
+	tables := []string{"profiles.sso_configs", "profiles.profiles", "tenants.invitations", "audit.activity_log",
 		"tenants.sites", "tenants.users", "tenants.tenants"}
 	want := make(map[string]int64, len(tables))
 	for _, table := range tables {
@@ -572,7 +687,10 @@ func checkDataEraser(t *testing.T, e *env) {
 		`SELECT email_ciphertext FROM tenants.users`,
 		`SELECT payload FROM testkit.outbox`,
 		`SELECT actor_id FROM audit.activity_log`,
-		`UPDATE rules.rules SET value = 1`,
+		`UPDATE tenants.sites SET name = 'x'`,
+		// Таблицы схем выделенных сервисов — у их ролей (И-16, И-19, И-21).
+		`DELETE FROM rules.alerts`,
+		`DELETE FROM runtime.device_commands`,
 		`INSERT INTO tenants.sites (site_id, tenant_id, name, created_at) VALUES (gen_random_uuid(), gen_random_uuid(), 'x', now())`,
 		`DELETE FROM platform.tenant_keys`,
 		`DELETE FROM tenants.data_requests`,
@@ -588,7 +706,7 @@ func checkDataEraser(t *testing.T, e *env) {
 
 	// Без контекста организации — ни одной строки.
 	err = e.pool.InSystemTx(ctx, pg.RoleDataEraser, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM rules.alerts`)
+		tag, err := tx.Exec(ctx, `DELETE FROM tenants.sites`)
 		require.NoError(t, err)
 		assert.Zero(t, tag.RowsAffected(), "без контекста роль строк не видит")
 		return errRollback

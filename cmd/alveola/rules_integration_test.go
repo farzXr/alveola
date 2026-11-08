@@ -123,10 +123,13 @@ func TestServe_US501_ThresholdRule(t *testing.T) {
 	assert.Equal(t, map[string]any{"resource": "rules", "current": float64(3), "limit": float64(3)},
 		problemBody(t, body)["quota"], "предел пробного тарифа — 3 правила на устройство")
 
-	status, _, body = apiCall(t, http.MethodGet, org+"/usage", token, "", "")
-	require.Equal(t, http.StatusOK, status, body)
-	assert.Contains(t, body, `"maxRulesOnSingleDevice":3`)
-	assert.Contains(t, body, `"totalRuleCount":3`)
+	// Отчёт считает правила по проекции rules.changed (R2.5.4): событие
+	// доходит после ответа на создание.
+	require.Eventually(t, func() bool {
+		status, _, body = apiCall(t, http.MethodGet, org+"/usage", token, "", "")
+		return status == http.StatusOK && strings.Contains(body, `"maxRulesOnSingleDevice":3`) &&
+			strings.Contains(body, `"totalRuleCount":3`)
+	}, 15*time.Second, 200*time.Millisecond, "отчёт об использовании: %s", body)
 
 	// Другая организация: правило не видно и не меняется (404, как
 	// несуществующее).

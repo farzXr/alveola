@@ -539,3 +539,18 @@ Graceful shutdown обязателен: без него rolling update теря�
 сервисе двухуровневый: процессный (`cache.Local`, 5 с) перед Redis, а
 процессный уровень каждой реплики сбрасывает широковещательная подписка
 `device.binding.changed`.
+
+**Monitoring & Rules и Device Runtime (R2.5.4).** Сборка —
+`internal/monitoring/adapter/assembly` (задания `rules`, жизненный цикл
+тревог, подписки) и `internal/device/runtime/adapter/assembly` (команды,
+циклы `Loops`: признаки живости, подтверждения команд, обход, вебхук
+присутствия); процессы `cmd/monitoring` и `cmd/device-runtime`. Один
+gRPC-клиент Monitoring & Rules в монолите обслуживает и порт Gateway, и
+реестр правил Tenant (`RuleRegistry`): отдельные провайдеры одного порта
+дали бы Wire цикл. Отчёт об использовании Tenant считает правила по
+проекции `tenants.rule_usage` (подписчик `rules.changed`), а не вызовом
+сервиса. Device Runtime в нескольких репликах делит 16 шардов индекса
+присутствия координатором (`liveness.Coordinator`): состав участников и
+эпоха — в Redis, эпоха же служит отметкой ограждения шага обхода, поэтому
+реплика с устаревшим составом шаг не записывает. Вебхук присутствия брокера
+принимает служебный слушатель сервиса (`svc.NewOpsWith`).

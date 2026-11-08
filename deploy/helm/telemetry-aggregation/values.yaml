@@ -43,11 +43,12 @@ config:
     addr: clickhouse-alveola.data.svc:9000
     database: telemetry
     user: alveola
-  # Tenant, Device Identity и Monitoring & Rules — в монолите до R2.5.4–R2.5.6.
+  # Tenant и Device Identity — в монолите до R2.5.5–R2.5.6; Monitoring &
+  # Rules — свой сервис (R2.5.4).
   services:
     tenant: alveola.gateway.svc:8090
     devices: alveola.gateway.svc:8090
-    monitoring: alveola.gateway.svc:8090
+    monitoring: monitoring.monitoring-rules.svc:8090
   otel:
     endpoint: http://otel-collector.observability.svc:4317
 
@@ -97,6 +98,18 @@ networkPolicy:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+      ports:
+        - port: 8090
+    # Monitoring & Rules (ListAlerts) — через waypoint пространства имён
+    # monitoring-rules (R2.5.4).
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring-rules
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 8090
     - mesh: true

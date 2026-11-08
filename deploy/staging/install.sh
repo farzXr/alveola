@@ -190,6 +190,9 @@ OPENBAO_INIT_FILE="${OPENBAO_INIT_FILE:-$HOME/alveola-ops/openbao-init-${BACKUP_
 # kafka.strimzi.io/v1); кластер, топики и принципалы — deploy/staging/kafka*.yaml.
 STRIMZI_VERSION="1.3.0"
 NS_TELEMETRY=telemetry
+# Сервис Monitoring & Rules (R2.5.4) — своё пространство имён; Device Runtime
+# — в devices рядом с брокером.
+NS_MONITORING=monitoring-rules
 # Очередь уведомлений (R2.4.1, решение Р-12): RabbitMQ Cluster Operator —
 # кластер alveola-rabbitmq, Messaging Topology Operator — обменники,
 # очереди, пользователь и права (deploy/staging/rabbitmq*.yaml); второму
@@ -233,10 +236,14 @@ EOF
 # (managed.roles); Keycloak получает копию своего (keycloak-db) в identity.
 ns_of() {
     case "$1" in
-        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-pg-ingestion|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
+        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-pg-ingestion|alveola-pg-monitoring|alveola-pg-runtime|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
             echo "$NS_DATA" ;;
-        emqx|emqx-config)
+        # Secret сервиса Device Runtime (R2.5.4).
+        emqx|emqx-config|device-runtime-env|device-runtime-kafka)
             echo "$NS_DEVICES" ;;
+        # Secret сервиса Monitoring & Rules (R2.5.4).
+        monitoring-env|monitoring-kafka)
+            echo "$NS_MONITORING" ;;
         keycloak-admin|keycloak-clients|permify|smtp|keycloak-realms|keycloak-theme)
             echo "$NS_IDENTITY" ;;
         step-ca|step-ca-config|step-ca-templates|openbao-unseal)
@@ -543,7 +550,7 @@ bao_q write auth/kubernetes/role/snapshot bound_service_account_names=openbao-sn
     bound_service_account_namespaces="$NS_PLATFORM" audience=openbao token_policies=snapshot \
     token_ttl=10m token_max_ttl=10m >/dev/null
 ESO_NAMESPACES=("$NS_GATEWAY" "$NS_DATA" "$NS_DEVICES" "$NS_IDENTITY" "$NS_PLATFORM" "$NS_NOTIFICATIONS" "$NS_TELEMETRY"
-    cert-manager)
+    "$NS_MONITORING" cert-manager)
 for ns in "${ESO_NAMESPACES[@]}"; do
     printf 'path "alveola/data/%s/*" { capabilities = ["read"] }\n' "$ns" | bao_in policy write "eso-$ns" - >/dev/null
     bao_q write "auth/kubernetes/role/eso-$ns" bound_service_account_names=openbao-secrets \
@@ -711,6 +718,16 @@ if ! secret_exists alveola-pg-ingestion; then
     log "секрет alveola-pg-ingestion"
     put_secret alveola-pg-ingestion --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola_ingestion --from-literal=password="$(rand)"
+fi
+if ! secret_exists alveola-pg-monitoring; then
+    log "секрет alveola-pg-monitoring"
+    put_secret alveola-pg-monitoring --type=kubernetes.io/basic-auth \
+        --from-literal=username=alveola_monitoring --from-literal=password="$(rand)"
+fi
+if ! secret_exists alveola-pg-runtime; then
+    log "секрет alveola-pg-runtime"
+    put_secret alveola-pg-runtime --type=kubernetes.io/basic-auth \
+        --from-literal=username=alveola_runtime --from-literal=password="$(rand)"
 fi
 if ! secret_exists alveola-ch; then
     log "секрет alveola-ch"
@@ -924,6 +941,28 @@ fi
 if ! secret_exists telemetry-aggregation-env; then
     log "секрет telemetry-aggregation-env"
     put_secret telemetry-aggregation-env --from-literal=ALVEOLA_CH__PASSWORD="$ch_pw"
+fi
+# Сервисы Monitoring & Rules и Device Runtime (R2.5.4): свои пользователи
+# базы и мастер-ключ (тела очереди неразобранных); Device Runtime — ещё
+# Redis, пароль MQTT подписчика подтверждений и ключ HTTP API брокера
+# (доставка команд), те же, что у монолита.
+if ! secret_exists monitoring-env; then
+    log "секрет monitoring-env"
+    monitoring_pw="$(secret_value alveola-pg-monitoring password)"
+    put_secret monitoring-env \
+        --from-literal=ALVEOLA_PG__DSN="postgres://alveola_monitoring:${monitoring_pw}@${pg_host}:5432/alveola?sslmode=require" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)"
+fi
+if ! secret_exists device-runtime-env; then
+    log "секрет device-runtime-env"
+    runtime_pw="$(secret_value alveola-pg-runtime password)"
+    put_secret device-runtime-env \
+        --from-literal=ALVEOLA_PG__DSN="postgres://alveola_runtime:${runtime_pw}@${pg_host}:5432/alveola?sslmode=require" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_REDIS__PASSWORD="$(secret_value redis password)" \
+        --from-literal=ALVEOLA_MQTT__PASSWORD="$(secret_value alveola-app ALVEOLA_MQTT__PASSWORD)" \
+        --from-literal=ALVEOLA_PROVISIONING__BROKER_API_KEY="$(secret_value alveola-app ALVEOLA_PROVISIONING__BROKER_API_KEY)" \
+        --from-literal=ALVEOLA_PROVISIONING__BROKER_API_SECRET="$(secret_value alveola-app ALVEOLA_PROVISIONING__BROKER_API_SECRET)"
 fi
 # Публикаторы отношений движка авторизации (R1.3.2): свой секрет с ключом
 # publisher Permify — секрет приложения alveola-app им не выдаётся. Мастер-ключ
@@ -1244,10 +1283,18 @@ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_ingestion') THEN
         CREATE ROLE alveola_ingestion NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_monitoring') THEN
+        CREATE ROLE alveola_monitoring NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_runtime') THEN
+        CREATE ROLE alveola_runtime NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
 END
 $$;
 GRANT CONNECT ON DATABASE alveola TO alveola_notifications;
 GRANT CONNECT ON DATABASE alveola TO alveola_ingestion;
+GRANT CONNECT ON DATABASE alveola TO alveola_monitoring;
+GRANT CONNECT ON DATABASE alveola TO alveola_runtime;
 SQL
 fi
 
@@ -1326,7 +1373,7 @@ if [[ "$BACKUP_ENV" == "staging" ]]; then
     argocd_render "$ROOT/deploy/argocd/staging/application.yaml" "$tag" | kubectl apply -f -
     # Сервисы (R2.5.1) — свои приложения со своим тегом: выпускаются
     # независимо от монолита.
-    for svc in notification telemetry-ingestion telemetry-aggregation; do
+    for svc in notification telemetry-ingestion telemetry-aggregation monitoring device-runtime; do
         tag="$(kubectl -n argocd get application "$svc" \
             -o 'jsonpath={.spec.source.helm.parameters[?(@.name=="image.tag")].value}' 2>/dev/null || true)"
         tag="${ARGOCD_IMAGE_TAG:-$tag}"
@@ -1381,6 +1428,17 @@ log "секрет telemetry-ingestion-kafka: CA кластера Kafka и пар
 kubectl -n "$(ns_of telemetry-ingestion-kafka)" create secret generic telemetry-ingestion-kafka \
     --from-literal=ca.crt="$cluster_ca" \
     --from-literal=telemetry-ingestion="$(kubectl -n "$NS_TELEMETRY" get secret telemetry-ingestion -o 'jsonpath={.data.password}' | base64 -d)" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Сервисы Monitoring & Rules и Device Runtime (R2.5.4): так же, только свой
+# принципал.
+log "секреты monitoring-kafka и device-runtime-kafka: CA кластера Kafka и пароли принципалов"
+kubectl -n "$(ns_of monitoring-kafka)" create secret generic monitoring-kafka \
+    --from-literal=ca.crt="$cluster_ca" \
+    --from-literal=monitoring-rules="$(kubectl -n "$NS_TELEMETRY" get secret monitoring-rules -o 'jsonpath={.data.password}' | base64 -d)" \
+    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n "$(ns_of device-runtime-kafka)" create secret generic device-runtime-kafka \
+    --from-literal=ca.crt="$cluster_ca" \
+    --from-literal=device-runtime="$(kubectl -n "$NS_TELEMETRY" get secret device-runtime -o 'jsonpath={.data.password}' | base64 -d)" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 # Реестр схем (R2.2.3): перезапуск при смене его конфигурации и CA
 # кластера Kafka — клиент Kafka читает CA только при запуске, а install.sh

@@ -411,6 +411,19 @@ func TestLoad_TelemetryServices(t *testing.T) {
 	require.ErrorContains(t, err, "services.telemetry_aggregation")
 }
 
+// Адрес Device Runtime (R2.5.4): составной ключ device_runtime.
+func TestLoad_DeviceRuntimeService(t *testing.T) {
+	t.Parallel()
+	cfg, err := load(environ("ALVEOLA_SERVICES__DEVICE_RUNTIME=device-runtime.devices.svc:8090",
+		"ALVEOLA_SERVICES__MONITORING=monitoring.monitoring-rules.svc:8090"))
+	require.NoError(t, err)
+	assert.Equal(t, "device-runtime.devices.svc:8090", cfg.Services.DeviceRuntime)
+	assert.Equal(t, "monitoring.monitoring-rules.svc:8090", cfg.Services.Monitoring)
+
+	_, err = load(environ("ALVEOLA_SERVICES__DEVICE_RUNTIME=device-runtime"))
+	require.ErrorContains(t, err, "services.device_runtime")
+}
+
 // Сервису агрегации PostgreSQL не нужен (R2.5.3): без pg.dsn он
 // запускается, а нарушения других разделов по-прежнему отказ.
 func TestLoadWithout_SkipsSection(t *testing.T) {

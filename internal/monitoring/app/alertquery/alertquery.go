@@ -45,7 +45,7 @@ type Repository interface {
 	// GetAlert — тревога организации контекста; нет — ErrAlertNotFound.
 	GetAlert(ctx context.Context, tx pgx.Tx, id uuid.UUID) (domainalerts.Alert, error)
 	// PurgeTenant удаляет данные организации контекста транзакции в схеме
-	// rules (роль alveola_data_eraser, И-13): правила, тревоги, состояние
+	// rules (роль alveola_rules_eraser, И-19): правила, тревоги, состояние
 	// оценки, проекцию площадок устройств.
 	PurgeTenant(ctx context.Context, tx pgx.Tx) (rules, alerts int64, err error)
 }
@@ -151,8 +151,8 @@ func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataR
 		return port.PurgeTenantDataResponse{}, apperr.Wrap(apperr.Invalid, errNoTenant)
 	}
 	var out port.PurgeTenantDataResponse
-	// И-13 tenant-isolation.md: удаление данных организации по заявке.
-	err := s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) (err error) {
+	// И-19 tenant-isolation.md: удаление данных организации по заявке.
+	err := s.pool.InSystemTenantTx(ctx, pg.RoleRulesEraser, req.TenantID, func(tx pgx.Tx) (err error) {
 		out.DeletedRules, out.DeletedAlerts, err = s.repo.PurgeTenant(ctx, tx)
 		return err
 	})
