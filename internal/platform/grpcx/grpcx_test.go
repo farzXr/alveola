@@ -350,3 +350,23 @@ func TestCall_Conversions(t *testing.T) {
 }
 
 func insecureCreds() credentials.TransportCredentials { return insecure.NewCredentials() }
+
+// Без grpc.addr ждать слушателя нечего: Listening закрывается в начале
+// Serve, готовность сервиса без контракта не зависает (R2.5.5).
+func TestServer_NoAddrIsListening(t *testing.T) {
+	t.Parallel()
+	cfg := testCfg
+	cfg.Addr = ""
+	s := NewServer(cfg, slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx) }()
+	select {
+	case <-s.Listening():
+	case <-time.After(5 * time.Second):
+		t.Fatal("Listening не закрылся")
+	}
+	assert.Empty(t, s.Addr())
+	cancel()
+	require.NoError(t, <-done)
+}

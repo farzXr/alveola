@@ -66,7 +66,12 @@ func NewOpsWith(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, ro
 // Порядок остановки тот же, что у монолита: снимается готовность (и
 // сервис здоровья gRPC), обработчики дорабатывают, gRPC-сервер дожидается
 // вызовов в полёте, служебный слушатель останавливается последним.
+//
+// Готовность — только после того, как слушатель gRPC занял порт: иначе
+// зонд отвечал бы 200 раньше, чем сервис принимает вызовы, а при отказе
+// bind — до выхода процесса (R2.5.5). Отказ bind завершает Run ошибкой.
 func (a *App) Run(ctx context.Context) error {
+	a.Health.AddStartup("grpc", a.GRPC.Listening())
 	g, gctx := errgroup.WithContext(ctx)
 
 	opsCtx, stopOps := context.WithCancel(context.WithoutCancel(ctx))

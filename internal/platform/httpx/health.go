@@ -29,12 +29,22 @@ type Check func(ctx context.Context) error
 type Health struct {
 	mu           sync.RWMutex
 	checks       map[string]Check
+	startup      map[string]<-chan struct{}
 	shuttingDown atomic.Bool
 }
 
 // NewHealth возвращает зонды без проверок.
 func NewHealth() *Health {
-	return &Health{checks: map[string]Check{}}
+	return &Health{checks: map[string]Check{}, startup: map[string]<-chan struct{}{}}
+}
+
+// AddStartup добавляет условие запуска name: готовности нет, пока ready не
+// закрыт (слушатель занял порт, R2.5.5). Это не зависимость: в метрику
+// доступности зависимостей условие не входит.
+func (h *Health) AddStartup(name string, ready <-chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.startup[name] = ready
 }
 
 // AddCheck добавляет проверку готовности name.
@@ -73,10 +83,24 @@ func (h *Health) Readiness() http.Handler {
 		for name, c := range h.checks {
 			checks[name] = c
 		}
+		startup := make(map[string]<-chan struct{}, len(h.startup))
+		for name, ch := range h.startup {
+			startup[name] = ch
+		}
 		h.mu.RUnlock()
 
 		body := healthBody{Status: "ready", Checks: map[string]string{}}
 		status := http.StatusOK
+		for name, ch := range startup {
+			select {
+			case <-ch:
+				body.Checks[name] = "ok"
+			default:
+				body.Checks[name] = "starting"
+				body.Status = "not_ready"
+				status = http.StatusServiceUnavailable
+			}
+		}
 		for name, c := range checks {
 			ctx, cancel := context.WithTimeout(r.Context(), checkTimeout)
 			err := c(ctx)

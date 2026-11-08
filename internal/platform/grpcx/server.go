@@ -105,7 +105,8 @@ func (s *Server) Addr() string {
 	return s.addr
 }
 
-// Listening закрывается, когда слушатель открыт.
+// Listening закрывается, когда слушатель открыт, а без grpc.addr — в
+// начале Serve: ждать нечего.
 func (s *Server) Listening() <-chan struct{} { return s.listening }
 
 // Serve принимает вызовы до отмены ctx, затем снимает готовность и ждёт
@@ -113,6 +114,7 @@ func (s *Server) Listening() <-chan struct{} { return s.listening }
 // выключен: Serve просто ждёт отмены.
 func (s *Server) Serve(ctx context.Context) error {
 	if s.cfg.Addr == "" {
+		close(s.listening)
 		<-ctx.Done()
 		return nil
 	}

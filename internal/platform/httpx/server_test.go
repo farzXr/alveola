@@ -189,6 +189,34 @@ func TestHealth(t *testing.T) {
 	assert.Equal(t, http.StatusOK, get(h.Liveness()).Code, "живость при остановке сохраняется")
 }
 
+// Условие запуска (R2.5.5): до закрытия канала готовности нет, после —
+// есть; в метрику доступности зависимостей условие не входит.
+func TestHealth_Startup(t *testing.T) {
+	t.Parallel()
+	tel, _, _ := newTelemetry(t)
+	h := NewHealth()
+	listening := make(chan struct{})
+	h.AddStartup("grpc", listening)
+	require.NoError(t, h.Instrument(tel.MeterProvider))
+	readyz := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.Readiness().ServeHTTP(rec, newRequest(t, http.MethodGet, "/readyz"))
+		return rec
+	}
+	rec := readyz()
+	assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	assert.JSONEq(t, `{"status":"not_ready","checks":{"grpc":"starting"}}`, rec.Body.String())
+
+	close(listening)
+	rec = readyz()
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"status":"ready","checks":{"grpc":"ok"}}`, rec.Body.String())
+
+	metrics := httptest.NewRecorder()
+	tel.MetricsHandler().ServeHTTP(metrics, newRequest(t, http.MethodGet, "/metrics"))
+	assert.NotContains(t, metrics.Body.String(), `dependency="grpc"`)
+}
+
 // countingListener считает принятые соединения: проверка, что обёртка
 // WithListener стоит на пути соединений.
 type countingListener struct {
