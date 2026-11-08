@@ -19,9 +19,9 @@
 # (ошибочное или при переустановке ArgoCD) не удаляет работающее
 # приложение.
 #
-# prod так не выкатывается до R2.5.7: синее-зелёное развёртывание
-# потребителей сообщений — scripts/blue-green.sh (11-cicd-and-
-# environments.md, раздел 3.2), переход на Argo Rollouts — R2.5.7.
+# prod так не выкатывается: монолит prod — Rollout blueGreen выпуском
+# Helm (R2.5.7, scripts/prod-rollout.sh; 11-cicd-and-environments.md,
+# раздел 3.2).
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:

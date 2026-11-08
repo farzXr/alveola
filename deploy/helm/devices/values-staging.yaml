@@ -87,3 +87,11 @@ networkPolicy:
   extraDependencies:
     - ports:
         - port: 443
+
+# Без клиентского трафика анализ не измеряет ничего (R2.0.5, «Анализ на
+# staging»): выкат — без шагов и анализа, сразу на 100 %; маршрут и
+# варианты Service — те же, что в prod.
+rollout:
+  steps: []
+  analysis:
+    enabled: false

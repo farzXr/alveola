@@ -170,17 +170,32 @@ func runDevice(ctx context.Context, broker *url.URL, d loadDevice, tlsCfg *tls.C
 }
 
 // scrape — текст /metrics служебного слушателя приложения.
+//
+// metricsURL — один адрес или несколько через запятую: с выделением сервисов
+// (R2.5.3–R2.5.4) гистограммы приёма, тревог и уведомлений отдают разные
+// процессы (telemetry-ingestion, monitoring, notification), и тексты их
+// ответов склеиваются: разбор построчный, а ряды, которые читает отчёт,
+// есть только у одного из процессов.
 func scrape(t *testing.T, metricsURL string) string {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, metricsURL, nil)
-	require.NoError(t, err)
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	defer func() { assert.NoError(t, resp.Body.Close()) }()
-	b, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
-	return string(b)
+	var out strings.Builder
+	for _, u := range strings.Split(metricsURL, ",") {
+		u = strings.TrimSpace(u)
+		if u == "" {
+			continue
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, u, nil)
+		require.NoError(t, err)
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		b, err := io.ReadAll(resp.Body)
+		assert.NoError(t, resp.Body.Close())
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
+		out.Write(b)
+		out.WriteString("\n")
+	}
+	return out.String()
 }
 
 // getJSON — запрос владельца организации к API по сессии из файла

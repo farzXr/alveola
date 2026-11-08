@@ -228,7 +228,8 @@ spec:
     - ports:
         - port: 443
 ---
-# Prometheus: запросы Grafana. Исходящие — цели опроса
+# Prometheus: запросы Grafana и контроллера выката (анализ, R2.5.7).
+# Исходящие — цели опроса
 # (deploy/observability/values/prometheus.yaml, extraScrapeConfigs):
 # приложение (gateway, ops 9090), Keycloak (identity, management 9000),
 # EMQX (devices, 18083), PostgreSQL (data, metrics 9187), RabbitMQ
@@ -254,6 +255,17 @@ spec:
       ports:
         - port: 9090
         - port: 15008
+    # Анализ выката (R2.5.7): запросы контроллера Argo Rollouts — вне сетки,
+    # открытым текстом (в observability нет STRICT).
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: argo-rollouts
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: argo-rollouts
+      ports:
+        - port: 9090
   egress:
     # Задание alveola: монолит и сервис gateway (R2.5.6).
     - to:

@@ -1,39 +1,52 @@
 {{- /*
 Точка входа клиентского API и веб-клиента api.<домен> (12-deployment-plan.md,
-раздел 1.2; R2.5.6 — у сервиса gateway вместо монолита): Ingress с
+раздел 1.2; R2.5.6 — у сервиса gateway вместо монолита): маршрут Traefik с
 терминацией TLS, токен проверяет сервис. Весь хост — сервису: SPA и PWA
 раздаёт тот же процесс (http.web_dir), иначе веб-клиент и BFF оказались бы
-на разных источниках. Service — gateway-http без waypoint (directPorts):
-вход — только из пространства имён traefik. Сертификат — cert-manager по
-аннотации ingress.annotations.
+на разных источниках.
+
+R2.5.7: IngressRoute, а не Ingress — постепенный выкат делит запросы по
+весам TraefikService gateway-http (варианты gateway-http-stable и
+gateway-http-canary, шаблон alveola-service), а Ingress на TraefikService
+указывать не умеет. Поэтому и сертификат — объект Certificate cert-manager
+(у Ingress его создавала аннотация). Варианты — без waypoint (directPorts):
+вход — только из пространства имён traefik.
 */ -}}
 {{- if .Values.ingress.enabled }}
-apiVersion: networking.k8s.io/v1
-kind: Ingress
+{{- $name := include "alveola-service.name" . }}
+{{- $canary := eq ((.Values.rollout | default dict).strategy | default "canary") "canary" }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
 metadata:
-  name: {{ include "alveola-service.name" . }}
+  name: {{ $name }}-api
   labels:
     {{- include "alveola-service.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
-  annotations:
-    {{- toYaml . | nindent 4 }}
-  {{- end }}
 spec:
-  {{- with .Values.ingress.className }}
-  ingressClassName: {{ . }}
-  {{- end }}
+  secretName: {{ required "ingress.tlsSecret обязателен: API публикуется только по TLS" .Values.ingress.tlsSecret }}
+  dnsNames: [{{ required "ingress.host обязателен" .Values.ingress.host | quote }}]
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ required "ingress.issuer обязателен: сертификат выпускает cert-manager" .Values.ingress.issuer }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "alveola-service.labels" . | nindent 4 }}
+spec:
+  entryPoints: [{{ .Values.ingress.entryPoint | default "websecure" }}]
+  routes:
+    - match: Host(`{{ .Values.ingress.host }}`)
+      kind: Rule
+      services:
+        {{- if $canary }}
+        - kind: TraefikService
+          name: {{ $name }}-http
+        {{- else }}
+        - name: {{ $name }}-http
+          port: http
+        {{- end }}
   tls:
-    - hosts: [{{ .Values.ingress.host | quote }}]
-      secretName: {{ required "ingress.tlsSecret обязателен: API публикуется только по TLS" .Values.ingress.tlsSecret }}
-  rules:
-    - host: {{ required "ingress.host обязателен" .Values.ingress.host | quote }}
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ printf "%s-http" (include "alveola-service.name" .) }}
-                port:
-                  name: http
+    secretName: {{ .Values.ingress.tlsSecret }}
 {{- end }}

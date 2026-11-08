@@ -60,55 +60,20 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
 {{/*
-Развёртывания процесса serve (R0.10.5) — список для deployment.yaml,
-service.yaml и pdb.yaml:
-  - rollout.strategy=rolling — один Deployment «alveola» без слота
-    (селектор R0.3.9 не меняется: он неизменяем у существующего
-    Deployment);
-  - rollout.strategy=blueGreen — слоты alveola-blue и alveola-green
-    (11-cicd-and-environments.md, раздел 3.2): у каждого свой образ,
-    выключенный слот — 0 реплик. Тег слота по умолчанию — image.tag.
-Элемент: name, slot, replicas, image, tag. app.enabled: false (R2.5.6:
-контексты выделены в сервисы) — пустой список: ни Deployment, ни PDB.
+Вид объекта процесса serve (11-cicd-and-environments.md, раздел 3.2):
+  - rollout.strategy=rolling — Deployment «alveola» (dev, CI, учебный
+    кластер: без контроллера Argo Rollouts);
+  - rollout.strategy=blueGreen — Rollout «alveola» со стратегией blueGreen
+    (prod; R2.5.7 — вместо слотов alveola-blue/alveola-green R0.10.5 и
+    scripts/blue-green.sh).
 */}}
-{{- define "alveola.deployments" -}}
-{{- $root := . -}}
+{{- define "alveola.workloadKind" -}}
 {{- $strategy := .Values.rollout.strategy -}}
-{{- if not .Values.app.enabled -}}
-{{- else if eq $strategy "rolling" -}}
-- name: {{ include "alveola.fullname" . }}
-  slot: ""
-  replicas: {{ .Values.replicaCount }}
-  image: {{ include "alveola.image" . | quote }}
-  tag: {{ include "alveola.tag" . | quote }}
-{{- else if eq $strategy "blueGreen" -}}
-{{- $active := .Values.rollout.activeSlot -}}
-{{- if not (has $active (list "blue" "green")) -}}
-{{- fail (printf "rollout.activeSlot: blue или green, а не %q" $active) -}}
-{{- end -}}
-{{- if not (index .Values.rollout.slots $active).enabled -}}
-{{- fail (printf "rollout.activeSlot=%s, а слот выключен: Service направил бы трафик в пустоту" $active) -}}
-{{- end -}}
-{{- range $slot := list "blue" "green" }}
-{{- $cfg := index $root.Values.rollout.slots $slot }}
-{{- $tag := $cfg.tag | default (include "alveola.tag" $root) }}
-{{- if eq $tag "latest" }}
-{{- fail (printf "rollout.slots.%s.tag=latest запрещён: выкатывается образ конкретного коммита" $slot) }}
-{{- end }}
-- name: {{ printf "%s-%s" (include "alveola.fullname" $root) $slot }}
-  slot: {{ $slot }}
-  replicas: {{ ternary $root.Values.replicaCount 0 (eq $cfg.enabled true) }}
-  image: {{ include "alveola.imageRef" (dict "repository" $root.Values.image.repository "tag" $tag "digest" $cfg.digest) | quote }}
-  tag: {{ $tag | quote }}
-{{- end }}
+{{- if eq $strategy "rolling" -}}Deployment
+{{- else if eq $strategy "blueGreen" -}}Rollout
 {{- else -}}
 {{- fail (printf "rollout.strategy: rolling или blueGreen, а не %q" $strategy) -}}
 {{- end -}}
-{{- end -}}
-
-{{/* Неактивный слот blueGreen — для Service предварительной проверки. */}}
-{{- define "alveola.previewSlot" -}}
-{{- ternary "green" "blue" (eq .Values.rollout.activeSlot "blue") -}}
 {{- end -}}
 
 {{/*

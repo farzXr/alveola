@@ -28,7 +28,18 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: devices
+  # Веса GRPCRoute меняет контроллер выката (R2.5.7, постепенный выкат):
+  # ArgoCD их не сверяет и самовосстановлением не возвращает
+  # (RespectIgnoreDifferences), иначе доля трафика новой версии сбрасывалась
+  # бы на 0 посреди выката.
+  ignoreDifferences:
+    - group: gateway.networking.k8s.io
+      kind: GRPCRoute
+      jqPathExpressions:
+        - .spec.rules[].backendRefs[].weight
   syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
     automated:
       prune: true
       selfHeal: true

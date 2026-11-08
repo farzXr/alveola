@@ -6,13 +6,17 @@ podAntiAffinity: preferred
 
 ingress:
   enabled: true
-  className: traefik
   host: api.staging.alveola.ru
   tlsSecret: alveola-api-tls
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
+  issuer: letsencrypt
+
+# Без клиентского трафика анализ не измеряет ничего (R2.0.5, «Анализ на
+# staging»): выкат — без шагов и анализа, сразу на 100 %; маршрут
+# TraefikService и варианты Service — те же, что в prod.
+rollout:
+  steps: []
+  analysis:
+    enabled: false
 
 config:
   app:

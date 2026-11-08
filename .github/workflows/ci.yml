@@ -551,15 +551,17 @@ jobs:
       # открыты (у слушателя 8883 — loadBalancerSourceRanges тестовых
       # устройств) и пробрасываются kubectl port-forward; сертификат
       # брокера проверяется по имени mqtt.staging.alveola.ru. Служебные
-      # подкоманды — в поде приложения. Заводской центр staging для
-      # устройства теста — секрет окружения E2E_FACTORY_CA (R1.1.4).
+      # подкоманды (устройства, R2.5.5) — в поде сервиса devices: роль
+      # ci-exec в devices (deploy/ci/ci-deployer.sh, R2.5.7). Заводской
+      # центр staging для устройства теста — секрет окружения
+      # E2E_FACTORY_CA (R1.1.4).
       E2E_BASE_URL: https://api.staging.alveola.ru
       E2E_KEYCLOAK_URL: https://auth.staging.alveola.ru
       E2E_MAILPIT_URL: http://127.0.0.1:18025
       E2E_MQTT_URL: mqtts://127.0.0.1:18883
       E2E_MQTT_SERVER_NAME: mqtt.staging.alveola.ru
       E2E_DEVICE_URL: https://device.staging.alveola.ru
-      E2E_CLI: kubectl -n gateway exec -i deploy/alveola -c alveola -- /alveola
+      E2E_CLI: kubectl -n devices exec -i svc/devices -c devices -- /service
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

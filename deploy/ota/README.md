@@ -40,12 +40,12 @@ ALV-0006,
 
 ## Чек-лист выката
 
-Переменные окружения для всех шагов (prod — слот, обслуживающий
-трафик, `scripts/blue-green.sh status`):
+Переменные окружения для всех шагов (prod — под активной версии
+Rollout `alveola` через Service, R2.5.7):
 
 ```sh
 export KUBECONFIG=~/.kube/alveola-prod.yaml
-export ALVEOLA="kubectl -n gateway exec -i deploy/alveola-blue -- /alveola"
+export ALVEOLA="kubectl -n gateway exec -i svc/alveola -c alveola -- /alveola"
 export RELEASE_DIR=~/alveola-releases/0.4.0 BATCH=~/alveola-batches/pilot-1.csv VERSION=0.4.0
 ```
 
@@ -95,7 +95,7 @@ export RELEASE_DIR=~/alveola-releases/0.4.0 BATCH=~/alveola-batches/pilot-1.csv 
 устройства, уже записавшие образ, сообщат итог.
 
 1. `deploy/ota/pilot.sh status` и журнал приложения:
-   `kubectl -n gateway logs deploy/alveola-blue | grep 'ota: отчёт'` —
+   `kubectl -n gateway logs -l app.kubernetes.io/name=alveola,app.kubernetes.io/component=server --tail=-1 | grep 'ota: отчёт'` —
    причина отказа каждого устройства:
 
    | Причина | Значит | Что делать |

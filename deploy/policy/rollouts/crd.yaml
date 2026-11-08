@@ -1,0 +1,20 @@
+# Минимальное описание CRD Rollout для kyverno apply (make lint-policy,
+# R2.5.7): CLI сопоставляет вид ресурса с API по CRD, а kyverno test его не
+# принимает. Схема не проверяется (x-kubernetes-preserve-unknown-fields):
+# объекты — deploy/policy/rollouts/resources.yaml.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: rollouts.argoproj.io
+spec:
+  group: argoproj.io
+  names: {kind: Rollout, listKind: RolloutList, plural: rollouts, singular: rollout}
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true

@@ -136,8 +136,8 @@ CHI="alveola"
 CHK="alveola"
 PLUGIN="barman-cloud.cloudnative-pg.io"
 STATE="restore-state"
-# Поды процесса serve чарта: Deployment alveola (staging) либо слоты
-# alveola-blue/alveola-green (prod, R0.10.5).
+# Поды процесса serve чарта: Deployment alveola (dev, CI) либо Rollout
+# alveola (prod, R2.5.7; до него — слоты alveola-blue/alveola-green).
 APP_SELECTOR="app.kubernetes.io/name=alveola,app.kubernetes.io/component=server"
 DAY=86400
 # RPO R1 (16-roadmap-backlog.md, раздел 2.1): файл журнала предзаписи
@@ -385,6 +385,13 @@ cmd_destroy() {
 # возвращается в app_start.
 argocd_app() { kubectl -n argocd get application alveola >/dev/null 2>&1; }
 
+# app_workloads — Deployment и Rollout процесса serve (CRD Rollout может не
+# быть: dev, учебный кластер).
+app_workloads() {
+    kg get deployment -l "$APP_SELECTOR" -o name
+    kg get rollout.argoproj.io -l "$APP_SELECTOR" -o name 2>/dev/null || true
+}
+
 app_stop() {
     local d replicas automated
     if argocd_app; then
@@ -397,7 +404,7 @@ app_stop() {
                 -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]' >/dev/null
         fi
     fi
-    for d in $(kg get deployment -l "$APP_SELECTOR" -o name); do
+    for d in $(app_workloads); do
         # Прерванное восстановление (отказ шага после app_stop) оставило
         # аннотацию с числом реплик до него, а Deployment — в нуле: повтор
         # её не перезаписывает, иначе app_start вернул бы ноль.
@@ -413,13 +420,15 @@ app_stop() {
 
 app_start() {
     local d replicas automated
-    for d in $(kg get deployment -l "$APP_SELECTOR" -o name); do
+    for d in $(app_workloads); do
         replicas="$(kg get "$d" -o jsonpath='{.metadata.annotations.alveola\.ru/replicas-before-restore}')"
         [[ -n "$replicas" ]] || continue
         log "запуск ${d}: реплик ${replicas}"
         kg scale "$d" --replicas="$replicas" >/dev/null
         kg annotate "$d" "alveola.ru/replicas-before-restore-" >/dev/null
-        if ((replicas > 0)); then
+        if ((replicas > 0)) && [[ "$d" == rollout.argoproj.io/* ]]; then
+            kg wait "$d" --for=jsonpath='{.status.phase}'=Healthy --timeout=10m
+        elif ((replicas > 0)); then
             kg rollout status "$d" --timeout=10m
         fi
     done
@@ -566,10 +575,10 @@ replay_telemetry() {
     margin="${REPLAY_MARGIN:-3600}"
     from=$(($(epoch "$at") - margin))
     since="$(date -u -d "@${from}" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -r "$from" +%Y-%m-%dT%H:%M:%SZ)"
-    d="$(kg get deployment -l "$APP_SELECTOR" -o name | head -1)"
+    d="$(app_workloads | head -1)"
     if [[ -z "$d" ]]; then
         log "приложение не установлено: повтор показаний — после helm upgrade --install, до открытия доступа:"
-        log "  kubectl -n ${NS_GATEWAY} exec deploy/alveola -- /alveola data replay-telemetry --since ${since}"
+        log "  kubectl -n ${NS_GATEWAY} exec svc/alveola -c alveola -- /alveola data replay-telemetry --since ${since}"
         return 0
     fi
     job="alveola-replay-telemetry-$(date -u +%Y%m%d%H%M%S)"
@@ -649,10 +658,10 @@ replay_deletions() {
         kubectl -n "$NS_SCHEDULER" exec "$d" -c scheduler -- /service data replay-deletions --operator "$RESTORE_OPERATOR"
         return 0
     fi
-    d="$(kg get deployment -l "$APP_SELECTOR" -o name | head -1)"
+    d="$(kg get pod -l "$APP_SELECTOR" --field-selector=status.phase=Running -o name | head -1)"
     if [[ -z "$d" ]]; then
-        log "приложение не установлено: повтор журнала уничтожений — сразу после helm upgrade --install, до открытия доступа:"
-        log "  kubectl -n ${NS_GATEWAY} exec deploy/alveola -- /alveola data replay-deletions --operator ${RESTORE_OPERATOR}"
+        log "приложение не запущено: повтор журнала уничтожений — сразу после helm upgrade --install, до открытия доступа:"
+        log "  kubectl -n ${NS_GATEWAY} exec svc/alveola -c alveola -- /alveola data replay-deletions --operator ${RESTORE_OPERATOR}"
         return 0
     fi
     log "повтор журнала уничтожений ключей организаций (оператор ${RESTORE_OPERATOR})"

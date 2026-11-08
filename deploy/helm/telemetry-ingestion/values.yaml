@@ -157,3 +157,14 @@ networkPolicy:
       ports:
         - port: 4317
   extraDependencies: []
+
+# Выкат (R2.5.7; 11-cicd-and-environments.md, раздел 3.2): потребитель
+# сообщений — синее-зелёное развёртывание: доля трафика к потребителю
+# неприменима (партиции распределяет шина). Новая версия запускается рядом,
+# до переключения Service telemetry-ingestion — анализ её ошибок доставки и отставания
+# групп telemetry.* и ingestion.*; прежняя версия держится 15 минут
+# (scaleDownDelaySeconds: 900 по умолчанию шаблона alveola-service).
+rollout:
+  strategy: blueGreen
+  analysis:
+    lagGroups: '(telemetry|ingestion)\..+'

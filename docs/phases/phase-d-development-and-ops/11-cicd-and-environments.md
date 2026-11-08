@@ -312,6 +312,33 @@ Service `alveola` направлен на активный слот, `alveola-pr
 пассивный резерв — отдельная группа потребителей с переключением —
 свойство выделенных сервисов R2.
 
+**Реализация (R2.5.7).** Стратегию задаёт блок `rollout` значений чарта
+сервиса (библиотека `alveola-service` 1.6.0): `canary` с трафиком через
+waypoint (`GRPCRoute` с весами вариантов `<сервис>-stable`/`-canary`;
+`tenant`, `identity`, `admin`, `devices`, `device-runtime`,
+`telemetry-aggregation`) или на входе (`TraefikService gateway-http`;
+`gateway`, вход — `IngressRoute` и `Certificate`); `blueGreen` с Service
+`<сервис>-preview` (`notification`, `monitoring`, `telemetry-ingestion`);
+`rolling` — замена реплик без шагов (`scheduler`). `AnalysisTemplate`
+рендерит чарт: `<сервис>-burn-rate` — доля ошибок gRPC ревизии либо
+готовый ряд `alveola:slo_burn_rate_by_revision:15m` (`gateway`, SLO
+`api-availability`); `<сервис>-consumer` — ошибки доставки по образцу
+`AL-DLQ-RATE` и отставание групп `kafka_consumergroup_lag`. Запрос
+возвращает скорость расходования новой ревизии, только если она выше 14,4
+и выше двух скоростей прежней, иначе 0; ненулевой результат — `abort`.
+Возврат к прежней ревизии — без шагов и анализа (`rollbackWindow`). В
+staging шагов и анализа нет: трафика для критерия мало, а без трафика
+измерение — ошибка. Плагин `argoproj-labs/gatewayAPI` 0.17.0 ставит
+`install.sh` (ConfigMap `argo-rollouts-config`, sha256 файла под
+архитектуру узлов); веса маршрутов приложения ArgoCD не сравнивают
+(`ignoreDifferences`). Монолит prod — `Rollout` `blueGreen` чарта
+`alveola` (`alveola` — `activeService`, `alveola-preview` —
+`previewService`, анализ `alveola-consumer`), выкат —
+`scripts/prod-rollout.sh` (`make deploy-prod`); `scripts/blue-green.sh`
+удалён. Конвейеру — `rollouts`, `analysistemplates`, `rollouts/status` и
+чтение `analysisruns` в Role `ci-deployer`; поды `Rollout` проверяет та
+же политика `alveola-ci-deployer`.
+
 ### 3.3 Выпуск мобильного приложения
 
 С R2 (задача R2.7.4) приложение Android выпускается заданием
@@ -547,3 +574,4 @@ breaking changes, иначе релиз блокируется до соглас
 | 1.14 | 2026-11-08. R2.5.4: раздел 3.4 — пять выделенных сервисов, `service-ns`, `opsPlaintextFrom` библиотечного чарта. |
 | 1.15 | 2026-11-08. R2.5.5: раздел 3.4 — сервис `devices`, `directPorts` и `mesh.waypoint.backends` библиотечного чарта 1.4.0. |
 | 1.16 | 2026-11-08. R2.5.6: раздел 3.4 — одиннадцать выделенных сервисов, чарт `alveola` без процесса `serve`, `leaderElection` и `publisher` библиотечного чарта 1.5.0. |
+| 1.17 | 2026-11-08. R2.5.7: раздел 3.2 — реализация Argo Rollouts: `canary` через waypoint и на входе, `blueGreen` потребителей и монолита prod, анализ по скорости расходования, плагин Gateway API, удаление `scripts/blue-green.sh`. |

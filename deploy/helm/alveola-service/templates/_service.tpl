@@ -25,6 +25,14 @@ RoleBinding на аренды своего пространства имён (le
 publisher.enabled (R2.5.6) — публикатор отношений исходящей таблицы сервиса
 (<сервис> outbox-publisher): свой Deployment того же образа, своя учётная
 запись, свой Secret с ключом Permify и своя конфигурация (publisher.config).
+rollout (R2.5.7; 11-cicd-and-environments.md, раздел 3.2) — стратегия выката:
+canary — доля трафика по шагам rollout.steps с фоновым анализом скорости
+расходования бюджета (AnalysisTemplate <имя>-burn-rate), маршрут доли —
+GRPCRoute на waypoint (traffic: mesh) либо TraefikService точки входа
+(traffic: traefik); blueGreen — потребители сообщений: новая версия рядом,
+анализ ошибок и отставания до переключения (<имя>-consumer), прежняя версия
+держится scaleDownDelaySeconds; rolling — замена реплик без шагов
+(планировщик).
 */ -}}
 
 {{- define "alveola-service.name" -}}
@@ -55,15 +63,19 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
 {{- define "alveola-service.all" -}}
+{{- $r := include "alveola-service.rolloutValues" . | fromYaml -}}
 {{ include "alveola-service.serviceaccount" . }}
 ---
-{{- if .Values.ports.grpc }}
+{{- if or .Values.ports.grpc (eq $r.strategy "blueGreen") }}
 {{ include "alveola-service.service" . }}
 ---
 {{- end }}
 {{- range .Values.directPorts }}
 {{ include "alveola-service.directService" (dict "root" $ "port" .) }}
 ---
+{{- end }}
+{{- if ne $r.strategy "rolling" }}
+{{ include "alveola-service.rolloutObjects" (dict "root" . "r" $r) }}
 {{- end }}
 {{ include "alveola-service.rollout" . }}
 ---
@@ -137,30 +149,87 @@ automountServiceAccountToken: false
 {{- end -}}
 
 {{- define "alveola-service.service" -}}
+{{ include "alveola-service.svc" (dict "root" . "name" (include "alveola-service.name" .) "waypoint" .Values.mesh.enabled) }}
+{{- end -}}
+
+{{- /*
+Service сервиса и его варианты выката (<имя>-stable, -canary, -preview):
+порты gRPC (если есть) и служебный. Селектор вариантов дополняет меткой
+rollouts-pod-template-hash контроллер выката. waypoint — метка
+istio.io/use-waypoint: только у Service, который вызывают по имени (у
+вариантов её нет: их адреса — цели маршрута waypoint, а не вызывающих).
+*/ -}}
+{{- define "alveola-service.svc" -}}
+{{- $root := .root -}}
 # appProtocol grpc — waypoint разбирает HTTP/2 и балансирует каждый вызов,
 # а не соединение: gRPC держит одно соединение часами, и без этого весь
 # поток шёл бы в одну реплику.
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "alveola-service.name" . }}
+  name: {{ .name }}
   labels:
-    {{- include "alveola-service.labels" . | nindent 4 }}
-    {{- if .Values.mesh.enabled }}
+    {{- include "alveola-service.labels" $root | nindent 4 }}
+    {{- if and .waypoint $root.Values.ports.grpc }}
     istio.io/use-waypoint: waypoint
     {{- end }}
 spec:
   type: ClusterIP
   selector:
-    {{- include "alveola-service.selectorLabels" . | nindent 4 }}
+    {{- include "alveola-service.selectorLabels" $root | nindent 4 }}
   ports:
+    {{- if $root.Values.ports.grpc }}
     - name: grpc
-      port: {{ .Values.ports.grpc }}
+      port: {{ $root.Values.ports.grpc }}
       targetPort: grpc
       appProtocol: grpc
+    {{- end }}
     - name: ops
-      port: {{ .Values.ports.ops }}
+      port: {{ $root.Values.ports.ops }}
       targetPort: ops
+{{- end -}}
+
+{{- /*
+Значения выката с умолчаниями (11-cicd-and-environments.md, раздел 3.2):
+шаги 5 → 25 → 50 → 100 %, окно анализа 15 минут, цель 99,9 % (бюджет
+0,1 %), удержание прежней версии потребителя 15 минут.
+*/ -}}
+{{- define "alveola-service.rolloutValues" -}}
+{{- $v := .Values.rollout | default dict -}}
+{{- $a := $v.analysis | default dict -}}
+{{- $strategy := $v.strategy | default "canary" -}}
+{{- if not (has $strategy (list "canary" "blueGreen" "rolling")) -}}
+{{- fail (printf "rollout.strategy: canary, blueGreen или rolling, а не %q" $strategy) -}}
+{{- end -}}
+{{- $traffic := $v.traffic | default "mesh" -}}
+{{- if eq $strategy "canary" -}}
+{{- if not (has $traffic (list "mesh" "traefik")) -}}
+{{- fail (printf "rollout.traffic: mesh или traefik, а не %q" $traffic) -}}
+{{- end -}}
+{{- if and (eq $traffic "mesh") (not .Values.ports.grpc) -}}
+{{- fail "rollout.traffic=mesh: доля трафика задаётся маршрутом gRPC, а ports.grpc пуст" -}}
+{{- end -}}
+{{- if and (eq $traffic "traefik") (not $v.trafficPort) -}}
+{{- fail "rollout.traffic=traefik: rollout.trafficPort — имя порта directPorts точки входа" -}}
+{{- end -}}
+{{- end -}}
+strategy: {{ $strategy }}
+traffic: {{ $traffic }}
+trafficPort: {{ $v.trafficPort | default "" | quote }}
+steps: {{ toJson (ternary (list 5 25 50) $v.steps (kindIs "invalid" $v.steps)) }}
+pause: {{ $v.pause | default "15m" | quote }}
+scaleDownDelaySeconds: {{ ternary 900 $v.scaleDownDelaySeconds (kindIs "invalid" $v.scaleDownDelaySeconds) }}
+analysis:
+  enabled: {{ ternary true $a.enabled (kindIs "invalid" $a.enabled) }}
+  prometheus: {{ $a.prometheus | default "http://prometheus.observability.svc:9090" | quote }}
+  window: {{ $a.window | default "15m" | quote }}
+  interval: {{ $a.interval | default "1m" | quote }}
+  initialDelay: {{ $a.initialDelay | default "2m" | quote }}
+  count: {{ $a.count | default 5 }}
+  objective: {{ $a.objective | default 0.999 }}
+  slo: {{ $a.slo | default "" | quote }}
+  lagGroups: {{ $a.lagGroups | default "" | quote }}
+  lagMax: {{ $a.lagMax | default 1000 }}
 {{- end -}}
 
 {{- define "alveola-service.directService" -}}
@@ -170,7 +239,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ printf "%s-%s" (include "alveola-service.name" $root) .port.name }}
+  name: {{ .name | default (printf "%s-%s" (include "alveola-service.name" $root) .port.name) }}
   labels:
     {{- include "alveola-service.labels" $root | nindent 4 }}
 spec:
@@ -183,26 +252,313 @@ spec:
       targetPort: {{ .port.name }}
 {{- end -}}
 
+{{- /*
+Объекты выката (R2.5.7): варианты Service, маршрут доли трафика и шаблон
+анализа. canary + mesh — <имя>-stable и <имя>-canary, GRPCRoute <имя> на
+Service <имя> (его разбирает waypoint пространства имён; веса меняет плагин
+Gateway API контроллера выката); canary + traefik — <имя>-<порт>-stable и
+-canary порта точки входа и TraefikService <имя>-<порт> с весами (на него
+указывает IngressRoute чарта); blueGreen — <имя>-preview.
+*/ -}}
+{{- define "alveola-service.rolloutObjects" -}}
+{{- $root := .root -}}
+{{- $r := .r -}}
+{{- $name := include "alveola-service.name" $root -}}
+{{- if eq $r.strategy "blueGreen" }}
+{{ include "alveola-service.svc" (dict "root" $root "name" (printf "%s-preview" $name) "waypoint" false) }}
+---
+{{- else if eq $r.traffic "mesh" }}
+{{ include "alveola-service.svc" (dict "root" $root "name" (printf "%s-stable" $name) "waypoint" false) }}
+---
+{{ include "alveola-service.svc" (dict "root" $root "name" (printf "%s-canary" $name) "waypoint" false) }}
+---
+# Доля трафика на waypoint (GAMMA): вызовы Service <имя> waypoint
+# направляет вариантам по весам; веса меняет контроллер выката, ArgoCD их
+# не сверяет (ignoreDifferences приложения).
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "alveola-service.labels" $root | nindent 4 }}
+spec:
+  parentRefs:
+    - group: ""
+      kind: Service
+      name: {{ $name }}
+      port: {{ $root.Values.ports.grpc }}
+  rules:
+    - backendRefs:
+        - name: {{ $name }}-stable
+          port: {{ $root.Values.ports.grpc }}
+          weight: 100
+        - name: {{ $name }}-canary
+          port: {{ $root.Values.ports.grpc }}
+          weight: 0
+---
+{{- else }}
+{{- $port := dict -}}
+{{- range $root.Values.directPorts }}{{ if eq .name $r.trafficPort }}{{ $port = . }}{{ end }}{{ end -}}
+{{- if not $port.name -}}
+{{- fail (printf "rollout.trafficPort=%s: нет такого порта в directPorts" $r.trafficPort) -}}
+{{- end }}
+{{- $base := printf "%s-%s" $name $port.name }}
+{{ include "alveola-service.directService" (dict "root" $root "port" $port "name" (printf "%s-stable" $base)) }}
+---
+{{ include "alveola-service.directService" (dict "root" $root "port" $port "name" (printf "%s-canary" $base)) }}
+---
+# Доля трафика точки входа: Traefik делит запросы между вариантами по весам
+# (их меняет контроллер выката, ArgoCD их не сверяет).
+apiVersion: traefik.io/v1alpha1
+kind: TraefikService
+metadata:
+  name: {{ $base }}
+  labels:
+    {{- include "alveola-service.labels" $root | nindent 4 }}
+spec:
+  weighted:
+    services:
+      - name: {{ $base }}-stable
+        port: {{ $port.port }}
+        weight: 100
+      - name: {{ $base }}-canary
+        port: {{ $port.port }}
+        weight: 0
+---
+{{- end }}
+{{- if $r.analysis.enabled }}
+{{ include "alveola-service.analysis" (dict "root" $root "r" $r) }}
+---
+{{- end }}
+{{- end -}}
+
+{{- /*
+Шаблоны анализа (11-cicd-and-environments.md, раздел 3.2; R2.0.5). Ревизии —
+метка rollouts_pod_template_hash рядов (переразметка опроса Prometheus):
+аргументы latest-hash и stable-hash — хэши новой и прежней ревизий.
+
+Скорость расходования L(h) — доля ошибок ревизии h за окно, делённая на
+бюджет (1 − цель). Ошибки gRPC — ответы с error_type (otelgrpc: Unknown,
+DeadlineExceeded, Unimplemented, Internal, Unavailable, DataLoss — ошибки
+сервера, а не вызывающего); у точки входа (analysis.slo) — запись
+alveola:slo_burn_rate_by_revision:15m показателя Каталога SLO. У потребителя
+— неуспешные доставки шины и записи в очередь неразобранных без ожидаемых
+классов против всех доставок и сообщений приёма (как AL-DLQ-RATE); без
+сообщений за окно — 0.
+
+Результат запроса — L новой ревизии, если она выше 14,4 и выше двух L
+прежней, иначе 0: откат — когда нарушены оба условия. При общей
+деградации платформы прежняя версия расходует так же, и откат не помог бы
+(11-cicd, раздел 3.2: второе условие). Нет запросов к новой ревизии — нет
+результата: измерение — ошибка, после consecutiveErrorLimit анализ
+останавливает выкат (поэтому анализ — только там, где есть трафик: prod).
+*/ -}}
+{{- define "alveola-service.burnExpr" -}}
+{{- $a := .r.analysis -}}
+{{- $h := printf "{{args.%s}}" .hash -}}
+{{- if eq .kind "consumer" -}}
+{{- $sel := printf "namespace=%q,rollouts_pod_template_hash=%q" .ns $h -}}
+{{- $expected := "DEVICE_UNKNOWN|DEVICE_UNBOUND|DEVICE_BLOCKED|CERT_REVOKED|CERT_EXPIRED|TENANT_BLOCKED|TENANT_SUSPENDED" -}}
+((sum(rate(alveola_msgbus_deliveries_total{{ "{" }}{{ $sel }},outcome=~"retry|failed"{{ "}" }}[{{ $a.window }}])) or vector(0))
+  + (sum(rate(alveola_dlq_messages_total{{ "{" }}{{ $sel }},failure_class!~"{{ $expected }}"{{ "}" }}[{{ $a.window }}])) or vector(0)))
+/ clamp_min((sum(rate(alveola_msgbus_deliveries_total{{ "{" }}{{ $sel }},outcome!="duplicate"{{ "}" }}[{{ $a.window }}])) or vector(0))
+  + (sum(rate(alveola_ingestion_messages_total{{ "{" }}{{ $sel }}{{ "}" }}[{{ $a.window }}])) or vector(0)), 1e-9)
+/ (1 - {{ $a.objective }})
+{{- else if $a.slo -}}
+max(alveola:slo_burn_rate_by_revision:15m{slo={{ $a.slo | quote }},rollouts_pod_template_hash="{{ $h }}"})
+{{- else -}}
+{{- $sel := printf "namespace=%q,rollouts_pod_template_hash=%q" .ns $h -}}
+(sum(rate(rpc_server_call_duration_seconds_count{{ "{" }}{{ $sel }},error_type!=""{{ "}" }}[{{ $a.window }}])) or vector(0))
+/ sum(rate(rpc_server_call_duration_seconds_count{{ "{" }}{{ $sel }}{{ "}" }}[{{ $a.window }}]))
+/ (1 - {{ $a.objective }})
+{{- end -}}
+{{- end -}}
+
+{{- define "alveola-service.burnQuery" -}}
+{{- $latest := include "alveola-service.burnExpr" (merge (dict "hash" "latest-hash") .) -}}
+{{- $stable := include "alveola-service.burnExpr" (merge (dict "hash" "stable-hash") .) -}}
+(
+  ((
+{{ $latest | indent 4 }}
+  ) > 14.4)
+  > 2 * ((
+{{ $stable | indent 4 }}
+  ) or vector(0))
+)
+or 0 * (
+{{ $latest | indent 2 }}
+)
+{{- end -}}
+
+{{- define "alveola-service.analysis" -}}
+{{- $root := .root -}}
+{{- $r := .r -}}
+{{- $a := $r.analysis -}}
+{{- $name := include "alveola-service.name" $root -}}
+{{- $ns := $root.Release.Namespace -}}
+{{- if eq $r.strategy "canary" }}
+# Фоновый анализ шагов canary: каждую минуту, без предела числа измерений
+# (до конца выката); одно невыполнение — откат (abort).
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ $name }}-burn-rate
+  labels:
+    {{- include "alveola-service.labels" $root | nindent 4 }}
+spec:
+  args:
+    - name: latest-hash
+    - name: stable-hash
+  metrics:
+    - name: burn-rate
+      interval: {{ $a.interval }}
+      initialDelay: {{ $a.initialDelay }}
+      failureLimit: 0
+      consecutiveErrorLimit: 4
+      # Результат — скорость расходования новой ревизии, если она выше 14,4
+      # и выше двух скоростей прежней, иначе 0.
+      failureCondition: result[0] > 0
+      provider:
+        prometheus:
+          address: {{ $a.prometheus }}
+          query: |
+            {{- include "alveola-service.burnQuery" (dict "r" $r "ns" $ns "kind" "request") | nindent 12 }}
+{{- else }}
+# Анализ до переключения blueGreen: count измерений новой версии рядом с
+# прежней; ошибки — как у canary (по доставкам), отставание группы — сумма
+# по группам analysis.lagGroups.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ $name }}-consumer
+  labels:
+    {{- include "alveola-service.labels" $root | nindent 4 }}
+spec:
+  args:
+    - name: latest-hash
+    - name: stable-hash
+  metrics:
+    - name: delivery-errors
+      interval: {{ $a.interval }}
+      initialDelay: {{ $a.initialDelay }}
+      count: {{ $a.count }}
+      failureLimit: 0
+      consecutiveErrorLimit: 4
+      failureCondition: result[0] > 0
+      provider:
+        prometheus:
+          address: {{ $a.prometheus }}
+          query: |
+            {{- include "alveola-service.burnQuery" (dict "r" $r "ns" $ns "kind" "consumer") | nindent 12 }}
+    {{- if $a.lagGroups }}
+    - name: consumer-lag
+      interval: {{ $a.interval }}
+      initialDelay: {{ $a.initialDelay }}
+      count: {{ $a.count }}
+      failureLimit: 0
+      consecutiveErrorLimit: 4
+      failureCondition: result[0] > {{ $a.lagMax }}
+      provider:
+        prometheus:
+          address: {{ $a.prometheus }}
+          query: sum(kafka_consumergroup_lag{consumergroup=~{{ $a.lagGroups | quote }}}) or vector(0)
+    {{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "alveola-service.rollout" -}}
+{{- $r := include "alveola-service.rolloutValues" . | fromYaml -}}
+{{- $name := include "alveola-service.name" . -}}
 # Rollout вместо Deployment с первого выката (R2.0.5): смена вида объекта
-# позже — пересоздание подов. Канарейка без шагов — обычное скользящее
-# обновление; шаги и анализ метрик добавит R2.5.7.
+# позже — пересоздание подов. Стратегия — rollout (R2.5.7).
 apiVersion: argoproj.io/v1alpha1
 kind: Rollout
 metadata:
-  name: {{ include "alveola-service.name" . }}
+  name: {{ $name }}
   labels:
     {{- include "alveola-service.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicas }}
   revisionHistoryLimit: 5
+  {{- if ne $r.strategy "rolling" }}
+  # Возврат к прежней ревизии (откат образа в приложении ArgoCD) — без
+  # шагов и анализа: прежняя версия уже проверена.
+  rollbackWindow:
+    revisions: 1
+  {{- end }}
   selector:
     matchLabels:
       {{- include "alveola-service.selectorLabels" . | nindent 6 }}
   strategy:
+    {{- if eq $r.strategy "rolling" }}
+    # Замена реплик без шагов и анализа (планировщик: единственность
+    # активной реплики даёт аренда, прерывание допустимо).
     canary:
       maxSurge: 1
       maxUnavailable: 0
+    {{- else if eq $r.strategy "blueGreen" }}
+    # Потребитель: доля трафика к нему неприменима — партиции распределяет
+    # шина. Новая версия запускается рядом, переключение — после анализа,
+    # прежняя держится scaleDownDelaySeconds (откат за секунды).
+    blueGreen:
+      activeService: {{ $name }}
+      previewService: {{ $name }}-preview
+      autoPromotionEnabled: true
+      scaleDownDelaySeconds: {{ $r.scaleDownDelaySeconds }}
+      {{- if $r.analysis.enabled }}
+      prePromotionAnalysis:
+        templates:
+          - templateName: {{ $name }}-consumer
+        args:
+          - name: latest-hash
+            valueFrom:
+              podTemplateHashValue: Latest
+          - name: stable-hash
+            valueFrom:
+              podTemplateHashValue: Stable
+      {{- end }}
+    {{- else }}
+    canary:
+      {{- if eq $r.traffic "mesh" }}
+      canaryService: {{ $name }}-canary
+      stableService: {{ $name }}-stable
+      trafficRouting:
+        plugins:
+          argoproj-labs/gatewayAPI:
+            grpcRoute: {{ $name }}
+            namespace: {{ .Release.Namespace }}
+      {{- else }}
+      canaryService: {{ $name }}-{{ $r.trafficPort }}-canary
+      stableService: {{ $name }}-{{ $r.trafficPort }}-stable
+      trafficRouting:
+        traefik:
+          weightedTraefikServiceName: {{ $name }}-{{ $r.trafficPort }}
+      {{- end }}
+      {{- with $r.steps }}
+      steps:
+        {{- range . }}
+        - setWeight: {{ . }}
+        {{- if and $r.pause (ne $r.pause "0") }}
+        - pause:
+            duration: {{ $r.pause }}
+        {{- end }}
+        {{- end }}
+      {{- if $r.analysis.enabled }}
+      # Фоновый анализ с первого шага до конца выката.
+      analysis:
+        templates:
+          - templateName: {{ $name }}-burn-rate
+        startingStep: 1
+        args:
+          - name: latest-hash
+            valueFrom:
+              podTemplateHashValue: Latest
+          - name: stable-hash
+            valueFrom:
+              podTemplateHashValue: Stable
+      {{- end }}
+      {{- end }}
+    {{- end }}
   template:
     metadata:
       labels:
@@ -227,6 +583,9 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
+      # Реплики одной версии — на разных узлах; прежняя и новая версии
+      # (canary, blueGreen) могут делить узел — иначе на время выката нужно
+      # вдвое больше узлов (R2.5.7: matchLabelKeys, Kubernetes 1.33+).
       affinity:
         podAntiAffinity:
           {{- if eq .Values.podAntiAffinity "required" }}
@@ -235,6 +594,7 @@ spec:
               labelSelector:
                 matchLabels:
                   {{- include "alveola-service.selectorLabels" . | nindent 18 }}
+              matchLabelKeys: [rollouts-pod-template-hash]
           {{- else }}
           preferredDuringSchedulingIgnoredDuringExecution:
             - weight: 100
@@ -243,6 +603,7 @@ spec:
                 labelSelector:
                   matchLabels:
                     {{- include "alveola-service.selectorLabels" . | nindent 20 }}
+                matchLabelKeys: [rollouts-pod-template-hash]
           {{- end }}
       containers:
         - name: {{ include "alveola-service.name" . }}

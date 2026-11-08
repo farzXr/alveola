@@ -30,25 +30,26 @@ app:
 # одной не останавливает приём и оценку правил.
 replicaCount: 2
 
-# Стратегия выката процесса serve (R0.10.5; 11-cicd-and-environments.md,
-# раздел 3.2): rolling — один Deployment, постепенная замена реплик
-# (staging); blueGreen — слоты alveola-blue и alveola-green, трафик
-# Service alveola — на activeSlot (prod, values-prod.yaml). Слоты
-# переключает scripts/blue-green.sh; руками значения ниже не меняются.
+# Стратегия выката процесса serve (11-cicd-and-environments.md, раздел
+# 3.2): rolling — Deployment, постепенная замена реплик (dev, CI);
+# blueGreen — Rollout Argo Rollouts (prod, values-prod.yaml; R2.5.7 —
+# вместо слотов R0.10.5 и scripts/blue-green.sh): Service alveola —
+# activeService, alveola-preview — previewService.
 rollout:
   strategy: rolling
-  activeSlot: blue
-  slots:
-    # tag пуст — image.tag; digest — как image.digest. Выключенный слот —
-    # 0 реплик (Deployment остаётся: включение — без пересоздания).
-    blue:
-      enabled: true
-      tag: ""
-      digest: ""
-    green:
-      enabled: false
-      tag: ""
-      digest: ""
+  # Прежняя версия после переключения удерживается 15 минут: откат —
+  # kubectl argo rollouts undo, за секунды.
+  scaleDownDelaySeconds: 900
+  # Анализ до переключения (templates/analysis.yaml): Prometheus кластера
+  # (deploy/observability), окно скорости, шаг и число измерений, цель SLO.
+  analysis:
+    enabled: true
+    prometheus: http://prometheus.observability.svc:9090
+    window: 15m
+    interval: 1m
+    initialDelay: 2m
+    count: 5
+    objective: 0.999
 
 # required — реплики только на разных узлах (11-cicd, раздел 4.2);
 # preferred — по возможности (кластер из одного узла: локальная проверка).

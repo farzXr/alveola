@@ -3,13 +3,13 @@
 # Keycloak — deploy/prod (install.sh администратора). Профиль ресурсов,
 # две реплики на разных узлах, PDB и сетевая политика — значения по
 # умолчанию (values.yaml — профиль prod).
-# Выкат — синее-зелёное развёртывание scripts/blue-green.sh: задание
-# deploy-prod конвейера (.github/workflows/deploy-prod.yml) или
+# Выкат — задание deploy-prod конвейера (.github/workflows/deploy-prod.yml)
+# или
 #   KUBECONFIG=~/.kube/alveola-prod.yaml make deploy-prod IMAGE_TAG=<SHA> IMAGE_DIGEST=<sha256:…>
 
 # Монолит потребляет сообщения (MQTT, шина): выкат по доле трафика к нему
-# неприменим, применяется синее-зелёное развёртывание
-# (11-cicd-and-environments.md, раздел 3.2).
+# неприменим, применяется синее-зелёное развёртывание — Rollout Argo
+# Rollouts (11-cicd-and-environments.md, раздел 3.2; R2.5.7).
 rollout:
   strategy: blueGreen
 

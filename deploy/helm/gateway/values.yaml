@@ -34,12 +34,27 @@ directPorts:
     fromNamespaces: []
 
 # Точка входа api.<домен>: включает окружение (values-staging.yaml).
+# IngressRoute Traefik (точка входа entryPoint) и Certificate cert-manager
+# (ClusterIssuer issuer) в Secret tlsSecret — templates/ingress.yaml.
 ingress:
   enabled: false
-  className: ""
   host: ""
   tlsSecret: ""
-  annotations: {}
+  issuer: ""
+  entryPoint: websecure
+
+# Выкат (R2.5.7; 11-cicd-and-environments.md, раздел 3.2): постепенный по
+# доле запросов точки входа — веса TraefikService gateway-http; анализ —
+# скорость расходования бюджета показателя api-availability Каталога SLO по
+# ревизии пода (запись alveola:slo_burn_rate_by_revision:15m). Шаги, пауза
+# и остальное — умолчания шаблона alveola-service (5 → 25 → 50 → 100 %,
+# 15 минут).
+rollout:
+  strategy: canary
+  traffic: traefik
+  trafficPort: http
+  analysis:
+    slo: api-availability
 
 # Secret с ALVEOLA_*: ALVEOLA_PG__DSN (пользователь alveola_gateway),
 # ALVEOLA_CRYPTO__MASTER_KEY (сессии, тела очереди неразобранных),

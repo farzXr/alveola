@@ -143,3 +143,12 @@ networkPolicy:
       ports:
         - port: 4317
   extraDependencies: []
+
+# Выкат (R2.5.7; 11-cicd-and-environments.md, раздел 3.2): сервис
+# обслуживает вызовы — постепенный выкат по доле вызовов: веса GRPCRoute
+# telemetry-aggregation на waypoint, шаги и анализ скорости расходования бюджета по
+# ответам gRPC ревизии — умолчания шаблона alveola-service (5 → 25 → 50 →
+# 100 %, пауза и окно 15 минут, цель 99,9 %).
+rollout:
+  strategy: canary
+  traffic: mesh

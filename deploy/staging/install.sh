@@ -54,6 +54,10 @@
 #                         пусто — балансировщик без ограничения
 #                         источников, с предупреждением
 #   SKIP_OPERATORS=1      не ставить операторы и Traefik (уже стоят)
+#   ROLLOUTS_PLUGIN_BASE_URL
+#                         каталог файлов плагина Gateway API Argo Rollouts
+#                         вместо выпуска на GitHub (зеркало; sha256 сверяет
+#                         контроллер, раздел 1в)
 #   MANIFESTS             каталог kustomize хранилищ окружения
 #                         (deploy/staging; prod — deploy/prod, его
 #                         install.sh задаёт сам, R0.10.5)
@@ -182,9 +186,13 @@ ISTIO_SHA256="b32bba09bc6138d738fd19a09ef6d0fcdd5c5c013efeb72969663c24a2bddd47"
 ISTIO_HUB="${ISTIO_HUB:-docker.io/istio}"
 ESO_CHART_VERSION="2.14.0"
 # Выделенные сервисы (R2.5.1, R2.0.5): контроллер Argo Rollouts — объект
-# Rollout шаблона deploy/helm/alveola-service. Стратегии с шагами и анализ
-# метрик — R2.5.7.
+# Rollout шаблона deploy/helm/alveola-service; доля вызовов за waypoint —
+# плагин Gateway API (R2.5.7, раздел 1в): sha256 файлов выпуска, посчитаны
+# по скачанным файлам (контрольных сумм выпуск не публикует).
 ARGO_ROLLOUTS_VERSION="v1.10.1"
+ROLLOUTS_GATEWAYAPI_VERSION="v0.17.0"
+ROLLOUTS_PLUGIN_SHA256_AMD64="1904ca787d33107c140521899d61fff030ee75d99908bd175fca5a4647759061"
+ROLLOUTS_PLUGIN_SHA256_ARM64="5221279f7bf2c9b2c0ff6ed7ff12718ecce1d4892f1ff5e5224bb723cfd0fd92"
 OPENBAO_INIT_FILE="${OPENBAO_INIT_FILE:-$HOME/alveola-ops/openbao-init-${BACKUP_ENV:-staging}.json}"
 # Strimzi (R2.2.1): оператор Kafka 1.3.0 (Kafka 4.3.x, только API
 # kafka.strimzi.io/v1); кластер, топики и принципалы — deploy/staging/kafka*.yaml.
@@ -463,6 +471,72 @@ fi
 for ns in traefik external-secrets; do
     kubectl label namespace "$ns" istio.io/dataplane-mode=ambient --overwrite >/dev/null
 done
+
+# --- 1в. Постепенный выкат: плагин Gateway API Argo Rollouts (R2.5.7) -------
+# Доля вызовов сервиса за waypoint — веса GRPCRoute (11-cicd-and-
+# environments.md, раздел 3.2; R2.0.5): их меняет плагин
+# argoproj-labs/gatewayAPI контроллера выката. Контроллер скачивает файл
+# плагина при запуске и сверяет его sha256; файл — под архитектуру узлов.
+# ROLLOUTS_PLUGIN_BASE_URL — другой адрес тех же файлов (зеркало): подмену
+# отсекает та же сверка. Права плагина — маршруты Gateway API и ConfigMap
+# его состояния в пространствах имён сервисов. Смена конфигурации —
+# перезапуск контроллера (хэш в аннотации шаблона пода).
+log "Argo Rollouts: плагин Gateway API ${ROLLOUTS_GATEWAYAPI_VERSION}"
+kubectl get namespace argo-rollouts >/dev/null || {
+    echo "нет пространства имён argo-rollouts: контроллер Argo Rollouts ставится с операторами (раздел 1)" >&2
+    exit 1
+}
+plugin_arch="$(kubectl get nodes -o 'jsonpath={.items[0].status.nodeInfo.architecture}')"
+case "$plugin_arch" in
+    amd64) plugin_sha="$ROLLOUTS_PLUGIN_SHA256_AMD64" ;;
+    arm64) plugin_sha="$ROLLOUTS_PLUGIN_SHA256_ARM64" ;;
+    *) echo "плагин Gateway API: нет файла для архитектуры узлов $plugin_arch" >&2; exit 1 ;;
+esac
+plugin_url="${ROLLOUTS_PLUGIN_BASE_URL:-https://github.com/argoproj-labs/rollouts-plugin-trafficrouter-gatewayapi/releases/download/${ROLLOUTS_GATEWAYAPI_VERSION}}/gatewayapi-plugin-linux-${plugin_arch}"
+rollouts_config="$(cat <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argo-rollouts-config
+  namespace: argo-rollouts
+data:
+  trafficRouterPlugins: |-
+    - name: argoproj-labs/gatewayAPI
+      location: ${plugin_url}
+      sha256: ${plugin_sha}
+YAML
+)"
+printf '%s\n' "$rollouts_config" | kubectl apply --server-side --field-manager=alveola-install --force-conflicts -f - >/dev/null
+kubectl apply -f - >/dev/null <<'YAML'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: argo-rollouts-gatewayapi
+rules:
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [httproutes, grpcroutes]
+    verbs: [get, list, watch, update, patch]
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [get, list, watch, create, update, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: argo-rollouts-gatewayapi
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: argo-rollouts-gatewayapi
+subjects:
+  - kind: ServiceAccount
+    name: argo-rollouts
+    namespace: argo-rollouts
+YAML
+rollouts_sha="$(printf '%s' "$rollouts_config" | openssl dgst -sha256 | awk '{print $NF}')"
+kubectl -n argo-rollouts patch deployment argo-rollouts --type merge \
+    -p "{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"alveola.ru/config-sha256\":\"${rollouts_sha}\"}}}}}" >/dev/null
+kubectl -n argo-rollouts rollout status deployment/argo-rollouts --timeout=600s
 
 # --- 2. Секреты ----------------------------------------------------------
 # Пароли создаются здесь и в репозиторий не попадают. Существующий секрет
@@ -1120,6 +1194,15 @@ for svc in tenant devices; do
             --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)"
     fi
 done
+# Остатки alveola-device-publisher в окружении, поднятом до R2.5.6 (R2.5.7):
+# ExternalSecret, Secret и запись OpenBao — пароль пользователя devices и
+# ключ publisher движка, которыми больше никто не пользуется.
+if bao_read "$NS_GATEWAY/alveola-device-publisher" >/dev/null; then
+    log "секрет alveola-device-publisher: удаление (публикатор devices.outbox — у сервиса devices)"
+    kubectl -n "$NS_GATEWAY" delete externalsecret alveola-device-publisher --ignore-not-found >/dev/null
+    kubectl -n "$NS_GATEWAY" delete secret alveola-device-publisher --ignore-not-found >/dev/null
+    bao_q kv metadata delete -mount=alveola "$NS_GATEWAY/alveola-device-publisher" >/dev/null
+fi
 # Задача миграций получает тот же config чарта, что и serve (R0.3.9), а с
 # адресом возврата BFF (oidc.redirect_url) проверка конфигурации требует
 # и секрет клиента: без него alveola migrate отказывает при загрузке
@@ -1487,11 +1570,15 @@ kubectl -n "$NS_DEVICES" patch statefulset emqx --type merge \
 # (R0.0.4, шаг 7) — без мастер-ключа, ключей S3 копий и паролей
 # хранилищ. В prod секрета нет, и конвейер Secret не читает вовсе. С
 # R1.1.4 вместо секрета токенов — ключ провизионера step-ca (выпуск
-# сертификатов устройств подготовки).
+# сертификатов устройств подготовки). С R2.5.7 база — пользователями
+# сервисов: devices (импорт устройств и их сертификаты, ALVEOLA_PG__DSN) и
+# tenant (предел устройств организации, LOAD_TENANT_PG_DSN) — у
+# пользователя монолита прав на их схемы нет с R2.5.5–R2.5.6.
 if [[ "$BACKUP_ENV" == "staging" ]]; then
     log "секрет load-staging"
     put_secret load-staging \
-        --from-literal=ALVEOLA_PG__DSN="$(secret_value alveola-app ALVEOLA_PG__DSN)" \
+        --from-literal=ALVEOLA_PG__DSN="$(svc_dsn devices)" \
+        --from-literal=LOAD_TENANT_PG_DSN="$(svc_dsn tenant)" \
         --from-literal=ALVEOLA_CRYPTO__HMAC_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)" \
         --from-literal=provisioner.key.json="$(secret_value step-ca-provisioner 'provisioner\.key\.json')"
     kubectl -n "$(ns_of load-staging)" annotate externalsecret load-staging force-sync="$(date +%s)" --overwrite >/dev/null
@@ -1513,9 +1600,9 @@ fi
 
 # --- 4а. ArgoCD: проект и приложение (R2.1.1) ------------------------------
 # Репозиторий манифестов — этот репозиторий; приложение staging следит за
-# веткой ARGOCD_REVISION. В prod приложения нет (до R2.5.7 — синее-зелёное
-# развёртывание scripts/blue-green.sh), проект ставится в обоих
-# окружениях: состав кластера одинаков.
+# веткой ARGOCD_REVISION. В prod приложения нет (монолит — Rollout
+# blueGreen выпуском Helm, scripts/prod-rollout.sh, R2.5.7), проект
+# ставится в обоих окружениях: состав кластера одинаков.
 ARGOCD_REPO_URL="${ARGOCD_REPO_URL:-https://github.com/${GITHUB_REPOSITORY}.git}"
 ARGOCD_REVISION="${ARGOCD_REVISION:-main}"
 if [[ -n "${ARGOCD_REPO_PASSWORD:-}" ]] && ! kubectl -n argocd get secret alveola-repo >/dev/null 2>&1; then
@@ -1647,8 +1734,14 @@ kubectl -n "$NS_TELEMETRY" rollout status deployment/schema-registry --timeout=6
 # нужна копия секрета забора образов. Ждать RUNNING здесь незачем: условие Ready
 # ресурса KafkaConnector — состояние задач у воркера.
 log "мост MQTT → Kafka: образ ${REGISTRY_URL}/alveola/kafka-connect"
-kubectl -n "$NS_TELEMETRY" create secret generic registry-pull --type=kubernetes.io/dockerconfigjson \
-    --from-literal=.dockerconfigjson="$pull_config" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Копии секрета забора образов (R2.5.7): воркеры моста и выделенные сервисы
+# (imagePullSecrets чартов) забирают образы реестра платформы из своих
+# пространств имён; Secret одного пространства имён другое не видит.
+for ns in "$NS_TELEMETRY" "$NS_NOTIFICATIONS" "$NS_MONITORING" "$NS_DEVICES" "$NS_TENANT" \
+    "$NS_IDENTITY" "$NS_ADMIN" "$NS_SCHEDULER"; do
+    kubectl -n "$ns" create secret generic registry-pull --type=kubernetes.io/dockerconfigjson \
+        --from-literal=.dockerconfigjson="$pull_config" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+done
 kubectl -n "$NS_TELEMETRY" create secret generic kafka-connect-mqtt --from-literal=password="$mqtt_pw" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 helm upgrade --install kafka-connect "$ROOT/deploy/helm/kafka-connect" -n "$NS_TELEMETRY" \
@@ -1698,5 +1791,5 @@ done
 if [[ "$BACKUP_ENV" == "staging" ]]; then
     log "готово: хранилища и Keycloak staging работают; приложение — ArgoCD alveola (make deploy-staging задаёт тег образа)"
 else
-    log "готово: хранилища и Keycloak prod работают; приложение — make deploy-prod (scripts/blue-green.sh)"
+    log "готово: хранилища и Keycloak prod работают; приложение — make deploy-prod (scripts/prod-rollout.sh)"
 fi

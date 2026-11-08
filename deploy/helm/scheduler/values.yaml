@@ -223,3 +223,9 @@ networkPolicy:
   extraDependencies:
     - ports:
         - port: 443
+
+# Выкат (R2.5.7; 11-cicd-and-environments.md, раздел 3.2): обычное
+# обновление с прерыванием — единственность активной реплики даёт аренда,
+# доли трафика у планировщика нет.
+rollout:
+  strategy: rolling

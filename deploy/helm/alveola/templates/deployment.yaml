@@ -3,59 +3,81 @@
 поддержки (8001), служебный слушатель (9090: /healthz, /readyz, /metrics).
 
 Выкат (values: rollout.strategy):
-  - rolling (staging, R0.3.9) — один Deployment, RollingUpdate с
+  - rolling (dev, CI, R0.3.9) — Deployment, RollingUpdate с
     maxUnavailable: 0: новая реплика поднимается и становится готовой до
     остановки старой;
-  - blueGreen (prod, R0.10.5) — два Deployment alveola-blue и
-    alveola-green (11-cicd-and-environments.md, раздел 3.2: для
-    потребителей сообщений доля трафика неприменима). Новая версия
-    поднимается в неактивном слоте, проверяется через Service
-    alveola-preview и получает трафик переключением селектора Service
-    alveola; откат — переключение назад, пока прежний слот не выключен
-    (scripts/blue-green.sh).
+  - blueGreen (prod; R2.5.7, 11-cicd-and-environments.md, раздел 3.2: для
+    потребителей сообщений доля трафика неприменима) — Rollout Argo
+    Rollouts: новая версия поднимается рядом, Service alveola-preview
+    направлен на неё, анализ до переключения (analysis.yaml) проверяет её
+    ошибки доставки; затем контроллер переключает Service alveola и
+    держит прежнюю версию rollout.scaleDownDelaySeconds — откат
+    (kubectl argo rollouts undo) за секунды. Прежние слоты
+    alveola-blue/alveola-green (R0.10.5) — 13-runbook, раздел 4.57.
 */ -}}
+{{- if .Values.app.enabled }}
 {{- $root := . }}
-{{- range $d := include "alveola.deployments" . | fromYamlArray }}
----
+{{- $kind := include "alveola.workloadKind" . }}
+{{- $tag := include "alveola.tag" . }}
+{{- if eq $kind "Rollout" }}
+apiVersion: argoproj.io/v1alpha1
+{{- else }}
 apiVersion: apps/v1
-kind: Deployment
+{{- end }}
+kind: {{ $kind }}
 metadata:
-  name: {{ $d.name }}
+  name: {{ include "alveola.fullname" . }}
   labels:
     {{- include "alveola.selectorLabels" $root | nindent 4 }}
     app.kubernetes.io/component: server
-    app.kubernetes.io/version: {{ $d.tag | quote }}
+    app.kubernetes.io/version: {{ $tag | quote }}
     app.kubernetes.io/managed-by: {{ $root.Release.Service }}
     helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version }}
-    {{- with $d.slot }}
-    alveola.ru/slot: {{ . }}
-    {{- end }}
 spec:
-  replicas: {{ $d.replicas }}
+  replicas: {{ .Values.replicaCount }}
   revisionHistoryLimit: 5
+  {{- if eq $kind "Rollout" }}
+  # Возврат к прежней ревизии (выпуск Helm) — без анализа: прежняя версия
+  # уже проверена и в окне удержания ещё запущена.
+  rollbackWindow:
+    revisions: 1
+  strategy:
+    blueGreen:
+      activeService: {{ include "alveola.fullname" . }}
+      previewService: {{ include "alveola.fullname" . }}-preview
+      # Переключение — сразу после анализа: проверка через
+      # alveola-preview — сам анализ (R2.0.5).
+      autoPromotionEnabled: true
+      scaleDownDelaySeconds: {{ .Values.rollout.scaleDownDelaySeconds }}
+      {{- if .Values.rollout.analysis.enabled }}
+      prePromotionAnalysis:
+        templates:
+          - templateName: {{ include "alveola.fullname" . }}-consumer
+        args:
+          - name: latest-hash
+            valueFrom: {podTemplateHashValue: Latest}
+          - name: stable-hash
+            valueFrom: {podTemplateHashValue: Stable}
+      {{- end }}
+  {{- else }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
+  {{- end }}
   selector:
     matchLabels:
       {{- include "alveola.selectorLabels" $root | nindent 6 }}
       app.kubernetes.io/component: server
-      {{- with $d.slot }}
-      alveola.ru/slot: {{ . }}
-      {{- end }}
   template:
     metadata:
       labels:
         {{- include "alveola.selectorLabels" $root | nindent 8 }}
         app.kubernetes.io/component: server
-        app.kubernetes.io/version: {{ $d.tag | quote }}
+        app.kubernetes.io/version: {{ $tag | quote }}
         app.kubernetes.io/managed-by: {{ $root.Release.Service }}
         helm.sh/chart: {{ printf "%s-%s" $root.Chart.Name $root.Chart.Version }}
-        {{- with $d.slot }}
-        alveola.ru/slot: {{ . }}
-        {{- end }}
       annotations:
         # Prometheus кластера опрашивает служебный порт (R0.3.8:
         # alveola_pipeline_alert_latency_seconds и остальные метрики).
@@ -84,9 +106,10 @@ spec:
       {{- if eq $root.Values.podAntiAffinity "required" }}
       # Реплики на разных узлах (11-cicd-and-environments.md, раздел 4.2):
       # отказ узла не останавливает конвейер приёма и оценку правил.
-      # Правило — внутри слота: реплики синего и зелёного слотов могут
-      # делить узел, иначе на время выката нужно четыре узла, а в prod их
-      # три (R0.0.4).
+      # Правило — внутри версии (matchLabelKeys по хешу шаблона, который
+      # ставят ReplicaSet и Rollout; Kubernetes 1.33+): реплики прежней и
+      # новой версии могут делить узел, иначе на время выката нужно четыре
+      # узла, а в prod их три (R0.0.4).
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -95,9 +118,7 @@ spec:
                 matchLabels:
                   {{- include "alveola.selectorLabels" $root | nindent 18 }}
                   app.kubernetes.io/component: server
-                  {{- with $d.slot }}
-                  alveola.ru/slot: {{ . }}
-                  {{- end }}
+              matchLabelKeys: [{{ ternary "rollouts-pod-template-hash" "pod-template-hash" (eq $kind "Rollout") }}]
       {{- else }}
       affinity:
         podAntiAffinity:
@@ -109,13 +130,11 @@ spec:
                   matchLabels:
                     {{- include "alveola.selectorLabels" $root | nindent 20 }}
                     app.kubernetes.io/component: server
-                    {{- with $d.slot }}
-                    alveola.ru/slot: {{ . }}
-                    {{- end }}
+                matchLabelKeys: [{{ ternary "rollouts-pod-template-hash" "pod-template-hash" (eq $kind "Rollout") }}]
       {{- end }}
       containers:
         - name: alveola
-          image: {{ $d.image }}
+          image: {{ include "alveola.image" $root }}
           imagePullPolicy: {{ $root.Values.image.pullPolicy }}
           args: ["serve"]
           ports:

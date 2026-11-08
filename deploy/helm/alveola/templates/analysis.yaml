@@ -1,0 +1,56 @@
+{{- /*
+Анализ до переключения blueGreen процесса serve (R2.5.7; 11-cicd, раздел
+3.2): rollout.analysis.count измерений новой версии рядом с прежней.
+Ошибки — как у выделенных потребителей (шаблон alveola-service, по
+аналогии с AL-DLQ-RATE): доставки шины с повтором или отказом и записи
+DLQ неожиданных классов на число доставок и сообщений приёма; результат —
+скорость расходования новой версии, если она выше 14,4 и выше двух
+скоростей прежней, иначе 0. Версии различает метка
+rollouts_pod_template_hash (задание alveola Prometheus).
+*/ -}}
+{{- if and .Values.app.enabled (eq (include "alveola.workloadKind" .) "Rollout") .Values.rollout.analysis.enabled }}
+{{- $a := .Values.rollout.analysis }}
+{{- $expected := "DEVICE_UNKNOWN|DEVICE_UNBOUND|DEVICE_BLOCKED|CERT_REVOKED|CERT_EXPIRED|TENANT_BLOCKED|TENANT_SUSPENDED" }}
+{{- $burn := dict }}
+{{- range $arg := list "latest-hash" "stable-hash" }}
+{{- $sel := printf "namespace=%q,rollouts_pod_template_hash=\"{{args.%s}}\"" $.Release.Namespace $arg }}
+{{- $_ := set $burn $arg (printf `((sum(rate(alveola_msgbus_deliveries_total{%s,outcome=~"retry|failed"}[%s])) or vector(0))
+  + (sum(rate(alveola_dlq_messages_total{%s,failure_class!~"%s"}[%s])) or vector(0)))
+/ clamp_min((sum(rate(alveola_msgbus_deliveries_total{%s,outcome!="duplicate"}[%s])) or vector(0))
+  + (sum(rate(alveola_ingestion_messages_total{%s}[%s])) or vector(0)), 1e-9)
+/ (1 - %v)` $sel $a.window $sel $expected $a.window $sel $a.window $sel $a.window $a.objective) }}
+{{- end }}
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: {{ include "alveola.fullname" . }}-consumer
+  labels:
+    {{- include "alveola.labels" . | nindent 4 }}
+spec:
+  args:
+    - name: latest-hash
+    - name: stable-hash
+  metrics:
+    - name: delivery-errors
+      interval: {{ $a.interval }}
+      initialDelay: {{ $a.initialDelay }}
+      count: {{ $a.count }}
+      failureLimit: 0
+      consecutiveErrorLimit: 4
+      failureCondition: result[0] > 0
+      provider:
+        prometheus:
+          address: {{ $a.prometheus }}
+          query: |
+            (
+              ((
+            {{- index $burn "latest-hash" | nindent 16 }}
+              ) > 14.4)
+              > 2 * ((
+            {{- index $burn "stable-hash" | nindent 16 }}
+              ) or vector(0))
+            )
+            or 0 * (
+            {{- index $burn "latest-hash" | nindent 14 }}
+            )
+{{- end }}

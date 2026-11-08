@@ -5,3 +5,9 @@ config:
     env: staging
   log:
     level: debug
+
+# Без потока сообщений анализ до переключения не измеряет ничего (R2.0.5,
+# «Анализ на staging»): переключение — по готовности новой версии.
+rollout:
+  analysis:
+    enabled: false

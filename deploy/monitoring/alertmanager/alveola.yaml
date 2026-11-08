@@ -96,10 +96,10 @@ receivers:
     webhook_configs:
       # Служебный слушатель сервиса admin (R2.5.6; порт ops 9090): доступ
       # из пространства имён observability открыт NetworkPolicy чарта
-      # (networkPolicy.metricsFrom). Окружение, где сводку ещё ведёт
-      # монолит (prod до выката сервисов), задаёт адрес
-      # http://alveola.gateway.svc:9090/alertmanager/webhook переменной
-      # OBS_STATUS_WEBHOOK_URL (deploy/observability/install.sh).
+      # (networkPolicy.metricsFrom). Где сводку ещё ведёт монолит (prod до
+      # выката сервисов), deploy/observability/install.sh подставляет
+      # http://alveola.gateway.svc:9090/alertmanager/webhook сам (R2.5.7;
+      # явно — OBS_STATUS_WEBHOOK_URL).
       - url: http://admin.platform-admin.svc:9090/alertmanager/webhook
         send_resolved: true
         http_config:

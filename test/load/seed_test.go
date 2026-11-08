@@ -347,6 +347,20 @@ func TestSeed(t *testing.T) {
 	pool, closePool, err := pg.New(t.Context(), cfg.PG)
 	require.NoError(t, err)
 	t.Cleanup(closePool)
+	// Предел устройств организации — в схеме tenants. С выделением Tenant
+	// (R2.5.6) у пользователя сервиса устройств (ALVEOLA_PG__DSN staging —
+	// импорт и сертификаты) на неё прав нет: LOAD_TENANT_PG_DSN —
+	// пользователь сервиса tenant. Без неё (локальное окружение,
+	// пользователь монолита) — тот же пул.
+	tenants := pool
+	if dsn := loadEnv("LOAD_TENANT_PG_DSN", ""); dsn != "" {
+		tcfg := cfg.PG
+		tcfg.DSN = config.Secret(dsn)
+		var closeTenants func()
+		tenants, closeTenants, err = pg.New(t.Context(), tcfg)
+		require.NoError(t, err)
+		t.Cleanup(closeTenants)
+	}
 	mac, err := crypto.MACFromConfig(cfg.Crypto)
 	require.NoError(t, err)
 	issue := issuer(t, cfg, pool)
@@ -360,7 +374,7 @@ func TestSeed(t *testing.T) {
 		o, orgID := register(t, base, kc, mail, email, fmt.Sprintf("Нагрузка %s-%02d", run, i+1))
 		owners[i] = o
 		tenant := uuid.MustParse(orgID)
-		require.NoError(t, pool.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
+		require.NoError(t, tenants.InTenantTx(t.Context(), tenant, func(tx pgx.Tx) error {
 			_, err := tx.Exec(t.Context(), `
 				UPDATE tenants.tenants
 				SET custom_limit_override = jsonb_build_object(

@@ -457,12 +457,10 @@ lint-helm: ## helm lint и схемы Kubernetes чарта (staging и prod) и
 	$(HELM) lint $(HELM_CHART) -f $(HELM_CHART)/values-staging.yaml --set image.tag=lint
 	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-staging.yaml \
 		--set image.tag=lint | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
-	@# prod (R0.10.5): синее-зелёное развёртывание — оба слота включены, как
-	@# в момент выката, и образ по дайджесту.
+	@# prod: Rollout blueGreen (R2.5.7) и образ по дайджесту.
 	$(HELM) lint $(HELM_CHART) -f $(HELM_CHART)/values-prod.yaml --set image.tag=lint
 	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-prod.yaml \
-		--set image.tag=lint --set rollout.slots.green.enabled=true \
-		--set rollout.slots.green.digest=sha256:$$(printf '0%.0s' $$(seq 64)) | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
+		--set image.tag=lint --set image.digest=sha256:$$(printf '0%.0s' $$(seq 64)) | $(KUBECONFORM) $(KUBECONFORM_FLAGS)
 	@# Мост MQTT → Kafka (R2.2.5): оба окружения; один воркер в prod — отказ
 	@# рендеринга, а не предупреждение (12-deployment-plan.md, раздел 3.1).
 	$(HELM) lint deploy/helm/kafka-connect
@@ -580,6 +578,20 @@ lint-policy: ## Политики допуска Kyverno: порождение и
 		python3 deploy/policy/render.py > $(DIST_DIR)/policy/policies.yaml
 	cp -R deploy/policy/tests $(DIST_DIR)/policy/
 	$(KYVERNO) test $(DIST_DIR)/policy --remove-color --require-tests
+	@# Rollout (R2.5.7): kyverno test не принимает CRD — kyverno apply с
+	@# описанием CRD; от конвейера чарт проходит, чужой образ — отказ, от
+	@# администратора политика не применяется.
+	@out="$$($(KYVERNO) apply $(DIST_DIR)/policy/policies.yaml --resource deploy/policy/rollouts/resources.yaml \
+		--crd-paths deploy/policy/rollouts/crd.yaml --userinfo deploy/policy/tests/ci/user-info.yaml \
+		--values-file deploy/policy/tests/values.yaml --remove-color 2>&1)"; \
+	echo "$$out" | grep -q 'gateway/Rollout/foreign-rollout failed' && echo "$$out" | grep -q 'pass: 1, fail: 1, warn: 0, error: 0, skip: 0' \
+		|| { echo "$$out"; echo "политика alveola-ci-deployer: Rollout конвейера — ожидались pass 1 (chart-rollout), fail 1 (foreign-rollout)" >&2; exit 1; }
+	@out="$$($(KYVERNO) apply $(DIST_DIR)/policy/policies.yaml --resource deploy/policy/rollouts/resources.yaml \
+		--crd-paths deploy/policy/rollouts/crd.yaml --userinfo deploy/policy/tests/admin/user-info.yaml \
+		--values-file deploy/policy/tests/values.yaml --remove-color 2>&1)"; \
+	echo "$$out" | grep -q 'pass: 0, fail: 0, warn: 0, error: 0, skip: 2' \
+		|| { echo "$$out"; echo "политика alveola-ci-deployer: Rollout администратора — ожидался skip 2" >&2; exit 1; }
+	@echo "Rollout: конвейер — chart-rollout pass, foreign-rollout fail; администратор — skip"
 
 # Локализация ПДн (R1.8.4, NFR-COMPL-1; 152-ФЗ, ч. 5 ст. 18): адреса,
 # по которым окружения передают данные, — внутри кластера или в доменах в
@@ -591,8 +603,7 @@ lint-localization: ## Адреса в манифестах staging и prod — �
 	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-staging.yaml \
 		--set image.tag=lint > $(DIST_DIR)/localization/helm-staging.yaml
 	$(HELM) template alveola $(HELM_CHART) -n $(HELM_NAMESPACE) -f $(HELM_CHART)/values-prod.yaml \
-		--set image.tag=lint --set rollout.slots.green.enabled=true \
-		--set rollout.slots.green.digest=sha256:$$(printf '0%.0s' $$(seq 64)) > $(DIST_DIR)/localization/helm-prod.yaml
+		--set image.tag=lint --set image.digest=sha256:$$(printf '0%.0s' $$(seq 64)) > $(DIST_DIR)/localization/helm-prod.yaml
 	kubectl kustomize deploy/staging > $(DIST_DIR)/localization/kustomize-staging.yaml
 	kubectl kustomize deploy/prod > $(DIST_DIR)/localization/kustomize-prod.yaml
 	python3 scripts/check-localization.py $(DIST_DIR)/localization/*.yaml
@@ -972,28 +983,28 @@ deploy-staging: ## Выкат в staging через ArgoCD: тег образа 
 deploy-service: ## Выкат сервиса $(SERVICE) в staging через его приложение ArgoCD (KUBECONFIG — кластер staging)
 	IMAGE=$(SERVICE_IMAGE) IMAGE_TAG=$(IMAGE_TAG) ARGOCD_APP=$(SERVICE) scripts/argocd-deploy.sh
 
-# Пилотный prod (R0.10.5): синее-зелёное развёртывание scripts/blue-green.sh
-# с values-prod.yaml. Образ — тот, что прошёл staging: тег — SHA коммита,
-# дайджест — из пода staging (задание deploy-prod, .github/workflows/
-# deploy-prod.yml). KUBECONFIG — кластер prod.
+# Монолит в prod: Rollout blueGreen Argo Rollouts (R2.5.7; до R2.5.7 —
+# слоты scripts/blue-green.sh, R0.10.5) с values-prod.yaml. Образ — тот,
+# что прошёл staging: тег — SHA коммита, дайджест — из реестра (задание
+# deploy-prod, .github/workflows/deploy-prod.yml). KUBECONFIG — кластер
+# prod. Прежняя версия выключается сама через 15 минут
+# (scaleDownDelaySeconds).
 IMAGE_DIGEST ?=
-BLUE_GREEN   := IMAGE=$(IMAGE) IMAGE_TAG=$(IMAGE_TAG) IMAGE_DIGEST=$(IMAGE_DIGEST) HELM=$(HELM) scripts/blue-green.sh
+PROD_ROLLOUT := IMAGE=$(IMAGE) IMAGE_TAG=$(IMAGE_TAG) IMAGE_DIGEST=$(IMAGE_DIGEST) HELM=$(HELM) scripts/prod-rollout.sh
 
 .PHONY: deploy-prod
-deploy-prod: ## Выкат в prod: миграции и новая версия в неактивном слоте, проверка, переключение трафика (IMAGE, IMAGE_TAG, IMAGE_DIGEST)
-	$(BLUE_GREEN) deploy
-	$(BLUE_GREEN) smoke
-	$(BLUE_GREEN) switch
+deploy-prod: ## Выкат в prod: миграции, новая версия рядом с прежней, проверка и анализ, переключение контроллером (IMAGE, IMAGE_TAG, IMAGE_DIGEST)
+	$(PROD_ROLLOUT) deploy
 
-.PHONY: prod-status prod-rollback prod-finalize
-prod-status: ## prod: активный слот, реплики и образы слотов
-	$(BLUE_GREEN) status
+.PHONY: prod-status prod-rollback prod-abort
+prod-status: ## prod: фаза Rollout, версии и образы
+	$(PROD_ROLLOUT) status
 
-prod-rollback: ## prod: трафик назад в прежний слот (включает его, если выключен)
-	$(BLUE_GREEN) rollback
+prod-rollback: ## prod: прежний выпуск (в окне удержания — переключение за секунды, без анализа)
+	$(PROD_ROLLOUT) rollback
 
-prod-finalize: ## prod: выключить неактивный слот после окна наблюдения (15 минут, 11-cicd, раздел 3.2)
-	$(BLUE_GREEN) finalize
+prod-abort: ## prod: прервать идущий выкат, трафик — на прежней версии
+	$(PROD_ROLLOUT) abort
 
 # --- Шаг 10. Security scan ---------------------------------------------
 

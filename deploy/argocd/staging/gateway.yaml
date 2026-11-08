@@ -30,7 +30,18 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: gateway
+  # Веса TraefikService меняет контроллер выката (R2.5.7, постепенный выкат):
+  # ArgoCD их не сверяет и самовосстановлением не возвращает
+  # (RespectIgnoreDifferences), иначе доля трафика новой версии сбрасывалась
+  # бы на 0 посреди выката.
+  ignoreDifferences:
+    - group: traefik.io
+      kind: TraefikService
+      jqPathExpressions:
+        - .spec.weighted.services[].weight
   syncPolicy:
+    syncOptions:
+      - RespectIgnoreDifferences=true
     automated:
       prune: true
       selfHeal: true

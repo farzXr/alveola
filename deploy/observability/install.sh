@@ -42,8 +42,10 @@
 #   OBS_STATUS_WEBHOOK_URL
 #                         адрес вебхука сводки состояния вместо адреса
 #                         сервиса admin в deploy/monitoring/alertmanager/
-#                         alveola.yaml (R2.5.6): prod, пока сводку ведёт
-#                         монолит, —
+#                         alveola.yaml (R2.5.6). По умолчанию (R2.5.7)
+#                         выбирается сам: Service admin в platform-admin
+#                         есть — его адрес; нет, а Service alveola в
+#                         gateway есть (prod, пока сводку ведёт монолит) —
 #                         http://alveola.gateway.svc:9090/alertmanager/webhook
 #   GRAFANA_ADMIN_PASSWORD
 #                         пароль администратора Grafana при первом запуске
@@ -160,8 +162,15 @@ kubectl -n "$NS" create configmap alveola-dashboards \
 
 # Маршруты Alertmanager — файл deploy/monitoring/alertmanager/alveola.yaml
 # целиком (его проверяет make lint-alerts), значением alertmanager.config.
-# OBS_STATUS_WEBHOOK_URL заменяет адрес вебхука сводки состояния.
+# OBS_STATUS_WEBHOOK_URL заменяет адрес вебхука сводки состояния; без неё
+# — сервис admin либо, пока его нет, монолит (R2.5.7: prod до выката
+# сервисов). Повторный запуск после выката admin переводит вебхук на него.
 status_url="http://admin.platform-admin.svc:9090/alertmanager/webhook"
+if [[ -z "${OBS_STATUS_WEBHOOK_URL:-}" ]] && ! kubectl -n platform-admin get service admin >/dev/null 2>&1 \
+    && kubectl -n gateway get service alveola >/dev/null 2>&1; then
+    OBS_STATUS_WEBHOOK_URL="http://alveola.gateway.svc:9090/alertmanager/webhook"
+    log "вебхук сводки состояния — монолит (Service admin в platform-admin нет): ${OBS_STATUS_WEBHOOK_URL}"
+fi
 {
     echo "alertmanager:"
     echo "  config:"

@@ -17,6 +17,11 @@
 # хранилищ), политика не затрагивает: условие — запрос от учётной записи
 # конвейера.
 #
+# Rollout (R2.5.7; R2.0.5, раздел 4.7): поды Rollout создаёт контроллер
+# выката, а не конвейер, и без этого правила Rollout с произвольным образом
+# прошёл бы мимо политики. Шаблон пода Rollout — по тому же пути
+# spec.template.spec, что у Deployment, поэтому выражения общие.
+#
 # Учётная запись конвейера (matchConditions):
 #   - пользователь OIDC задания GitHub Actions (R1.8.1, deploy/ci/ci-deployer.sh):
 #     имя — утверждение sub токена «repo:<владелец>/<репозиторий>:environment:<окружение>»
@@ -37,7 +42,7 @@ metadata:
   annotations:
     policies.kyverno.io/title: Конвейер запускает только образы и секреты чарта
     policies.kyverno.io/description: >-
-      R1.8.1, NFR-SEC-8, M-62: Deployment и Job учётной записи конвейера в
+      R1.8.1, NFR-SEC-8, M-62: Deployment, Job и Rollout учётной записи конвейера в
       пространстве имён ${POLICY_NAMESPACE} — только образы
       ${POLICY_IMAGE_PREFIX}/*, Secret и учётные записи чарта, без
       привилегий узла.
@@ -60,9 +65,13 @@ spec:
         apiVersions: [v1]
         operations: [CREATE, UPDATE]
         resources: [jobs]
-  # Роль конвейера создаёт только Deployment и Job (поды, ReplicaSet,
-  # StatefulSet, CronJob ей недоступны), поэтому порождать правила для
-  # других контроллеров не нужно.
+      - apiGroups: [argoproj.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [rollouts]
+  # Роль конвейера создаёт только Deployment, Job и Rollout (поды,
+  # ReplicaSet, StatefulSet, CronJob ей недоступны), поэтому порождать
+  # правила для других контроллеров не нужно.
   autogen:
     podControllers:
       controllers: []

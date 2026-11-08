@@ -1,0 +1,57 @@
+# Rollout для проверки политики alveola-ci-deployer (make lint-policy,
+# R2.5.7; R2.0.5, раздел 4.7): поды Rollout создаёт контроллер выката, и
+# политика проверяет сам Rollout учётной записи конвейера. Шаблон пода — по
+# пути spec.template.spec, как у Deployment. chart-rollout — то, что
+# выкатывает чарт монолита в prod (blueGreen): от конвейера проходит;
+# foreign-rollout — чужой образ: отказ. От администратора оба пропускаются.
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: chart-rollout
+  namespace: gateway
+spec:
+  selector:
+    matchLabels: {app: chart-rollout}
+  strategy:
+    blueGreen:
+      activeService: alveola
+      previewService: alveola-preview
+  template:
+    metadata:
+      labels: {app: chart-rollout}
+    spec:
+      serviceAccountName: alveola
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: registry-pull
+      containers:
+        - name: alveola
+          image: cr.selcloud.ru/alveola/alveola:0123456789abcdef0123456789abcdef01234567
+          args: [serve]
+          envFrom:
+            - secretRef:
+                name: alveola-app
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Rollout
+metadata:
+  name: foreign-rollout
+  namespace: gateway
+spec:
+  selector:
+    matchLabels: {app: foreign-rollout}
+  strategy:
+    blueGreen:
+      activeService: alveola
+  template:
+    metadata:
+      labels: {app: foreign-rollout}
+    spec:
+      serviceAccountName: alveola
+      containers:
+        - name: shell
+          image: docker.io/library/busybox:1.37
+          command: [sh, -c, "env; sleep 3600"]
+          envFrom:
+            - secretRef:
+                name: alveola-app

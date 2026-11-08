@@ -141,7 +141,7 @@ kubectl -n observability create secret generic alveola-status-webhook \
 
 Инцидент без оповещения (подозрение на нарушение изоляции, отказ внешнего
 провайдера) и окно планового обслуживания объявляет дежурный подкомандой
-`alveola status` (`kubectl -n gateway exec deploy/alveola -- /alveola status …`).
+`alveola status` (`kubectl -n gateway exec svc/alveola -c alveola -- /alveola status …`).
 
 ## Стенд dev
 

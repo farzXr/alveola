@@ -114,6 +114,7 @@ RabbitMQ, OpenBao), и отложенных с причиной (перечни 
 | — (по решению человека) | 4.54 Monitoring & Rules и Device Runtime: отказ и переключение |
 | — (по решению человека) | 4.55 Сервис devices: отказ и переключение |
 | — (по решению человека) | 4.56 Сервисы ядра без монолита: отказ и переключение |
+| — (по решению человека) | 4.57 Выкат и автоматический откат (Argo Rollouts) |
 | — (по решению человека) | 4.2 MQTT Broker Cluster: рост задержки/отказ соединений |
 | — (по решению человека) | 4.3 ClickHouse: диск заполнен / деградация записи |
 | — (по решению человека) | 4.5 Подозрение на нарушение изоляции |
@@ -408,25 +409,26 @@ logs statefulset/emqx | grep -E 'takenover|discarded'`, идентификато
 (`06-data-contracts.md`, раздел 3.8), срок хранения 14 суток; таблица
 `platform.failed_messages` остаётся записью об отказе для поиска по ключу
 устройства и удаления данных организации. Содержимое топика-очереди
-читает только принципал `dlq-replay`. Переигрывание — из пода приложения,
-сначала подсчёт, затем то же окно с `--apply`:
+читает только принципал `dlq-replay`. Переигрывание (R2.5.7) — разовое
+задание образа приложения в `gateway`: `scripts/dlq-replay.sh` создаёт Job
+с подкомандой `alveola dlq replay`, выводит её журнал и удаляет задание.
+Заданию монтируются только CA кластера Kafka и пароль `dlq-replay` из
+Secret `alveola-kafka`; к PostgreSQL подкоманда не подключается. Образ —
+процесса `serve` (prod) либо приложения ArgoCD `alveola` (staging, где пода
+монолита нет с R2.5.6); другой — переменной `IMAGE`. Сначала подсчёт, затем
+то же окно с `--apply`:
 
 ```bash
-kubectl -n gateway exec deploy/alveola -- /alveola dlq replay \
-  --topic telemetry.validated.v1 \
+APP_ENV=staging scripts/dlq-replay.sh --topic telemetry.validated.v1 \
   --from 2026-11-01T10:00:00Z --to 2026-11-01T11:00:00Z \
   --consumer monitoring.readings
-kubectl -n gateway exec deploy/alveola -- /alveola dlq replay \
-  --topic telemetry.validated.v1 \
+APP_ENV=staging scripts/dlq-replay.sh --topic telemetry.validated.v1 \
   --from 2026-11-01T10:00:00Z --to 2026-11-01T11:00:00Z \
   --consumer monitoring.readings --apply --rate 50
 ```
 
-С R2.5.6 в staging пода монолита нет (`app.enabled: false`), и команда
-выше там не выполняется. Владельца подкоманды `dlq replay` (сервис с
-принципалом `dlq-replay` или разовый Job образа приложения) определяет
-R2.5.7; до этого отказы в staging остаются в топиках-очередях (14 суток),
-а в prod, где работает монолит, порядок прежний.
+Отказ задания — `kubectl -n gateway describe job <имя>` (имя — в выводе
+скрипта): задание без успеха не удаляется.
 
 `--topic` — исходный топик, не очередь; окно — по моменту отказа, конец не
 входит. Вернутся записи с `replayable = true`, в исходный топик, с заголовком
@@ -1179,7 +1181,7 @@ FROM tenants.data_requests WHERE tenant_id = '<tenant_id>' AND kind = 'DELETION'
 причины заявка `FAILED` возобновляется с прерванного шага:
 
 ```bash
-kubectl -n gateway exec deploy/alveola -- /alveola data retry --tenant <tenant_id> --request <request_id>
+kubectl -n gateway exec svc/alveola -c alveola -- /alveola data retry --tenant <tenant_id> --request <request_id>
 # С R2.5.6 (монолита нет) — в поде планировщика:
 kubectl -n scheduler exec -i <под scheduler> -c scheduler -- /service data retry --tenant <tenant_id> --request <request_id>
 ```
@@ -1464,7 +1466,7 @@ M-55, R-15).
    `devices.device_certificates` (строки `REVOKED` с `revoked_at` позже
    момента копии) до возобновления приёма — иначе брокер примет их по
    новому списку отзыва. Команда (R1.1.5):
-   `kubectl -n gateway exec deploy/alveola -- /alveola device replay-revocations --since <момент копии, RFC 3339>`
+   `kubectl -n gateway exec svc/alveola -c alveola -- /alveola device replay-revocations --since <момент копии, RFC 3339>`
    (с R2.5.5 — в поде сервиса: `kubectl -n devices exec -i svc/devices -c devices -- /service device replay-revocations --since …`)
    — повторяет отзыв в центре (уже отозванный центр отклоняет, это не
    ошибка) и сохраняет новый список в `devices.device_crl`; точка
@@ -1606,8 +1608,8 @@ bao operator raft list-peers </dev/null
    в сторону), затем восстановление; после него действует корневой
    токен прежнего файла.
 6. **Перенос ключей организаций из базы** (`alveola data migrate-keys`,
-   один раз после выката R2.1.4): `kubectl -n gateway exec deploy/alveola
-   -- /alveola data migrate-keys` — печатает `tenants`, `moved`,
+   один раз после выката R2.1.4): `kubectl -n gateway exec svc/alveola
+   -c alveola -- /alveola data migrate-keys` — печатает `tenants`, `moved`,
    `conflicts`. Повтор безопасен. Код ошибки и `conflicts > 0` —
    версия ключа есть и в базе, и в OpenBao с разным содержимым (процесс
    прежнего образа создал ключ в базе, новый — в OpenBao, во время
@@ -2146,10 +2148,71 @@ Provisioning), hook авторизации брокера и список отз
    применяет 2079909–2079913 (группы, И-24…И-26) и шагом `service-access`
    отзывает права пользователя `alveola`.
 
-Точка входа `api.<домен>` переходит к Ingress чарта `gateway` с тем же
-сертификатом. Вебхук Alertmanager переходит к `admin`
-(`deploy/monitoring/alertmanager/alveola.yaml`; пока в окружении нет
-`admin`, задайте `OBS_STATUS_WEBHOOK_URL`).
+Точка входа `api.<домен>` переходит к чарту `gateway` с тем же
+сертификатом (с R2.5.7 — `IngressRoute` и `Certificate`, раздел 4.57).
+Вебхук Alertmanager переходит к `admin`
+(`deploy/monitoring/alertmanager/alveola.yaml`): пока в окружении нет
+`admin`, `deploy/observability/install.sh` направляет его монолиту сам
+(R2.5.7), после выката `admin` — повторный запуск.
+
+### 4.57 Выкат и автоматический откат (Argo Rollouts)
+
+С R2.5.7 выкат сервисов и монолита prod — объект `Rollout` контроллера
+Argo Rollouts (`11-cicd-and-environments.md`, раздел 3.2):
+
+| Компонент | Стратегия | Доля трафика | Анализ |
+|---|---|---|---|
+| `gateway` | `canary` 5 → 25 → 50 → 100 %, пауза 15 мин | `TraefikService gateway-http` (веса `gateway-http-stable`/`-canary`) | `gateway-burn-rate`: SLO `api-availability` по ревизии |
+| `tenant`, `identity`, `admin`, `devices`, `device-runtime`, `telemetry-aggregation` | `canary`, те же шаги | `GRPCRoute <сервис>` на waypoint (плагин Gateway API) | `<сервис>-burn-rate`: доля ошибок gRPC по ревизии |
+| `notification`, `monitoring`, `telemetry-ingestion`, монолит prod | `blueGreen`, прежняя версия держится 15 мин | Service `<сервис>` / `<сервис>-preview` | до переключения: `<сервис>-consumer` — ошибки доставки и отставание группы |
+| `scheduler` | замена реплик без шагов | — | — |
+
+Анализ — запрос к Prometheus (`prometheus.observability.svc:9090`):
+результат — скорость расходования бюджета новой ревизии, если она выше
+14,4 и выше двух скоростей прежней, иначе 0; ненулевой результат —
+автоматический откат (`abort`) без участия человека. В staging шагов и
+анализа нет (`values-staging.yaml`: трафика для критерия мало).
+
+**Симптом:** приложение ArgoCD `Degraded`, `kubectl -n <ns> get rollout
+<сервис>` — фаза `Degraded`, сообщение `RolloutAborted`; трафик уже на
+прежней версии.
+
+1. Причина: `kubectl -n <ns> get analysisrun` — последний запуск `Failed`
+   (критерий нарушен; значение — в `status.metricResults`) или `Error`
+   (Prometheus не ответил четыре раза подряд: доступ из `argo-rollouts` в
+   `observability` — `deploy/observability/networkpolicy.yaml`, правило
+   `allow-prometheus`).
+2. Новая версия неисправна: вернуть прежний тег (`make deploy-service
+   SERVICE=<сервис> IMAGE_TAG=<прежний sha>`; монолит prod — `make
+   prod-rollback`). Возврат к прежней ревизии идёт без шагов и анализа
+   (`rollbackWindow`).
+3. Прервать выкат вручную: `kubectl -n <ns> patch rollout <сервис>
+   --subresource=status --type=merge -p '{"status":{"abort":true}}'`
+   (монолит prod — `make prod-abort`).
+4. Веса не меняются: контроллер загружает плагин `argoproj-labs/gatewayAPI`
+   при запуске (ConfigMap `argo-rollouts-config`, `install.sh`, раздел 1в).
+   В журнале контроллера — строка загрузки плагина; отказ сверки sha256 или
+   загрузки — контроллер не запускается. Права плагина — ClusterRole
+   `argo-rollouts-gatewayapi`.
+5. ArgoCD показывает `OutOfSync` по весам: у приложений сервисов
+   `ignoreDifferences` на веса `GRPCRoute` и `TraefikService` и
+   `RespectIgnoreDifferences=true` — проверьте, что они не потеряны.
+6. `blueGreen` переключился без анализа, в событиях `Rollout` —
+   `Initial deploy`: селектор Service потерял метку ревизии
+   (`rollouts-pod-template-hash`). Так бывает после server-side apply
+   манифеста Service (`kubectl apply --server-side`,
+   `ServerSideApply=true` в ArgoCD): селектор в нём атомарный. Применять
+   Service чарта — на стороне клиента.
+
+**Монолит prod** (`scripts/prod-rollout.sh`, задание `deploy-prod`):
+миграции, новая версия рядом с прежней, проверка через `alveola-preview`,
+анализ до переключения, переключение. Отказ проверки или анализа —
+прерывание и откат выпуска Helm. Состояние — `make prod-status`. Первый
+выкат после слотов R0.10.5 (`alveola-blue`/`alveola-green`): Deployment
+слотов скрипт помечает `helm.sh/resource-policy: keep`, и они обслуживают
+трафик, пока `Rollout` не станет готов, затем удаляются. У нового
+`Rollout` прежней версии нет, и переключение идёт без анализа, поэтому
+первый выкат — тем же образом, что работает в активном слоте.
 
 ## 5. Плановое обслуживание
 
@@ -2243,3 +2306,4 @@ Post-mortem для Sev-1/Sev-2 публикуется не позднее 5 ра
 | 1.27 | 2026-11-08. R2.5.4: плейбук 4.54 — сервисы Monitoring & Rules и Device Runtime: симптомы, вебхук присутствия, обход по шардам, переключение обратно в монолит, первый выкат. |
 | 1.28 | 2026-11-08. R2.5.5: плейбук 4.55 — сервис devices: симптомы, точка входа устройств, hook брокера и список отзыва, служебные подкоманды в поде сервиса, переключение обратно в монолит, первый выкат. |
 | 1.29 | 2026-11-08. R2.5.6: плейбук 4.56 — сервисы ядра без монолита (Gateway, Tenant, Identity, Admin, планировщик): симптомы, отказы запуска, аренда планировщика, права в Permify, возврат к монолиту, первый выкат. `dlq replay` и `data migrate-keys` (4.10, 4.45): в staging без пода монолита. |
+| 1.30 | 2026-11-08. R2.5.7: плейбук 4.57 — выкат и автоматический откат Argo Rollouts (стратегии, анализ, прерывание, плагин Gateway API, монолит prod и переход со слотов); 4.10 — `dlq replay` разовым заданием `scripts/dlq-replay.sh`; 4.56 — вход `gateway` через `IngressRoute`, вебхук сводки выбирается сам. |

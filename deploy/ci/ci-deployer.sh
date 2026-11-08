@@ -27,7 +27,15 @@
 # (что именно в нём можно менять — политика допуска alveola-ci-argocd), и
 # Role ci-port-forward в пространствах имён соседей (CI_PORT_FORWARD_NAMESPACES):
 # задания E2E и нагрузки пробрасывают порты брокера, SMTP-заглушки,
-# PostgreSQL и step-ca, не получая прав на запись.
+# PostgreSQL, step-ca и служебные порты сервисов (метрики нагрузки), не
+# получая прав на запись. Служебные подкоманды E2E (R0.10.2) с R2.5.7
+# выполняются в поде сервиса devices (Role ci-exec, CI_EXEC_NAMESPACES):
+# монолита в staging нет (R2.5.6), а импорт устройств и прошивки — у devices.
+#
+# Выкат с R2.5.7 — объект Rollout (Argo Rollouts): Role ci-deployer
+# создаёт Rollout и AnalysisTemplate и читает AnalysisRun; поды Rollout
+# создаёт контроллер выката, поэтому образы и Secret Rollout проверяет та
+# же политика alveola-ci-deployer (deploy/policy/ci-deployer.yaml).
 #
 # Аргументы: <staging|prod> <owner/repo> <пространство имён> [<пространство имён> ...]
 #
@@ -46,8 +54,11 @@
 #   CI_PORT_FORWARD_NAMESPACES
 #                      пространства имён, где конвейеру staging разрешён
 #                      kubectl port-forward к сервисам (по умолчанию
-#                      «data devices notifications platform-services»;
-#                      в prod не создаётся)
+#                      «data devices notifications platform-services
+#                      telemetry monitoring-rules»; в prod не создаётся)
+#   CI_EXEC_NAMESPACES пространства имён, где конвейеру staging разрешён
+#                      kubectl exec в поды (по умолчанию «devices»:
+#                      служебные подкоманды E2E; в prod не создаётся)
 #   CI_ARGOCD_NAMESPACE пространство имён ArgoCD (argocd; только staging)
 #
 # Повторный запуск приводит права к этому описанию. В stdout — значения
@@ -77,15 +88,13 @@ CI_USER="${PREFIX}repo:${REPO}:environment:${ENV_NAME}"
 
 log() { printf '==> %s\n' "$*" >&2; }
 
-# Правила staging сверх общих: exec в под приложения (служебные
-# подкоманды E2E, R0.10.2), чтение одного Secret load-staging (подготовка
-# нагрузки, R0.10.5).
+# Правила staging сверх общих: чтение одного Secret load-staging
+# (подготовка нагрузки, R0.10.5). exec в под монолита (служебные подкоманды
+# E2E, R0.10.2) с R2.5.7 не нужен: монолита в staging нет, подкоманды — в
+# поде devices (Role ci-exec ниже).
 STAGING_RULES=""
 if [[ "$ENV_NAME" == "staging" ]]; then
     STAGING_RULES="$(cat <<'RULES'
-  - apiGroups: [""]
-    resources: [pods/exec]
-    verbs: [create]
   - apiGroups: [""]
     resources: [secrets]
     resourceNames: [load-staging]
@@ -124,6 +133,16 @@ rules:
   - apiGroups: [traefik.io]
     resources: [ingressroutetcps, serverstransporttcps]
     verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [argoproj.io]
+    resources: [rollouts, analysistemplates]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [argoproj.io]
+    resources: [analysisruns]
+    verbs: [get, list, watch]
+  # Прерывание выката (status.abort; scripts/prod-rollout.sh abort).
+  - apiGroups: [argoproj.io]
+    resources: [rollouts/status]
+    verbs: [get, patch]
   - apiGroups: [""]
     resources: [pods, events, endpoints]
     verbs: [get, list, watch]
@@ -179,9 +198,10 @@ YAML
 done
 
 if [[ "$ENV_NAME" == "staging" ]]; then
+    exec_ns=" ${CI_EXEC_NAMESPACES-devices} "
     # Проброс портов к соседям (R2.1.1): только чтение подов и сервисов и
-    # pods/portforward — без exec, Secret и записи.
-    for ns in ${CI_PORT_FORWARD_NAMESPACES-data devices notifications platform-services}; do
+    # pods/portforward — без exec (кроме CI_EXEC_NAMESPACES), Secret и записи.
+    for ns in ${CI_PORT_FORWARD_NAMESPACES-data devices notifications platform-services telemetry monitoring-rules}; do
         kubectl get namespace "$ns" >/dev/null
         log "Role ci-port-forward в $ns"
         kubectl apply -f - >&2 <<YAML
@@ -214,8 +234,47 @@ subjects:
 YAML
         [[ "$(kubectl -n "$ns" auth can-i create pods/portforward --as="$CI_USER")" == "yes" ]] \
             || { echo "$CI_USER не может пробрасывать порты в $ns" >&2; exit 1; }
-        [[ "$(kubectl -n "$ns" auth can-i create pods/exec --as="$CI_USER" || true)" == "no" ]] \
+        [[ "$exec_ns" == *" $ns "* || "$(kubectl -n "$ns" auth can-i create pods/exec --as="$CI_USER" || true)" == "no" ]] \
             || { echo "$CI_USER выполняет команды в подах $ns" >&2; exit 1; }
+    done
+
+    # Служебные подкоманды E2E (импорт устройств, прошивки) — в поде
+    # сервиса devices: exec и чтение подов, без Secret и записи.
+    for ns in ${CI_EXEC_NAMESPACES-devices}; do
+        kubectl get namespace "$ns" >/dev/null
+        log "Role ci-exec в $ns"
+        kubectl apply -f - >&2 <<YAML
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-exec
+  namespace: ${ns}
+rules:
+  - apiGroups: [""]
+    resources: [pods, services]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-exec
+  namespace: ${ns}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ci-exec
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: "${CI_USER}"
+YAML
+        [[ "$(kubectl -n "$ns" auth can-i create pods/exec --as="$CI_USER")" == "yes" ]] \
+            || { echo "$CI_USER не может выполнять команды в подах $ns" >&2; exit 1; }
+        [[ "$(kubectl -n "$ns" auth can-i get secrets --as="$CI_USER" || true)" == "no" ]] \
+            || { echo "$CI_USER читает Secret в $ns" >&2; exit 1; }
     done
 
     # Приложение ArgoCD alveola (deploy/argocd/staging/application.yaml):

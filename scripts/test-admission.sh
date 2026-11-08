@@ -14,7 +14,9 @@
 #     scripts/ci-kube-token.sh) входит токеном издателя-заглушки
 #     test/admission/fakeoidc, Secret ему недоступны;
 #   - конвейеру политика разрешает только образы реестра и Secret чарта,
-#     а Deployment с неподписанным образом не получает подов;
+#     а Deployment с неподписанным образом не получает подов; то же — у
+#     Rollout (R2.5.7: его поды создаёт контроллер выката, нужен только CRD
+#     deploy/policy/rollouts/crd.yaml, без контроллера);
 #   - в приложении ArgoCD alveola (R2.1.1) конвейер меняет только тег
 #     образа: чужой репозиторий образа, другая ветка, выключение
 #     синхронизации и встроенные значения чарта отвергаются политикой
@@ -180,6 +182,9 @@ signed_digest="$(image_digest "${HOST_PREFIX}/alveola:signed")"
 log "политики допуска (режим key)"
 POLICY_IMAGE_PREFIX="$PREFIX" POLICY_SIGNER_KEY="$WORK/cosign.pub" POLICY_INSECURE_REGISTRY=true POLICY_TLOG="$policy_tlog" \
     "$ROOT/deploy/policy/render.py" > "$WORK/policies.yaml"
+# CRD Rollout — до политик: правило alveola-ci-deployer о rollouts
+# сопоставляется с API по нему (контроллер выката не нужен).
+kubectl apply -f "$ROOT/deploy/policy/rollouts/crd.yaml" >&2
 kubectl apply -f "$WORK/policies.yaml" >&2
 for p in imagevalidatingpolicy/alveola-verify-images validatingpolicy/alveola-ci-deployer validatingpolicy/alveola-ci-argocd; do
     kubectl wait --for=jsonpath='{.status.conditionStatus.ready}'=true "$p" --timeout=120s >&2
@@ -230,7 +235,7 @@ else fail "сторонний образ администратора отвер
 # --- 2. Федерация OIDC и права конвейера (M-65) ----------------------------
 log "2. конвейер: deploy/ci/ci-deployer.sh и kubeconfig задания"
 # Пространств имён соседей (проброс портов) в учебном кластере нет.
-CI_OIDC_ISSUER="$ISSUER" CI_OIDC_AUDIENCE="$AUDIENCE" CI_KEEP_LEGACY=1 CI_PORT_FORWARD_NAMESPACES="" \
+CI_OIDC_ISSUER="$ISSUER" CI_OIDC_AUDIENCE="$AUDIENCE" CI_KEEP_LEGACY=1 CI_PORT_FORWARD_NAMESPACES="" CI_EXEC_NAMESPACES="" \
     "$ROOT/deploy/ci/ci-deployer.sh" staging "$REPO" "$NS" > "$WORK/ci-vars.env"
 ci_user="$(sed -n 's/^CI_USER=//p' "$WORK/ci-vars.env")"
 (
@@ -253,6 +258,17 @@ ci_user="$(sed -n 's/^CI_USER=//p' "$WORK/ci-vars.env")"
     deploy ci-unsigned "${PREFIX}/alveola:unsigned"
     deploy ci-foreign docker.io/amazon/aws-cli:2.37.9
     deploy ci-backup-secret "${PREFIX}/alveola:signed" backup-s3
+    # Rollout (R2.5.7; R2.0.5, раздел 4.7): тот же шаблон пода в Rollout.
+    rollout() { # имя образ
+        kubectl -n "$NS" create deployment "$1" --image="$2" --dry-run=client -o json \
+            | jq '.apiVersion = "argoproj.io/v1alpha1" | .kind = "Rollout"
+                | .spec.strategy = {blueGreen: {activeService: "alveola"}}
+                | .spec.template.spec.containers[0].envFrom = [{secretRef: {name: "alveola-app"}}]
+                | .spec.template.spec.automountServiceAccountToken = false' \
+            | kubectl apply -f - > "$WORK/ci/$1.out" 2>&1 && echo created >> "$WORK/ci/$1.out" || true
+    }
+    rollout ci-rollout-signed "${PREFIX}/alveola:signed"
+    rollout ci-rollout-foreign docker.io/library/busybox:1.37
     # Приложение ArgoCD (R2.1.1): тот же запрос, что scripts/argocd-deploy.sh,
     # и попытки изменить в нём что-то кроме тега.
     app_patch() { # имя JSON-патч-слияние
@@ -281,6 +297,10 @@ if grep -q "только образы реестра платформы" "$WORK/
 else fail "чужой образ конвейера: $(cat "$WORK/ci/ci-foreign.out")"; fi
 if grep -q "только на Secret чарта" "$WORK/ci/ci-backup-secret.out"; then pass "Secret копий в выкате конвейера отвергнут"
 else fail "Secret копий в выкате конвейера: $(cat "$WORK/ci/ci-backup-secret.out")"; fi
+if grep -q created "$WORK/ci/ci-rollout-signed.out"; then pass "конвейер создаёт Rollout с образом реестра"
+else fail "Rollout конвейера с образом реестра отвергнут: $(cat "$WORK/ci/ci-rollout-signed.out")"; fi
+if grep -q "только образы реестра платформы" "$WORK/ci/ci-rollout-foreign.out"; then pass "Rollout конвейера с чужим образом отвергнут"
+else fail "Rollout конвейера с чужим образом: $(cat "$WORK/ci/ci-rollout-foreign.out")"; fi
 if grep -q patched "$WORK/ci/argo-tag.out" \
     && [[ "$(kubectl -n argocd get application alveola -o 'jsonpath={.spec.source.helm.parameters[?(@.name=="image.tag")].value}')" == "$(printf 'a%.0s' $(seq 40))" ]]; then
     pass "конвейер задаёт тег образа приложению ArgoCD"
