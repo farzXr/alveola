@@ -1,0 +1,18 @@
+# Окружение staging (R2.5.6). Выкат — приложение ArgoCD scheduler
+# (deploy/argocd/staging/scheduler.yaml).
+podAntiAffinity: preferred
+
+# Role и RoleBinding аренды — deploy/staging/scheduler-leader.yaml
+# (install.sh): проект ArgoCD alveola объекты RBAC не применяет
+# (deploy/argocd/project.yaml).
+leaderElection:
+  enabled: true
+  rbac: false
+
+config:
+  app:
+    env: staging
+  log:
+    level: debug
+  datalifecycle:
+    bucket: alveola-exports-staging

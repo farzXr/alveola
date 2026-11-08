@@ -1,0 +1,33 @@
+# Аренда активной реплики планировщика (R2.5.6; G1-77): сервис scheduler
+# (deploy/helm/scheduler, leaderElection) держит Kubernetes Lease scheduler
+# в своём пространстве имён. Role и RoleBinding — здесь, а не в чарте:
+# проект ArgoCD alveola объекты RBAC не применяет (deploy/argocd/project.yaml),
+# у чарта в staging leaderElection.rbac: false. Права — создание аренды и
+# чтение и продление только своей (create resourceNames не сужает).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scheduler-leader
+  namespace: scheduler
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [scheduler]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: scheduler-leader
+  namespace: scheduler
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: scheduler-leader
+subjects:
+  - kind: ServiceAccount
+    name: scheduler
+    namespace: scheduler

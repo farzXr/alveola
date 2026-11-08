@@ -1,0 +1,208 @@
+# Значения сервиса identity по умолчанию (prod): Identity & Access (R2.5.6).
+# Состав ключей — шаблон deploy/helm/alveola-service; окружения —
+# values-staging.yaml, values-prod.yaml.
+image:
+  repository: cr.selcloud.ru/alveola/identity
+  # Версия сервиса либо SHA коммита; задаётся при выкате. latest запрещён.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: registry-pull
+
+replicas: 2
+podAntiAffinity: required
+
+ports:
+  grpc: 8090
+  ops: 9090
+
+# Secret с ALVEOLA_*: ALVEOLA_PG__DSN (пользователь alveola_identity),
+# ALVEOLA_CRYPTO__MASTER_KEY (тела очереди неразобранных),
+# ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET (сервисная учётная запись
+# alveola-admin). Создаёт install.sh.
+secret: identity-env
+
+# CA и пароль принципала identity; копию создаёт install.sh.
+mounts:
+  - name: kafka
+    path: /etc/alveola/kafka
+    secret:
+      secretName: identity-kafka
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# Конфигурация без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>.
+config:
+  app:
+    env: prod
+  log:
+    level: info
+    format: json
+  http:
+    # Ссылка входа веб-клиента в письмах подтверждения адреса и
+    # восстановления доступа.
+    public_base_url: https://api.alveola.ru
+  pg:
+    max_conns: 10
+  # События участников — только Kafka, принципал identity.
+  bus:
+    driver: kafka
+  kafka:
+    brokers: alveola-kafka-bootstrap.telemetry.svc:9093
+    ca_file: /etc/alveola/kafka/ca.crt
+    credentials_dir: /etc/alveola/kafka
+    schema_registry_url: http://schema-registry.telemetry.svc:8080
+  # Клиент веб-клиента: в него Keycloak возвращает пользователя из письма.
+  oidc:
+    client_id: alveola-bff
+  # Административный API Keycloak — внутренний адрес сервиса в своём
+  # пространстве имён.
+  keycloak_admin:
+    base_url: http://keycloak.identity.svc:8080
+    realm: alveola
+    client_id: alveola-admin
+  # Признаки функциональности (R1.8.3): flagd чарта монолита в
+  # пространстве имён gateway (corporate-sso).
+  flags:
+    ofrep_url: http://alveola-flagd.gateway.svc:8016
+  # Тариф организации для федерации — Tenant Management.
+  services:
+    tenant: tenant.tenant.svc:8090
+  # Ключи организаций — в OpenBao (R2.1.4): роль alveola-identity
+  # (install.sh), только чтение.
+  crypto:
+    keystore: openbao
+  openbao:
+    addr: http://openbao.platform-services.svc:8200
+    role: alveola-identity
+    jwt_path: /var/run/secrets/openbao/token
+  otel:
+    endpoint: http://otel-collector.observability.svc:4317
+
+openbao:
+  enabled: true
+  audience: openbao
+
+# Вызывающие: Gateway (сверка профиля при входе, восстановление доступа) и
+# планировщик (стирание профилей). Waypoint пространства имён identity —
+# общий с движком прав (deploy/staging/mesh.yaml), его сетевую политику
+# ведёт deploy/staging/networkpolicy.yaml (allow-waypoint).
+mesh:
+  enabled: true
+  callers:
+    - cluster.local/ns/gateway/sa/gateway
+    - cluster.local/ns/scheduler/sa/scheduler
+  waypoint:
+    create: false
+
+networkPolicy:
+  enabled: true
+  # Вызывающие на уровне сети: те же, что mesh.callers.
+  callersFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: gateway
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: scheduler
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: scheduler
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+  # Выход. mesh: true — обе стороны в сетке (HBONE 15008).
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-services
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+      ports:
+        - port: 8200
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/kind: Kafka
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9093
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: schema-registry
+      ports:
+        - port: 8080
+    # Административный API Keycloak (своё пространство имён).
+    - mesh: true
+      to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: keycloak
+      ports:
+        - port: 8080
+    # flagd чарта монолита.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: flagd
+      ports:
+        - port: 8016
+    # Tenant Management — через waypoint пространства имён tenant.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tenant
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 8090
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+  extraDependencies: []

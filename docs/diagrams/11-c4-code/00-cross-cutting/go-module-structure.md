@@ -568,3 +568,24 @@ gRPC-клиент Monitoring & Rules в монолите обслуживает 
 Число устройств организации и площадки Tenant считает по проекции
 `tenants.device_usage` (подписчик `device.binding.changed`), поэтому
 `GetSite` не вызывает Device Identity обратно.
+
+**Tenant, Identity, Admin, Scheduler и Gateway (R2.5.6).** Монолит
+больше не развёртывается: каждый оставшийся модуль — свой процесс
+`cmd/tenant`, `cmd/identity`, `cmd/admin`, `cmd/scheduler`, `cmd/gateway`.
+Сборка — пакеты `adapter/assembly` модулей (`internal/tenant`,
+`internal/identity`, `internal/admin`, `internal/scheduler`,
+`internal/gateway`); `cmd/alveola` собирает те же функции с модулями в
+процессе и остаётся для dev, тестов и задач без данных модулей (миграции,
+`migrate service-access`). Переключателей «модуль в процессе или
+клиент сервиса» у этих модулей нет: процесс serve с `services.tenant`,
+`services.identity`, `services.admin` или `services.scheduler` не
+запускается. Служебные подкоманды — пакеты `adapter/cli` (`tenant
+create|show`, `status`, `data retry|replay-deletions`). Публикатор
+отношений — `internal/platform/authz/permify/relpub`: спецификация таблицы
+(`RelationPublisher` в сборке владельца) и общий запуск, подкоманда
+`outbox-publisher` сервиса-владельца и монолита. Gateway — BFF без схемы
+домена: все порты — gRPC-клиенты, решения о доступе — только Permify,
+клиентский API и консоль поддержки — слушатели `svc.App.Listeners`.
+Планировщик выбирает активную реплику Kubernetes Lease
+(`internal/platform/leader`, client-go `leaderelection`): river работает
+только у лидера.

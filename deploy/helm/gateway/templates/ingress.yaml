@@ -1,0 +1,39 @@
+{{- /*
+Точка входа клиентского API и веб-клиента api.<домен> (12-deployment-plan.md,
+раздел 1.2; R2.5.6 — у сервиса gateway вместо монолита): Ingress с
+терминацией TLS, токен проверяет сервис. Весь хост — сервису: SPA и PWA
+раздаёт тот же процесс (http.web_dir), иначе веб-клиент и BFF оказались бы
+на разных источниках. Service — gateway-http без waypoint (directPorts):
+вход — только из пространства имён traefik. Сертификат — cert-manager по
+аннотации ingress.annotations.
+*/ -}}
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "alveola-service.name" . }}
+  labels:
+    {{- include "alveola-service.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts: [{{ .Values.ingress.host | quote }}]
+      secretName: {{ required "ingress.tlsSecret обязателен: API публикуется только по TLS" .Values.ingress.tlsSecret }}
+  rules:
+    - host: {{ required "ingress.host обязателен" .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ printf "%s-http" (include "alveola-service.name" .) }}
+                port:
+                  name: http
+{{- end }}

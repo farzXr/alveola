@@ -93,8 +93,8 @@ config:
     master_name: alveola
     sentinel_addrs: redis.data.svc:26379
   services:
-    # Модуль Tenant, пока он в монолите; с R2.5.6 — tenant.tenant.svc:8090.
-    tenant: alveola.gateway.svc:8090
+    # Tenant Management — сервис tenant (R2.5.6).
+    tenant: tenant.tenant.svc:8090
   crypto:
     keystore: openbao
   openbao:
@@ -111,10 +111,11 @@ openbao:
 
 mesh:
   enabled: true
-  # Вызывающие контракт сервиса. Монолит: Gateway и планировщик (очистка
-  # данных организации, R1.5).
+  # Вызывающие контракт сервиса: Gateway и планировщик (очистка данных
+  # организации, R1.5) — сервисы gateway и scheduler (R2.5.6).
   callers:
-    - cluster.local/ns/gateway/sa/alveola
+    - cluster.local/ns/gateway/sa/gateway
+    - cluster.local/ns/scheduler/sa/scheduler
   waypoint:
     # false — waypoint пространства имён уже создан другим чартом.
     create: true
@@ -130,7 +131,13 @@ networkPolicy:
           kubernetes.io/metadata.name: gateway
       podSelector:
         matchLabels:
-          app.kubernetes.io/name: alveola
+          app.kubernetes.io/name: gateway
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: scheduler
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: scheduler
   metricsFrom:
     - namespaceSelector:
         matchLabels:
@@ -156,15 +163,15 @@ networkPolicy:
       ports:
         - port: 6379
         - port: 26379
-    # Tenant — порт gRPC монолита.
+    # Tenant Management (R2.5.6) — через waypoint пространства имён tenant.
     - mesh: true
       to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: gateway
+              kubernetes.io/metadata.name: tenant
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: alveola
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 8090
     # OpenBao: ключи организаций.

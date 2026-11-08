@@ -255,17 +255,20 @@ spec:
         - port: 9090
         - port: 15008
   egress:
+    # Задание alveola: монолит и сервис gateway (R2.5.6).
     - to:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: gateway
           podSelector:
-            matchLabels:
-              app.kubernetes.io/name: alveola
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [alveola, gateway]
       ports:
         - port: 9090
         - port: 15008
-    # Выделенные сервисы (R2.5.2–R2.5.4): задание alveola-services.
+    # Выделенные сервисы (R2.5.2–R2.5.6): задание alveola-services.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -293,13 +296,42 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: device-runtime
-        # Сервис devices (R2.5.5).
+        # Сервис devices (R2.5.5) и его публикатор отношений (R2.5.6).
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: devices
           podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [devices, devices-outbox-publisher]
+        # Сервисы R2.5.6.
+        - namespaceSelector:
             matchLabels:
-              app.kubernetes.io/name: devices
+              kubernetes.io/metadata.name: tenant
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [tenant, tenant-outbox-publisher]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: identity
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-admin
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: admin
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: scheduler
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: scheduler
       ports:
         - port: 9090
         - port: 15008
@@ -387,8 +419,9 @@ spec:
         - port: 10250
 ---
 # Alertmanager: оповещения от Prometheus, чтение Grafana. Исходящие —
-# вебхук сводки состояния на служебном слушателе приложения (gateway,
-# ops 9090; deploy/monitoring/alertmanager/alveola.yaml) и вебхуки
+# вебхук сводки состояния на служебном слушателе (ops 9090;
+# deploy/monitoring/alertmanager/alveola.yaml): с R2.5.6 — сервис admin
+# (platform-admin), монолит (gateway) — prod до выката сервисов; вебхуки
 # телефонии, мессенджера и трекера задач дежурных (443, R2.6.2).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -423,6 +456,12 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-admin
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: admin
       ports:
         - port: 9090
         - port: 15008

@@ -55,10 +55,10 @@ config:
     ca_file: /etc/alveola/kafka/ca.crt
     credentials_dir: /etc/alveola/kafka
     schema_registry_url: http://schema-registry.telemetry.svc:8080
-  # Tenant (предел правил) — в монолите до R2.5.6; Device Identity
+  # Tenant (предел правил) — сервис tenant (R2.5.6); Device Identity
   # (карточка устройства) — сервис devices (R2.5.5).
   services:
-    tenant: alveola.gateway.svc:8090
+    tenant: tenant.tenant.svc:8090
     devices: devices.devices.svc:8090
   otel:
     endpoint: http://otel-collector.observability.svc:4317
@@ -66,14 +66,16 @@ config:
 openbao:
   enabled: false
 
-# Вызывающие: Gateway, планировщик и Tenant монолита; сервис агрегации
-# (ListAlerts, R2.5.3). Waypoint пространства имён monitoring-rules создаёт
-# этот чарт.
+# Вызывающие: сервисы gateway, scheduler и tenant (R2.5.6); сервис
+# агрегации (ListAlerts, R2.5.3). Waypoint пространства имён monitoring-rules
+# создаёт этот чарт.
 mesh:
   enabled: true
   callers:
-    - cluster.local/ns/gateway/sa/alveola
+    - cluster.local/ns/gateway/sa/gateway
+    - cluster.local/ns/scheduler/sa/scheduler
     - cluster.local/ns/telemetry/sa/telemetry-aggregation
+    - cluster.local/ns/tenant/sa/tenant
   waypoint:
     create: true
     replicas: 2
@@ -87,13 +89,25 @@ networkPolicy:
           kubernetes.io/metadata.name: gateway
       podSelector:
         matchLabels:
-          app.kubernetes.io/name: alveola
+          app.kubernetes.io/name: gateway
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: scheduler
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: scheduler
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: telemetry
       podSelector:
         matchLabels:
           app.kubernetes.io/name: telemetry-aggregation
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: tenant
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: tenant
   metricsFrom:
     - namespaceSelector:
         matchLabels:
@@ -132,15 +146,15 @@ networkPolicy:
               app.kubernetes.io/name: schema-registry
       ports:
         - port: 8080
-    # Tenant — порт gRPC монолита.
+    # Tenant Management (R2.5.6) — через waypoint пространства имён tenant.
     - mesh: true
       to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: gateway
+              kubernetes.io/metadata.name: tenant
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: alveola
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 8090
     # Device Identity — сервис devices через waypoint пространства имён

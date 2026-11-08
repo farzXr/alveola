@@ -106,8 +106,10 @@ func fieldKeys(c config.Crypto) ([]pgmigrations.Option, error) {
 
 // migrateServiceAccess приводит права монолита на схемы выделенных сервисов
 // к конфигурации (R2.5.2–R2.5.5): задан services.notifications,
-// services.telemetry_ingestion, services.monitoring, services.device_runtime
-// либо services.devices — отзыв прав на схему модуля, иначе — выдача.
+// services.telemetry_ingestion, services.monitoring, services.device_runtime,
+// services.devices, а с R2.5.6 — services.tenant, services.identity,
+// services.admin либо services.scheduler — отзыв прав на схему модуля,
+// иначе — выдача.
 // Шаг задачи миграций после migrate up: значение одно на маршрут
 // вызовов и на права, и откат возвращает их тем же выкатом.
 func migrateServiceAccess(ctx context.Context, cfg config.Config, stdout io.Writer) error {
@@ -125,13 +127,19 @@ func migrateServiceAccess(ctx context.Context, cfg config.Config, stdout io.Writ
 		"rules":         monitoringRemote(cfg),
 		"runtime":       runtimeRemote(cfg),
 		"devices":       devicesRemote(cfg),
+		"tenants":       cfg.Services.Tenant != "",
+		"profiles":      cfg.Services.Identity != "",
+		"audit":         cfg.Services.Admin != "",
+		"scheduler":     cfg.Services.Scheduler,
 	}
 	if err := pg.ApplyServiceAccess(ctx, conn, detached); err != nil {
 		return err
 	}
 	_, err = fmt.Fprintf(stdout,
-		"service-access: notifications detached=%t ingestion detached=%t rules detached=%t runtime detached=%t devices detached=%t\n",
-		detached["notifications"], detached["ingestion"], detached["rules"], detached["runtime"], detached["devices"])
+		"service-access: notifications detached=%t ingestion detached=%t rules detached=%t runtime detached=%t devices detached=%t "+
+			"tenants detached=%t profiles detached=%t audit detached=%t scheduler detached=%t\n",
+		detached["notifications"], detached["ingestion"], detached["rules"], detached["runtime"], detached["devices"],
+		detached["tenants"], detached["profiles"], detached["audit"], detached["scheduler"])
 	return err
 }
 

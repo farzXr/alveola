@@ -28,6 +28,17 @@ const RuntimeGroup = "alveola_svc_runtime"
 // таблица.
 const DevicesGroup = "alveola_svc_devices"
 
+// Группы прав на схемы сервисов R2.5.6: tenants (организации, участники,
+// площадки, заявки, очередь заданий, исходящая таблица), profiles
+// (профили и корпоративный вход), audit (журналы операторов и действий,
+// сводка состояния), scheduler (очередь river и журнал запусков).
+const (
+	TenantsGroup   = "alveola_svc_tenants"
+	ProfilesGroup  = "alveola_svc_profiles"
+	AuditGroup     = "alveola_svc_audit"
+	SchedulerGroup = "alveola_svc_scheduler"
+)
+
 // ServiceAccess — членства пользователя alveola, переходящие к выделенному
 // сервису: Inherit — группы прав на схему (наследуются), Set — служебные
 // роли схемы (только SET ROLE).
@@ -49,6 +60,12 @@ var ServiceAccesses = []ServiceAccess{
 	// outbox-publisher device), а он остаётся в образе монолита.
 	{Schema: "devices", Inherit: []string{DevicesGroup}, Set: []string{RoleBinder.String(), RolePlatformAdmin.String(),
 		RoleValidator.String(), RoleProvisioner.String()}},
+	// И-24 (публикатор tenants.outbox) здесь нет, как И-23 у устройств: её
+	// берёт публикатор отношений организаций в образе монолита.
+	{Schema: "tenants", Inherit: []string{TenantsGroup}, Set: []string{RoleTenantsEraser.String()}},
+	{Schema: "profiles", Inherit: []string{ProfilesGroup}, Set: []string{RoleProfilesEraser.String()}},
+	{Schema: "audit", Inherit: []string{AuditGroup}},
+	{Schema: "scheduler", Inherit: []string{SchedulerGroup}},
 }
 
 // ServiceAccessRoles — роли alveola, членством в которых управляет не

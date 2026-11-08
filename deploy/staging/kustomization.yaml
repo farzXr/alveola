@@ -42,6 +42,9 @@ resources:
   # Мост MQTT → Kafka (R2.2.5): топики и принципал Kafka Connect, воркеры и
   # коннекторы — чарт deploy/helm/kafka-connect.
   - kafka-connect.yaml
+  # Аренда активной реплики планировщика (R2.5.6): Role и RoleBinding вне
+  # ArgoCD.
+  - scheduler-leader.yaml
 # Скрипты заданий резервного копирования (R0.10.4). Суффикс хеша в имени
 # ConfigMap меняется вместе с содержимым, и kustomize переписывает ссылки
 # на него в заданиях: правка скрипта доходит до следующего запуска.

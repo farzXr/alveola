@@ -5,6 +5,17 @@
 # deploy-staging конвейера при слиянии в main задаёт тег образа
 # (make deploy-staging), ArgoCD синхронизирует чарт этой ветки с этими
 # значениями.
+#
+# С R2.5.6 все контексты — выделенные сервисы (deploy/helm/<сервис>,
+# приложения ArgoCD deploy/argocd/staging): процесса serve и публикаторов
+# отношений здесь нет (app.enabled: false), чарт выкатывает задачу миграций
+# (схемы, права пользователей сервисов, схема движка прав, реестр схем) и
+# flagd. Точка входа api.staging.alveola.ru — у сервиса gateway.
+app:
+  enabled: false
+
+publishers:
+  enabled: false
 
 # Узлы staging — 4 vCPU / 16 ГБ (R0.0.4); две реплики на разных узлах,
 # как в prod, но вчетверо меньшие запросы: нагрузка — синтетическая.
@@ -35,6 +46,15 @@ config:
     # hook брокера и список отзыва — у сервиса; заданный адрес выключает
     # модули в этом процессе и отзывает права на схему devices.
     devices: devices.devices.svc:8090
+    # Tenant Management, Identity & Access, Platform Admin и планировщик
+    # (R2.5.6, deploy/helm/tenant, identity, admin, scheduler): адреса
+    # выключают модули в этом процессе, scheduler: true — периодические
+    # задания и сагу удаления; задача миграций отзывает у alveola права на
+    # их схемы. Процесс serve с ними не запускается — его нет (app.enabled).
+    tenant: tenant.tenant.svc:8090
+    identity: identity.identity.svc:8090
+    admin: admin.platform-admin.svc:8090
+    scheduler: true
   app:
     env: staging
   log:
@@ -65,26 +85,20 @@ config:
   authz:
     engine: permify
 
-# Точка входа api.staging.alveola.ru — тот же Traefik и тот же выпуск
-# сертификата, что в prod (R0.10.5): по ней ходят браузер, задания
-# e2e-staging и load-staging.
+# Точка входа api.staging.alveola.ru — с R2.5.6 у сервиса gateway
+# (deploy/helm/gateway, values-staging.yaml): тот же Traefik и тот же
+# сертификат alveola-api-tls.
 ingress:
-  enabled: true
-  className: traefik
-  host: api.staging.alveola.ru
-  tlsSecret: alveola-api-tls
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
+  enabled: false
 
 # Сервис Notifications выделен (R2.5.1, R2.5.2, deploy/helm/notification):
 # контракт Tenant для него и его адрес для Gateway и планировщика.
 # services.notifications выключает в этом процессе подписки, очередь доставки и
 # отправители и отзывает у alveola права на схему (migrate service-access).
 # prod — вместе с первым выкатом сервиса (13-runbook.md, 4.52).
+# С R2.5.6 процесса serve нет: контракты — у сервисов.
 grpc:
-  enabled: true
+  enabled: false
 
 networkPolicy:
   # Документ обнаружения, ключи и обмен кода Keycloak — по внешнему имени
@@ -181,8 +195,5 @@ kafka:
 rabbitmq:
   enabled: false
 
-# Публикатор отношений devices.outbox — пользователем сервиса devices
-# (R2.5.5): права на схему devices у alveola отозваны (services.devices).
-# Secret создаёт install.sh.
-secrets:
-  devicePublisher: alveola-device-publisher
+# Публикаторы отношений tenants.outbox и devices.outbox (R2.5.6) — у
+# сервисов tenant и devices (publisher.enabled их чартов).

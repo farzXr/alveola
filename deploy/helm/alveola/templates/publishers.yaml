@@ -17,7 +17,7 @@ secrets.publisher). Только у них есть код записи в дв�
 запросов, и новая версия начинает публиковать при выкате нового слота.
 */ -}}
 {{- $root := . }}
-{{- if .Values.publishers.enabled }}
+{{- if and .Values.app.enabled .Values.publishers.enabled }}
 {{- range $kind := list "tenant" "device" }}
 {{- $name := printf "%s-%s-outbox-publisher" (include "alveola.fullname" $root) $kind }}
 ---

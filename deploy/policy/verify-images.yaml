@@ -53,12 +53,15 @@ spec:
   # ниже оставляет его вне проверки, как до R2.5.3. monitoring-rules и devices
   # — сервисы Monitoring & Rules и Device Runtime (R2.5.4); брокер EMQX в
   # devices — сторонний образ, условие с префиксом реестра его не касается.
+  # tenant, identity, platform-admin и scheduler — сервисы R2.5.6 (gateway —
+  # POLICY_NAMESPACE); Keycloak и Permify в identity — сторонние образы.
   matchConstraints:
     namespaceSelector:
       matchExpressions:
         - key: kubernetes.io/metadata.name
           operator: In
-          values: ["${POLICY_NAMESPACE}", "notifications", "telemetry", "monitoring-rules", "devices"]
+          values: ["${POLICY_NAMESPACE}", "notifications", "telemetry", "monitoring-rules", "devices",
+                   "tenant", "identity", "platform-admin", "scheduler"]
     resourceRules:
       - apiGroups: [""]
         apiVersions: [v1]

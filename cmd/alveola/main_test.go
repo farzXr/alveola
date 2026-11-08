@@ -82,3 +82,17 @@ func TestRun_WebPushKeys(t *testing.T) {
 	require.NoError(t, err)
 	require.Error(t, run(t.Context(), []string{"webpush"}, &bytes.Buffer{}))
 }
+
+// R2.5.6: модули tenant, identity, admin и планировщик работают в монолите
+// только в процессе — любое значение выделенного сервиса ядра отклоняет
+// запуск serve, остальные выделенные сервисы — нет.
+func TestCoreDetached(t *testing.T) {
+	t.Parallel()
+	for _, s := range []config.Services{
+		{Tenant: "tenant:8090"}, {Identity: "identity:8090"}, {Admin: "admin:8090"}, {Scheduler: true},
+	} {
+		assert.True(t, coreDetached(s), "%+v", s)
+	}
+	assert.False(t, coreDetached(config.Services{Devices: "devices:8090", Monitoring: "monitoring:8090",
+		Notifications: "notification:8090", TelemetryIngestion: true}))
+}

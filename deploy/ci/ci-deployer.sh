@@ -233,7 +233,8 @@ metadata:
 rules:
   - apiGroups: [argoproj.io]
     resources: [applications]
-    resourceNames: [alveola, notification, telemetry-ingestion, telemetry-aggregation, monitoring, device-runtime, devices]
+    resourceNames: [alveola, notification, telemetry-ingestion, telemetry-aggregation, monitoring, device-runtime, devices,
+      tenant, identity, admin, scheduler, gateway]
     verbs: [get, watch, patch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

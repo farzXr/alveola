@@ -112,6 +112,53 @@ SELECT format(
     :'devices_password')
 \gexec
 
+-- Пользователи сервисов R2.5.6: права выдают миграции 2079909–2079913.
+-- alveola_tenant — процесс сервиса tenant (Tenant Management) — только схема tenants (2079909_tenant_service_user.sql).
+SELECT 'CREATE ROLE alveola_tenant'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_tenant')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_tenant WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'tenant_password')
+\gexec
+-- alveola_identity — процесс сервиса identity (Identity & Access) — только схема profiles (2079910_identity_service_user.sql).
+SELECT 'CREATE ROLE alveola_identity'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_identity')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_identity WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'identity_password')
+\gexec
+-- alveola_admin — процесс сервиса admin (Platform Admin) — только схема audit (2079911_admin_service_user.sql).
+SELECT 'CREATE ROLE alveola_admin'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_admin')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_admin WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'admin_password')
+\gexec
+-- alveola_scheduler — процесс планировщика — только схема scheduler и роли заданий (2079912_scheduler_service_user.sql).
+SELECT 'CREATE ROLE alveola_scheduler'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_scheduler')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_scheduler WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'scheduler_password')
+\gexec
+-- alveola_gateway — процесс Gateway (BFF) — без схемы, только журнал доставок подписок (2079913_gateway_service_user.sql).
+SELECT 'CREATE ROLE alveola_gateway'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_gateway')
+\gexec
+SELECT format(
+    'ALTER ROLE alveola_gateway WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE '
+    'NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD %L',
+    :'gateway_password')
+\gexec
+
 -- Одна база на все контексты, схема на контекст (06-data-contracts.md,
 -- раздел 4.2). CREATE DATABASE нельзя выполнить внутри транзакции и
 -- через DO, поэтому тоже \gexec.

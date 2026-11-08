@@ -122,8 +122,10 @@ if [[ "${OBS_REUSE:-}" != "1" ]]; then
     # lost»); повторный запуск безопасен (секреты не перезаписываются,
     # выпуски обновляются).
     # Ключ вебхука сводки состояния install.sh копирует из Secret
-    # приложения (gateway/alveola-app); получатели дежурных — приёмник
-    # уведомлений источника запросов (R2.6.2).
+    # приложения (gateway/alveola-app); получатели дежурных и сводки
+    # состояния — приёмник уведомлений источника запросов (R2.6.2): с R2.5.6
+    # сводку ведёт сервис admin, которого на стенде нет, — его адрес
+    # заменяет OBS_STATUS_WEBHOOK_URL.
     kubectl -n gateway create secret generic alveola-app \
         --from-literal=ALVEOLA_STATUS__WEBHOOK_TOKEN=obs-test-token --dry-run=client -o yaml \
         | kubectl apply -f - >&2
@@ -134,6 +136,7 @@ if [[ "${OBS_REUSE:-}" != "1" ]]; then
             OBS_S3_LOGS_BUCKET=alveola-logs-test OBS_S3_TRACES_BUCKET=alveola-traces-test \
             OBS_S3_ACCESS_KEY_ID=obs-test OBS_S3_SECRET_ACCESS_KEY=obs-test-secret \
             OBS_ONCALL_CALL_URL="$hook" OBS_ONCALL_CHAT_URL="$hook" OBS_TICKETS_URL="$hook" \
+            OBS_STATUS_WEBHOOK_URL="$hook" \
             VALUES_OVERLAY_DIR="$ROOT/test/observability/values" HELM_TIMEOUT=15m \
             bash "$ROOT/deploy/observability/install.sh" >&2; then
             break

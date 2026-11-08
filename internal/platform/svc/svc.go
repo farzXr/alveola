@@ -29,6 +29,16 @@ type App struct {
 	Ops     *httpx.Server
 	GRPC    *grpcx.Server
 	Workers []Worker
+	// Listeners — слушатели клиентов кроме gRPC (R2.5.6: клиентский API и
+	// консоль поддержки Gateway): останавливаются вместе с gRPC, до
+	// служебного слушателя.
+	Listeners []Listener
+}
+
+// Listener — слушатель клиентов: принимает запросы до отмены ctx, затем
+// дожидается запросов в полёте (httpx.Server).
+type Listener interface {
+	Serve(ctx context.Context) error
 }
 
 // NewOps — служебный слушатель сервиса: зонды и метрики (http.ops_addr).
@@ -64,8 +74,9 @@ func NewOpsWith(cfg config.Config, tel *otel.Telemetry, health *httpx.Health, ro
 // Run выполняет сервис до отмены ctx или до отказа любого компонента.
 //
 // Порядок остановки тот же, что у монолита: снимается готовность (и
-// сервис здоровья gRPC), обработчики дорабатывают, gRPC-сервер дожидается
-// вызовов в полёте, служебный слушатель останавливается последним.
+// сервис здоровья gRPC), обработчики дорабатывают, gRPC-сервер и
+// слушатели клиентов дожидаются вызовов в полёте, служебный слушатель
+// останавливается последним.
 //
 // Готовность — только после того, как слушатель gRPC занял порт: иначе
 // зонд отвечал бы 200 раньше, чем сервис принимает вызовы, а при отказе
@@ -88,8 +99,13 @@ func (a *App) Run(ctx context.Context) error {
 		g.Go(func() error { return w.Run(gctx) })
 	}
 
+	business, bctx := errgroup.WithContext(gctx)
+	business.Go(func() error { return a.GRPC.Serve(bctx) })
+	for _, l := range a.Listeners {
+		business.Go(func() error { return l.Serve(bctx) })
+	}
 	g.Go(func() error {
-		err := a.GRPC.Serve(gctx)
+		err := business.Wait()
 		stopOps()
 		return err
 	})

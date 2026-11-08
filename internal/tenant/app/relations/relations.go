@@ -124,7 +124,7 @@ func (c *Check) Run(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	pending, err := outbox.PendingKeys(ctx, c.pool, Outbox, outbox.KindRelation)
+	pending, err := outbox.PendingKeys(ctx, c.pool, Outbox, outbox.KindRelation, pg.RoleTenantsPublisher)
 	if err != nil {
 		return 0, err
 	}

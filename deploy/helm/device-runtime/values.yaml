@@ -80,14 +80,15 @@ config:
 openbao:
   enabled: false
 
-# Вызывающие — Gateway и планировщик монолита. Waypoint пространства имён
+# Вызывающие — сервисы gateway и scheduler (R2.5.6). Waypoint пространства имён
 # devices создаёт этот чарт: брокер EMQX вне сетки. За тем же waypoint —
 # сервис devices (R2.5.5, deploy/helm/devices): его поды и вызывающие —
 # backends и backendCallersFrom.
 mesh:
   enabled: true
   callers:
-    - cluster.local/ns/gateway/sa/alveola
+    - cluster.local/ns/gateway/sa/gateway
+    - cluster.local/ns/scheduler/sa/scheduler
   waypoint:
     create: true
     replicas: 2
@@ -110,6 +111,13 @@ mesh:
       - podSelector:
           matchLabels:
             app.kubernetes.io/name: device-runtime
+      # Tenant Management (R2.5.6): устройства площадки перед её удалением.
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: tenant
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: tenant
 
 # Вебхук присутствия брокера (R1.2.5) на служебном порту: EMQX вне сетки
 # (istio.io/dataplane-mode: none), открытый текст только от его подов.
@@ -126,7 +134,13 @@ networkPolicy:
           kubernetes.io/metadata.name: gateway
       podSelector:
         matchLabels:
-          app.kubernetes.io/name: alveola
+          app.kubernetes.io/name: gateway
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: scheduler
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: scheduler
   metricsFrom:
     - namespaceSelector:
         matchLabels:

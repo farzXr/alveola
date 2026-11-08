@@ -193,6 +193,12 @@ NS_TELEMETRY=telemetry
 # Сервис Monitoring & Rules (R2.5.4) — своё пространство имён; Device Runtime
 # — в devices рядом с брокером.
 NS_MONITORING=monitoring-rules
+# Сервисы R2.5.6: Tenant Management, Platform Admin и планировщик — свои
+# пространства имён; Identity & Access — в identity рядом с Keycloak,
+# Gateway — в gateway.
+NS_TENANT=tenant
+NS_ADMIN=platform-admin
+NS_SCHEDULER=scheduler
 # Очередь уведомлений (R2.4.1, решение Р-12): RabbitMQ Cluster Operator —
 # кластер alveola-rabbitmq, Messaging Topology Operator — обменники,
 # очереди, пользователь и права (deploy/staging/rabbitmq*.yaml); второму
@@ -236,15 +242,24 @@ EOF
 # (managed.roles); Keycloak получает копию своего (keycloak-db) в identity.
 ns_of() {
     case "$1" in
-        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-pg-ingestion|alveola-pg-monitoring|alveola-pg-runtime|alveola-pg-devices|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
+        alveola-pg-owner|alveola-pg-app|alveola-pg-notifications|alveola-pg-ingestion|alveola-pg-monitoring|alveola-pg-runtime|alveola-pg-devices|alveola-pg-tenant|alveola-pg-identity|alveola-pg-admin|alveola-pg-scheduler|alveola-pg-gateway|alveola-ch|redis|keycloak-db|step-ca-db|permify-db|backup-s3|backup-config)
             echo "$NS_DATA" ;;
-        # Secret сервисов Device Runtime (R2.5.4) и devices (R2.5.5).
-        emqx|emqx-config|device-runtime-env|device-runtime-kafka|devices-env|devices-kafka|devices-provisioner)
+        # Secret сервисов Device Runtime (R2.5.4) и devices (R2.5.5), его
+        # публикатора отношений (R2.5.6).
+        emqx|emqx-config|device-runtime-env|device-runtime-kafka|devices-env|devices-kafka|devices-provisioner|devices-publisher)
             echo "$NS_DEVICES" ;;
+        # Secret сервисов R2.5.6: tenant (и его публикатора отношений), admin,
+        # scheduler; identity и gateway — в списках своих пространств имён.
+        tenant-env|tenant-publisher|tenant-kafka)
+            echo "$NS_TENANT" ;;
+        admin-env|admin-kafka)
+            echo "$NS_ADMIN" ;;
+        scheduler-env|scheduler-kafka)
+            echo "$NS_SCHEDULER" ;;
         # Secret сервиса Monitoring & Rules (R2.5.4).
         monitoring-env|monitoring-kafka)
             echo "$NS_MONITORING" ;;
-        keycloak-admin|keycloak-clients|permify|smtp|keycloak-realms|keycloak-theme)
+        keycloak-admin|keycloak-clients|permify|smtp|keycloak-realms|keycloak-theme|identity-env|identity-kafka)
             echo "$NS_IDENTITY" ;;
         step-ca|step-ca-config|step-ca-templates|openbao-unseal)
             echo "$NS_PLATFORM" ;;
@@ -252,7 +267,7 @@ ns_of() {
         # читает его из своего пространства имён (device-endpoint.yaml).
         server-ca)
             echo cert-manager ;;
-        alveola-app|alveola-migrate|alveola-publisher|alveola-device-publisher|alveola-kafka|step-ca-provisioner|load-staging|registry-pull|firmware-signing-keys|flagd-flags|device-pki)
+        alveola-app|alveola-migrate|alveola-publisher|alveola-kafka|step-ca-provisioner|load-staging|registry-pull|firmware-signing-keys|flagd-flags|device-pki|gateway-env|gateway-kafka)
             echo "$NS_GATEWAY" ;;
         # Пользователь приложения в RabbitMQ (R2.4.1): Secret читает
         # Messaging Topology Operator (User, importCredentialsSecret).
@@ -536,6 +551,12 @@ bao_in policy write alveola-app - >/dev/null <<'HCL'
 path "alveola-keys/data/*" { capabilities = ["create", "read"] }
 path "alveola-keys/metadata/*" { capabilities = ["list", "read", "delete"] }
 HCL
+# Сервисы tenant и identity (R2.5.6): создание и чтение ключей организаций
+# и перечень версий; стирание (уничтожение ключей) — только у admin.
+bao_in policy write alveola-tenant-keys - >/dev/null <<'HCL'
+path "alveola-keys/data/*" { capabilities = ["create", "read"] }
+path "alveola-keys/metadata/*" { capabilities = ["list", "read"] }
+HCL
 bao_in policy write snapshot - >/dev/null <<'HCL'
 path "sys/storage/raft/snapshot" { capabilities = ["read"] }
 HCL
@@ -546,11 +567,22 @@ bao_q write auth/kubernetes/role/alveola-app bound_service_account_names=alveola
 bao_q write auth/kubernetes/role/alveola-notification bound_service_account_names=notification \
     bound_service_account_namespaces="$NS_NOTIFICATIONS" audience=openbao token_policies=alveola-app \
     token_ttl=1h token_max_ttl=24h >/dev/null
+# Сервисы R2.5.6: своя учётная запись у каждого; уничтожение ключей
+# организации (FR-47a) — у Platform Admin (политика alveola-app).
+bao_q write auth/kubernetes/role/alveola-tenant bound_service_account_names=tenant \
+    bound_service_account_namespaces="$NS_TENANT" audience=openbao token_policies=alveola-tenant-keys \
+    token_ttl=1h token_max_ttl=24h >/dev/null
+bao_q write auth/kubernetes/role/alveola-identity bound_service_account_names=identity \
+    bound_service_account_namespaces="$NS_IDENTITY" audience=openbao token_policies=alveola-tenant-keys \
+    token_ttl=1h token_max_ttl=24h >/dev/null
+bao_q write auth/kubernetes/role/alveola-admin bound_service_account_names=admin \
+    bound_service_account_namespaces="$NS_ADMIN" audience=openbao token_policies=alveola-app \
+    token_ttl=1h token_max_ttl=24h >/dev/null
 bao_q write auth/kubernetes/role/snapshot bound_service_account_names=openbao-snapshot \
     bound_service_account_namespaces="$NS_PLATFORM" audience=openbao token_policies=snapshot \
     token_ttl=10m token_max_ttl=10m >/dev/null
 ESO_NAMESPACES=("$NS_GATEWAY" "$NS_DATA" "$NS_DEVICES" "$NS_IDENTITY" "$NS_PLATFORM" "$NS_NOTIFICATIONS" "$NS_TELEMETRY"
-    "$NS_MONITORING" cert-manager)
+    "$NS_MONITORING" "$NS_TENANT" "$NS_ADMIN" "$NS_SCHEDULER" cert-manager)
 for ns in "${ESO_NAMESPACES[@]}"; do
     printf 'path "alveola/data/%s/*" { capabilities = ["read"] }\n' "$ns" | bao_in policy write "eso-$ns" - >/dev/null
     bao_q write "auth/kubernetes/role/eso-$ns" bound_service_account_names=openbao-secrets \
@@ -734,6 +766,14 @@ if ! secret_exists alveola-pg-devices; then
     put_secret alveola-pg-devices --type=kubernetes.io/basic-auth \
         --from-literal=username=alveola_devices --from-literal=password="$(rand)"
 fi
+# Пользователи сервисов R2.5.6 (postgres.yaml, managed.roles).
+for svc in tenant identity admin scheduler gateway; do
+    if ! secret_exists "alveola-pg-$svc"; then
+        log "секрет alveola-pg-$svc"
+        put_secret "alveola-pg-$svc" --type=kubernetes.io/basic-auth \
+            --from-literal=username="alveola_$svc" --from-literal=password="$(rand)"
+    fi
+done
 if ! secret_exists alveola-ch; then
     log "секрет alveola-ch"
     put_secret alveola-ch --from-literal=password="$(rand)"
@@ -1003,6 +1043,58 @@ if ! secret_exists devices-env; then
         --from-literal=ALVEOLA_OBJECTSTORE__ACCESS_KEY="$(secret_value alveola-app ALVEOLA_OBJECTSTORE__ACCESS_KEY)" \
         --from-literal=ALVEOLA_OBJECTSTORE__SECRET_KEY="$(secret_value alveola-app ALVEOLA_OBJECTSTORE__SECRET_KEY)"
 fi
+# Сервисы R2.5.6: свой пользователь базы у каждого и только нужные ключи
+# приложения (копии значений alveola-app). tenant — ключ имитовставки
+# (адреса учётных записей); identity — секрет сервисной учётной записи
+# Keycloak alveola-admin; admin — ключ вебхука Alertmanager (тот же, что
+# у alveola-app: его копию держит observability/alveola-status-webhook);
+# scheduler — ключ app движка (удаление отношений организации) и ключ
+# бакета архивов выгрузки; gateway — Redis (сессии, предел частоты), ключ
+# app движка, секреты клиентов alveola-bff и alveola-support и ключ бакета
+# (ссылки на архивы).
+svc_dsn() { echo "postgres://alveola_$1:$(secret_value "alveola-pg-$1" password)@${pg_host}:5432/alveola?sslmode=require"; }
+if ! secret_exists tenant-env; then
+    log "секрет tenant-env"
+    put_secret tenant-env \
+        --from-literal=ALVEOLA_PG__DSN="$(svc_dsn tenant)" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_CRYPTO__HMAC_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__HMAC_KEY)"
+fi
+if ! secret_exists identity-env; then
+    log "секрет identity-env"
+    put_secret identity-env \
+        --from-literal=ALVEOLA_PG__DSN="$(svc_dsn identity)" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_KEYCLOAK_ADMIN__CLIENT_SECRET="$(secret_value keycloak-clients admin)"
+fi
+if ! secret_exists admin-env; then
+    log "секрет admin-env"
+    put_secret admin-env \
+        --from-literal=ALVEOLA_PG__DSN="$(svc_dsn admin)" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)"
+fi
+ensure_key admin-env ALVEOLA_STATUS__WEBHOOK_TOKEN "$(secret_value alveola-app ALVEOLA_STATUS__WEBHOOK_TOKEN)"
+if ! secret_exists scheduler-env; then
+    log "секрет scheduler-env"
+    put_secret scheduler-env \
+        --from-literal=ALVEOLA_PG__DSN="$(svc_dsn scheduler)" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify app-key)" \
+        --from-literal=ALVEOLA_OBJECTSTORE__ACCESS_KEY="$(secret_value alveola-app ALVEOLA_OBJECTSTORE__ACCESS_KEY)" \
+        --from-literal=ALVEOLA_OBJECTSTORE__SECRET_KEY="$(secret_value alveola-app ALVEOLA_OBJECTSTORE__SECRET_KEY)"
+fi
+if ! secret_exists gateway-env; then
+    log "секрет gateway-env"
+    put_secret gateway-env \
+        --from-literal=ALVEOLA_PG__DSN="$(svc_dsn gateway)" \
+        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+        --from-literal=ALVEOLA_REDIS__PASSWORD="$(secret_value redis password)" \
+        --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify app-key)" \
+        --from-literal=ALVEOLA_OIDC__CLIENT_SECRET="$(secret_value keycloak-clients bff)" \
+        --from-literal=ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET="$(secret_value keycloak-clients support)" \
+        --from-literal=ALVEOLA_OBJECTSTORE__ACCESS_KEY="$(secret_value alveola-app ALVEOLA_OBJECTSTORE__ACCESS_KEY)" \
+        --from-literal=ALVEOLA_OBJECTSTORE__SECRET_KEY="$(secret_value alveola-app ALVEOLA_OBJECTSTORE__SECRET_KEY)"
+fi
 # Публикаторы отношений движка авторизации (R1.3.2): свой секрет с ключом
 # publisher Permify — секрет приложения alveola-app им не выдаётся. Мастер-ключ
 # — очередь неразобранных (дефектные записи отношений); секрет клиента BFF —
@@ -1015,18 +1107,19 @@ if ! secret_exists alveola-publisher; then
         --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)" \
         --from-literal=ALVEOLA_OIDC__CLIENT_SECRET="$(secret_value keycloak-clients bff)"
 fi
-# Публикатор devices.outbox при выделенных модулях устройств (R2.5.5,
-# secrets.devicePublisher чарта): те же ключи, база — пользователем сервиса
-# devices.
-if ! secret_exists alveola-device-publisher; then
-    log "секрет alveola-device-publisher"
-    devices_pw="$(secret_value alveola-pg-devices password)"
-    put_secret alveola-device-publisher \
-        --from-literal=ALVEOLA_PG__DSN="postgres://alveola_devices:${devices_pw}@${pg_host}:5432/alveola?sslmode=require" \
-        --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
-        --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)" \
-        --from-literal=ALVEOLA_OIDC__CLIENT_SECRET="$(secret_value keycloak-clients bff)"
-fi
+# Публикаторы tenants.outbox и devices.outbox у сервисов tenant и devices
+# (R2.5.6, publisher чартов): база — пользователем сервиса, ключ publisher
+# движка и мастер-ключ; секретов клиентов OIDC их конфигурации не нужно.
+# Прежний alveola-device-publisher (R2.5.5) не используется.
+for svc in tenant devices; do
+    if ! secret_exists "$svc-publisher"; then
+        log "секрет $svc-publisher"
+        put_secret "$svc-publisher" \
+            --from-literal=ALVEOLA_PG__DSN="$(svc_dsn "$svc")" \
+            --from-literal=ALVEOLA_CRYPTO__MASTER_KEY="$(secret_value alveola-app ALVEOLA_CRYPTO__MASTER_KEY)" \
+            --from-literal=ALVEOLA_PERMIFY__TOKEN="$(secret_value permify publisher-key)"
+    fi
+done
 # Задача миграций получает тот же config чарта, что и serve (R0.3.9), а с
 # адресом возврата BFF (oidc.redirect_url) проверка конфигурации требует
 # и секрет клиента: без него alveola migrate отказывает при загрузке
@@ -1037,7 +1130,6 @@ ensure_key alveola-migrate ALVEOLA_OIDC__CLIENT_SECRET "$(secret_value keycloak-
 # публикаторов отношений тоже. Запускать до выката образа R1.4.1.
 ensure_key alveola-migrate ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
 ensure_key alveola-publisher ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
-ensure_key alveola-device-publisher ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET "$(secret_value keycloak-clients support)"
 # Ключи задачи миграций (R0.10.8): миграция 0100803 переносит адреса
 # учётных записей в шифротекст ключом организации и имитовставку — теми же
 # ключами, что у приложения (копии значений alveola-app).
@@ -1351,6 +1443,21 @@ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_devices') THEN
         CREATE ROLE alveola_devices NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
     END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_tenant') THEN
+        CREATE ROLE alveola_tenant NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_identity') THEN
+        CREATE ROLE alveola_identity NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_admin') THEN
+        CREATE ROLE alveola_admin NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_scheduler') THEN
+        CREATE ROLE alveola_scheduler NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'alveola_gateway') THEN
+        CREATE ROLE alveola_gateway NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT;
+    END IF;
 END
 $$;
 GRANT CONNECT ON DATABASE alveola TO alveola_notifications;
@@ -1358,6 +1465,11 @@ GRANT CONNECT ON DATABASE alveola TO alveola_ingestion;
 GRANT CONNECT ON DATABASE alveola TO alveola_monitoring;
 GRANT CONNECT ON DATABASE alveola TO alveola_runtime;
 GRANT CONNECT ON DATABASE alveola TO alveola_devices;
+GRANT CONNECT ON DATABASE alveola TO alveola_tenant;
+GRANT CONNECT ON DATABASE alveola TO alveola_identity;
+GRANT CONNECT ON DATABASE alveola TO alveola_admin;
+GRANT CONNECT ON DATABASE alveola TO alveola_scheduler;
+GRANT CONNECT ON DATABASE alveola TO alveola_gateway;
 SQL
 fi
 
@@ -1436,7 +1548,8 @@ if [[ "$BACKUP_ENV" == "staging" ]]; then
     argocd_render "$ROOT/deploy/argocd/staging/application.yaml" "$tag" | kubectl apply -f -
     # Сервисы (R2.5.1) — свои приложения со своим тегом: выпускаются
     # независимо от монолита.
-    for svc in notification telemetry-ingestion telemetry-aggregation monitoring device-runtime devices; do
+    for svc in notification telemetry-ingestion telemetry-aggregation monitoring device-runtime devices \
+        tenant identity admin scheduler gateway; do
         tag="$(kubectl -n argocd get application "$svc" \
             -o 'jsonpath={.spec.source.helm.parameters[?(@.name=="image.tag")].value}' 2>/dev/null || true)"
         tag="${ARGOCD_IMAGE_TAG:-$tag}"
@@ -1510,6 +1623,15 @@ kubectl -n "$(ns_of devices-kafka)" create secret generic devices-kafka \
     --from-literal=device-registry="$(kubectl -n "$NS_TELEMETRY" get secret device-registry -o 'jsonpath={.data.password}' | base64 -d)" \
     --from-literal=device-provisioning="$(kubectl -n "$NS_TELEMETRY" get secret device-provisioning -o 'jsonpath={.data.password}' | base64 -d)" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+# Сервисы R2.5.6: CA и пароль только своего принципала.
+log "секреты tenant-kafka, identity-kafka, admin-kafka, scheduler-kafka и gateway-kafka: CA кластера Kafka и пароли принципалов"
+for pair in tenant:tenant-management identity:identity admin:admin scheduler:scheduler gateway:gateway; do
+    svc="${pair%%:*}" user="${pair#*:}"
+    kubectl -n "$(ns_of "$svc-kafka")" create secret generic "$svc-kafka" \
+        --from-literal=ca.crt="$cluster_ca" \
+        --from-literal="$user=$(kubectl -n "$NS_TELEMETRY" get secret "$user" -o 'jsonpath={.data.password}' | base64 -d)" \
+        --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+done
 # Реестр схем (R2.2.3): перезапуск при смене его конфигурации и CA
 # кластера Kafka — клиент Kafka читает CA только при запуске, а install.sh
 # повторяют после продления CA (выше). Хеш — в аннотации шаблона пода, как

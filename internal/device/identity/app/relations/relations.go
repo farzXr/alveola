@@ -93,7 +93,7 @@ func (c *Check) Run(ctx context.Context) (int, error) {
 				Subject: relation.Subject{Type: string(authz.ResourceSite), ID: p.SiteID.String()}})
 		}
 	}
-	pending, err := outbox.PendingKeys(ctx, c.pool, Outbox, outbox.KindRelation)
+	pending, err := outbox.PendingKeys(ctx, c.pool, Outbox, outbox.KindRelation, pg.RoleDevicesPublisher)
 	if err != nil {
 		return 0, err
 	}

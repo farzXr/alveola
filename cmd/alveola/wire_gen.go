@@ -513,7 +513,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 	}
 	keyDestruction := newKeyDestruction(pool, clock, store)
 	activityLog := newActivityLogPort(activityService)
-	schedulerSources := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity, keyDestruction, activityLog)
+	v3 := newSchedulerSources(tenant, deviceRegistry, monitoringRules, notifications, telemetryAggregation, deviceRuntime, identity, keyDestruction, activityLog)
 	exportBucket, err := newExportBucket(cfg, telemetry)
 	if err != nil {
 		cleanup10()
@@ -528,7 +528,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	schedulerJobs, err := newSchedulerJobs(cfg, pool, eventBus, schedulerSources, exportBucket, clock, telemetry)
+	schedulerJobs, err := newSchedulerJobs(cfg, pool, eventBus, v3, exportBucket, clock, telemetry)
 	if err != nil {
 		cleanup10()
 		cleanup9()
@@ -543,7 +543,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		return nil, nil, err
 	}
 	boundDevices := newBoundDevices(pool, devicesClient)
-	v3, err := newDeviceRuntime(cfg, pool, eventBus, universalClient, redisStatusStore, commandsService, boundDevices, clock, telemetry)
+	v4, err := newDeviceRuntime(cfg, pool, eventBus, universalClient, redisStatusStore, commandsService, boundDevices, clock, telemetry)
 	if err != nil {
 		cleanup10()
 		cleanup9()
@@ -617,7 +617,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	v4, err := newDeviceServer(cfg, telemetry, problemWriter, limiter, v2)
+	v5, err := newDeviceServer(cfg, telemetry, problemWriter, limiter, v2)
 	if err != nil {
 		cleanup10()
 		cleanup9()
@@ -646,7 +646,7 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		cleanup()
 		return nil, nil, err
 	}
-	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, v2, v3, platformHealth)
+	opsServer := newOpsServer(cfg, telemetry, health, problemWriter, handler, v2, v4, platformHealth)
 	app := &App{
 		Logger:              logger,
 		Health:              health,
@@ -672,10 +672,10 @@ func InitializeApp(ctx context.Context, cfg config.Config) (*App, func(), error)
 		NotificationJobs:    v,
 		SchedulerJobs:       schedulerJobs,
 		Recovery:            recoveryService,
-		Runtime:             v3,
+		Runtime:             v4,
 		Public:              publicServer,
 		Support:             supportServer,
-		Device:              v4,
+		Device:              v5,
 		Provisioning:        v2,
 		GRPC:                grpcServer,
 		Ops:                 opsServer,

@@ -8,7 +8,7 @@
 весь парк сразу. Нужен провайдер CRD Traefik
 (deploy/staging/traefik-values.yaml).
 */ -}}
-{{- if .Values.provisioning.enabled }}
+{{- if and .Values.app.enabled .Values.provisioning.enabled }}
 apiVersion: traefik.io/v1alpha1
 kind: ServersTransportTCP
 metadata:

@@ -18,6 +18,9 @@ import (
 	"alveola/internal/device/identity/app/interval"
 	"alveola/internal/device/identity/app/relations"
 	"alveola/internal/device/identity/app/tenantstatus"
+	"alveola/internal/platform/authz/permify"
+	"alveola/internal/platform/authz/permify/graph"
+	"alveola/internal/platform/authz/permify/relpub"
 	"alveola/internal/platform/authz/relation"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -123,3 +126,15 @@ func TenantStatus(pool *pg.Pool, bus Bus) (*devicebus.TenantStatus, error) {
 // Bound — привязанные устройства всех организаций для засева индекса
 // обхода Device Runtime (R2.5.5, И-8 у владельца схемы).
 func Bound(pool *pg.Pool) *bound.Service { return bound.New(pool, devicerepo.NewDeviceRepo()) }
+
+// RelationPublisher — публикатор отношений devices.outbox (R1.3.2): тип
+// device, аренда записей ролью И-23, сверка реестра с движком (R1.3.4).
+// Запускают devices outbox-publisher (R2.5.6) и alveola outbox-publisher
+// device.
+var RelationPublisher = relpub.Spec{
+	Table: Outbox, Entities: []string{permify.TypeDevice}, Role: pg.RoleDevicesPublisher,
+	Check: func(pool *pg.Pool, g *graph.Reader, w *relation.Writer, logger *slog.Logger) outbox.Check {
+		c := relations.New(pool, devicerepo.NewDeviceRepo(), g, w, logger)
+		return outbox.Check{Name: relations.CheckName, Run: c.Run}
+	},
+}

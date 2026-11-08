@@ -36,7 +36,7 @@ type Repository interface {
 	// UserIDs — пользователи с профилем в организации контекста.
 	UserIDs(ctx context.Context, tx pgx.Tx) ([]uuid.UUID, error)
 	// DeleteTenant удаляет профили организации контекста (роль
-	// alveola_data_eraser, И-13) и возвращает их число.
+	// alveola_profiles_eraser, И-26) и возвращает их число.
 	DeleteTenant(ctx context.Context, tx pgx.Tx) (int64, error)
 	// Anonymize затирает почту и имя профиля userID организации контекста
 	// (R1.5.5); нет профиля — успех.
@@ -107,8 +107,8 @@ func (s *Service) DeleteByTenant(ctx context.Context, req port.DeleteByTenantReq
 		}
 		out.DeletedIdpUsers++
 	}
-	// И-13 tenant-isolation.md: удаление данных организации по заявке.
-	err = s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) error {
+	// И-26 tenant-isolation.md: удаление профилей организации по заявке.
+	err = s.pool.InSystemTenantTx(ctx, pg.RoleProfilesEraser, req.TenantID, func(tx pgx.Tx) error {
 		n, err := s.repo.DeleteTenant(ctx, tx)
 		out.DeletedProfiles = int32(n) // #nosec G115 -- профилей организации — единицы и десятки
 		return err

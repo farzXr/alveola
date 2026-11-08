@@ -63,10 +63,10 @@ type Repository interface {
 	// ожидание удаления (статус, срок удаления, окончание пробного периода).
 	ScheduleTenantDeletion(ctx context.Context, tx pgx.Tx, t domain.Tenant) error
 	// PurgeSites удаляет роли на площадках и площадки организации
-	// контекста (роль alveola_data_eraser, И-13).
+	// контекста (роль alveola_tenants_eraser, И-25).
 	PurgeSites(ctx context.Context, tx pgx.Tx) (int64, error)
 	// PurgeOrganization удаляет приглашения, участников (с ролями на
-	// площадках) и строку организации контекста (И-13).
+	// площадках) и строку организации контекста (И-25).
 	PurgeOrganization(ctx context.Context, tx pgx.Tx) (int64, error)
 	// AnonymizeRequesters обезличивает заявителей заявок организации
 	// контекста (рабочая роль).
@@ -146,8 +146,8 @@ func (s *Service) PurgeTenantData(ctx context.Context, req port.PurgeTenantDataR
 		return port.PurgeTenantDataResponse{}, apperr.New(apperr.Invalid, "tenant: не задана организация")
 	}
 	var n int64
-	// И-13 tenant-isolation.md: удаление данных организации по заявке.
-	err := s.pool.InSystemTenantTx(ctx, pg.RoleDataEraser, req.TenantID, func(tx pgx.Tx) (err error) {
+	// И-25 tenant-isolation.md: удаление данных организации по заявке.
+	err := s.pool.InSystemTenantTx(ctx, pg.RoleTenantsEraser, req.TenantID, func(tx pgx.Tx) (err error) {
 		switch req.Part {
 		case port.PurgeSites:
 			n, err = s.repo.PurgeSites(ctx, tx)

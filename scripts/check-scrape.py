@@ -74,12 +74,21 @@ SOURCES = (
 # Цели заданий: как поды выглядят в кластере. external — адрес вне подов, только
 # исходящее по порту.
 TARGETS = {
-    "alveola": {
-        "namespace": "gateway", "port": 9090, "port_name": "ops",
-        "labels": {"app.kubernetes.io/name": "alveola", "app.kubernetes.io/instance": "alveola"},
-        "annotations": {"prometheus.io/scrape": "true"},
-    },
-    # Выделенные сервисы (R2.5.2–R2.5.5): одно задание, цель на сервис.
+    # Точка входа api.<домен>: монолит (prod) и сервис gateway (R2.5.6).
+    "alveola": [
+        {
+            "namespace": "gateway", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "alveola", "app.kubernetes.io/instance": "alveola"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "gateway", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "gateway", "app.kubernetes.io/instance": "gateway"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+    ],
+    # Выделенные сервисы (R2.5.2–R2.5.6): одно задание, цель на сервис и на
+    # публикатор отношений сервиса.
     "alveola-services": [
         {
             "namespace": "notifications", "port": 9090, "port_name": "ops",
@@ -111,6 +120,36 @@ TARGETS = {
         {
             "namespace": "devices", "port": 9090, "port_name": "ops",
             "labels": {"app.kubernetes.io/name": "devices", "app.kubernetes.io/instance": "devices"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "devices", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "devices-outbox-publisher", "app.kubernetes.io/instance": "devices"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "tenant", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "tenant", "app.kubernetes.io/instance": "tenant"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "tenant", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "tenant-outbox-publisher", "app.kubernetes.io/instance": "tenant"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "identity", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "identity", "app.kubernetes.io/instance": "identity"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "platform-admin", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "admin", "app.kubernetes.io/instance": "admin"},
+            "annotations": {"prometheus.io/scrape": "true"},
+        },
+        {
+            "namespace": "scheduler", "port": 9090, "port_name": "ops",
+            "labels": {"app.kubernetes.io/name": "scheduler", "app.kubernetes.io/instance": "scheduler"},
             "annotations": {"prometheus.io/scrape": "true"},
         },
     ],

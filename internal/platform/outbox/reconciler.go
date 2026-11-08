@@ -134,14 +134,16 @@ func (r *Reconciler) Run(ctx context.Context) error {
 // неопубликованные записи вида kind. Сверка пропускает такие ключи:
 // расхождение по ним — ещё не доставленное изменение, а не дефект, и его
 // исправление дублировало бы запись, уже стоящую в очереди. Под ролью
-// публикатора: рабочая роль исходящую таблицу не читает.
-func PendingKeys(ctx context.Context, pool *pg.Pool, t Table, kind Kind) (map[string]bool, error) {
+// публикатора таблицы role (И-3 или своя роль публикатора сервиса, R2.5.x):
+// рабочая роль исходящую таблицу не читает.
+func PendingKeys(ctx context.Context, pool *pg.Pool, t Table, kind Kind, role pg.SystemRole) (map[string]bool, error) {
 	if err := t.validate(); err != nil {
 		return nil, err
 	}
 	keys := map[string]bool{}
-	// И-3 tenant-isolation.md: чтение неопубликованных записей сверкой.
-	err := pool.InSystemTx(ctx, pg.RoleOutboxPublisher, func(tx pgx.Tx) error {
+	// И-3 (И-23, И-24) tenant-isolation.md: чтение неопубликованных записей
+	// сверкой.
+	err := pool.InSystemTx(ctx, role, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT DISTINCT relation_key FROM `+t.ident()+` WHERE published_at IS NULL AND kind = $1`, string(kind))
 		if err != nil {

@@ -1,6 +1,6 @@
 dependencies:
 - name: alveola-service
   repository: file://../alveola-service
-  version: 1.4.0
-digest: sha256:6ab2729bd8d776625fd1b551bf22fd2fdab52770ed6efd35bd4cff89725b8897
-generated: "2026-11-08T07:54:04.212533+03:00"
+  version: 1.5.0
+digest: sha256:3b0ca7fd700c1462dcc4f6649ae91d8e02c11cc289d89d3738c4d8119a40de85
+generated: "2026-11-08T10:50:06.276712+03:00"

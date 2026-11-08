@@ -39,6 +39,12 @@
 #                         Secret alveola-oncall при первом запуске; без них
 #                         Secret не создаётся (предупреждение), смена — как
 #                         у observability-s3
+#   OBS_STATUS_WEBHOOK_URL
+#                         адрес вебхука сводки состояния вместо адреса
+#                         сервиса admin в deploy/monitoring/alertmanager/
+#                         alveola.yaml (R2.5.6): prod, пока сводку ведёт
+#                         монолит, —
+#                         http://alveola.gateway.svc:9090/alertmanager/webhook
 #   GRAFANA_ADMIN_PASSWORD
 #                         пароль администратора Grafana при первом запуске
 #                         (по умолчанию — случайный; Secret grafana-admin)
@@ -154,11 +160,16 @@ kubectl -n "$NS" create configmap alveola-dashboards \
 
 # Маршруты Alertmanager — файл deploy/monitoring/alertmanager/alveola.yaml
 # целиком (его проверяет make lint-alerts), значением alertmanager.config.
+# OBS_STATUS_WEBHOOK_URL заменяет адрес вебхука сводки состояния.
+status_url="http://admin.platform-admin.svc:9090/alertmanager/webhook"
 {
     echo "alertmanager:"
     echo "  config:"
-    sed 's/^/    /' "$ROOT/deploy/monitoring/alertmanager/alveola.yaml"
+    sed -e "s|${status_url}|${OBS_STATUS_WEBHOOK_URL:-$status_url}|" -e 's/^/    /' \
+        "$ROOT/deploy/monitoring/alertmanager/alveola.yaml"
 } >"$WORK/alertmanager.yaml"
+grep -q -- "- url: ${OBS_STATUS_WEBHOOK_URL:-$status_url}\$" "$WORK/alertmanager.yaml" \
+    || { echo "адрес вебхука сводки состояния не найден в alveola.yaml" >&2; exit 1; }
 
 # Срок хранения журналов — фрагмент deploy/monitoring/loki/retention.yaml
 # (ключи compactor и limits_config) в loki.* значений чарта.

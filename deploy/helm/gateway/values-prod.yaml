@@ -1,0 +1,10 @@
+# prod: до переключения точки входа api.alveola.ru клиентский API обслуживает
+# монолит (deploy/helm/alveola, values-prod.yaml); ingress.enabled здесь
+# включается вместе с ingress.enabled: false у монолита.
+config:
+  app:
+    env: prod
+  http:
+    # Сеть подов кластера Selectel: X-Forwarded-For — только от подов
+    # Traefik.
+    trusted_proxies: ["10.10.0.0/16"]

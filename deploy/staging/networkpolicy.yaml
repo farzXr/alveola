@@ -491,7 +491,8 @@ spec:
 ---
 # Keycloak (R0.4.1): вход пользователей и выдача токенов — через
 # Ingress-контроллер; административный API (keycloak_admin.base_url,
-# R0.4.3) — от подов приложения напрямую.
+# R0.4.3) — от подов приложения напрямую, с R2.5.6 — от сервиса identity
+# (монолит — prod до выката сервисов).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -510,6 +511,9 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: alveola
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: identity
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: traefik
@@ -554,7 +558,8 @@ spec:
 ---
 # waypoint identity (mesh.yaml): вход — от подов приложения на HBONE
 # 15008; выход — DNS, поды движка (HBONE) и istiod (конфигурация xDS,
-# 15012).
+# 15012). С R2.5.6 за ним же сервис identity (deploy/helm/identity,
+# waypoint.create: false): его вызывающие и выход к его подам.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -581,6 +586,33 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: notification
+        # Сервисы R2.5.6: gateway (проверки прав, контракт Identity),
+        # scheduler (удаление отношений, стирание профилей), публикаторы
+        # отношений tenant и devices (запись).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: scheduler
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: scheduler
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tenant
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tenant-outbox-publisher
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devices-outbox-publisher
       ports:
         - port: 15008
   egress:
@@ -600,6 +632,13 @@ spec:
               app.kubernetes.io/name: permify
       ports:
         - port: 3476
+        - port: 15008
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: identity
+      ports:
+        - port: 8090
         - port: 15008
     - to:
         - namespaceSelector:
@@ -953,6 +992,25 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: notification
+        # Сервисы tenant, identity и admin (R2.5.6).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tenant
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tenant
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: identity
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-admin
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: admin
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: external-secrets
@@ -1216,13 +1274,48 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: device-runtime
-        # Сервис devices (R2.5.5).
+        # Сервис devices (R2.5.5) и его публикатор отношений (R2.5.6).
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: devices
           podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [devices, devices-outbox-publisher]
+        # Сервисы R2.5.6 и публикатор отношений tenant.
+        - namespaceSelector:
             matchLabels:
-              app.kubernetes.io/name: devices
+              kubernetes.io/metadata.name: tenant
+          podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [tenant, tenant-outbox-publisher]
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: identity
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-admin
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: admin
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: scheduler
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: scheduler
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
         # Реплики между собой (prod: instances > 1).
         - podSelector:
             matchLabels:
@@ -1413,6 +1506,13 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: devices
+        # Сервис gateway (R2.5.6): сессии BFF и консоли, предел частоты.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
       ports:
         - port: 6379
         - port: 26379

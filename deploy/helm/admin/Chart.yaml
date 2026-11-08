@@ -1,0 +1,13 @@
+# Сервис admin — Platform Admin & Audit (R2.5.6) на шаблоне
+# deploy/helm/alveola-service.
+apiVersion: v2
+name: admin
+description: Сервис администрирования и аудита платформы Alveola (Platform Admin & Audit)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+dependencies:
+  - name: alveola-service
+    version: 1.5.0
+    repository: file://../alveola-service

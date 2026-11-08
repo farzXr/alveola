@@ -3,21 +3,17 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/redis/go-redis/v9"
 
 	"alveola/internal/admin/adapter/alertmanager"
+	adminassembly "alveola/internal/admin/adapter/assembly"
 	adminbus "alveola/internal/admin/adapter/bus"
-	adminrepo "alveola/internal/admin/adapter/repo"
-	adminapp "alveola/internal/admin/app"
 	adminactivity "alveola/internal/admin/app/activity"
-	adminhealth "alveola/internal/admin/app/health"
 	adminport "alveola/internal/admin/port"
 	identityassembly "alveola/internal/device/identity/adapter/assembly"
 	devicebus "alveola/internal/device/identity/adapter/bus"
@@ -33,32 +29,17 @@ import (
 	runtimeclient "alveola/internal/device/runtime/adapter/grpcclient"
 	"alveola/internal/device/runtime/app/commands"
 	runtimeport "alveola/internal/device/runtime/port"
+	gatewayassembly "alveola/internal/gateway/adapter/assembly"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
 	gatewaycache "alveola/internal/gateway/adapter/cache"
-	"alveola/internal/gateway/adapter/consoleui"
 	"alveola/internal/gateway/adapter/httpin"
 	"alveola/internal/gateway/adapter/httpin/problem"
-	"alveola/internal/gateway/adapter/idem"
-	"alveola/internal/gateway/adapter/oidcclient"
-	"alveola/internal/gateway/adapter/sessionstore"
-	"alveola/internal/gateway/adapter/webui"
-	gatewayonboarding "alveola/internal/gateway/app/onboarding"
-	gatewayratelimit "alveola/internal/gateway/app/ratelimit"
-	"alveola/internal/gateway/app/scope"
 	"alveola/internal/gateway/app/session"
-	"alveola/internal/gateway/app/staff"
-	"alveola/internal/gateway/app/support"
 	"alveola/internal/gateway/app/tenantctx"
+	accessassembly "alveola/internal/identity/adapter/assembly"
 	identitybus "alveola/internal/identity/adapter/bus"
 	"alveola/internal/identity/adapter/idp"
-	identityrepo "alveola/internal/identity/adapter/repo"
-	identityapp "alveola/internal/identity/app"
-	identityoffboarding "alveola/internal/identity/app/offboarding"
-	identityonboarding "alveola/internal/identity/app/onboarding"
-	identityprofiles "alveola/internal/identity/app/profiles"
 	"alveola/internal/identity/app/recovery"
-	identitysso "alveola/internal/identity/app/sso"
-	identitydomain "alveola/internal/identity/domain"
 	identityport "alveola/internal/identity/port"
 	monitoringassembly "alveola/internal/monitoring/adapter/assembly"
 	monitoringbus "alveola/internal/monitoring/adapter/bus"
@@ -84,7 +65,6 @@ import (
 	notificationport "alveola/internal/notification/port"
 	"alveola/internal/platform/authn"
 	"alveola/internal/platform/authz"
-	"alveola/internal/platform/authz/permify"
 	"alveola/internal/platform/ch"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
@@ -100,8 +80,8 @@ import (
 	"alveola/internal/platform/pg"
 	"alveola/internal/platform/ratelimit"
 	"alveola/internal/platform/redisx"
+	schedulerassembly "alveola/internal/scheduler/adapter/assembly"
 	schedulerbus "alveola/internal/scheduler/adapter/bus"
-	schedulerretention "alveola/internal/scheduler/app/retention"
 	aggregationassembly "alveola/internal/telemetry/aggregation/adapter/assembly"
 	aggregationgrpc "alveola/internal/telemetry/aggregation/adapter/grpcclient"
 	aggregationport "alveola/internal/telemetry/aggregation/port"
@@ -110,10 +90,9 @@ import (
 	ingestionbus "alveola/internal/telemetry/ingestion/adapter/bus"
 	ingestioncache "alveola/internal/telemetry/ingestion/adapter/cache"
 	"alveola/internal/telemetry/ingestion/app/validate"
+	tenantassembly "alveola/internal/tenant/adapter/assembly"
 	tenantgrpc "alveola/internal/tenant/adapter/grpcin"
-	tenantjobs "alveola/internal/tenant/adapter/jobs"
 	tenantapp "alveola/internal/tenant/app"
-	tenantdomain "alveola/internal/tenant/domain"
 	tenantport "alveola/internal/tenant/port"
 )
 
@@ -178,17 +157,7 @@ func newProblemWriter(logger *slog.Logger) httpx.ProblemWriter { return problem.
 // маршруты операций при регистрации (httpin.Register, R0.3.7) — после
 // журнала запроса и до разбора параметров.
 func apiStack(mux *http.ServeMux, cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWriter) (http.Handler, error) {
-	trusted, err := httpx.ParseTrustedProxies(cfg.HTTP.TrustedProxies)
-	if err != nil {
-		return nil, fmt.Errorf("http.trusted_proxies: %w", err)
-	}
-	return httpx.Chain(mux,
-		httpx.Recoverer(pw, tel.Logger),
-		httpx.RequestID(),
-		httpx.ClientIP(trusted),
-		httpx.Trace(mux, tel),
-		httpx.AccessLog(tel.Logger),
-	), nil
+	return gatewayassembly.APIStack(mux, cfg, tel, pw)
 }
 
 // newAuthenticator — проверка токенов OIDC областей Keycloak (R0.2.13).
@@ -289,40 +258,21 @@ func newRedis(cfg config.Config, health *httpx.Health) (redis.UniversalClient, f
 	return c, func() { _ = c.Close() } //nolint:errcheck // закрытие при остановке процесса
 }
 
-// newTenantModule — модуль tenant процесса serve (R0.4.3): публикатор
-// исходящей таблицы tenants.outbox регистрируется в шине — события
-// регистрации организации (tenant.member.changed) и запросы писем
-// приглашения (notifications.requested, R0.4.7) передаёт она. Токены
-// приглашений запечатываются ключом платформы. Занятое устройствами и
-// правилами для отчёта об использовании (R0.4.12, R0.7.1) — у Device
-// Identity и Monitoring & Rules через их порты (экземпляры без привязки
-// по коду и без создания правил: оба сами зависят от модуля tenant,
-// newDeviceBinding и newMonitoringRules). Адреса участников и
-// приглашений — шифротекстом ключом организации и имитовставкой с ключом
-// crypto.hmac_key (FR-28c, R0.10.8).
+// newTenantModule — модуль tenant процесса serve (tenantassembly.Module):
+// публикатор tenants.outbox — шины; устройства и правила площадок — порты
+// Device Identity и Monitoring & Rules (экземпляры без привязки по коду и
+// без создания правил: оба сами зависят от модуля tenant, newDeviceBinding
+// и newMonitoringRules).
 func newTenantModule(cfg config.Config, pool *pg.Pool, bus EventBus, cipher *crypto.Cipher, keys *crypto.TenantKeys,
 	devices DeviceLookup, rules RuleRegistry, clk clock.Clock, logger *slog.Logger) (*tenantapp.Service, error) {
-	events, err := bus.Publisher(tenantsOutbox)
-	if err != nil {
-		return nil, err
-	}
-	mac, err := crypto.MACFromConfig(cfg.Crypto)
-	if err != nil {
-		return nil, err
-	}
-	emails := crypto.NewField(keys, mac, tenantdomain.AccountEmailField)
-	return newTenantService(pool, events, cipher, emails, devices.DeviceRegistry, rules.MonitoringRules, clk, logger)
+	return tenantassembly.Module(cfg, pool, bus, cipher, keys, devices.DeviceRegistry, rules.MonitoringRules, clk, logger)
 }
 
-// newTenantJobs — очередь заданий модуля tenant в схеме tenants (R0.4.4):
-// периодическое окончание пробного периода (FR-42). Задание ставит лидер
-// очереди — одна реплика из всех.
+// newTenantJobs — очередь заданий модуля tenant в схеме tenants
+// (tenantassembly.NewJobs): окончание пробного периода.
 func newTenantJobs(pool *pg.Pool, svc *tenantapp.Service, logger *slog.Logger) (*TenantJobs, error) {
-	c, err := jobs.New(pool, jobs.Config{Schema: "tenants", Logger: logger})
+	c, err := tenantassembly.NewJobs(pool, svc, logger)
 	if err != nil {
-		return nil, err
-	}
-	if err := tenantjobs.Register(c, svc.Trials()); err != nil {
 		return nil, err
 	}
 	return &TenantJobs{c}, nil
@@ -340,15 +290,10 @@ func newDeviceTenantStatus(cfg config.Config, pool *pg.Pool, bus EventBus) (*dev
 }
 
 // newSchedulerRetention — подписка планировщика на tenant.status.changed
-// (R0.6.5): срок хранения существующих показаний приводится к сроку
-// тарифа организации (решение Р-7) через порт Telemetry Aggregation.
+// (schedulerassembly.Retention).
 func newSchedulerRetention(tenants tenantport.Tenant, telemetry aggregationport.TelemetryAggregation, bus EventBus,
 	logger *slog.Logger) (*schedulerbus.TenantStatus, error) {
-	c := schedulerbus.NewTenantStatus(schedulerretention.New(tenants, telemetry, logger))
-	if err := bus.Subscribe(c.Subscription()); err != nil {
-		return nil, err
-	}
-	return c, nil
+	return schedulerassembly.Retention(tenants, telemetry, bus, logger)
 }
 
 // newTenants — порт модуля tenant для Gateway: регистрация, состояние
@@ -368,21 +313,7 @@ func newAuthorizer(cfg config.Config, svc *tenantapp.Service, devices DeviceLook
 	if cfg.Authz.Engine != "permify" {
 		return authz.NewEmbedded(svc.RoleSource(), authz.Locators{Device: devices.Locator, Site: svc.SiteLocator()}), nil
 	}
-	client, err := permify.New(cfg.Permify, nil)
-	if err != nil {
-		return nil, err
-	}
-	engine, err := permify.NewAuthorizer(client, tel.MeterProvider)
-	if err != nil {
-		return nil, err
-	}
-	cached, err := scope.NewCached(engine, cache, tel.Logger, tel.MeterProvider)
-	if err != nil {
-		return nil, err
-	}
-	// Окно отзыва прав (R1.3.11): метки ставит подписчик tenant.member.changed.
-	cached.TrackRevocations(cache)
-	return cached, nil
+	return gatewayassembly.PermifyAuthorizer(cfg, cache, tel)
 }
 
 // newDecisionCache — кэш положительных решений о доступе в Redis
@@ -392,18 +323,16 @@ func newDecisionCache(rdb redis.UniversalClient) *gatewaycache.RedisCache {
 	return gatewaycache.New(rdb)
 }
 
-// newKeycloakAdmin — административный API управляемой области (R0.4.3):
-// один клиент (и один кэш токена сервисной учётной записи) на модуль
-// identity.
+// newKeycloakAdmin — административный API управляемой области
+// (accessassembly.Keycloak).
 func newKeycloakAdmin(cfg config.Config) (*idp.KeycloakAdmin, error) {
-	return idp.New(cfg.KeycloakAdmin, nil)
+	return accessassembly.Keycloak(cfg)
 }
 
-// newRecovery — восстановление доступа модуля identity (R0.4.5): очередь
-// запросов, цикл обработки которой запускает App.Run. После смены пароля
-// Keycloak возвращает пользователя на вход веб-клиента.
+// newRecovery — восстановление доступа модуля identity
+// (accessassembly.Recovery): цикл обработки очереди запускает App.Run.
 func newRecovery(cfg config.Config, kc *idp.KeycloakAdmin, logger *slog.Logger) *recovery.Service {
-	return recovery.New(kc, cfg.OIDC.ClientID, loginURL(cfg), logger)
+	return accessassembly.Recovery(cfg, kc, loginURL(cfg), logger)
 }
 
 // loginURL — вход веб-клиента: куда Keycloak возвращает пользователя после
@@ -412,20 +341,11 @@ func loginURL(cfg config.Config) string {
 	return strings.TrimSuffix(cfg.HTTP.PublicBaseURL, "/") + httpin.BaseURL + "/auth/login"
 }
 
-// newIdentity — порт модуля identity: профили пользователей (R0.4.3;
-// адрес — шифротекстом ключом организации, R0.10.8), восстановление
-// доступа (R0.4.5), удаление учётных записей и профилей организации через
-// административный API Keycloak (R1.5.3), федерация корпоративного
-// провайдера идентификации (R1.8.3): регистрация провайдера организации в
-// управляемом realm и допуск входа по признаку corporate-sso (flagd) и
-// тарифу. Метаданные провайдера по http:// — только в dev.
+// newIdentity — порт модуля identity (accessassembly.Identity): тариф
+// для федерации — модуль tenant в процессе.
 func newIdentity(cfg config.Config, pool *pg.Pool, keys *crypto.TenantKeys, rec *recovery.Service, kc *idp.KeycloakAdmin,
 	tenants tenantport.Tenant, features flags.Flags, clk clock.Clock, logger *slog.Logger) identityport.Identity {
-	federation := identitysso.New(identitysso.Deps{
-		Pool: pool, Repo: identityrepo.NewSSORepo(), Broker: kc, Flags: features, Tenants: tenants, Clock: clk,
-		Logger: logger, PublicBaseURL: cfg.HTTP.PublicBaseURL, AllowHTTPMetadata: cfg.App.Env == "dev",
-	})
-	return identityapp.New(pool, identityrepo.NewProfileRepo(), profileEmails(keys), rec, kc, clk).WithSSO(federation)
+	return accessassembly.Identity(cfg, pool, keys, rec, kc, tenants, features, clk, logger)
 }
 
 // newFlags — признаки функциональности по организации (flagd через
@@ -434,28 +354,11 @@ func newFlags(ctx context.Context, cfg config.Config) (flags.Flags, error) {
 	return flags.New(ctx, cfg.Flags)
 }
 
-// profileEmails — поле адреса профиля (FR-28c, R0.10.8): только
-// шифротекст, поиска по адресу профиля нет.
-func profileEmails(keys *crypto.TenantKeys) *crypto.Field {
-	return crypto.NewField(keys, nil, identitydomain.EmailField)
-}
-
-// newIdentityMembers — подписчик tenant.member.changed модуля identity:
-// привязка учётной записи к организации и письмо подтверждения адреса при
-// добавлении участника (R0.4.3), отключение учётной записи и
-// обезличивание профиля при исключении (R0.4.8) — через административный
-// API Keycloak. После подтверждения адреса Keycloak возвращает
-// пользователя на вход веб-клиента. Подписка регистрируется до запуска
-// шины.
+// newIdentityMembers — подписчик tenant.member.changed модуля identity
+// (accessassembly.Members).
 func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin, bus EventBus, clk clock.Clock,
 	logger *slog.Logger) (*identitybus.Members, error) {
-	onb := identityonboarding.New(kc, cfg.OIDC.ClientID, loginURL(cfg), logger)
-	off := identityoffboarding.New(kc, identityprofiles.New(pool, identityrepo.NewProfileRepo(), nil, clk), logger)
-	members := identitybus.NewMembers(onb, off)
-	if err := bus.Subscribe(members.Subscription()); err != nil {
-		return nil, err
-	}
-	return members, nil
+	return accessassembly.Members(cfg, pool, kc, bus, loginURL(cfg), clk, logger)
 }
 
 // newGatewayMembers — подписчик tenant.member.changed Gateway (R0.4.8):
@@ -466,27 +369,14 @@ func newIdentityMembers(cfg config.Config, pool *pg.Pool, kc *idp.KeycloakAdmin,
 // завершать нечего.
 func newGatewayMembers(sessions *session.Manager, cache *gatewaycache.RedisCache, bus EventBus,
 	logger *slog.Logger) (*gatewaybus.Members, error) {
-	var s gatewaybus.Sessions
-	if sessions != nil {
-		s = sessions
-	}
-	members := gatewaybus.NewMembers(s, cache, logger)
-	members.TrackRevocations(cache)
-	if err := bus.Subscribe(members.Subscription()); err != nil {
-		return nil, err
-	}
-	return members, nil
+	return gatewayassembly.Members(sessions, cache, bus, logger)
 }
 
 // newGatewayBindings — подписчик device.binding.changed Gateway (R1.3.3):
 // сброс положительных решений по устройству при смене привязки и площадки
 // (10a/07, invalidateResourceRule).
 func newGatewayBindings(cache *gatewaycache.RedisCache, bus EventBus) (*gatewaybus.Bindings, error) {
-	b := gatewaybus.NewBindings(cache)
-	if err := bus.Subscribe(b.Subscription()); err != nil {
-		return nil, err
-	}
-	return b, nil
+	return gatewayassembly.Bindings(cache, bus)
 }
 
 // newSessions — менеджер сессий BFF (R0.4.2). Без oidc.redirect_url вход
@@ -495,16 +385,7 @@ func newGatewayBindings(cache *gatewaycache.RedisCache, bus EventBus) (*gatewayb
 // Access (R0.4.3).
 func newSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Cipher, a *authn.Authenticator,
 	identity identityport.Identity, clk clock.Clock, logger *slog.Logger) (*session.Manager, error) {
-	if cfg.OIDC.RedirectURL == "" {
-		return nil, nil
-	}
-	exchanger, err := oidcclient.New(cfg.OIDC, nil)
-	if err != nil {
-		return nil, err
-	}
-	profiles := gatewayonboarding.NewProfiles(identity, logger)
-	return session.NewManager(sessionstore.New(c, cipher), exchanger, a, clk, cfg.Session.TTL, logger,
-		session.WithPrincipalHook(profiles.Sync), session.WithFederation(gatewayonboarding.NewFederation(identity))), nil
+	return gatewayassembly.Sessions(cfg, c, cipher, a, identity, clk, logger)
 }
 
 // newConsoleSessions — сессии входа в консоль поддержки через BFF
@@ -517,60 +398,34 @@ func newSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Ciph
 // токен сотрудника в заголовке.
 func newConsoleSessions(cfg config.Config, c redis.UniversalClient, cipher *crypto.Cipher, a *authn.Authenticator,
 	clk clock.Clock, logger *slog.Logger) (ConsoleSessions, error) {
-	if cfg.OIDC.PlatformRedirectURL == "" {
-		return ConsoleSessions{}, nil
-	}
-	exchanger, err := oidcclient.NewConsole(cfg.OIDC, nil)
-	if err != nil {
-		return ConsoleSessions{}, err
-	}
-	return ConsoleSessions{session.NewManager(sessionstore.New(c, cipher), exchanger, a, clk, cfg.Session.TTL, logger,
-		session.WithRealm(authn.RealmPlatform))}, nil
+	m, err := gatewayassembly.ConsoleSessions(cfg, c, cipher, a, clk, logger)
+	return ConsoleSessions{m}, err
 }
 
-// newAdmin — журнал операторов (модуль admin, R1.4.2): запись ролью
-// alveola_audit_writer (только INSERT), чтение — alveola_audit_reader
-// (И-9), персональные данные — шифротекстом ключа организации; отказы
-// записи — счётчик для AL-AUDIT-FAIL (R1.7.3).
+// newAdmin — журнал операторов модуля admin (adminassembly.Admin).
 func newAdmin(pool *pg.Pool, keys *crypto.TenantKeys, tenants tenantport.Tenant, clk clock.Clock,
 	tel *otel.Telemetry) (adminport.PlatformAdmin, error) {
-	repo, err := adminrepo.NewAuditRepo(pool).WithMetrics(tel.MeterProvider)
-	if err != nil {
-		return nil, err
-	}
-	return adminapp.New(adminapp.Deps{Repo: repo, Reader: adminrepo.NewAuditReader(pool),
-		Keys: keys, Tenants: tenants, Clock: clk, Logger: tel.Logger}), nil
+	return adminassembly.Admin(pool, keys, tenants, clk, tel)
 }
 
-// newActivityLog — журнал действий внутри организации (модуль admin,
-// R2.7.1): записи — по событию activity.recorded модулей-источников, срок
-// хранения — по тарифу организации (пересчёт — по tenant.status.changed).
+// newActivityLog — журнал действий внутри организации
+// (adminassembly.ActivityLog).
 func newActivityLog(pool *pg.Pool, tenants tenantport.Tenant, clk clock.Clock, logger *slog.Logger) *adminactivity.Service {
-	return adminactivity.New(adminrepo.NewActivity(pool), tenants, clk, logger)
+	return adminassembly.ActivityLog(pool, tenants, clk, logger)
 }
 
 // newActivityLogPort — входящий порт журнала действий организации для
 // Gateway и выгрузки данных.
 func newActivityLogPort(s *adminactivity.Service) adminport.ActivityLog { return s }
 
-// newAdminActivity — подписки модуля admin на activity.recorded (запись в
-// журнал организации) и tenant.status.changed (срок хранения по тарифу).
-// Подписки регистрируются до запуска шины.
+// newAdminActivity — подписки модуля admin (adminassembly.Activity).
 func newAdminActivity(s *adminactivity.Service, bus EventBus) (*adminbus.Activity, error) {
-	c := adminbus.NewActivity(s, s)
-	for _, sub := range c.Subscriptions() {
-		if err := bus.Subscribe(sub); err != nil {
-			return nil, err
-		}
-	}
-	return c, nil
+	return adminassembly.Activity(s, bus)
 }
 
-// newPlatformHealth — сводка состояния платформы (модуль admin, R1.7.2):
-// инциденты и окна обслуживания в схеме audit, ссылка на дашборд —
-// status.dashboard_url.
+// newPlatformHealth — сводка состояния платформы (adminassembly.Health).
 func newPlatformHealth(cfg config.Config, pool *pg.Pool, clk clock.Clock) adminport.PlatformHealth {
-	return adminhealth.New(adminrepo.NewHealth(pool), clk, cfg.Status.DashboardURL)
+	return adminassembly.Health(cfg, pool, clk)
 }
 
 // newBinder — контекст организации запроса с кэшем её состояния
@@ -599,59 +454,9 @@ func newPublicServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWri
 	monitoring monitoringport.MonitoringRules, notifications notificationport.Notifications,
 	links httpin.ExportLinks, revoker httpin.CertificateRevoker, health adminport.PlatformHealth,
 	activity adminport.ActivityLog) (PublicServer, error) {
-	mux := http.NewServeMux()
-	cookies := session.NewCookies(cfg.Session)
-	bff := httpin.NewBFF(sessions, cookies, pw)
-	srv := httpin.NewServer(httpin.Deps{
-		Telemetry: telemetry, Tenants: tenants, Devices: devices, Runtime: runtime, Monitoring: monitoring,
-		Provisioning: revoker, Notifications: notifications,
-		Authz: authorizer, Sessions: sessions, Confirmer: binder, ExportLinks: links, Identity: identity,
-		Activity: activity,
-	})
-	public := bff.Public()
-	for pattern, h := range httpin.NewRecovery(identity, pw, limiter, tel.Logger).Public() {
-		public[pattern] = h
-	}
-	// Сводка состояния платформы (R1.7.2) — без аутентификации.
-	for pattern, h := range httpin.NewPlatformStatus(health, pw, tel.Logger).Public() {
-		public[pattern] = h
-	}
-	var rateLimit httpx.Middleware
-	if cfg.RateLimit.Enabled {
-		rl, err := gatewayratelimit.New(gatewayratelimit.Deps{Counter: limiter, Classify: httpin.RateClass,
-			Replicas: cfg.RateLimit.Replicas, Clock: clock.System{}, MeterProvider: tel.MeterProvider, Logger: tel.Logger})
-		if err != nil {
-			return PublicServer{}, err
-		}
-		rateLimit = rl.Middleware(pw)
-	}
-	httpin.Register(mux, srv, pw, tel.Logger, httpin.Options{
-		Auth:        session.Middleware(sessions, cookies, session.Origins(cfg), authn.Middleware(a, pw, authn.RealmClient), pw),
-		Tenant:      binder.Middleware(pw),
-		RateLimit:   rateLimit,
-		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
-		Public:      public,
-		Custom:      bff.Custom(),
-		// Консоль поддержки — только на своём слушателе (T-71); выпуск и
-		// ротация сертификата устройства — на точке входа устройств
-		// (R1.1.2, Р-9).
-		Include: func(pattern string) bool { return !httpin.IsSupport(pattern) && !httpin.IsDevice(pattern) },
-	})
-	if cfg.HTTP.WebDir != "" {
-		// Веб-клиент — с того же источника, что API и BFF (R0.10.5): всё,
-		// кроме операций /api/v1, — файлы сборки и маршруты SPA. Шаблон
-		// «GET /» наименее конкретен и операций не затеняет.
-		web := os.DirFS(cfg.HTTP.WebDir)
-		if err := webui.Check(web); err != nil {
-			return PublicServer{}, err
-		}
-		mux.Handle("GET /", webui.Handler(web, tel.Logger))
-	}
-	h, err := apiStack(mux, cfg, tel, pw)
-	if err != nil {
-		return PublicServer{}, err
-	}
-	return PublicServer{httpx.NewServer("public", cfg.HTTP.Addr, h, cfg.HTTP, tel.Logger)}, nil
+	srv, err := gatewayassembly.PublicServer(cfg, tel, pw, a, sessions, tenants, binder, authorizer, identity, rdb,
+		telemetry, devices, limiter, runtime, monitoring, notifications, links, revoker, health, activity)
+	return PublicServer{srv}, err
 }
 
 // newSupportServer — консоль поддержки (/support/**): отдельный
@@ -669,31 +474,9 @@ func newSupportServer(cfg config.Config, tel *otel.Telemetry, pw httpx.ProblemWr
 	clk clock.Clock, sessions ConsoleSessions, rdb redis.UniversalClient, tenants tenantport.Tenant,
 	audit adminport.PlatformAdmin, binder *tenantctx.Binder, devices deviceport.DeviceRegistry,
 	runtime runtimeport.DeviceRuntime) (SupportServer, error) {
-	mux := http.NewServeMux()
-	cookies := session.NewConsoleCookies(cfg.Session)
-	bff := httpin.NewBFF(sessions.Manager, cookies, pw)
-	// Блокировка организации сбрасывает кэш её состояния у клиентского API
-	// этого процесса (R1.4.3).
-	console := support.New(support.Deps{Tenants: tenants, Audit: audit, Devices: devices, Runtime: runtime,
-		TenantCache: binder, Logger: tel.Logger})
-	httpin.Register(mux, httpin.NewServer(httpin.Deps{Support: console}), pw, tel.Logger, httpin.Options{
-		// Отклонённые попытки сотрудников (нет второго фактора или роли)
-		// записываются в журнал аудита (R1.4.2).
-		Auth: staff.Middleware(a, clk, pw, staff.WithSessions(sessions.Manager, cookies, session.ConsoleOrigins(cfg)),
-			staff.WithRefusals(console.RecordRefusal)),
-		// Ключ идемпотентности сотрудника — без организации (у оператора
-		// её нет): сотрудник и ключ клиента.
-		Idempotency: idem.New(idem.NewRedisStore(rdb), pw).Middleware(),
-		Public:      bff.Public(),
-		Custom:      bff.Custom(),
-		Include:     httpin.IsConsole,
-	})
-	mux.Handle("GET /", consoleui.Handler())
-	h, err := apiStack(mux, cfg, tel, pw)
-	if err != nil {
-		return SupportServer{}, err
-	}
-	return SupportServer{httpx.NewServer("support", cfg.HTTP.SupportAddr, h, cfg.HTTP, tel.Logger)}, nil
+	srv, err := gatewayassembly.SupportServer(cfg, tel, pw, a, clk, sessions.Manager, rdb, tenants, audit, binder,
+		devices, runtime)
+	return SupportServer{srv}, err
 }
 
 // newOpsServer — зонды Kubernetes, метрики Prometheus, авторизационный
@@ -1217,7 +1000,8 @@ func newNotificationPort(cfg config.Config, pool *pg.Pool, ch *notificationchann
 // сервис, а монолит лишь клиент).
 func newGRPCServer(cfg config.Config, tenants tenantport.Tenant, devices deviceport.DeviceRegistry,
 	bound deviceport.BoundDevices, rules monitoringport.MonitoringRules, logger *slog.Logger) GRPCServer {
-	s := grpcx.NewServer(cfg.GRPC, logger, grpcx.WithoutTenant(devicegrpc.SystemMethods...))
+	system := append(append([]string{}, devicegrpc.SystemMethods...), tenantgrpc.SystemMethods...)
+	s := grpcx.NewServer(cfg.GRPC, logger, grpcx.WithoutTenant(system...))
 	tenantgrpc.New(tenants).Register(s.Registrar())
 	if !devicesRemote(cfg) {
 		devicegrpc.New(devices, bound).Register(s.Registrar())

@@ -1,0 +1,276 @@
+# Значения сервиса gateway по умолчанию (prod): клиентский API, BFF и
+# веб-клиент, консоль поддержки (R2.5.6). Состав ключей — шаблон
+# deploy/helm/alveola-service; окружения — values-staging.yaml,
+# values-prod.yaml.
+image:
+  repository: cr.selcloud.ru/alveola/gateway
+  # Версия сервиса либо SHA коммита; задаётся при выкате. latest запрещён.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: registry-pull
+
+replicas: 2
+podAntiAffinity: required
+
+# Входящего контракта gRPC нет: HTTP — порты мимо waypoint (directPorts).
+ports:
+  grpc: 0
+  ops: 9090
+
+# http (http.addr) — клиентский API, BFF и веб-клиент; вход — только от
+# Traefik (Service gateway-http, templates/ingress.yaml). support
+# (http.support_addr, R1.4.1, T-71) — консоль поддержки: наружу не
+# публикуется, вход по сети закрыт — только
+#   kubectl -n gateway port-forward svc/gateway-support 8001:8001
+directPorts:
+  - name: http
+    port: 8000
+    fromNamespaces: [traefik]
+  - name: support
+    port: 8001
+    fromNamespaces: []
+
+# Точка входа api.<домен>: включает окружение (values-staging.yaml).
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecret: ""
+  annotations: {}
+
+# Secret с ALVEOLA_*: ALVEOLA_PG__DSN (пользователь alveola_gateway),
+# ALVEOLA_CRYPTO__MASTER_KEY (сессии, тела очереди неразобранных),
+# ALVEOLA_REDIS__PASSWORD, ALVEOLA_PERMIFY__TOKEN (ключ app),
+# ALVEOLA_OIDC__CLIENT_SECRET (alveola-bff),
+# ALVEOLA_OIDC__PLATFORM_CLIENT_SECRET (alveola-support),
+# ALVEOLA_OBJECTSTORE__ACCESS_KEY и _SECRET_KEY (ссылки на архивы
+# выгрузки). Создаёт install.sh.
+secret: gateway-env
+
+# CA и пароль принципала gateway; копию создаёт install.sh.
+mounts:
+  - name: kafka
+    path: /etc/alveola/kafka
+    secret:
+      secretName: gateway-kafka
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "2"
+    memory: 1Gi
+
+# Конфигурация без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>.
+config:
+  app:
+    env: prod
+  log:
+    level: info
+    format: json
+  http:
+    addr: ":8000"
+    support_addr: ":8001"
+    public_base_url: https://api.alveola.ru
+    # Сети Ingress-контроллера, которым доверяется X-Forwarded-For.
+    trusted_proxies: []
+    # Сборка веб-клиента в образе (Dockerfile.service, стадия web).
+    web_dir: /web
+  pg:
+    max_conns: 10
+  # Статус организаций (блокировка запросов) — из Kafka, принципал gateway.
+  bus:
+    driver: kafka
+  kafka:
+    brokers: alveola-kafka-bootstrap.telemetry.svc:9093
+    ca_file: /etc/alveola/kafka/ca.crt
+    credentials_dir: /etc/alveola/kafka
+    schema_registry_url: http://schema-registry.telemetry.svc:8080
+  # Сессии BFF и предел частоты; адрес главной — у узлов Sentinel.
+  redis:
+    master_name: alveola
+    sentinel_addrs: redis.data.svc:26379
+  # Издатель токена — внешний адрес Keycloak: по нему же уходит браузер при
+  # входе (Traefik, extraDependencies окружения).
+  oidc:
+    issuer_url: https://auth.alveola.ru/realms/alveola
+    client_id: alveola-bff
+    platform_issuer_url: https://auth.alveola.ru/realms/alveola-platform
+    platform_client_id: alveola-support
+    redirect_url: https://api.alveola.ru/api/v1/auth/callback
+    # Консоль поддержки через kubectl port-forward на localhost:8001.
+    platform_redirect_url: http://localhost:8001/api/v1/auth/callback
+  # Решения о доступе — только движок прав.
+  authz:
+    engine: permify
+  permify:
+    url: http://permify.identity.svc:3476
+    tenant: t1
+  # Ссылки на архивы выгрузки (R1.5.2) — объектное хранилище Selectel.
+  objectstore:
+    endpoint: s3.ru-1.storage.selcloud.ru:443
+    region: ru-1
+  datalifecycle:
+    bucket: alveola-exports
+  # Все контексты платформы — по gRPC через waypoint их пространств имён.
+  services:
+    tenant: tenant.tenant.svc:8090
+    identity: identity.identity.svc:8090
+    admin: admin.platform-admin.svc:8090
+    devices: devices.devices.svc:8090
+    device_runtime: device-runtime.devices.svc:8090
+    monitoring: monitoring.monitoring-rules.svc:8090
+    notifications: notification.notifications.svc:8090
+    telemetry_aggregation: telemetry-aggregation.telemetry.svc:8090
+  otel:
+    endpoint: http://otel-collector.observability.svc:4317
+
+openbao:
+  enabled: false
+
+mesh:
+  enabled: true
+  callers: []
+  waypoint:
+    create: false
+
+networkPolicy:
+  enabled: true
+  callersFrom: []
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+  # Выход. mesh: true — обе стороны в сетке (HBONE 15008).
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis
+      ports:
+        - port: 6379
+        - port: 26379
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/kind: Kafka
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9093
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: schema-registry
+      ports:
+        - port: 8080
+    # Контексты платформы — через waypoint их пространств имён.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tenant
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-admin
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring-rules
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 8090
+    # Движок прав — через waypoint identity.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 3476
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+  # Документ обнаружения, ключи и обмен кода Keycloak — по внешнему имени
+  # через Traefik (в сетке, порт websecure пода — 8443); объектное
+  # хранилище Selectel — вне кластера.
+  extraDependencies:
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: 8443
+    - ports:
+        - port: 443

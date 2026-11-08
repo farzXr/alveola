@@ -1,7 +1,7 @@
 # Data Contracts — Kafka-схемы, модель данных и определение AQI
 
 **Проект:** Alveola
-**Версия документа:** 1.14
+**Версия документа:** 1.15
 **Связанные документы:** SA (`docs/SA/`), `03-srs.md`, `13a-technology-stack.md`, `docs/diagrams/09-c4-container/09b-data-messaging-observability.puml`, `docs/diagrams/11-c4-code/00-cross-cutting/tenant-isolation.md`
 
 ---
@@ -2721,3 +2721,4 @@ CO₂, температуре и влажности не существует, �
 | 1.12 | 2026-11-07. R2.5.3: `ResolveDevices` — пакетное разрешение устройств; `ExportHistory` — CSV частями и число строк. |
 | 1.13 | 2026-11-08. R2.5.4: раздел 3.7f — событие `rules.changed` и проекция правил Tenant; `ListRulesRequest.include_unassigned`. |
 | 1.14 | 2026-11-08. R2.5.5: проекция устройств Tenant `tenants.device_usage` по `device.binding.changed` (раздел 2); `DeviceRegistryService.ListBoundDevices` для засева обхода Device Runtime; `ResetClaimCodeRequest.tenant_id`. |
+| 1.15 | 2026-11-08. R2.5.6: `TenantService` — весь порт модуля по gRPC: `ReplayDeletion` (повтор удаления после восстановления копии), `UsageReport.*_limit_overridden`, `ListSitesRequest.site_scope`, `created` в ответах `Request*` (заявка уже была); `IdentityService.VerifyStepUp`, `CreateUserForInvitation` и `TenantService.CheckDeviceQuota`, `CheckUserQuota` остаются объявленными и отвечают `UNIMPLEMENTED`, как `CheckRuleQuota` (G3-3, G3-14, G3-15, G3-27). |

@@ -16,7 +16,8 @@ deploy/flagd/README.md). Чарт ConfigMap не создаёт: иначе вы
 Метка app.kubernetes.io/name — flagd, а не имя чарта: сетевая политика
 приложения выбирает поды по имени чарта и закрыла бы входящие на 8016.
 Своя политика: входящие — только от подов приложения (serve, задачи
-миграций и публикаторы) на OFREP; исходящих нет.
+миграций и публикаторы) и от flagd.clientsFrom (R2.5.6: сервис identity —
+признак corporate-sso) на OFREP; исходящих нет.
 
 Одна реплика: при её отказе признаки не вычисляются, и вход через
 корпоративный SSO отвечает 503 (а не включается и не выключается молча) до
@@ -123,6 +124,9 @@ spec:
         - podSelector:
             matchLabels:
               {{- include "alveola.selectorLabels" . | nindent 14 }}
+        {{- with .Values.flagd.clientsFrom }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       ports:
         - port: ofrep
         {{- if .Values.mesh.enabled }}

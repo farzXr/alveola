@@ -89,6 +89,21 @@ type Config struct {
 	GRPC GRPC `koanf:"grpc"`
 	// Services — адреса выделенных сервисов (R2.5.1).
 	Services Services `koanf:"services"`
+	// Leader — аренда Kubernetes Lease активной реплики планировщика
+	// (R2.5.6).
+	Leader Leader `koanf:"leader"`
+}
+
+// Leader — выбор активной реплики через Kubernetes Lease (R2.5.6, G1-77):
+// очередь заданий планировщика работает только у держателя аренды.
+// Держатель — app.instance_id (имя пода). Пустое имя аренды — без неё:
+// лидера периодических заданий выбирает river, как в процессе serve.
+type Leader struct {
+	// Lease — имя объекта coordination.k8s.io/v1 Lease.
+	Lease string `koanf:"lease" validate:"omitempty,hostname_rfc1123,max=63"`
+	// Namespace — пространство имён аренды: то же, что у пода (права на
+	// аренды — Role его пространства имён).
+	Namespace string `koanf:"namespace" validate:"required_with=Lease,omitempty,hostname_rfc1123,max=63"`
 }
 
 // GRPC — внутренний транспорт Gateway → сервисы и сервис → сервис
@@ -115,10 +130,21 @@ type Services struct {
 	// Notifications — alveola.notifications.v1.NotificationsService;
 	// вызывает монолит.
 	Notifications string `koanf:"notifications" validate:"omitempty,hostname_port"`
-	// Tenant — alveola.tenant.v1.TenantService (процесс serve до R2.5.6);
-	// вызывают выделенные сервисы, ему процесс serve на этот адрес не
-	// обращается.
+	// Tenant — alveola.tenant.v1.TenantService: сервис tenant (R2.5.6),
+	// в dev и тестах — процесс serve. Вызывают Gateway, планировщик и
+	// выделенные сервисы. Процесс serve с этим значением не запускается
+	// (модуль у него только в процессе); `alveola migrate service-access`
+	// по нему отзывает у монолита права на схему tenants.
 	Tenant string `koanf:"tenant" validate:"omitempty,hostname_port"`
+	// Identity — alveola.identity.v1.IdentityService сервиса identity
+	// (R2.5.6); вызывают Gateway и планировщик. У процесса serve — как
+	// Tenant (схема profiles).
+	Identity string `koanf:"identity" validate:"omitempty,hostname_port"`
+	// Admin — alveola.admin.v1.PlatformAdminService сервиса admin
+	// (R2.5.6): журнал операторов, журнал действий организации, сводка
+	// состояния платформы, уничтожение ключей; вызывают Gateway и
+	// планировщик. У процесса serve — как Tenant (схема audit).
+	Admin string `koanf:"admin" validate:"omitempty,hostname_port"`
 	// Devices — alveola.deviceidentity.v1.DeviceRegistryService и
 	// DeviceProvisioningService сервиса devices (R2.5.5); вызывают
 	// выделенные сервисы и процесс serve. Задан у процесса serve — модули
@@ -146,6 +172,14 @@ type Services struct {
 	// конвейер, приёмник ClickHouse и подписки модуля; авторизационный
 	// hook брокера остаётся в монолите до R2.5.5.
 	TelemetryIngestion bool `koanf:"telemetry_ingestion"`
+	// Scheduler — планировщик работает выделенным сервисом scheduler
+	// (R2.5.6). Адреса нет: входящего контракта у планировщика нет. Значение
+	// читает только `alveola migrate service-access` (права на схему
+	// scheduler), как services.tenant, services.identity и services.admin:
+	// модули tenant, identity, admin и планировщик в процессе монолита
+	// работают только целиком, и монолит с любым из этих значений не
+	// запускается (cmd/alveola, serve).
+	Scheduler bool `koanf:"scheduler"`
 }
 
 // RabbitMQ — очередь уведомлений notifications.critical и

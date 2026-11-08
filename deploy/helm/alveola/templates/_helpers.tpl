@@ -68,12 +68,14 @@ service.yaml и pdb.yaml:
   - rollout.strategy=blueGreen — слоты alveola-blue и alveola-green
     (11-cicd-and-environments.md, раздел 3.2): у каждого свой образ,
     выключенный слот — 0 реплик. Тег слота по умолчанию — image.tag.
-Элемент: name, slot, replicas, image, tag.
+Элемент: name, slot, replicas, image, tag. app.enabled: false (R2.5.6:
+контексты выделены в сервисы) — пустой список: ни Deployment, ни PDB.
 */}}
 {{- define "alveola.deployments" -}}
 {{- $root := . -}}
 {{- $strategy := .Values.rollout.strategy -}}
-{{- if eq $strategy "rolling" -}}
+{{- if not .Values.app.enabled -}}
+{{- else if eq $strategy "rolling" -}}
 - name: {{ include "alveola.fullname" . }}
   slot: ""
   replicas: {{ .Values.replicaCount }}

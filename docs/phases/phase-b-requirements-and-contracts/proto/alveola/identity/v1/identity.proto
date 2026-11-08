@@ -45,8 +45,8 @@ service IdentityService {
   // (acceptInvitation), а действия у провайдера при добавлении участника
   // выполняет подписчик tenant.member.changed (ADDED) модуля Identity.
   // Учётная запись до согласия приглашённого — персональные данные не
-  // принявшего приглашение (10g/03). Сохранён для совместимости; судьба
-  // метода решается при выделении Identity (R2.5.6).
+  // принявшего приглашение (10g/03). Сохранён объявленным для
+  // совместимости и возвращает UNIMPLEMENTED (решение R2.5.6, G3-27).
   rpc CreateUserForInvitation(CreateUserForInvitationRequest) returns (CreateUserForInvitationResponse);
 
   // Отключение учётной записи при исключении участника (FR-49).
@@ -70,8 +70,8 @@ service IdentityService {
   // Gateway по утверждениям acr/amr и auth_time проверенного токена
   // (authn.StepUpPolicy, 10g/06) — там, где принимается решение о
   // доступе; вызов отдельного сервиса был бы второй точкой решения
-  // (NFR-SEC-7). Сохранён для совместимости; судьба метода решается при
-  // выделении Identity (R2.5.6).
+  // (NFR-SEC-7). Сохранён объявленным для совместимости и возвращает
+  // UNIMPLEMENTED (решение R2.5.6, G3-3).
   rpc VerifyStepUp(VerifyStepUpRequest) returns (VerifyStepUpResponse);
 
   // Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой

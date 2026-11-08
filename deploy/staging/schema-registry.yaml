@@ -339,6 +339,37 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/name: devices
+        # Сервисы R2.5.6.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tenant
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: tenant
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: identity
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-admin
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: admin
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: scheduler
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: scheduler
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: gateway
       ports:
         - port: 8080
         - port: 15008

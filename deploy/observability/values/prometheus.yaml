@@ -98,7 +98,11 @@ extraScrapeConfigs: |
   # rollouts_pod_template_hash — хэш шаблона пода Argo Rollouts
   # (R2.5.7; 11-cicd-and-environments.md, раздел 3.2): по ней анализ
   # выката сравнивает новую версию с прежней (записи
-  # alveola:*_by_revision правил deploy/monitoring/prometheus).
+  # alveola:*_by_revision правил deploy/monitoring/prometheus). С R2.5.6
+  # клиентский API, BFF и веб-клиент обслуживает сервис gateway в том же
+  # пространстве имён: его поды — в этом задании, и up{job="alveola"} и
+  # показатели HTTP правил SLO (slo.rules) остаются показателями точки
+  # входа api.<домен>, кто бы её ни обслуживал (prod — монолит).
   - job_name: alveola
     kubernetes_sd_configs:
       - role: pod
@@ -106,7 +110,7 @@ extraScrapeConfigs: |
           names: [gateway]
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_annotation_prometheus_io_scrape, __meta_kubernetes_pod_container_port_name]
-        regex: alveola;true;ops
+        regex: (alveola|gateway);true;ops
         action: keep
       - source_labels: [__meta_kubernetes_namespace]
         target_label: namespace
@@ -114,11 +118,13 @@ extraScrapeConfigs: |
         target_label: pod
       - source_labels: [__meta_kubernetes_pod_label_rollouts_pod_template_hash]
         target_label: rollouts_pod_template_hash
-  # Выделенные сервисы (R2.5.2–R2.5.4): поды Rollout сервиса в его
+  # Выделенные сервисы (R2.5.2–R2.5.6): поды Rollout сервиса в его
   # пространстве имён. С выделением Notifications, сервисов телеметрии,
   # Monitoring & Rules и Device Runtime их показатели (доставка, конвейер
   # приёма, кэш разрешения, приёмник ClickHouse, задержка «приём → тревога»,
   # обход индекса присутствия, потребители шины) отдаёт сервис, а не монолит.
+  # R2.5.6: tenant, identity, admin, scheduler и публикаторы отношений
+  # tenant и devices (поды Deployment <сервис>-outbox-publisher).
   # Отдельное задание, а не alveola:
   # up{job="alveola"} — доступность монолита (slo.rules), target_info того
   # задания — его выпуски (releases.rules), а у сервиса своя версия.
@@ -126,10 +132,10 @@ extraScrapeConfigs: |
     kubernetes_sd_configs:
       - role: pod
         namespaces:
-          names: [notifications, telemetry, monitoring-rules, devices]
+          names: [notifications, telemetry, monitoring-rules, devices, tenant, identity, platform-admin, scheduler]
     relabel_configs:
       - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name, __meta_kubernetes_pod_annotation_prometheus_io_scrape, __meta_kubernetes_pod_container_port_name]
-        regex: (notification|telemetry-ingestion|telemetry-aggregation|monitoring|device-runtime|devices);true;ops
+        regex: (notification|telemetry-ingestion|telemetry-aggregation|monitoring|device-runtime|devices|devices-outbox-publisher|tenant|tenant-outbox-publisher|identity|admin|scheduler);true;ops
         action: keep
       - source_labels: [__meta_kubernetes_namespace]
         target_label: namespace

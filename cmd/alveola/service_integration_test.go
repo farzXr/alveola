@@ -34,9 +34,11 @@ import (
 // хватает своего пользователя базы и своего окружения.
 type notificationService struct {
 	bin, grpcAddr, opsAddr string
-	env                    []string
-	cmd                    *exec.Cmd
-	exited                 chan error
+	// args — подкоманда (публикатор отношений); пусто — serve.
+	args   []string
+	env    []string
+	cmd    *exec.Cmd
+	exited chan error
 	// logPath — журнал процесса за все запуски (start дописывает в конец).
 	logPath string
 }
@@ -57,7 +59,7 @@ func (s *notificationService) start(t *testing.T) {
 	log, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) // #nosec G304 -- путь из t.TempDir
 	require.NoError(t, err)
 	// Контекст теста отменяется раньше очистки, а остановку ведёт stop.
-	s.cmd = exec.CommandContext(context.Background(), s.bin) // #nosec G204 -- файл собран тестом
+	s.cmd = exec.CommandContext(context.Background(), s.bin, s.args...) // #nosec G204 -- файл собран тестом
 	s.cmd.Env = s.env
 	s.cmd.Stdout, s.cmd.Stderr = log, log
 	err = s.cmd.Start()

@@ -68,6 +68,7 @@ const (
 	TenantService_RequestSubjectExport_FullMethodName    = "/alveola.tenant.v1.TenantService/RequestSubjectExport"
 	TenantService_RequestSubjectDeletion_FullMethodName  = "/alveola.tenant.v1.TenantService/RequestSubjectDeletion"
 	TenantService_PurgeTenantData_FullMethodName         = "/alveola.tenant.v1.TenantService/PurgeTenantData"
+	TenantService_ReplayDeletion_FullMethodName          = "/alveola.tenant.v1.TenantService/ReplayDeletion"
 )
 
 // TenantServiceClient is the client API for TenantService service.
@@ -89,8 +90,8 @@ type TenantServiceClient interface {
 	// Устарел и не вызывается: квоту устройств считает Device Identity в
 	// транзакции привязки по пределу из GetPlanLimits (правило решения
 	// Р-11: предел отдаёт владелец тарифа, занятое считает владелец
-	// объектов). Сохранён для совместимости; судьба метода решается при
-	// выделении Tenant (R2.5.6).
+	// объектов). Сохранён объявленным для совместимости и, как
+	// CheckRuleQuota, возвращает UNIMPLEMENTED (решение R2.5.6, G3-14).
 	CheckDeviceQuota(ctx context.Context, in *CheckDeviceQuotaRequest, opts ...grpc.CallOption) (*CheckDeviceQuotaResponse, error)
 	// Устарел: квоту правил считает Monitoring & Rules (решение Р-11).
 	// Сохранён для совместимости до R2 и возвращает UNIMPLEMENTED.
@@ -98,7 +99,8 @@ type TenantServiceClient interface {
 	// Не вызывается: пользователей создаёт только Tenant Management, и
 	// квота проверяется в транзакции приглашения и приёма приглашения под
 	// консультативной блокировкой; вызов вне транзакции создания был бы
-	// советом, а не проверкой. Сохранён для совместимости (R2.5.6).
+	// советом, а не проверкой. Сохранён объявленным и возвращает
+	// UNIMPLEMENTED (решение R2.5.6, G3-15).
 	CheckUserQuota(ctx context.Context, in *CheckUserQuotaRequest, opts ...grpc.CallOption) (*CheckUserQuotaResponse, error)
 	CheckSiteQuota(ctx context.Context, in *CheckSiteQuotaRequest, opts ...grpc.CallOption) (*CheckSiteQuotaResponse, error)
 	GetUsageReport(ctx context.Context, in *GetUsageReportRequest, opts ...grpc.CallOption) (*GetUsageReportResponse, error)
@@ -205,6 +207,12 @@ type TenantServiceClient interface {
 	// заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
 	// Вызывает планировщик (шаги саги).
 	PurgeTenantData(ctx context.Context, in *PurgeTenantDataRequest, opts ...grpc.CallOption) (*PurgeTenantDataResponse, error)
+	// Повтор заявки на удаление после восстановления резервной копии
+	// (FR-47a, R1.5.4) по записи журнала уничтожений ключей: заявки в копии
+	// нет — создаётся с тем же идентификатором и сроком; есть и не исполнена
+	// — шаги начинаются заново; исполнена — новая заявка. Вызывает служебная
+	// команда планировщика data replay-deletions (R2.5.6).
+	ReplayDeletion(ctx context.Context, in *ReplayDeletionRequest, opts ...grpc.CallOption) (*ReplayDeletionResponse, error)
 }
 
 type tenantServiceClient struct {
@@ -707,6 +715,16 @@ func (c *tenantServiceClient) PurgeTenantData(ctx context.Context, in *PurgeTena
 	return out, nil
 }
 
+func (c *tenantServiceClient) ReplayDeletion(ctx context.Context, in *ReplayDeletionRequest, opts ...grpc.CallOption) (*ReplayDeletionResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReplayDeletionResponse)
+	err := c.cc.Invoke(ctx, TenantService_ReplayDeletion_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TenantServiceServer is the server API for TenantService service.
 // All implementations must embed UnimplementedTenantServiceServer
 // for forward compatibility.
@@ -726,8 +744,8 @@ type TenantServiceServer interface {
 	// Устарел и не вызывается: квоту устройств считает Device Identity в
 	// транзакции привязки по пределу из GetPlanLimits (правило решения
 	// Р-11: предел отдаёт владелец тарифа, занятое считает владелец
-	// объектов). Сохранён для совместимости; судьба метода решается при
-	// выделении Tenant (R2.5.6).
+	// объектов). Сохранён объявленным для совместимости и, как
+	// CheckRuleQuota, возвращает UNIMPLEMENTED (решение R2.5.6, G3-14).
 	CheckDeviceQuota(context.Context, *CheckDeviceQuotaRequest) (*CheckDeviceQuotaResponse, error)
 	// Устарел: квоту правил считает Monitoring & Rules (решение Р-11).
 	// Сохранён для совместимости до R2 и возвращает UNIMPLEMENTED.
@@ -735,7 +753,8 @@ type TenantServiceServer interface {
 	// Не вызывается: пользователей создаёт только Tenant Management, и
 	// квота проверяется в транзакции приглашения и приёма приглашения под
 	// консультативной блокировкой; вызов вне транзакции создания был бы
-	// советом, а не проверкой. Сохранён для совместимости (R2.5.6).
+	// советом, а не проверкой. Сохранён объявленным и возвращает
+	// UNIMPLEMENTED (решение R2.5.6, G3-15).
 	CheckUserQuota(context.Context, *CheckUserQuotaRequest) (*CheckUserQuotaResponse, error)
 	CheckSiteQuota(context.Context, *CheckSiteQuotaRequest) (*CheckSiteQuotaResponse, error)
 	GetUsageReport(context.Context, *GetUsageReportRequest) (*GetUsageReportResponse, error)
@@ -842,6 +861,12 @@ type TenantServiceServer interface {
 	// заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
 	// Вызывает планировщик (шаги саги).
 	PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error)
+	// Повтор заявки на удаление после восстановления резервной копии
+	// (FR-47a, R1.5.4) по записи журнала уничтожений ключей: заявки в копии
+	// нет — создаётся с тем же идентификатором и сроком; есть и не исполнена
+	// — шаги начинаются заново; исполнена — новая заявка. Вызывает служебная
+	// команда планировщика data replay-deletions (R2.5.6).
+	ReplayDeletion(context.Context, *ReplayDeletionRequest) (*ReplayDeletionResponse, error)
 	mustEmbedUnimplementedTenantServiceServer()
 }
 
@@ -998,6 +1023,9 @@ func (UnimplementedTenantServiceServer) RequestSubjectDeletion(context.Context, 
 }
 func (UnimplementedTenantServiceServer) PurgeTenantData(context.Context, *PurgeTenantDataRequest) (*PurgeTenantDataResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method PurgeTenantData not implemented")
+}
+func (UnimplementedTenantServiceServer) ReplayDeletion(context.Context, *ReplayDeletionRequest) (*ReplayDeletionResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReplayDeletion not implemented")
 }
 func (UnimplementedTenantServiceServer) mustEmbedUnimplementedTenantServiceServer() {}
 func (UnimplementedTenantServiceServer) testEmbeddedByValue()                       {}
@@ -1902,6 +1930,24 @@ func _TenantService_PurgeTenantData_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantService_ReplayDeletion_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReplayDeletionRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantServiceServer).ReplayDeletion(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantService_ReplayDeletion_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantServiceServer).ReplayDeletion(ctx, req.(*ReplayDeletionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TenantService_ServiceDesc is the grpc.ServiceDesc for TenantService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -2104,6 +2150,10 @@ var TenantService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "PurgeTenantData",
 			Handler:    _TenantService_PurgeTenantData_Handler,
+		},
+		{
+			MethodName: "ReplayDeletion",
+			Handler:    _TenantService_ReplayDeletion_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

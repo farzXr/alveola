@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"strings"
 
+	gatewayassembly "alveola/internal/gateway/adapter/assembly"
 	gatewaybus "alveola/internal/gateway/adapter/bus"
 	"alveola/internal/gateway/app/tenantctx"
 	"alveola/internal/platform/clock"
@@ -98,9 +99,5 @@ func kafkaConsumerPrincipal(consumer string) (string, bool) {
 // newGatewayTenantStatus — сброс процессного кэша состояния организации
 // на каждой реплике по tenant.status.changed (EN-R2.2b, R2.2.2).
 func newGatewayTenantStatus(binder *tenantctx.Binder, bus EventBus) (*gatewaybus.TenantStatus, error) {
-	s := gatewaybus.NewTenantStatus(binder)
-	if err := bus.Subscribe(s.Subscription()); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return gatewayassembly.TenantStatus(binder, bus)
 }

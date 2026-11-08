@@ -18,6 +18,14 @@ image:
 imagePullSecrets:
   - name: registry-pull
 
+# Процесс serve, его Service, PDB, Ingress и публикаторы отношений
+# (R2.5.6). false — все контексты выделены в сервисы (staging,
+# values-staging.yaml): чарт оставляет задачу миграций (схемы, права
+# пользователей сервисов, схема движка прав, реестр схем) и flagd. dev и CI
+# (deploy/compose, test/) — монолит целиком, true.
+app:
+  enabled: true
+
 # Две реплики монолита (14-pricing-model.md, раздел 8.1; R0.3.9): отказ
 # одной не останавливает приём и оценку правил.
 replicaCount: 2
@@ -78,6 +86,15 @@ flagd:
   enabled: true
   image: ghcr.io/open-feature/flagd:v0.16.3
   flagsConfigMap: flagd-flags
+  # Клиенты OFREP из других пространств имён (R2.5.6) — правила
+  # NetworkPolicyPeer: сервис identity (признак corporate-sso).
+  clientsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: identity
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: identity
   resources:
     requests:
       cpu: 10m

@@ -1,0 +1,32 @@
+# Окружение staging (R2.5.6). Выкат — приложение ArgoCD gateway
+# (deploy/argocd/staging/gateway.yaml). Точка входа api.staging.alveola.ru —
+# с монолита (deploy/helm/alveola, ingress.enabled: false): тот же Traefik,
+# тот же сертификат.
+podAntiAffinity: preferred
+
+ingress:
+  enabled: true
+  className: traefik
+  host: api.staging.alveola.ru
+  tlsSecret: alveola-api-tls
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+
+config:
+  app:
+    env: staging
+  log:
+    level: debug
+  http:
+    public_base_url: https://api.staging.alveola.ru
+    # Сеть подов кластера Selectel: X-Forwarded-For — только от подов
+    # Traefik.
+    trusted_proxies: ["10.10.0.0/16"]
+  oidc:
+    issuer_url: https://auth.staging.alveola.ru/realms/alveola
+    platform_issuer_url: https://auth.staging.alveola.ru/realms/alveola-platform
+    redirect_url: https://api.staging.alveola.ru/api/v1/auth/callback
+  datalifecycle:
+    bucket: alveola-exports-staging

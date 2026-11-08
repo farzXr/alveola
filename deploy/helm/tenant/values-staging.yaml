@@ -1,0 +1,16 @@
+# Окружение staging (R2.5.6). Выкат — приложение ArgoCD tenant
+# (deploy/argocd/staging/tenant.yaml).
+podAntiAffinity: preferred
+
+config:
+  app:
+    env: staging
+  log:
+    level: debug
+
+publisher:
+  config:
+    app:
+      env: staging
+    log:
+      level: debug

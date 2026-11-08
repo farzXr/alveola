@@ -43,10 +43,10 @@ config:
     addr: clickhouse-alveola.data.svc:9000
     database: telemetry
     user: alveola
-  # Tenant — в монолите до R2.5.6; Monitoring & Rules и Device Identity —
-  # свои сервисы (R2.5.4, R2.5.5).
+  # Tenant Management, Monitoring & Rules и Device Identity — свои сервисы
+  # (R2.5.6, R2.5.4, R2.5.5).
   services:
-    tenant: alveola.gateway.svc:8090
+    tenant: tenant.tenant.svc:8090
     devices: devices.devices.svc:8090
     monitoring: monitoring.monitoring-rules.svc:8090
   otel:
@@ -55,12 +55,13 @@ config:
 openbao:
   enabled: false
 
-# Вызывающие — Gateway и планировщик монолита. Waypoint пространства имён
+# Вызывающие — сервисы gateway и scheduler (R2.5.6). Waypoint пространства имён
 # telemetry создаёт этот чарт: у конвейера приёма контракта нет.
 mesh:
   enabled: true
   callers:
-    - cluster.local/ns/gateway/sa/alveola
+    - cluster.local/ns/gateway/sa/gateway
+    - cluster.local/ns/scheduler/sa/scheduler
   waypoint:
     create: true
     replicas: 2
@@ -74,7 +75,13 @@ networkPolicy:
           kubernetes.io/metadata.name: gateway
       podSelector:
         matchLabels:
-          app.kubernetes.io/name: alveola
+          app.kubernetes.io/name: gateway
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: scheduler
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: scheduler
   metricsFrom:
     - namespaceSelector:
         matchLabels:
@@ -90,14 +97,15 @@ networkPolicy:
               clickhouse.altinity.com/chi: alveola
       ports:
         - port: 9000
+    # Tenant Management (R2.5.6) — через waypoint пространства имён tenant.
     - mesh: true
       to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: gateway
+              kubernetes.io/metadata.name: tenant
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: alveola
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 8090
     # Device Identity — сервис devices через waypoint пространства имён

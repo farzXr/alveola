@@ -17,6 +17,9 @@
 //	devices version    напечатать версию сборки
 //	devices device …   служебные операции над реестром (как alveola device)
 //	devices firmware … обновление прошивки (как alveola firmware)
+//	devices outbox-publisher  публикатор отношений devices.outbox (R2.5.6):
+//	                   отдельный Deployment образа сервиса со своей учётной
+//	                   записью и ключом Permify
 //
 // device и firmware при выделенном модуле запускаются в поде сервиса
 // (kubectl exec, бинарный файл /service): у монолита прав на схему devices
@@ -33,9 +36,11 @@ import (
 	"os/signal"
 	"syscall"
 
+	identityassembly "alveola/internal/device/identity/adapter/assembly"
 	devicecli "alveola/internal/device/identity/adapter/cli"
 	provisioningassembly "alveola/internal/device/provisioning/adapter/assembly"
 	firmwarecli "alveola/internal/device/provisioning/adapter/cli"
+	"alveola/internal/platform/authz/permify/relpub"
 	"alveola/internal/platform/clock"
 	"alveola/internal/platform/config"
 	"alveola/internal/platform/pg"
@@ -73,6 +78,15 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 		return deviceCmd(ctx, args[1:], stdout)
 	case "firmware":
 		return firmwareCmd(ctx, args[1:], stdout)
+	case "outbox-publisher":
+		if len(args) != 1 {
+			return fmt.Errorf("outbox-publisher: лишние аргументы %q", args[1:])
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return err
+		}
+		return relpub.Run(ctx, cfg, identityassembly.RelationPublisher, version)
 	default:
 		return fmt.Errorf("неизвестная подкоманда %q", cmd)
 	}

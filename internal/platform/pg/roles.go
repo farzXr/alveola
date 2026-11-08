@@ -11,7 +11,9 @@ package pg
 // 2079903_ingestion_service_user.sql, И-18 и И-19 —
 // 2079905_rules_service_user.sql, И-20 и И-21 —
 // 2079906_runtime_service_user.sql, И-22 и И-23 —
-// 2079908_devices_service_user.sql);
+// 2079908_devices_service_user.sql, И-24 и И-25 —
+// 2079909_tenant_service_user.sql, И-26 —
+// 2079910_identity_service_user.sql);
 // пользователь alveola входит в них без наследования (WITH INHERIT FALSE,
 // SET TRUE).
 type SystemRole string
@@ -97,9 +99,21 @@ const (
 	// публикатором шины выделенного сервиса devices и публикатором
 	// отношений устройств (R2.5.5).
 	RoleDevicesPublisher SystemRole = "alveola_devices_publisher"
+	// RoleTenantsPublisher — И-24: аренда и отметка записей tenants.outbox
+	// публикатором шины выделенного сервиса tenant и публикатором
+	// отношений организаций (R2.5.6). Общая И-3 сервису не выдаётся: её
+	// политики открывают и чужие исходящие таблицы.
+	RoleTenantsPublisher SystemRole = "alveola_tenants_publisher"
+	// RoleTenantsEraser — И-25: удаление данных организации в схеме
+	// tenants по заявке (R2.5.6); таблицы схемы переходят к ней от И-13.
+	RoleTenantsEraser SystemRole = "alveola_tenants_eraser"
+	// RoleProfilesEraser — И-26: удаление профилей и настроек входа
+	// организации в схеме profiles (R2.5.6); таблицы схемы переходят к ней
+	// от И-13.
+	RoleProfilesEraser SystemRole = "alveola_profiles_eraser"
 )
 
-// SystemRoles — все роли реестра в порядке строк И-1…И-23.
+// SystemRoles — все роли реестра в порядке строк И-1…И-26.
 var SystemRoles = []SystemRole{
 	RoleBinder,
 	RolePlatformAdmin,
@@ -124,6 +138,9 @@ var SystemRoles = []SystemRole{
 	RoleRuntimeEraser,
 	RoleRuntimeSeeder,
 	RoleDevicesPublisher,
+	RoleTenantsPublisher,
+	RoleTenantsEraser,
+	RoleProfilesEraser,
 }
 
 // AppRole — рабочая роль приложения; ей адресованы политики
@@ -151,6 +168,20 @@ const RuntimeUser = "alveola_runtime"
 // Identity и Device Provisioning, права только на схему devices (группа
 // alveola_svc_devices) и роли модулей устройств.
 const DevicesUser = "alveola_devices"
+
+// Пользователи входа сервисов R2.5.6: права только на свою схему (группы
+// alveola_svc_tenants, alveola_svc_profiles, alveola_svc_audit,
+// alveola_svc_scheduler); у Gateway схемы нет — только журнал доставок
+// своих подписок (alveola_svc_gateway).
+const (
+	TenantUser    = "alveola_tenant"
+	IdentityUser  = "alveola_identity"
+	AdminUser     = "alveola_admin"
+	SchedulerUser = "alveola_scheduler"
+	GatewayUser   = "alveola_gateway"
+	// GatewayGroup — группа прав Gateway: адресат политики журнала доставок.
+	GatewayGroup = "alveola_svc_gateway"
+)
 
 func (r SystemRole) valid() bool {
 	for _, known := range SystemRoles {

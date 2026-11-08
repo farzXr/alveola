@@ -111,7 +111,25 @@ var registry = []registryRow{
 	{ID: "И-22", Role: pg.RoleRuntimeSeeder, Tables: []string{"runtime.device_commands"}, Check: checkRuntimeSeeder},
 	{ID: "И-23", Role: pg.RoleDevicesPublisher, Tables: []string{"devices.outbox"},
 		Check: servicePublisherCheck("И-23", pg.RoleDevicesPublisher, "devices.outbox")},
+	// Сервисы tenant и identity (R2.5.6): публикатор tenants.outbox,
+	// удаление данных организации в схемах tenants и profiles.
+	{ID: "И-24", Role: pg.RoleTenantsPublisher, Tables: []string{"tenants.outbox"},
+		Check: servicePublisherCheck("И-24", pg.RoleTenantsPublisher, "tenants.outbox")},
+	{ID: "И-25", Role: pg.RoleTenantsEraser, Tables: tenantsEraserTables,
+		Check: schemaEraserCheck("И-25", pg.RoleTenantsEraser, tenantsEraserTables)},
+	{ID: "И-26", Role: pg.RoleProfilesEraser, Tables: profilesEraserTables,
+		Check: schemaEraserCheck("И-26", pg.RoleProfilesEraser, profilesEraserTables)},
 }
+
+// tenantsEraserTables — таблицы строки И-25 в порядке удаления, как у
+// задания удаления данных (repo.DataRequestRepo): роли на площадках — до
+// площадок и участников.
+var tenantsEraserTables = []string{
+	"tenants.invitations", "tenants.user_site_roles", "tenants.sites", "tenants.users", "tenants.tenants",
+}
+
+// profilesEraserTables — таблицы строки И-26.
+var profilesEraserTables = []string{"profiles.sso_configs", "profiles.profiles"}
 
 // rulesEraserTables — таблицы строки И-19.
 var rulesEraserTables = []string{"rules.rules", "rules.alerts", "rules.rule_eval_state", "rules.device_sites"}
@@ -126,10 +144,11 @@ var notificationsEraserTables = []string{
 }
 
 // eraserTables — таблицы строки И-13. Таблицы схем выделенных сервисов —
-// у их ролей (И-16, И-19, И-21); исходящие таблицы остаются здесь.
+// у их ролей (И-16, И-19, И-21, И-25, И-26); исходящие таблицы, очередь
+// неразобранных и журнал действий организации — задания планировщика —
+// остаются здесь.
 var eraserTables = []string{
-	"tenants.tenants", "tenants.users", "tenants.invitations", "tenants.sites", "tenants.user_site_roles",
-	"profiles.profiles", "profiles.sso_configs", "platform.failed_messages", "audit.activity_log",
+	"platform.failed_messages", "audit.activity_log",
 	"tenants.outbox", "devices.outbox", "rules.outbox", "ingestion.outbox", "runtime.outbox", "testkit.outbox",
 }
 
@@ -390,6 +409,7 @@ var serviceOutboxes = map[string]struct {
 	"rules.outbox":     {pg.RulesGroup, pg.RoleRulesPublisher},
 	"runtime.outbox":   {pg.RuntimeGroup, pg.RoleRuntimePublisher},
 	"devices.outbox":   {pg.DevicesGroup, pg.RoleDevicesPublisher},
+	"tenants.outbox":   {pg.TenantsGroup, pg.RoleTenantsPublisher},
 }
 
 // ownPolicies — политики образца для таблицы модуля. У выделенного сервиса
@@ -464,7 +484,6 @@ func servicePublisherCheck(id string, role pg.SystemRole, table string) func(t *
 				stmts = append(stmts, `SELECT id FROM `+other)
 			}
 		}
-		stmts = append(stmts, `SELECT id FROM tenants.outbox`)
 		for _, stmt := range stmts {
 			// И-17, И-18, И-20 tenant-isolation.md: операция за пределами
 			// прав публикатора.
@@ -500,6 +519,21 @@ func schemaEraserCheck(id string, role pg.SystemRole, tables []string) func(t *t
 				assert.NoError(t, err)
 			})
 		}
+		if slices.Contains(tables, "tenants.user_site_roles") {
+			// Ролей на площадках в общей фикстуре нет: роль владельца на
+			// площадке в каждой организации — здесь.
+			grants := []uuid.UUID{uuid.New(), uuid.New()}
+			for i, tn := range []testkit.Tenant{a, b} {
+				_, err := e.admin.Exec(ctx, `
+					INSERT INTO tenants.user_site_roles (grant_id, tenant_id, user_id, site_id, role, granted_by_user_id, granted_at)
+					VALUES ($1, $2, $3, $4, 'ADMIN', $3, now())`, grants[i], tn.ID, tn.UserIDs[0], tn.SiteIDs[0])
+				require.NoError(t, err)
+			}
+			t.Cleanup(func() {
+				_, err := e.admin.Exec(context.Background(), `DELETE FROM tenants.user_site_roles WHERE grant_id = ANY ($1)`, grants)
+				assert.NoError(t, err)
+			})
+		}
 		want := make(map[string]int64, len(tables))
 		for _, table := range tables {
 			var n int64
@@ -519,16 +553,20 @@ func schemaEraserCheck(id string, role pg.SystemRole, tables []string) func(t *t
 		})
 		require.ErrorIs(t, err, errRollback)
 
+		// Роль читает только tenant_id: чтение всей строки и изменение —
+		// отказ.
 		stmts := []string{
-			`SELECT device_id FROM ` + tables[0],
+			`SELECT * FROM ` + tables[0],
 			`UPDATE ` + tables[0] + ` SET tenant_id = tenant_id`,
 			`DELETE FROM notifications.contact_channels`,
-			`DELETE FROM tenants.users`,
 			`DELETE FROM platform.tenant_keys`,
 		}
-		for _, other := range append(append([]string{}, rulesEraserTables...), runtimeEraserTables...) {
-			if !slices.Contains(tables, other) {
-				stmts = append(stmts, `DELETE FROM `+other)
+		others := append(append(append(append([]string{"tenants.users"}, rulesEraserTables...), runtimeEraserTables...),
+			tenantsEraserTables...), profilesEraserTables...)
+		for _, other := range others {
+			stmt := `DELETE FROM ` + other
+			if !slices.Contains(tables, other) && !slices.Contains(stmts, stmt) {
+				stmts = append(stmts, stmt)
 			}
 		}
 		for _, stmt := range stmts {
@@ -653,8 +691,7 @@ func checkDataEraser(t *testing.T, e *env) {
 			row.tenant, row.published, row.relation, row.leased)
 		require.NoError(t, err)
 	}
-	tables := []string{"profiles.sso_configs", "profiles.profiles", "tenants.invitations", "audit.activity_log",
-		"tenants.sites", "tenants.users", "tenants.tenants"}
+	tables := []string{"audit.activity_log"}
 	want := make(map[string]int64, len(tables))
 	for _, table := range tables {
 		var n int64
@@ -693,8 +730,12 @@ func checkDataEraser(t *testing.T, e *env) {
 		`SELECT payload FROM testkit.outbox`,
 		`SELECT actor_id FROM audit.activity_log`,
 		`UPDATE tenants.sites SET name = 'x'`,
-		// Таблицы схем выделенных сервисов — у их ролей (И-16, И-19, И-21).
+		// Таблицы схем выделенных сервисов — у их ролей (И-16, И-19, И-21,
+		// И-25, И-26).
 		`DELETE FROM rules.alerts`,
+		`DELETE FROM tenants.sites`,
+		`DELETE FROM tenants.tenants`,
+		`DELETE FROM profiles.profiles`,
 		`DELETE FROM runtime.device_commands`,
 		`INSERT INTO tenants.sites (site_id, tenant_id, name, created_at) VALUES (gen_random_uuid(), gen_random_uuid(), 'x', now())`,
 		`DELETE FROM platform.tenant_keys`,
@@ -711,7 +752,7 @@ func checkDataEraser(t *testing.T, e *env) {
 
 	// Без контекста организации — ни одной строки.
 	err = e.pool.InSystemTx(ctx, pg.RoleDataEraser, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `DELETE FROM tenants.sites`)
+		tag, err := tx.Exec(ctx, `DELETE FROM audit.activity_log`)
 		require.NoError(t, err)
 		assert.Zero(t, tag.RowsAffected(), "без контекста роль строк не видит")
 		return errRollback

@@ -1,0 +1,225 @@
+# Значения сервиса scheduler по умолчанию (prod): планировщик заданий —
+# периодические задания, заявки на данные организаций, сага удаления
+# (R2.5.6). Состав ключей — шаблон deploy/helm/alveola-service; окружения —
+# values-staging.yaml, values-prod.yaml.
+image:
+  repository: cr.selcloud.ru/alveola/scheduler
+  # Версия сервиса либо SHA коммита; задаётся при выкате. latest запрещён.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: registry-pull
+
+# Две реплики: очередь заданий — у держателя аренды (leaderElection),
+# вторая ждёт аренды; подписки шины работают на обеих.
+replicas: 2
+podAntiAffinity: required
+
+# Входящего контракта нет: ни Service, ни waypoint — только служебный
+# порт (зонды, метрики).
+ports:
+  grpc: 0
+  ops: 9090
+
+# Аренда Kubernetes Lease scheduler в своём пространстве имён (G1-77).
+leaderElection:
+  enabled: true
+
+# Secret с ALVEOLA_*: ALVEOLA_PG__DSN (пользователь alveola_scheduler),
+# ALVEOLA_CRYPTO__MASTER_KEY (тела очереди неразобранных),
+# ALVEOLA_PERMIFY__TOKEN (удаление отношений организации — только
+# учётной записи scheduler, deploy/staging/mesh.yaml),
+# ALVEOLA_OBJECTSTORE__ACCESS_KEY и _SECRET_KEY (архивы выгрузки). Создаёт
+# install.sh.
+secret: scheduler-env
+
+# CA и пароль принципала scheduler; копию создаёт install.sh.
+mounts:
+  - name: kafka
+    path: /etc/alveola/kafka
+    secret:
+      secretName: scheduler-kafka
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# Конфигурация без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>.
+config:
+  app:
+    env: prod
+  log:
+    level: info
+    format: json
+  pg:
+    max_conns: 10
+  # Заявки на данные и смены тарифа — только Kafka, принципал scheduler.
+  bus:
+    driver: kafka
+  kafka:
+    brokers: alveola-kafka-bootstrap.telemetry.svc:9093
+    ca_file: /etc/alveola/kafka/ca.crt
+    credentials_dir: /etc/alveola/kafka
+    schema_registry_url: http://schema-registry.telemetry.svc:8080
+  # Владельцы данных — все восемь обязательны: без любого сага удаления не
+  # прошла бы свой шаг.
+  services:
+    tenant: tenant.tenant.svc:8090
+    identity: identity.identity.svc:8090
+    admin: admin.platform-admin.svc:8090
+    devices: devices.devices.svc:8090
+    device_runtime: device-runtime.devices.svc:8090
+    monitoring: monitoring.monitoring-rules.svc:8090
+    notifications: notification.notifications.svc:8090
+    telemetry_aggregation: telemetry-aggregation.telemetry.svc:8090
+  # Удаление отношений организации в движке прав (сага удаления, R1.5.3).
+  authz:
+    engine: permify
+  permify:
+    url: http://permify.identity.svc:3476
+    tenant: t1
+  # Архивы выгрузки данных организации (R1.5.2) — объектное хранилище
+  # Selectel; ключ доступа — Secret сервиса.
+  objectstore:
+    endpoint: s3.ru-1.storage.selcloud.ru:443
+    region: ru-1
+  datalifecycle:
+    bucket: alveola-exports
+  otel:
+    endpoint: http://otel-collector.observability.svc:4317
+
+openbao:
+  enabled: false
+
+mesh:
+  enabled: true
+  callers: []
+  waypoint:
+    create: false
+
+networkPolicy:
+  enabled: true
+  callersFrom: []
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+  # Выход. mesh: true — обе стороны в сетке (HBONE 15008). API Kubernetes
+  # (аренда) открывает шаблон (leaderElection).
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/kind: Kafka
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9093
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: schema-registry
+      ports:
+        - port: 8080
+    # Владельцы данных — через waypoint их пространств имён; Identity и
+    # движок прав — за waypoint identity.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: tenant
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-admin
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring-rules
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: notifications
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 8090
+    # Движок прав (удаление отношений) — через waypoint identity.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 3476
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+  # Объектное хранилище Selectel (архивы выгрузки) — вне кластера; порт
+  # 443 открывает и API Kubernetes управляемого кластера.
+  extraDependencies:
+    - ports:
+        - port: 443

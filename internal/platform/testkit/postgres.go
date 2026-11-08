@@ -56,6 +56,16 @@ const (
 	pgRuntimePassword       = "alveola_runtime"
 	pgDevicesUser           = "alveola_devices"
 	pgDevicesPassword       = "alveola_devices"
+	pgTenantUser            = "alveola_tenant"
+	pgTenantPassword        = "alveola_tenant"
+	pgIdentityUser          = "alveola_identity"
+	pgIdentityPassword      = "alveola_identity"
+	pgAdminUser             = "alveola_admin"
+	pgAdminPassword         = "alveola_admin"
+	pgSchedulerUser         = "alveola_scheduler"
+	pgSchedulerPassword     = "alveola_scheduler"
+	pgGatewayUser           = "alveola_gateway"
+	pgGatewayPassword       = "alveola_gateway"
 	// pgTemplateDB — база, созданная bootstrap.sql. Из неё клонируется
 	// база каждого теста. К шаблону никто не подключается: CREATE
 	// DATABASE ... TEMPLATE отказывает, если у шаблона есть сеансы.
@@ -78,6 +88,13 @@ type PostgresDB struct {
 	RuntimeDSN string
 	// DevicesDSN — пользователь сервиса devices (R2.5.5).
 	DevicesDSN string
+	// Пользователи сервисов R2.5.6: tenant, identity, admin, планировщик и
+	// Gateway.
+	TenantDSN        string
+	IdentityDSN      string
+	PlatformAdminDSN string
+	SchedulerDSN     string
+	GatewayDSN       string
 	// OwnerDSN — владелец схем alveola_owner, от которого выполняются
 	// миграции (конфигурация pg.migrate_dsn).
 	OwnerDSN string
@@ -217,6 +234,11 @@ func runBootstrap(ctx context.Context, c *tcpostgres.PostgresContainer) error {
 		"-v", "monitoring_password=" + pgMonitoringPassword,
 		"-v", "runtime_password=" + pgRuntimePassword,
 		"-v", "devices_password=" + pgDevicesPassword,
+		"-v", "tenant_password=" + pgTenantPassword,
+		"-v", "identity_password=" + pgIdentityPassword,
+		"-v", "admin_password=" + pgAdminPassword,
+		"-v", "scheduler_password=" + pgSchedulerPassword,
+		"-v", "gateway_password=" + pgGatewayPassword,
 		"-f", "/alveola/bootstrap.sql",
 	})
 	if err != nil {
@@ -268,6 +290,11 @@ func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error)
 		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgMonitoringUser}.Sanitize()),
 		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgRuntimeUser}.Sanitize()),
 		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgDevicesUser}.Sanitize()),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgTenantUser}.Sanitize()),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgIdentityUser}.Sanitize()),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgAdminUser}.Sanitize()),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgSchedulerUser}.Sanitize()),
+		fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", ident, pgx.Identifier{pgGatewayUser}.Sanitize()),
 	}
 	for _, q := range stmts {
 		if _, err := conn.Exec(ctx, q); err != nil {
@@ -283,6 +310,11 @@ func (s *pgServer) createDatabase(ctx context.Context) (_ PostgresDB, err error)
 		MonitoringDSN:    s.dsn(pgMonitoringUser, pgMonitoringPassword, name),
 		RuntimeDSN:       s.dsn(pgRuntimeUser, pgRuntimePassword, name),
 		DevicesDSN:       s.dsn(pgDevicesUser, pgDevicesPassword, name),
+		TenantDSN:        s.dsn(pgTenantUser, pgTenantPassword, name),
+		IdentityDSN:      s.dsn(pgIdentityUser, pgIdentityPassword, name),
+		PlatformAdminDSN: s.dsn(pgAdminUser, pgAdminPassword, name),
+		SchedulerDSN:     s.dsn(pgSchedulerUser, pgSchedulerPassword, name),
+		GatewayDSN:       s.dsn(pgGatewayUser, pgGatewayPassword, name),
 		OwnerDSN:         s.dsn(pgOwnerUser, pgOwnerPassword, name),
 		AdminDSN:         s.dsn(pgSuperUser, pgSuperPassword, name),
 	}, nil

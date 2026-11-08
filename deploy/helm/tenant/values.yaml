@@ -1,0 +1,292 @@
+# Значения сервиса tenant по умолчанию (prod): Tenant Management (R2.5.6).
+# Состав ключей — шаблон deploy/helm/alveola-service; окружения —
+# values-staging.yaml, values-prod.yaml.
+image:
+  repository: cr.selcloud.ru/alveola/tenant
+  # Версия сервиса либо SHA коммита; задаётся при выкате. latest запрещён.
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: registry-pull
+
+replicas: 2
+podAntiAffinity: required
+
+ports:
+  grpc: 8090
+  ops: 9090
+
+# Secret с ALVEOLA_*: ALVEOLA_PG__DSN (пользователь alveola_tenant),
+# ALVEOLA_CRYPTO__MASTER_KEY (токены приглашений, тела очереди
+# неразобранных), ALVEOLA_CRYPTO__HMAC_KEY (имитовставка адреса учётной
+# записи). Создаёт install.sh.
+secret: tenant-env
+
+# CA и пароль принципала tenant-management; копию создаёт install.sh.
+mounts:
+  - name: kafka
+    path: /etc/alveola/kafka
+    secret:
+      secretName: tenant-kafka
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# Конфигурация без секретов: раздел.ключ → ALVEOLA_<РАЗДЕЛ>__<КЛЮЧ>.
+config:
+  app:
+    env: prod
+  log:
+    level: info
+    format: json
+  pg:
+    max_conns: 10
+  # События модуля и проекции занятого — только Kafka, принципал
+  # tenant-management.
+  bus:
+    driver: kafka
+  kafka:
+    brokers: alveola-kafka-bootstrap.telemetry.svc:9093
+    ca_file: /etc/alveola/kafka/ca.crt
+    credentials_dir: /etc/alveola/kafka
+    schema_registry_url: http://schema-registry.telemetry.svc:8080
+  # Устройства и правила площадки перед её удалением (FR-59) — Device
+  # Identity и Monitoring & Rules через waypoint их пространств имён.
+  services:
+    devices: devices.devices.svc:8090
+    monitoring: monitoring.monitoring-rules.svc:8090
+  # Ключи организаций — в OpenBao (R2.1.4): роль alveola-tenant
+  # (install.sh).
+  crypto:
+    keystore: openbao
+  openbao:
+    addr: http://openbao.platform-services.svc:8200
+    role: alveola-tenant
+    jwt_path: /var/run/secrets/openbao/token
+  otel:
+    endpoint: http://otel-collector.observability.svc:4317
+
+openbao:
+  enabled: true
+  audience: openbao
+
+# Публикатор отношений tenants.outbox (tenant outbox-publisher, R1.3.2):
+# пользователь alveola_tenant (роль И-24), ключ publisher Permify.
+publisher:
+  enabled: true
+  # ALVEOLA_PG__DSN, ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_PERMIFY__TOKEN;
+  # создаёт install.sh.
+  secret: tenant-publisher
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  config:
+    app:
+      env: prod
+    log:
+      level: info
+      format: json
+    pg:
+      max_conns: 4
+    permify:
+      url: http://permify.identity.svc:3476
+      tenant: t1
+    otel:
+      endpoint: http://otel-collector.observability.svc:4317
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    # Permify — через waypoint движка.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 3476
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+
+# Вызывающие контракт: Gateway, планировщик, сервисы с контрактом Tenant
+# (Notifications, Telemetry Aggregation, Monitoring & Rules, devices) и
+# сервисы identity и admin. Waypoint пространства имён tenant создаёт этот
+# чарт.
+mesh:
+  enabled: true
+  callers:
+    - cluster.local/ns/gateway/sa/gateway
+    - cluster.local/ns/scheduler/sa/scheduler
+    - cluster.local/ns/notifications/sa/notification
+    - cluster.local/ns/telemetry/sa/telemetry-aggregation
+    - cluster.local/ns/monitoring-rules/sa/monitoring
+    - cluster.local/ns/devices/sa/devices
+    - cluster.local/ns/identity/sa/identity
+    - cluster.local/ns/platform-admin/sa/admin
+  waypoint:
+    create: true
+    replicas: 2
+    spreadPolicy: DoNotSchedule
+
+networkPolicy:
+  enabled: true
+  # Вызывающие на уровне сети: те же, что mesh.callers.
+  callersFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: gateway
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: gateway
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: scheduler
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: scheduler
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: notifications
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: notification
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: telemetry
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: telemetry-aggregation
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: monitoring-rules
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: monitoring
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: devices
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: devices
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: identity
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: identity
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: platform-admin
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: admin
+  metricsFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: observability
+  # Выход. mesh: true — обе стороны в сетке (HBONE 15008).
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    # OpenBao: ключи организаций.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: platform-services
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: openbao
+      ports:
+        - port: 8200
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              strimzi.io/cluster: alveola
+              strimzi.io/kind: Kafka
+              strimzi.io/name: alveola-kafka
+      ports:
+        - port: 9093
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: telemetry
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: schema-registry
+      ports:
+        - port: 8080
+    # Device Identity и Monitoring & Rules — через waypoint пространств имён
+    # devices и monitoring-rules.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: devices
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring-rules
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 8090
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+  extraDependencies: []

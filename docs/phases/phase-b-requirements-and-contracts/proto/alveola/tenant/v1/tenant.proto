@@ -20,6 +20,10 @@ import "alveola/common/v1/common.proto";
 // поперёк организаций: CreateTenant, AcceptInvitation, ListTenants,
 // HandlePaymentEvent.
 // Перечень нормативен и совпадает с 05-api-contracts-overview.md.
+// ListDataRequests с пустым tenant_id — служебный перебор заявок всех
+// организаций планировщиком (R1.5.2) и потому вызывается без заголовка;
+// с tenant_id заголовок обязан с ним совпасть, как у остальных методов
+// (R2.5.6).
 //
 // GetSite вызывается Device Identity и Monitoring & Rules при закреплении
 // устройства за площадкой и создании правила площадки. Это замена
@@ -44,8 +48,8 @@ service TenantService {
   // Устарел и не вызывается: квоту устройств считает Device Identity в
   // транзакции привязки по пределу из GetPlanLimits (правило решения
   // Р-11: предел отдаёт владелец тарифа, занятое считает владелец
-  // объектов). Сохранён для совместимости; судьба метода решается при
-  // выделении Tenant (R2.5.6).
+  // объектов). Сохранён объявленным для совместимости и, как
+  // CheckRuleQuota, возвращает UNIMPLEMENTED (решение R2.5.6, G3-14).
   rpc CheckDeviceQuota(CheckDeviceQuotaRequest) returns (CheckDeviceQuotaResponse);
   // Устарел: квоту правил считает Monitoring & Rules (решение Р-11).
   // Сохранён для совместимости до R2 и возвращает UNIMPLEMENTED.
@@ -53,7 +57,8 @@ service TenantService {
   // Не вызывается: пользователей создаёт только Tenant Management, и
   // квота проверяется в транзакции приглашения и приёма приглашения под
   // консультативной блокировкой; вызов вне транзакции создания был бы
-  // советом, а не проверкой. Сохранён для совместимости (R2.5.6).
+  // советом, а не проверкой. Сохранён объявленным и возвращает
+  // UNIMPLEMENTED (решение R2.5.6, G3-15).
   rpc CheckUserQuota(CheckUserQuotaRequest) returns (CheckUserQuotaResponse);
   rpc CheckSiteQuota(CheckSiteQuotaRequest) returns (CheckSiteQuotaResponse);
   rpc GetUsageReport(GetUsageReportRequest) returns (GetUsageReportResponse);
@@ -185,6 +190,13 @@ service TenantService {
   // заявки не удаляется (FR-48), заявитель обезличивается. Идемпотентно.
   // Вызывает планировщик (шаги саги).
   rpc PurgeTenantData(PurgeTenantDataRequest) returns (PurgeTenantDataResponse);
+
+  // Повтор заявки на удаление после восстановления резервной копии
+  // (FR-47a, R1.5.4) по записи журнала уничтожений ключей: заявки в копии
+  // нет — создаётся с тем же идентификатором и сроком; есть и не исполнена
+  // — шаги начинаются заново; исполнена — новая заявка. Вызывает служебная
+  // команда планировщика data replay-deletions (R2.5.6).
+  rpc ReplayDeletion(ReplayDeletionRequest) returns (ReplayDeletionResponse);
 }
 
 // Статус организации. В v1.0 существовал только boolean blocked, который
@@ -341,6 +353,13 @@ message UsageReport {
   // Действующие приглашения среди user_count: приглашение занимает место
   // до принятия, отзыва или истечения (R0.4.12).
   int32 pending_invitation_count = 14;
+  // Предел ресурса взят из индивидуального расширения (FR-45), по
+  // каждому ресурсу отдельно (R2.5.6): limits_overridden говорит лишь,
+  // что расширение действует, а расширение может переопределять не все
+  // пределы.
+  bool device_limit_overridden = 15;
+  bool user_limit_overridden = 16;
+  bool site_limit_overridden = 17;
 }
 
 // ---- Пользователи и роли ----
@@ -477,6 +496,18 @@ message ListSitesRequest {
   // (FR-10a). Пустое значение допустимо лишь для ролей уровня
   // организации и для внутренних вызовов.
   string for_user_id = 4;
+  // Только эти площадки — область действия пользователя, разрешённая
+  // движком авторизации на стороне вызывающего (FR-10a, NFR-SEC-7; R2.5.6).
+  // Не задано — все площадки организации; задано с пустым перечнем —
+  // пустой ответ: пустая область сужает доступ, а не снимает ограничение.
+  // Поэтому перечень обёрнут в сообщение: у repeated нет признака
+  // присутствия.
+  SiteScope site_scope = 5;
+}
+
+// SiteScope — область площадок пользователя в ListSitesRequest.
+message SiteScope {
+  repeated string site_ids = 1;
 }
 
 message SitePage {
@@ -964,18 +995,26 @@ message SetCustomLimitOverrideResponse {
 
 message RequestDataExportResponse {
   DataRequest request = 1;
+  // false — возвращена уже исполняемая заявка того же вида (R2.5.6).
+  bool created = 2;
 }
 
 message RequestDataDeletionResponse {
   DataRequest request = 1;
+  // false — возвращена уже исполняемая заявка того же вида (R2.5.6).
+  bool created = 2;
 }
 
 message RequestSubjectExportResponse {
   DataRequest request = 1;
+  // false — возвращена уже исполняемая заявка того же вида (R2.5.6).
+  bool created = 2;
 }
 
 message RequestSubjectDeletionResponse {
   DataRequest request = 1;
+  // false — возвращена уже исполняемая заявка того же вида (R2.5.6).
+  bool created = 2;
 }
 
 message GetDataRequestResponse {
@@ -1268,4 +1307,17 @@ message PurgeTenantDataRequest {
 
 message PurgeTenantDataResponse {
   int64 deleted_rows = 1;
+}
+
+message ReplayDeletionRequest {
+  string tenant_id = 1;
+  string request_id = 2;
+  // Подача исходной заявки: срок повторной отсчитывается от неё.
+  google.protobuf.Timestamp requested_at = 3;
+}
+
+message ReplayDeletionResponse {
+  DataRequest request = 1;
+  // Заявка создана заново (в копии её не было либо она исполнена).
+  bool created = 2;
 }

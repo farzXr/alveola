@@ -1,13 +1,20 @@
 // Package grpcin — сервер alveola.tenant.v1.TenantService поверх порта
-// модуля (R2.5.1). Только то, что нужно уже выделенным сервисам: перечень
-// участников и карточка организации, пределы тарифа (сервис агрегации,
-// R2.5.3); остальные методы — UNIMPLEMENTED до
-// выделения Tenant (R2.5.6). Контракт от этого не сужается: неизвестный
-// вызывающий об этом узнает сразу, а не получит заглушку.
+// модуля (R2.5.1, R2.5.6): все методы порта Tenant, включая заявки на
+// выгрузку и удаление данных (port.DataRequests). RPC контракта без
+// метода порта отвечают UNIMPLEMENTED: устаревшие проверки квот
+// CheckDeviceQuota, CheckUserQuota и CheckRuleQuota (занятое считает
+// владелец объектов, решение Р-11; решение R2.5.6 — оставить объявленными
+// без реализации), CheckSiteQuota, подписка с оплатой и счета (R3),
+// политика хранения, федерация провайдера (владелец — Identity & Access).
+// Вызывающий узнаёт об этом сразу, а не получает заглушку.
+//
+// Организацию тела сверяет с заголовком x-tenant-id grpcx.Handle. Без
+// заголовка (SystemMethods) — только методы, где организация неизвестна
+// по построению либо вызов идёт поперёк организаций.
 package grpcin
 
 import (
-	"context"
+	"fmt"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -18,12 +25,9 @@ import (
 	"alveola/internal/tenant/port"
 )
 
-// Tenants — используемая часть порта.
+// Tenants — порт модуля целиком (port.Tenant встраивает port.DataRequests).
 type Tenants interface {
-	ListMembers(ctx context.Context, req port.ListMembersRequest) (port.ListMembersResponse, error)
-	GetTenant(ctx context.Context, req port.GetTenantRequest) (port.GetTenantResponse, error)
-	GetPlanLimits(ctx context.Context, req port.GetPlanLimitsRequest) (port.GetPlanLimitsResponse, error)
-	GetSite(ctx context.Context, req port.GetSiteRequest) (port.GetSiteResponse, error)
+	port.Tenant
 }
 
 // Server — реализация контракта поверх порта.
@@ -39,81 +43,107 @@ func New(tenants Tenants) *Server { return &Server{tenants: tenants} }
 // Register регистрирует сервер в общем gRPC-сервере процесса.
 func (s *Server) Register(r grpc.ServiceRegistrar) { v1.RegisterTenantServiceServer(r, s) }
 
-// ListMembers — RPC.
-func (s *Server) ListMembers(ctx context.Context, in *v1.ListMembersRequest) (*v1.ListMembersResponse, error) {
-	return grpcx.Handle(ctx, in, decListMembers, func(r port.ListMembersRequest) uuid.UUID { return r.TenantID },
-		s.tenants.ListMembers, encListMembers)
+func method(name string) string { return "/" + v1.TenantService_ServiceDesc.ServiceName + "/" + name }
+
+// SystemMethods — методы без x-tenant-id (grpcx.WithoutTenant) по перечню
+// tenant.proto: регистрация организации (её ещё нет), приём приглашения
+// (организацию определяет токен), перечень организаций консоли поддержки
+// (поперёк организаций, И-6) и перечень заявок — служебный перебор
+// планировщика с пустым tenant_id (И-6); перечень заявок одной
+// организации сверяет заголовок сам (ListDataRequests).
+var SystemMethods = []string{
+	method("CreateTenant"),
+	method("AcceptInvitation"),
+	method("ListTenants"),
+	method("ListDataRequests"),
 }
 
-// GetTenant — RPC.
-func (s *Server) GetTenant(ctx context.Context, in *v1.GetTenantRequest) (*v1.GetTenantResponse, error) {
-	return grpcx.Handle(ctx, in, decGetTenant, func(r port.GetTenantRequest) uuid.UUID { return r.TenantID },
-		s.tenants.GetTenant, encGetTenant)
-}
-
-// GetPlanLimits — RPC.
-func (s *Server) GetPlanLimits(ctx context.Context, in *v1.GetPlanLimitsRequest) (*v1.GetPlanLimitsResponse, error) {
-	return grpcx.Handle(ctx, in, func(in *v1.GetPlanLimitsRequest) (port.GetPlanLimitsRequest, error) {
-		var out port.GetPlanLimitsRequest
-		err := grpcx.ParseIDs(grpcx.IDField{Value: in.GetTenantId(), Into: &out.TenantID})
-		return out, err
-	}, func(r port.GetPlanLimitsRequest) uuid.UUID { return r.TenantID }, s.tenants.GetPlanLimits,
-		func(r port.GetPlanLimitsResponse) *v1.GetPlanLimitsResponse {
-			return &v1.GetPlanLimitsResponse{Plan: Plans.Wire(r.Plan), DeviceLimit: r.DeviceLimit,
-				RulesPerDeviceLimit: r.RulesPerDeviceLimit, UserLimit: r.UserLimit, SiteLimit: r.SiteLimit,
-				HistoryRetentionDays: r.HistoryRetentionDays, AvailableChannels: Channels.WireAll(r.AvailableChannels),
-				SmsQuotaPerMonth: r.SMSQuotaPerMonth, LimitsOverridden: r.LimitsOverridden,
-				OverrideExpiresAt: grpcx.Timestamp(r.OverrideExpiresAt)}
-		})
-}
-
-// GetSite — RPC: проверка площадки при записи ссылки на неё (сервис
-// devices, R2.5.5). Число устройств площадки — из проекции модуля, без
-// обратного вызова Device Identity.
-func (s *Server) GetSite(ctx context.Context, in *v1.GetSiteRequest) (*v1.GetSiteResponse, error) {
-	return grpcx.Handle(ctx, in, func(in *v1.GetSiteRequest) (port.GetSiteRequest, error) {
-		var out port.GetSiteRequest
-		err := grpcx.ParseIDs(grpcx.IDField{Value: in.GetTenantId(), Into: &out.TenantID},
-			grpcx.IDField{Value: in.GetSiteId(), Into: &out.SiteID})
-		return out, err
-	}, func(r port.GetSiteRequest) uuid.UUID { return r.TenantID }, s.tenants.GetSite,
-		func(r port.GetSiteResponse) *v1.GetSiteResponse {
-			st := r.Site
-			return &v1.GetSiteResponse{Site: &v1.Site{SiteId: grpcx.IDString(st.SiteID), TenantId: grpcx.IDString(st.TenantID),
-				Name: st.Name, Description: st.Description, DeviceCount: st.DeviceCount,
-				CreatedAt: grpcx.Timestamp(st.CreatedAt), Etag: st.ETag}}
-		})
-}
-
-func decListMembers(in *v1.ListMembersRequest) (port.ListMembersRequest, error) {
-	out := port.ListMembersRequest{Cursor: in.GetCursor(), Limit: in.GetLimit()}
-	err := grpcx.ParseIDs(grpcx.IDField{Value: in.GetTenantId(), Into: &out.TenantID})
-	return out, err
-}
-
-func encListMembers(r port.ListMembersResponse) *v1.ListMembersResponse {
-	list := &v1.MembershipList{NextCursor: r.NextCursor}
-	for i := range r.Members {
-		m := &r.Members[i]
-		list.Members = append(list.Members, &v1.Membership{TenantId: grpcx.IDString(m.TenantID),
-			UserId: grpcx.IDString(m.UserID), Email: m.Email, DisplayName: m.DisplayName,
-			Role: Roles.Wire(m.Role), Status: MemberStatuses.Wire(m.Status), JoinedAt: grpcx.Timestamp(m.JoinedAt)})
+// RespIDs разбирает идентификаторы ответа (общий с клиентом): пусто — uuid.Nil, не UUID —
+// дефект сервера (Internal), а не ошибка запроса вызывающего.
+func RespIDs(pairs ...grpcx.IDField) error {
+	for _, p := range pairs {
+		if p.Value == "" {
+			*p.Into = uuid.Nil
+			continue
+		}
+		id, err := uuid.Parse(p.Value)
+		if err != nil {
+			return fmt.Errorf("идентификатор в ответе Tenant: %w", err)
+		}
+		*p.Into = id
 	}
-	return &v1.ListMembersResponse{Result: list}
+	return nil
 }
 
-func decGetTenant(in *v1.GetTenantRequest) (port.GetTenantRequest, error) {
-	var out port.GetTenantRequest
-	err := grpcx.ParseIDs(grpcx.IDField{Value: in.GetTenantId(), Into: &out.TenantID})
-	return out, err
+// UserActor — пользователь-автор в контракте (Actor); uuid.Nil — не задан.
+func UserActor(id uuid.UUID) *commonv1.Actor {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &commonv1.Actor{Type: commonv1.ActorType_ACTOR_TYPE_USER, Id: &commonv1.Actor_UserId{UserId: id.String()}}
 }
 
-func encGetTenant(r port.GetTenantResponse) *v1.GetTenantResponse {
-	t := r.Tenant
-	return &v1.GetTenantResponse{Tenant: &v1.Tenant{TenantId: grpcx.IDString(t.TenantID), Name: t.Name,
+// EncPage — страница запроса в контракте (общая с клиентом).
+func EncPage(p port.PageRequest) *commonv1.PageRequest {
+	return &commonv1.PageRequest{Cursor: p.Cursor, Limit: p.Limit}
+}
+
+func decPage(p *commonv1.PageRequest) port.PageRequest {
+	return port.PageRequest{Cursor: p.GetCursor(), Limit: p.GetLimit()}
+}
+
+func encPageResponse(p port.PageResponse) *commonv1.PageResponse {
+	return &commonv1.PageResponse{NextCursor: p.NextCursor}
+}
+
+// EncTenant — карточка организации в контракте (общая с клиентом).
+func EncTenant(t *port.TenantInfo) *v1.Tenant {
+	return &v1.Tenant{TenantId: grpcx.IDString(t.TenantID), Name: t.Name,
 		Plan: Plans.Wire(t.Plan), Status: Statuses.Wire(t.Status), CreatedAt: grpcx.Timestamp(t.CreatedAt),
 		TrialEndsAt: grpcx.Timestamp(t.TrialEndsAt), DeletionScheduledAt: grpcx.Timestamp(t.DeletionScheduledAt),
-		StatusReason: t.StatusReason}}
+		StatusReason: t.StatusReason}
+}
+
+// DecTenant — карточка организации в типах порта (общая с клиентом).
+func DecTenant(t *v1.Tenant) (port.TenantInfo, error) {
+	out := port.TenantInfo{Name: t.GetName(), Plan: Plans.Port(t.GetPlan()), Status: Statuses.Port(t.GetStatus()),
+		CreatedAt: grpcx.Time(t.GetCreatedAt()), TrialEndsAt: grpcx.Time(t.GetTrialEndsAt()),
+		DeletionScheduledAt: grpcx.Time(t.GetDeletionScheduledAt()), StatusReason: t.GetStatusReason()}
+	err := RespIDs(grpcx.IDField{Value: t.GetTenantId(), Into: &out.TenantID})
+	return out, err
+}
+
+// EncMembership — участник в контракте (общий с клиентом).
+func EncMembership(m *port.MembershipInfo) *v1.Membership {
+	return &v1.Membership{TenantId: grpcx.IDString(m.TenantID), UserId: grpcx.IDString(m.UserID), Email: m.Email,
+		DisplayName: m.DisplayName, Role: Roles.Wire(m.Role), Status: MemberStatuses.Wire(m.Status),
+		JoinedAt: grpcx.Timestamp(m.JoinedAt)}
+}
+
+// DecMembership — участник в типах порта (общий с клиентом).
+func DecMembership(m *v1.Membership) (port.MembershipInfo, error) {
+	out := port.MembershipInfo{Email: m.GetEmail(), DisplayName: m.GetDisplayName(), Role: Roles.Port(m.GetRole()),
+		Status: MemberStatuses.Port(m.GetStatus()), JoinedAt: grpcx.Time(m.GetJoinedAt())}
+	err := RespIDs(grpcx.IDField{Value: m.GetTenantId(), Into: &out.TenantID},
+		grpcx.IDField{Value: m.GetUserId(), Into: &out.UserID})
+	return out, err
+}
+
+// EncInvitation — приглашение в контракте (общее с клиентом).
+func EncInvitation(i *port.InvitationInfo) *v1.Invitation {
+	return &v1.Invitation{InvitationId: grpcx.IDString(i.InvitationID), TenantId: grpcx.IDString(i.TenantID),
+		Email: i.Email, Role: Roles.Wire(i.Role), Status: InvitationStatuses.Wire(i.Status),
+		ExpiresAt: grpcx.Timestamp(i.ExpiresAt), AcceptedAt: grpcx.Timestamp(i.AcceptedAt)}
+}
+
+// DecInvitation — приглашение в типах порта (общее с клиентом).
+func DecInvitation(i *v1.Invitation) (port.InvitationInfo, error) {
+	out := port.InvitationInfo{Email: i.GetEmail(), Role: Roles.Port(i.GetRole()),
+		Status: InvitationStatuses.Port(i.GetStatus()), ExpiresAt: grpcx.Time(i.GetExpiresAt()),
+		AcceptedAt: grpcx.Time(i.GetAcceptedAt())}
+	err := RespIDs(grpcx.IDField{Value: i.GetInvitationId(), Into: &out.InvitationID},
+		grpcx.IDField{Value: i.GetTenantId(), Into: &out.TenantID})
+	return out, err
 }
 
 // Перечисления контракта, общие с клиентом (grpcclient).
@@ -135,6 +165,10 @@ var (
 		port.RoleOwner: commonv1.OrgRole_ORG_ROLE_OWNER, port.RoleAdmin: commonv1.OrgRole_ORG_ROLE_ADMIN,
 		port.RoleOperator: commonv1.OrgRole_ORG_ROLE_OPERATOR, port.RoleViewer: commonv1.OrgRole_ORG_ROLE_VIEWER,
 	})
+	SiteRoles = grpcx.NewEnum(map[port.SiteRole]commonv1.SiteRole{
+		port.SiteRoleAdmin: commonv1.SiteRole_SITE_ROLE_ADMIN, port.SiteRoleOperator: commonv1.SiteRole_SITE_ROLE_OPERATOR,
+		port.SiteRoleViewer: commonv1.SiteRole_SITE_ROLE_VIEWER,
+	})
 	Channels = grpcx.NewEnum(map[port.Channel]commonv1.Channel{
 		port.ChannelEmail: commonv1.Channel_CHANNEL_EMAIL, port.ChannelPush: commonv1.Channel_CHANNEL_PUSH,
 		port.ChannelSMS: commonv1.Channel_CHANNEL_SMS,
@@ -143,5 +177,39 @@ var (
 		port.MemberStatusInvited: v1.MembershipStatus_MEMBERSHIP_STATUS_INVITED,
 		port.MemberStatusActive:  v1.MembershipStatus_MEMBERSHIP_STATUS_ACTIVE,
 		port.MemberStatusRemoved: v1.MembershipStatus_MEMBERSHIP_STATUS_REMOVED,
+	})
+	InvitationStatuses = grpcx.NewEnum(map[port.InvitationStatus]v1.InvitationStatus{
+		port.InvitationPending:  v1.InvitationStatus_INVITATION_STATUS_PENDING,
+		port.InvitationAccepted: v1.InvitationStatus_INVITATION_STATUS_ACCEPTED,
+		port.InvitationExpired:  v1.InvitationStatus_INVITATION_STATUS_EXPIRED,
+		port.InvitationRevoked:  v1.InvitationStatus_INVITATION_STATUS_REVOKED,
+	})
+	SubscriptionStatuses = grpcx.NewEnum(map[port.SubscriptionStatus]v1.SubscriptionStatus{
+		port.SubscriptionTrial:          v1.SubscriptionStatus_SUBSCRIPTION_STATUS_TRIAL,
+		port.SubscriptionPendingPayment: v1.SubscriptionStatus_SUBSCRIPTION_STATUS_PENDING_PAYMENT,
+		port.SubscriptionActive:         v1.SubscriptionStatus_SUBSCRIPTION_STATUS_ACTIVE,
+		port.SubscriptionPastDue:        v1.SubscriptionStatus_SUBSCRIPTION_STATUS_PAST_DUE,
+		port.SubscriptionCancelled:      v1.SubscriptionStatus_SUBSCRIPTION_STATUS_CANCELLED,
+	})
+	DataRequestKinds = grpcx.NewEnum(map[port.DataRequestKind]v1.DataRequestKind{
+		port.DataRequestExport:   v1.DataRequestKind_DATA_REQUEST_KIND_EXPORT,
+		port.DataRequestDeletion: v1.DataRequestKind_DATA_REQUEST_KIND_DELETION,
+	})
+	DataRequestStatuses = grpcx.NewEnum(map[port.DataRequestStatus]v1.DataRequestStatus{
+		port.DataRequestPending:    v1.DataRequestStatus_DATA_REQUEST_STATUS_PENDING,
+		port.DataRequestInProgress: v1.DataRequestStatus_DATA_REQUEST_STATUS_IN_PROGRESS,
+		port.DataRequestReady:      v1.DataRequestStatus_DATA_REQUEST_STATUS_READY,
+		port.DataRequestCompleted:  v1.DataRequestStatus_DATA_REQUEST_STATUS_COMPLETED,
+		port.DataRequestFailed:     v1.DataRequestStatus_DATA_REQUEST_STATUS_FAILED,
+	})
+	DeletionStepStatuses = grpcx.NewEnum(map[port.DeletionStepStatus]v1.DeletionStepStatus{
+		port.DeletionStepPending: v1.DeletionStepStatus_DELETION_STEP_STATUS_PENDING,
+		port.DeletionStepDone:    v1.DeletionStepStatus_DELETION_STEP_STATUS_DONE,
+		port.DeletionStepFailed:  v1.DeletionStepStatus_DELETION_STEP_STATUS_FAILED,
+		port.DeletionStepSkipped: v1.DeletionStepStatus_DELETION_STEP_STATUS_SKIPPED,
+	})
+	PurgeParts = grpcx.NewEnum(map[port.PurgePart]v1.PurgePart{
+		port.PurgeSites:        v1.PurgePart_PURGE_PART_SITES,
+		port.PurgeOrganization: v1.PurgePart_PURGE_PART_ORGANIZATION,
 	})
 )

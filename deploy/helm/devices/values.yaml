@@ -75,26 +75,95 @@ config:
   # Отзыв сертификатов (R1.1.5): HTTP API брокера.
   provisioning:
     broker_api_url: http://emqx.devices.svc:18083
-  # Статус организации, предел устройств и площадка — Tenant монолита.
+  # Статус организации, предел устройств и площадка — сервис tenant
+  # (R2.5.6).
   services:
-    tenant: alveola.gateway.svc:8090
+    tenant: tenant.tenant.svc:8090
   otel:
     endpoint: http://otel-collector.observability.svc:4317
 
 openbao:
   enabled: false
 
-# Вызывающие: Gateway, планировщик и Tenant монолита, сервисы телеметрии,
+# Публикатор отношений devices.outbox (devices outbox-publisher, R2.5.6;
+# прежде — Deployment чарта монолита): пользователь alveola_devices (роль
+# И-23), ключ publisher Permify.
+publisher:
+  enabled: true
+  # ALVEOLA_PG__DSN, ALVEOLA_CRYPTO__MASTER_KEY, ALVEOLA_PERMIFY__TOKEN;
+  # создаёт install.sh.
+  secret: devices-publisher
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  config:
+    app:
+      env: prod
+    log:
+      level: info
+      format: json
+    pg:
+      max_conns: 4
+    permify:
+      url: http://permify.identity.svc:3476
+      tenant: t1
+    otel:
+      endpoint: http://otel-collector.observability.svc:4317
+  dependencies:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: data
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: alveola-pg
+      ports:
+        - port: 5432
+    # Permify — через waypoint движка.
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: permify
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: identity
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: waypoint
+      ports:
+        - port: 3476
+    - mesh: true
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: observability
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - port: 4317
+
+# Вызывающие: сервисы gateway, scheduler и tenant (R2.5.6), сервисы телеметрии,
 # Monitoring & Rules и Device Runtime. Waypoint пространства имён devices
 # создаёт чарт device-runtime (mesh.waypoint.backends).
 mesh:
   enabled: true
   callers:
-    - cluster.local/ns/gateway/sa/alveola
+    - cluster.local/ns/gateway/sa/gateway
+    - cluster.local/ns/scheduler/sa/scheduler
     - cluster.local/ns/telemetry/sa/telemetry-ingestion
     - cluster.local/ns/telemetry/sa/telemetry-aggregation
     - cluster.local/ns/monitoring-rules/sa/monitoring
     - cluster.local/ns/devices/sa/device-runtime
+    - cluster.local/ns/tenant/sa/tenant
   waypoint:
     create: false
 
@@ -114,7 +183,13 @@ networkPolicy:
           kubernetes.io/metadata.name: gateway
       podSelector:
         matchLabels:
-          app.kubernetes.io/name: alveola
+          app.kubernetes.io/name: gateway
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: scheduler
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: scheduler
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: telemetry
@@ -130,6 +205,12 @@ networkPolicy:
     - podSelector:
         matchLabels:
           app.kubernetes.io/name: device-runtime
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: tenant
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: tenant
   metricsFrom:
     - namespaceSelector:
         matchLabels:
@@ -194,15 +275,15 @@ networkPolicy:
               app.kubernetes.io/name: step-ca
       ports:
         - port: 9000
-    # Tenant — порт gRPC монолита.
+    # Tenant Management (R2.5.6) — через waypoint пространства имён tenant.
     - mesh: true
       to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: gateway
+              kubernetes.io/metadata.name: tenant
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: alveola
+              gateway.networking.k8s.io/gateway-name: waypoint
       ports:
         - port: 8090
     - mesh: true

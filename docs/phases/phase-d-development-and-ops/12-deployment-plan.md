@@ -1,7 +1,7 @@
 # Deployment Plan (Infrastructure as Code)
 
 **Проект:** Alveola
-**Версия документа:** 1.21
+**Версия документа:** 1.22
 **Связанные документы:** SA (`docs/SA/`), `04-sla.md` (RPO/RTO), `11-cicd-and-environments.md`, `09-reliability-model.md`, `13a-technology-stack.md`, `16-roadmap-backlog.md` (раздел 2.1 — состав по релизам)
 
 > **Изменения в v1.2.** (1) В топологию добавлены Keycloak, движок
@@ -121,6 +121,20 @@ Kafka `device-registry` и `device-provisioning` (Secret `devices-kafka`).
 таких окружениях не держит модулей устройств (`services.devices`), а
 служебные подкоманды `device` и `firmware` выполняются в поде сервиса
 (`13-runbook.md`, плейбук 4.55).
+
+**С R2.5.6** монолит не развёртывается: у приложения `alveola` остались
+flagd и задача миграций (`app.enabled: false`). Клиентский API, BFF и
+веб-клиент обслуживает сервис `gateway` в `gateway`. Своей схемы у него
+нет, решения о доступе — Permify, точка входа `api.<домен>` — его Ingress.
+Модули ядра работают в своих пространствах имён: `tenant` в `tenant`,
+`identity` в `identity` за общим waypoint, `admin` в `platform-admin`,
+`scheduler` в `scheduler`. Пользователи базы — `alveola_tenant`,
+`alveola_identity`, `alveola_admin`, `alveola_scheduler` и `alveola_gateway`,
+принципалы Kafka — `tenant-management`, `identity`, `admin`, `scheduler` и
+`gateway`. Отношения в Permify переносят публикаторы `tenant-outbox-publisher`
+и `devices-outbox-publisher`. Периодические задания исполняет одна реплика
+планировщика, которую выбирает аренда `scheduler` (Kubernetes Lease). Вебхук
+Alertmanager идёт на служебный порт `admin` (`13-runbook.md`, плейбук 4.56).
 
 **С R2.6.1** `observability` развёрнут стеком `deploy/observability`
 (`install.sh`): OTel Collector (contrib, одна реплика — tail sampling
@@ -797,3 +811,4 @@ R0.0.4). Ограничение проверено чек-листом NFR-SEC-3
 | 1.19 | 2026-11-07. R2.5.3: раздел 1.1 — сервисы `telemetry-ingestion` (без входящего контракта) и `telemetry-aggregation` в пространстве имён `telemetry`. |
 | 1.20 | 2026-11-08. R2.5.4: раздел 1.1 — сервисы `monitoring` (`monitoring-rules`) и `device-runtime` (`devices`), вебхук присутствия EMQX на служебный порт сервиса. |
 | 1.21 | 2026-11-08. R2.5.5: раздел 1.1 — сервис `devices`: точка входа устройств мимо waypoint, hook брокера и список отзыва на служебном порту, служебные подкоманды в поде сервиса. |
+| 1.22 | 2026-11-08. R2.5.6: раздел 1.1 — монолит не развёртывается: Gateway (BFF) и сервисы Tenant, Identity, Admin, планировщик, публикаторы отношений, аренда планировщика. |

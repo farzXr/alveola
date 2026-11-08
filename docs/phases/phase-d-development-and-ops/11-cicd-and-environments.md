@@ -1,7 +1,7 @@
 # CI/CD и стратегия окружений
 
 **Проект:** Alveola
-**Версия документа:** 1.15
+**Версия документа:** 1.16
 **Связанные документы:** `10-test-strategy.md`, SA (`docs/SA/`), `16-roadmap-backlog.md` (раздел 2.1), `13a-technology-stack.md`
 
 > **Изменения в v1.2.** (1) Раздел 5 разделён на «конфигурацию» и
@@ -382,6 +382,15 @@ NetworkPolicy и `PeerAuthentication` с `PERMISSIVE` только на этом
 порт мимо waypoint со своим Service и правилами по пространствам имён
 вызывающих — точка входа устройств, которую Traefik передаёт без
 терминации TLS.
+С R2.5.6 их одиннадцать: `tenant`, `identity`, `admin` (пространство имён
+`platform-admin`), `scheduler` и `gateway`. Образ `gateway` дополнительно
+собирает веб-клиент (`Dockerfile.service`, `SERVICE=gateway`). Чарт `alveola`
+без `app.enabled` выкатывает только flagd и задачу миграций. Библиотечный
+чарт 1.5.0 добавил `leaderElection` (аренда Lease, выход к API Kubernetes,
+Role и RoleBinding, если разрешает проект ArgoCD) и `publisher`
+(Deployment публикатора `outbox-publisher` со своей учётной записью и
+политиками). `directPorts` с пустым `fromNamespaces` открывает порт только
+для `port-forward`: так открыта консоль поддержки `gateway-support`.
 
 Стратегия `Rollout` на R2.5.1 — `canary` без шагов и без маршрутов
 трафика (`maxSurge: 1`, `maxUnavailable: 0`, по сути обычное обновление):
@@ -537,3 +546,4 @@ breaking changes, иначе релиз блокируется до соглас
 | 1.13 | 2026-11-07. R2.5.3: раздел 3.4 — три выделенных сервиса, чарт сервиса без входящего контракта. |
 | 1.14 | 2026-11-08. R2.5.4: раздел 3.4 — пять выделенных сервисов, `service-ns`, `opsPlaintextFrom` библиотечного чарта. |
 | 1.15 | 2026-11-08. R2.5.5: раздел 3.4 — сервис `devices`, `directPorts` и `mesh.waypoint.backends` библиотечного чарта 1.4.0. |
+| 1.16 | 2026-11-08. R2.5.6: раздел 3.4 — одиннадцать выделенных сервисов, чарт `alveola` без процесса `serve`, `leaderElection` и `publisher` библиотечного чарта 1.5.0. |

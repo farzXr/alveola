@@ -16,7 +16,15 @@ ports.grpc пусто (R2.5.3: конвейер приёма без входящ
 Service, ни waypoint, ни перечня вызывающих: только служебный порт.
 directPorts (R2.5.5: точка входа устройств) — порты мимо waypoint: TCP без
 разбора HTTP, свой Service <имя>-<порт> без метки waypoint, вход — только из
-перечисленных пространств имён сетки.
+перечисленных пространств имён сетки. Пустой fromNamespaces (R2.5.6: консоль
+поддержки Gateway) — порт без входа по сети: только kubectl port-forward.
+leaderElection.enabled (R2.5.6: планировщик) — аренда Kubernetes Lease
+активной реплики: токен API Kubernetes в поде, исходящие к API, Role и
+RoleBinding на аренды своего пространства имён (leaderElection.rbac: false —
+их создаёт администратор: проект ArgoCD RBAC не применяет).
+publisher.enabled (R2.5.6) — публикатор отношений исходящей таблицы сервиса
+(<сервис> outbox-publisher): свой Deployment того же образа, своя учётная
+запись, свой Secret с ключом Permify и своя конфигурация (publisher.config).
 */ -}}
 
 {{- define "alveola-service.name" -}}
@@ -68,6 +76,53 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 ---
 {{ include "alveola-service.mesh" . }}
 {{- end }}
+{{- $le := .Values.leaderElection | default dict }}
+{{- if and $le.enabled (ne $le.rbac false) }}
+---
+{{ include "alveola-service.leaderRBAC" . }}
+{{- end }}
+{{- if (.Values.publisher | default dict).enabled }}
+---
+{{ include "alveola-service.publisher" . }}
+{{- end }}
+{{- end -}}
+
+{{- /* Имя аренды Kubernetes Lease активной реплики: leaderElection.lease, по умолчанию — имя сервиса. */ -}}
+{{- define "alveola-service.leaseName" -}}
+{{- (.Values.leaderElection | default dict).lease | default (include "alveola-service.name" .) -}}
+{{- end -}}
+
+{{- define "alveola-service.leaderRBAC" -}}
+# Аренда активной реплики (leaderElection, R2.5.6): создание аренды и чтение
+# и продление только своей. Права на создание resourceNames не сужает.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "alveola-service.name" . }}-leader
+  labels:
+    {{- include "alveola-service.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [{{ include "alveola-service.leaseName" . | quote }}]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "alveola-service.name" . }}-leader
+  labels:
+    {{- include "alveola-service.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "alveola-service.name" . }}-leader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "alveola-service.name" . }}
 {{- end -}}
 
 {{- define "alveola-service.serviceaccount" -}}
@@ -215,6 +270,15 @@ spec:
             - {name: ALVEOLA_GRPC__ADDR, value: {{ printf ":%v" .Values.ports.grpc | quote }}}
             {{- end }}
             - {name: ALVEOLA_HTTP__OPS_ADDR, value: {{ printf ":%v" .Values.ports.ops | quote }}}
+            {{- if (.Values.leaderElection | default dict).enabled }}
+            # Аренда активной реплики (leaderElection): держатель — имя пода
+            # (app.instance_id), аренда — в пространстве имён пода.
+            - {name: ALVEOLA_LEADER__LEASE, value: {{ include "alveola-service.leaseName" . | quote }}}
+            - name: ALVEOLA_LEADER__NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            {{- end }}
             {{- range $section, $keys := .Values.config }}
             {{- range $key, $value := $keys }}
             - name: {{ printf "ALVEOLA_%s__%s" (upper $section) (upper $key) }}
@@ -254,17 +318,42 @@ spec:
               drop: ["ALL"]
             seccompProfile:
               type: RuntimeDefault
-          {{- if or .Values.openbao.enabled .Values.mounts }}
+          {{- $leader := (.Values.leaderElection | default dict).enabled }}
+          {{- if or .Values.openbao.enabled .Values.mounts $leader }}
           volumeMounts:
             {{- if .Values.openbao.enabled }}
             - {name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+            {{- end }}
+            {{- if $leader }}
+            - {name: kube-api, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}
             {{- end }}
             {{- range .Values.mounts }}
             - {name: {{ .name }}, mountPath: {{ .path }}, readOnly: true}
             {{- end }}
           {{- end }}
-      {{- if or .Values.openbao.enabled .Values.mounts }}
+      {{- if or .Values.openbao.enabled .Values.mounts $leader }}
       volumes:
+        {{- if $leader }}
+        # Токен API Kubernetes только при аренде (leaderElection):
+        # automountServiceAccountToken выключен у всех сервисов, а клиенту
+        # в поде (rest.InClusterConfig) нужны токен, корень кластера и
+        # пространство имён по стандартному пути. Токен обновляет kubelet.
+        - name: kube-api
+          projected:
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: 3607
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - {key: ca.crt, path: ca.crt}
+              - downwardAPI:
+                  items:
+                    - path: namespace
+                      fieldRef:
+                        fieldPath: metadata.namespace
+        {{- end }}
         {{- if .Values.openbao.enabled }}
         # Вход в OpenBao токеном учётной записи с аудиторией openbao (R2.1.4).
         - name: openbao-token
@@ -353,6 +442,8 @@ spec:
         - port: ops
     {{- end }}
     {{- range .Values.directPorts }}
+    {{- /* Пустой перечень источников — порт без входа по сети (kubectl port-forward): правило с пустым from открыло бы его всем. */ -}}
+    {{- if .fromNamespaces }}
     - from:
         {{- range .fromNamespaces }}
         - namespaceSelector:
@@ -365,6 +456,7 @@ spec:
         - port: 15008
         {{- end }}
     {{- end }}
+    {{- end }}
   egress:
     - to:
         - namespaceSelector:
@@ -376,6 +468,13 @@ spec:
       ports:
         - {port: 53, protocol: UDP}
         - {port: 53, protocol: TCP}
+    {{- if (.Values.leaderElection | default dict).enabled }}
+    # API Kubernetes (аренда активной реплики): адрес — вне подов (у k3s
+    # порт 6443 узла, у управляемых кластеров — 443).
+    - ports:
+        - port: 443
+        - port: 6443
+    {{- end }}
     {{- /* extraDependencies — то, что отличается по окружениям: значение-список values заменяется целиком. */ -}}
     {{- range concat .Values.networkPolicy.dependencies (.Values.networkPolicy.extraDependencies | default list) }}
     - ports:
@@ -555,6 +654,7 @@ spec:
         - operation:
             ports: [{{ .Values.ports.ops | quote }}]
     {{- range .Values.directPorts }}
+    {{- if .fromNamespaces }}
     # Порт мимо waypoint (directPorts): только из перечисленных
     # пространств имён.
     - from:
@@ -563,6 +663,7 @@ spec:
       to:
         - operation:
             ports: [{{ .port | quote }}]
+    {{- end }}
     {{- end }}
     {{- if .Values.opsPlaintextFrom }}
     # Источник вне сетки идентичности не предъявляет: служебный порт
@@ -592,5 +693,211 @@ spec:
   portLevelMtls:
     {{ .Values.ports.ops | quote }}:
       mode: PERMISSIVE
+{{- end }}
+{{- end -}}
+
+{{- /*
+Публикатор отношений исходящей таблицы сервиса (publisher, R2.5.6; R1.3.2;
+13a-technology-stack.md, раздел 6.2, п. 4): <сервис> outbox-publisher —
+отдельный Deployment того же образа со своим ServiceAccount (по нему
+waypoint движка прав разрешает запись отношений, deploy/staging/mesh.yaml) и
+своим Secret с ключом publisher Permify (publisher.secret): секрет сервиса
+публикатору не выдаётся. Конфигурация — publisher.config, а не config
+сервиса: проверка конфигурации при запуске требовала бы ключей, которых у
+публикатора нет (брокер, хранилище). Метка app.kubernetes.io/name —
+<сервис>-outbox-publisher: селектор Service, PDB и политик сервиса его поды
+не выбирают.
+
+Одна реплика и выкат Recreate, как у публикаторов монолита
+(deploy/helm/alveola/templates/publishers.yaml): порядок внутри ключа
+соблюдён и так, а пауза выката укладывается в SLO публикации.
+*/ -}}
+{{- define "alveola-service.publisherName" -}}
+{{- printf "%s-outbox-publisher" (include "alveola-service.name" .) -}}
+{{- end -}}
+
+{{- define "alveola-service.publisherSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "alveola-service.publisherName" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "alveola-service.publisherLabels" -}}
+{{ include "alveola-service.publisherSelectorLabels" . }}
+app.kubernetes.io/component: outbox-publisher
+app.kubernetes.io/part-of: {{ include "alveola-service.name" . }}
+app.kubernetes.io/version: {{ .Values.image.tag | quote }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
+{{- end -}}
+
+{{- define "alveola-service.publisher" -}}
+{{- $p := .Values.publisher -}}
+{{- $name := include "alveola-service.publisherName" . -}}
+{{- $mesh := .Values.mesh.enabled -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "alveola-service.publisherLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "alveola-service.publisherLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "alveola-service.publisherSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "alveola-service.publisherLabels" . | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.ports.ops | quote }}
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: {{ $name }}
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: publisher
+          image: {{ include "alveola-service.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["outbox-publisher"]
+          ports:
+            - name: ops
+              containerPort: {{ .Values.ports.ops }}
+          env:
+            - name: ALVEOLA_APP__INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - {name: ALVEOLA_OTEL__SERVICE_NAME, value: {{ $name | quote }}}
+            - {name: ALVEOLA_HTTP__OPS_ADDR, value: {{ printf ":%v" .Values.ports.ops | quote }}}
+            {{- range $section, $keys := $p.config }}
+            {{- range $key, $value := $keys }}
+            - name: {{ printf "ALVEOLA_%s__%s" (upper $section) (upper $key) }}
+              value: {{ if kindIs "slice" $value }}{{ join "," $value | quote }}{{ else }}{{ $value | toString | quote }}{{ end }}
+            {{- end }}
+            {{- end }}
+          envFrom:
+            # ALVEOLA_PG__DSN (пользователь сервиса), ALVEOLA_CRYPTO__MASTER_KEY
+            # (очередь неразобранных), ALVEOLA_PERMIFY__TOKEN (ключ publisher).
+            - secretRef:
+                name: {{ required "publisher.secret обязателен при publisher.enabled" $p.secret }}
+          livenessProbe:
+            httpGet: {path: /healthz, port: ops}
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: ops}
+            periodSeconds: 10
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+{{- if .Values.networkPolicy.enabled }}
+---
+# Вход: служебный порт — Prometheus, пробы — с 169.254.7.127. Выход —
+# DNS и publisher.dependencies (база, движок прав, OTel Collector).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "alveola-service.publisherLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "alveola-service.publisherSelectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    {{- with .Values.networkPolicy.metricsFrom }}
+    - from:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - port: ops
+        {{- if $mesh }}
+        - port: 15008
+        {{- end }}
+    {{- end }}
+    {{- if $mesh }}
+    - from:
+        - ipBlock:
+            cidr: 169.254.7.127/32
+      ports:
+        - port: ops
+    {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    {{- range $p.dependencies }}
+    - ports:
+        {{- toYaml .ports | nindent 8 }}
+        {{- if and $mesh .mesh }}
+        - port: 15008
+        {{- end }}
+      {{- with .to }}
+      to:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- end }}
+{{- end }}
+{{- if $mesh }}
+---
+# L4 на подах публикатора: служебный порт — только Prometheus; других
+# входящих у публикатора нет.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "alveola-service.publisherLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "alveola-service.publisherSelectorLabels" . | nindent 6 }}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            namespaces: ["observability"]
+      to:
+        - operation:
+            ports: [{{ .Values.ports.ops | quote }}]
 {{- end }}
 {{- end -}}

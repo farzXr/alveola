@@ -2,8 +2,9 @@
 #
 # Образ выделенного сервиса (R2.5.1): те же правила, что у образа платформы
 # (Dockerfile): статический бинарь без CGO в distroless static, от
-# непривилегированного пользователя, точный выпуск Go. Без веб-клиента.
-# Какой сервис — аргумент SERVICE (каталог cmd/<сервис>).
+# непривилегированного пользователя, точный выпуск Go. Какой сервис —
+# аргумент SERVICE (каталог cmd/<сервис>). Веб-клиент — только в образе
+# gateway (R2.5.6, стадия web); у остальных каталог /web пуст.
 FROM --platform=$BUILDPLATFORM golang:1.27.3 AS build
 
 WORKDIR /src
@@ -25,9 +26,31 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
         -o /out/service ./cmd/$SERVICE
 
+# Веб-клиент (R0.10.5; с R2.5.6 — у сервиса gateway): сборка apps/web/dist,
+# как в Dockerfile. SPA и PWA раздаёт клиентский слушатель gateway
+# (http.web_dir=/web), и выкат меняет клиент и API вместе. Для других
+# сервисов шаг не ставит зависимости и оставляет пустой каталог.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
+
+WORKDIR /src
+ENV TURBO_TELEMETRY_DISABLED=1
+RUN corepack enable
+
+ARG SERVICE
+
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json tsconfig.base.json ./
+COPY apps/web apps/web
+COPY packages packages
+RUN --mount=type=cache,target=/root/.local/share/pnpm/store \
+    mkdir -p /out/web && \
+    if [ "$SERVICE" = gateway ]; then \
+        pnpm install --frozen-lockfile && pnpm run build && cp -R apps/web/dist/. /out/web/; \
+    fi
+
 FROM gcr.io/distroless/static-debian12:nonroot
 
 COPY --from=build /out/service /service
+COPY --from=web /out/web /web
 
 USER nonroot:nonroot
 

@@ -350,9 +350,12 @@
 | `TenantService.AcceptInvitation` | Пользователь ещё не участник |
 | `TenantService.ListTenants` | Перечень поперёк организаций |
 | `TenantService.HandlePaymentEvent` | Вызов от внешнего провайдера |
+| `TenantService.ListDataRequests` | Смешанный (R2.5.6): с пустым `tenant_id` — перебор незавершённых заявок всех организаций планировщиком (наблюдатель сроков, подхват, истечение архивов; роль И-6); с заданным — заявки организации, и тогда `x-tenant-id` с ним сверяется |
 | `IdentityService.ResolveSubject` | Первый вход: членство неизвестно |
 | `IdentityService.CreateUserForInvitation` | Учётной записи ещё нет |
 | `IdentityService.RequestPasswordReset` | Пользователь не вошёл; учётная запись ищется по адресу у провайдера идентификации, запроса к базе платформы нет (R0.4.5) |
+| `IdentityService.CheckFederatedLogin` | Первый вход через корпоративного провайдера (R1.8.3): организация **определяется** по псевдониму провайдера (R2.5.6) |
+| `PlatformAdminService.RecordAdminAction`, `BeginAdminAction`, `CompleteAdminAction` | Действие оператора поддержки — поперёк организаций, организация действия — поле записи журнала, а не контекст вызова (R2.5.6) |
 | `PlatformAdminService.QueryAdminLog` | Чтение поперёк организаций |
 | `PlatformAdminService.RecordPlatformAlert` | Вызов от средств наблюдаемости |
 | `PlatformAdminService.GetPlatformStatus` | Сводка одинакова для всех |

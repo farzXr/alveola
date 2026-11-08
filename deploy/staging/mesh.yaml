@@ -178,8 +178,12 @@ spec:
 # (R2.5) все вызывающие — в gateway, различаются учётными записями чарта:
 # публикаторы отношений (запись и удаление), serve (удаление — сага
 # удаления организации планировщика работает в нём до R2.5.6), задача
-# миграций (схема). Проверки и чтение отношений — любым пространствам
-# имён сервисов. Прочее, включая создание арендатора
+# миграций (схема). С R2.5.6 запись — публикаторам сервисов tenant и
+# devices (publisher их чартов), удаление — только планировщику scheduler;
+# учётные записи монолита остаются для prod, где он работает до выката
+# сервисов. Ключи app и publisher движка равны по силе: разграничение —
+# здесь, по учётной записи. Проверки и чтение отношений — любым
+# пространствам имён сервисов. Прочее, включая создание арендатора
 # (/v1/tenants/create), запрещено.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -198,13 +202,15 @@ spec:
             principals:
               - cluster.local/ns/gateway/sa/alveola-tenant-outbox-publisher
               - cluster.local/ns/gateway/sa/alveola-device-outbox-publisher
+              - cluster.local/ns/tenant/sa/tenant-outbox-publisher
+              - cluster.local/ns/devices/sa/devices-outbox-publisher
       to:
         - operation:
             methods: ["POST"]
             paths: ["/v1/tenants/{*}/data/write", "/v1/tenants/{*}/data/delete"]
     - from:
         - source:
-            principals: ["cluster.local/ns/gateway/sa/alveola"]
+            principals: ["cluster.local/ns/gateway/sa/alveola", "cluster.local/ns/scheduler/sa/scheduler"]
       to:
         - operation:
             methods: ["POST"]
@@ -246,7 +252,8 @@ spec:
             ports: ["3476"]
 ---
 # --- Контракты монолита для выделенных сервисов (R2.5.1) ---------------------
-# Порт gRPC serve — только перечисленным сервисам. DENY, а не ALLOW: ALLOW на
+# Порт gRPC serve — только перечисленным сервисам (prod до выката сервисов
+# R2.5.6; в staging процесса serve нет). DENY, а не ALLOW: ALLOW на
 # подах закрыл бы все остальные порты, и перечень их источников (Traefik,
 # брокер, Prometheus) пришлось бы вести здесь же. Вызов идёт без waypoint:
 # политику исполняет ztunnel узла, поэтому только порт и источник.

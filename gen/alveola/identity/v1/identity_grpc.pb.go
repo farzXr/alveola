@@ -73,8 +73,8 @@ type IdentityServiceClient interface {
 	// (acceptInvitation), а действия у провайдера при добавлении участника
 	// выполняет подписчик tenant.member.changed (ADDED) модуля Identity.
 	// Учётная запись до согласия приглашённого — персональные данные не
-	// принявшего приглашение (10g/03). Сохранён для совместимости; судьба
-	// метода решается при выделении Identity (R2.5.6).
+	// принявшего приглашение (10g/03). Сохранён объявленным для
+	// совместимости и возвращает UNIMPLEMENTED (решение R2.5.6, G3-27).
 	CreateUserForInvitation(ctx context.Context, in *CreateUserForInvitationRequest, opts ...grpc.CallOption) (*CreateUserForInvitationResponse, error)
 	// Отключение учётной записи при исключении участника (FR-49).
 	// Отключение, а не удаление: удаление выполняется отдельным шагом саги
@@ -94,8 +94,8 @@ type IdentityServiceClient interface {
 	// Gateway по утверждениям acr/amr и auth_time проверенного токена
 	// (authn.StepUpPolicy, 10g/06) — там, где принимается решение о
 	// доступе; вызов отдельного сервиса был бы второй точкой решения
-	// (NFR-SEC-7). Сохранён для совместимости; судьба метода решается при
-	// выделении Identity (R2.5.6).
+	// (NFR-SEC-7). Сохранён объявленным для совместимости и возвращает
+	// UNIMPLEMENTED (решение R2.5.6, G3-3).
 	VerifyStepUp(ctx context.Context, in *VerifyStepUpRequest, opts ...grpc.CallOption) (*VerifyStepUpResponse, error)
 	// Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой
 	// на смену пароля, если учётная запись с этим адресом есть. Пароль через
@@ -297,8 +297,8 @@ type IdentityServiceServer interface {
 	// (acceptInvitation), а действия у провайдера при добавлении участника
 	// выполняет подписчик tenant.member.changed (ADDED) модуля Identity.
 	// Учётная запись до согласия приглашённого — персональные данные не
-	// принявшего приглашение (10g/03). Сохранён для совместимости; судьба
-	// метода решается при выделении Identity (R2.5.6).
+	// принявшего приглашение (10g/03). Сохранён объявленным для
+	// совместимости и возвращает UNIMPLEMENTED (решение R2.5.6, G3-27).
 	CreateUserForInvitation(context.Context, *CreateUserForInvitationRequest) (*CreateUserForInvitationResponse, error)
 	// Отключение учётной записи при исключении участника (FR-49).
 	// Отключение, а не удаление: удаление выполняется отдельным шагом саги
@@ -318,8 +318,8 @@ type IdentityServiceServer interface {
 	// Gateway по утверждениям acr/amr и auth_time проверенного токена
 	// (authn.StepUpPolicy, 10g/06) — там, где принимается решение о
 	// доступе; вызов отдельного сервиса был бы второй точкой решения
-	// (NFR-SEC-7). Сохранён для совместимости; судьба метода решается при
-	// выделении Identity (R2.5.6).
+	// (NFR-SEC-7). Сохранён объявленным для совместимости и возвращает
+	// UNIMPLEMENTED (решение R2.5.6, G3-3).
 	VerifyStepUp(context.Context, *VerifyStepUpRequest) (*VerifyStepUpResponse, error)
 	// Восстановление доступа (FR-6): провайдер отправляет письмо со ссылкой
 	// на смену пароля, если учётная запись с этим адресом есть. Пароль через

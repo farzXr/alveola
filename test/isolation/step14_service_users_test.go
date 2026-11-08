@@ -33,6 +33,11 @@ type serviceUser struct {
 	dsn      func(e *env) string
 	// set — служебные роли пользователя (только SET ROLE).
 	set []pg.SystemRole
+	// extra — таблицы вне своей схемы, кроме журнала доставок
+	// (platform.tenant_keys у сервисов с ключами организаций, R2.5.6).
+	extra []string
+	// noOutbox — у схемы нет исходящей таблицы (scheduler).
+	noOutbox bool
 }
 
 var schemaServiceUsers = []serviceUser{
@@ -51,7 +56,33 @@ var schemaServiceUsers = []serviceUser{
 		dsn: func(e *env) string { return e.db.DevicesDSN },
 		set: []pg.SystemRole{pg.RoleDevicesPublisher, pg.RoleBinder, pg.RolePlatformAdmin, pg.RoleValidator,
 			pg.RoleLivenessSeeder, pg.RoleProvisioner, pg.RoleDLQWriter, pg.RoleDLQReader}},
+	// Сервисы R2.5.6. tenant: публикатор tenants.outbox (И-24), удаление
+	// данных организации в своей схеме (И-25), приглашения (И-5), перебор
+	// организаций и заявок (И-6); ключи организаций — общие.
+	{user: pg.TenantUser, schema: "tenants", group: pg.TenantsGroup, consumer: "tenant.",
+		dsn: func(e *env) string { return e.db.TenantDSN }, extra: []string{"platform.tenant_keys"},
+		set: []pg.SystemRole{pg.RoleTenantsPublisher, pg.RoleTenantsEraser, pg.RoleInvitationReader, pg.RoleTenantScanner,
+			pg.RoleDLQWriter}},
+	// identity: профили и корпоративный вход, удаление профилей (И-26).
+	{user: pg.IdentityUser, schema: "profiles", group: pg.ProfilesGroup, consumer: "identity.", noOutbox: true,
+		dsn: func(e *env) string { return e.db.IdentityDSN }, extra: []string{"platform.tenant_keys"},
+		set: []pg.SystemRole{pg.RoleProfilesEraser, pg.RoleDLQWriter}},
+	// admin: журналы и сводка состояния; запись журнала операторов — роль
+	// alveola_audit_writer (pg.AuditPool, вне реестра), чтение (И-9),
+	// уничтожение ключей (И-14).
+	{user: pg.AdminUser, schema: "audit", group: pg.AuditGroup, consumer: "admin.", noOutbox: true,
+		dsn: func(e *env) string { return e.db.PlatformAdminDSN }, extra: []string{"platform.tenant_keys"},
+		set: []pg.SystemRole{pg.RoleAuditReader, pg.RoleKeyShredder, pg.RoleDLQWriter}},
+	// Планировщик: очередь river и журнал запусков; задания по всем схемам
+	// — служебными ролями (И-12, И-13, И-15).
+	{user: pg.SchedulerUser, schema: "scheduler", group: pg.SchedulerGroup, consumer: "scheduler.", noOutbox: true,
+		dsn: func(e *env) string { return e.db.SchedulerDSN },
+		set: []pg.SystemRole{pg.RoleOutboxCleaner, pg.RoleDataEraser, pg.RoleActivityCleaner, pg.RoleDLQWriter}},
 }
+
+// auditWriter — роль записи журнала операторов (pg.AuditPool): не строка
+// реестра, но пользователь admin входит в неё так же, только SET ROLE.
+const auditWriter = "alveola_audit_writer"
 
 func schemaUserConn(t *testing.T, dsn string) *pgx.Conn {
 	t.Helper()
@@ -79,6 +110,9 @@ func TestStep14_ServiceUserAttributes(t *testing.T) {
 		for _, r := range u.set {
 			want[string(r)] = false
 		}
+		if u.user == pg.AdminUser {
+			want[auditWriter] = false
+		}
 		assert.Equal(t, want, userMemberships(t, e.admin, u.user), u.user)
 	}
 }
@@ -100,10 +134,12 @@ func TestStep14_ServiceUserHasOnlyItsSchema(t *testing.T) {
 		require.NoError(t, err)
 		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
 		require.NoError(t, err)
-		assert.Contains(t, got, u.schema+".outbox", u.user)
+		if !u.noOutbox {
+			assert.Contains(t, got, u.schema+".outbox", u.user)
+		}
 		for _, rel := range got {
-			assert.True(t, strings.HasPrefix(rel, u.schema+".") || rel == "platform.bus_deliveries",
-				"%s: права на %s", u.user, rel)
+			assert.True(t, strings.HasPrefix(rel, u.schema+".") || rel == "platform.bus_deliveries" ||
+				slices.Contains(u.extra, rel), "%s: права на %s", u.user, rel)
 		}
 
 		conn := schemaUserConn(t, u.dsn(e))
@@ -115,7 +151,9 @@ func TestStep14_ServiceUserHasOnlyItsSchema(t *testing.T) {
 			`SELECT count(*) FROM notifications.contact_channels`,
 			`SELECT count(*) FROM ingestion.outbox`,
 		} {
-			if strings.Contains(stmt, " "+u.schema+".") {
+			if strings.Contains(stmt, " "+u.schema+".") || slices.ContainsFunc(u.extra, func(rel string) bool {
+				return strings.HasSuffix(stmt, " "+rel)
+			}) {
 				continue
 			}
 			_, err := conn.Exec(t.Context(), stmt)
@@ -130,7 +168,11 @@ func TestStep14_ServiceUserCannotSetForeignRole(t *testing.T) {
 	e := newEnv(t, 1)
 	for _, u := range schemaServiceUsers {
 		conn := schemaUserConn(t, u.dsn(e))
-		roles := []string{pg.AppRole, "alveola", "alveola_owner", u.group, pg.NotificationsGroup, pg.IngestionGroup}
+		roles := []string{pg.AppRole, "alveola", "alveola_owner", u.group, pg.NotificationsGroup, pg.IngestionGroup,
+			pg.TenantsGroup, pg.ProfilesGroup, pg.AuditGroup, pg.SchedulerGroup}
+		if u.user != pg.AdminUser {
+			roles = append(roles, auditWriter)
+		}
 		for _, r := range pg.SystemRoles {
 			if !slices.Contains(u.set, r) {
 				roles = append(roles, string(r))
@@ -231,5 +273,41 @@ func TestStep14_ServiceSeesOwnBusDeliveries(t *testing.T) {
 		require.NoError(t, conn.QueryRow(ctx, `SELECT count(*) FROM platform.bus_deliveries WHERE consumer = $1`,
 			foreign).Scan(&n))
 		assert.Zero(t, n, "%s: чужая строка не видна", u.user)
+	}
+}
+
+// Gateway (R2.5.6) схемы не имеет: права — только журнал доставок своих
+// подписок (префикс gateway.) и запись отказа (И-7).
+func TestStep14_GatewayUserHasNoSchema(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, 1)
+	ctx := t.Context()
+	assert.Equal(t, map[string]bool{pg.GatewayGroup: true, string(pg.RoleDLQWriter): false},
+		userMemberships(t, e.admin, pg.GatewayUser))
+
+	rows, err := e.admin.Query(ctx, `
+		SELECT n.nspname || '.' || c.relname
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE c.relkind IN ('r', 'p', 'v', 'm', 'S')
+		  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'testkit')
+		  AND n.nspname NOT LIKE 'pg\_%'
+		  AND (has_table_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+		       OR has_any_column_privilege($1, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))`, pg.GatewayUser)
+	require.NoError(t, err)
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	require.NoError(t, err)
+	assert.Equal(t, []string{"platform.bus_deliveries"}, got)
+
+	conn := schemaUserConn(t, e.db.GatewayDSN)
+	insert := `INSERT INTO platform.bus_deliveries (consumer, event_id, topic, partition_key, status, finished_at)
+		VALUES ($1, $2, 't', 'k', 'PROCESSED', now())`
+	_, err = conn.Exec(ctx, insert, "gateway.step14-"+uuid.NewString(), uuid.New())
+	require.NoError(t, err)
+	_, err = conn.Exec(ctx, insert, "tenant.step14-"+uuid.NewString(), uuid.New())
+	assert.Equal(t, "42501", pgCode(err), "чужой потребитель")
+	for _, stmt := range []string{`SELECT count(*) FROM tenants.users`, `SELECT count(*) FROM platform.tenant_keys`,
+		`SELECT count(*) FROM audit.activity_log`} {
+		_, err := conn.Exec(ctx, stmt)
+		assert.Equal(t, "42501", pgCode(err), stmt)
 	}
 }

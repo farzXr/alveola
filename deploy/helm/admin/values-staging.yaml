@@ -1,0 +1,9 @@
+# Окружение staging (R2.5.6). Выкат — приложение ArgoCD admin
+# (deploy/argocd/staging/admin.yaml) в пространство имён platform-admin.
+podAntiAffinity: preferred
+
+config:
+  app:
+    env: staging
+  log:
+    level: debug

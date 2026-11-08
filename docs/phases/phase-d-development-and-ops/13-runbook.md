@@ -1,7 +1,7 @@
 # Эксплуатационные процедуры и реагирование на инциденты
 
 **Проект:** Alveola
-**Версия документа:** 1.28
+**Версия документа:** 1.29
 **Связанные документы:** `04-sla.md` (уровни критичности, показатели восстановления), `07-slo-catalog.md` (реестр оповещений), `09-reliability-model.md`, `12-deployment-plan.md`, `08-threat-model-and-data-protection.md`
 
 ---
@@ -113,6 +113,7 @@ RabbitMQ, OpenBao), и отложенных с причиной (перечни 
 | — (по решению человека) | 4.53 Сервисы телеметрии: отказ и переключение |
 | — (по решению человека) | 4.54 Monitoring & Rules и Device Runtime: отказ и переключение |
 | — (по решению человека) | 4.55 Сервис devices: отказ и переключение |
+| — (по решению человека) | 4.56 Сервисы ядра без монолита: отказ и переключение |
 | — (по решению человека) | 4.2 MQTT Broker Cluster: рост задержки/отказ соединений |
 | — (по решению человека) | 4.3 ClickHouse: диск заполнен / деградация записи |
 | — (по решению человека) | 4.5 Подозрение на нарушение изоляции |
@@ -420,6 +421,12 @@ kubectl -n gateway exec deploy/alveola -- /alveola dlq replay \
   --from 2026-11-01T10:00:00Z --to 2026-11-01T11:00:00Z \
   --consumer monitoring.readings --apply --rate 50
 ```
+
+С R2.5.6 в staging пода монолита нет (`app.enabled: false`), и команда
+выше там не выполняется. Владельца подкоманды `dlq replay` (сервис с
+принципалом `dlq-replay` или разовый Job образа приложения) определяет
+R2.5.7; до этого отказы в staging остаются в топиках-очередях (14 суток),
+а в prod, где работает монолит, порядок прежний.
 
 `--topic` — исходный топик, не очередь; окно — по моменту отказа, конец не
 входит. Вернутся записи с `replayable = true`, в исходный топик, с заголовком
@@ -1173,6 +1180,8 @@ FROM tenants.data_requests WHERE tenant_id = '<tenant_id>' AND kind = 'DELETION'
 
 ```bash
 kubectl -n gateway exec deploy/alveola -- /alveola data retry --tenant <tenant_id> --request <request_id>
+# С R2.5.6 (монолита нет) — в поде планировщика:
+kubectl -n scheduler exec -i <под scheduler> -c scheduler -- /service data retry --tenant <tenant_id> --request <request_id>
 ```
 
 ### 4.35 Отказ записи в журнал
@@ -1456,6 +1465,7 @@ M-55, R-15).
    момента копии) до возобновления приёма — иначе брокер примет их по
    новому списку отзыва. Команда (R1.1.5):
    `kubectl -n gateway exec deploy/alveola -- /alveola device replay-revocations --since <момент копии, RFC 3339>`
+   (с R2.5.5 — в поде сервиса: `kubectl -n devices exec -i svc/devices -c devices -- /service device replay-revocations --since …`)
    — повторяет отзыв в центре (уже отозванный центр отклоняет, это не
    ошибка) и сохраняет новый список в `devices.device_crl`; точка
    публикации отдаёт его брокеру не позже чем через 10 с. Если реестр
@@ -1605,6 +1615,9 @@ bao operator raft list-peers </dev/null
    записанные после выката, читаются ключом из OpenBao; ключ в базе
    читает записанные прежним образом. До решения строку не удалять;
    решение (перешифровать данные одним ключом) — задача разработки.
+   С R2.5.6 в staging пода монолита нет; перенос там выполнен при выкате
+   R2.1.4 и не повторяется. В prod шаг выполняется до выката сервисов,
+   пока монолит работает.
 7. **Чтение отстаёт от записи** (`ErrKeyUnavailable` на `POST /organizations`
    сразу после создания ключа, «версия уже создана» или «доступ запрещён»
    при ротации, уничтоженный ключ ещё читается). Причина — ведомый узел сам
@@ -2007,7 +2020,7 @@ Provisioning), hook авторизации брокера и список отз
    "alveola_devices"` — те же случаи, что в шаге 2 плейбука 4.52 (Secret
    `devices-env`, `alveola-pg-devices`). В готовность входит ещё Redis.
 3. Отказ при запуске: `services.tenant` обязателен
-   (`alveola.gateway.svc:8090`); `bus.driver` — только Kafka; `secret
+   (`tenant.tenant.svc:8090`, до R2.5.6 — `alveola.gateway.svc:8090`); `bus.driver` — только Kafka; `secret
    "devices-kafka"` или `"devices-provisioner"` `not found`, нет ConfigMap
    `device-pki` или `firmware-signing-keys` в `devices` — повторить
    `install.sh`; нет Secret `device-endpoint-tls` — Certificate
@@ -2053,6 +2066,90 @@ Provisioning), hook авторизации брокера и список отз
 приложение ArgoCD `devices`, `Rollout` Healthy, и последними — значения
 монолита и сервисов-вызывающих. Пока сервис не готов, hook отвечает
 ошибкой и брокер решает `ignore`, а список отзыва остаётся прежним.
+
+### 4.56 Сервисы ядра без монолита: отказ и переключение
+
+С R2.5.6 процесса `serve` нет: у приложения `alveola` остались flagd и задача
+миграций. Модули ядра работают в своих сервисах:
+
+| Сервис | Пространство имён | Что делает |
+|---|---|---|
+| `gateway` | `gateway` | Клиентский API и BFF (`gateway-http`, порт 8000, вход — от Traefik), консоль поддержки (`gateway-support`, 8001, только `port-forward`), веб-клиент; решения о доступе — Permify; своей схемы нет |
+| `tenant` | `tenant` | Организации, участники, площадки, приглашения, заявки на данные; публикатор `tenants.outbox` (`tenant-outbox-publisher`, И-24) переносит отношения в Permify |
+| `identity` | `identity` | Профили, вход и SSO, администрирование Keycloak; за общим waypoint `identity` |
+| `admin` | `platform-admin` | Журнал действий, сводка состояния, вебхук Alertmanager на служебном порту |
+| `scheduler` | `scheduler` | Периодические задания и саги (выгрузка и удаление данных); активную реплику выбирает аренда `scheduler` (Kubernetes Lease) |
+
+**Симптом:** при отказе `gateway` весь клиентский API отвечает 502 или 503.
+При отказе одного из остальных сервисов отвечают 503 только его операции
+(`tenant` — организации и участники, `identity` — вход, `admin` — журнал
+действий и консоль поддержки), а готовность `gateway` от этого не зависит.
+Если остановлен `scheduler`, заявки на выгрузку и удаление данных не
+двигаются, а очистки не идут.
+
+1. Состояние: `kubectl -n <пространство имён> get rollout <сервис>` и
+   приложение ArgoCD с тем же именем. Публикаторы проверяются так:
+   `kubectl -n tenant get deploy tenant-outbox-publisher`, то же в
+   `devices` для `devices-outbox-publisher`.
+2. Поды не готовы с `password authentication failed for user "alveola_<сервис>"`:
+   Secret `alveola-pg-<сервис>` в `data` и `<сервис>-env` в пространстве
+   имён сервиса, как в шаге 2 плейбука 4.52. Если готовность держит
+   `"grpc":"starting"`, слушатель gRPC не занял порт: процесс завершится
+   ошибкой bind, она видна в журнале пода.
+3. Отказ при запуске. Сервис требует адреса всех контрактов, которые
+   вызывает (`services.*`), шину Kafka своим принципалом (`tenant-management`,
+   `identity`, `admin`, `scheduler`, `gateway`; Secret `<сервис>-kafka`), а
+   `gateway` — ещё `authz.engine: permify`. Процесс `alveola serve` со
+   значениями `services.tenant`, `services.identity`, `services.admin` или
+   `services.scheduler` не запускается намеренно.
+4. 503 с `RBAC: access denied`: вызывающего нет в `mesh.callers` чарта
+   сервиса. Например, у `tenant` это `gateway`, `scheduler`, `notification`,
+   `telemetry-aggregation`, `monitoring` и `devices`. Вызовы `tenant` и
+   `admin` идут через waypoint своего пространства имён, `identity` —
+   через общий waypoint `identity`.
+5. Права в Permify не появляются: публикатор `tenant-outbox-publisher`
+   пишет отношения учётной записью `tenant/sa/tenant-outbox-publisher`.
+   Её должна пропускать политика `permify-api` (`deploy/staging/mesh.yaml`).
+   Удаление отношений организации (`/data/delete`) разрешено только
+   `scheduler/sa/scheduler`.
+6. Планировщик: `kubectl -n scheduler get lease scheduler` показывает
+   держателя. Работает только он, у остальных реплик показатель
+   `alveola_leader` равен 0. Если держателя нет, проверьте Role и
+   RoleBinding `scheduler-leader` (`deploy/staging/scheduler-leader.yaml`):
+   проект ArgoCD объекты RBAC не применяет, их ставит `install.sh`. Проверьте
+   также выход к API Kubernetes (порты 443 и 6443). Подкоманды `data retry`
+   и `data replay-deletions` выполняются в поде планировщика: `kubectl -n
+   scheduler exec -i <под> -c scheduler -- /service data …`.
+7. Консоль поддержки: `kubectl -n gateway port-forward svc/gateway-support
+   8001:8001`. Сводка состояния: подкоманда `status` в поде `admin`.
+8. Откат версии: `make deploy-service SERVICE=<сервис> IMAGE_TAG=<sha>`.
+9. Возврат к монолиту. В значениях окружения чарта `alveola` задайте
+   `app.enabled: true`, `publishers.enabled: true`, `ingress.enabled: true`
+   и `grpc.enabled: true`. Очистите `services.tenant`, `services.identity` и
+   `services.admin`, а `services.scheduler` выключите. У сервисов-вызывающих
+   верните `services.tenant: alveola.gateway.svc:8090`. Выключите Ingress
+   чарта `gateway`, затем выкатите изменения. Шаг `migrate service-access`
+   возвращает пользователю `alveola` права на схемы `tenants`, `profiles`,
+   `audit` и `scheduler`. Сервисы ядра после этого остановите
+   (`replicas: 0`).
+
+**Первый выкат** идёт в таком порядке:
+
+1. `install.sh`: пространства имён `tenant`, `platform-admin` и `scheduler`;
+   пользователи базы `alveola_tenant`, `alveola_identity`, `alveola_admin`,
+   `alveola_scheduler` и `alveola_gateway`; Secret сервисов и публикаторов;
+   роли OpenBao; `scheduler-leader.yaml`.
+2. Приложения ArgoCD `tenant`, `identity`, `admin`, `scheduler` и
+   `gateway` до состояния `Healthy`.
+3. Значения сервисов-вызывающих: адрес Tenant `tenant.tenant.svc:8090`.
+4. Выпуск монолита со значениями без процесса `serve`. Его задача миграций
+   применяет 2079909–2079913 (группы, И-24…И-26) и шагом `service-access`
+   отзывает права пользователя `alveola`.
+
+Точка входа `api.<домен>` переходит к Ingress чарта `gateway` с тем же
+сертификатом. Вебхук Alertmanager переходит к `admin`
+(`deploy/monitoring/alertmanager/alveola.yaml`; пока в окружении нет
+`admin`, задайте `OBS_STATUS_WEBHOOK_URL`).
 
 ## 5. Плановое обслуживание
 
@@ -2145,3 +2242,4 @@ Post-mortem для Sev-1/Sev-2 публикуется не позднее 5 ра
 | 1.26 | 2026-11-07. R2.5.3: плейбук 4.53 — сервисы Telemetry Ingestion и Telemetry Aggregation: симптомы, отказы запуска, вызовы Device Identity, переключение обратно в монолит, первый выкат. |
 | 1.27 | 2026-11-08. R2.5.4: плейбук 4.54 — сервисы Monitoring & Rules и Device Runtime: симптомы, вебхук присутствия, обход по шардам, переключение обратно в монолит, первый выкат. |
 | 1.28 | 2026-11-08. R2.5.5: плейбук 4.55 — сервис devices: симптомы, точка входа устройств, hook брокера и список отзыва, служебные подкоманды в поде сервиса, переключение обратно в монолит, первый выкат. |
+| 1.29 | 2026-11-08. R2.5.6: плейбук 4.56 — сервисы ядра без монолита (Gateway, Tenant, Identity, Admin, планировщик): симптомы, отказы запуска, аренда планировщика, права в Permify, возврат к монолиту, первый выкат. `dlq replay` и `data migrate-keys` (4.10, 4.45): в staging без пода монолита. |

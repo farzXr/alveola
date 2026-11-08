@@ -94,16 +94,19 @@ receivers:
   - name: "null"
   - name: alveola-status
     webhook_configs:
-      # Служебный слушатель приложения (порт ops 9090, сервис alveola —
-      # в prod активный слот): доступ из пространства имён observability
-      # открыт NetworkPolicy чарта (networkPolicy.metricsFrom).
-      - url: http://alveola.gateway.svc:9090/alertmanager/webhook
+      # Служебный слушатель сервиса admin (R2.5.6; порт ops 9090): доступ
+      # из пространства имён observability открыт NetworkPolicy чарта
+      # (networkPolicy.metricsFrom). Окружение, где сводку ещё ведёт
+      # монолит (prod до выката сервисов), задаёт адрес
+      # http://alveola.gateway.svc:9090/alertmanager/webhook переменной
+      # OBS_STATUS_WEBHOOK_URL (deploy/observability/install.sh).
+      - url: http://admin.platform-admin.svc:9090/alertmanager/webhook
         send_resolved: true
         http_config:
           authorization:
             type: Bearer
-            # Ключ — ALVEOLA_STATUS__WEBHOOK_TOKEN Secret alveola-app
-            # (deploy/staging/install.sh), смонтированный в под
+            # Ключ — ALVEOLA_STATUS__WEBHOOK_TOKEN Secret alveola-app (его
+            # копия — в admin-env; deploy/staging/install.sh), смонтированный в под
             # Alertmanager Secret-ом пространства имён observability.
             credentials_file: /etc/alertmanager/secrets/alveola-status-webhook/token
   # Вебхук телефонии (голосовой вызов по списку дежурных). Завершение не

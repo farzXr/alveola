@@ -130,6 +130,7 @@ RESTORE_TARGET="${RESTORE_TARGET:-latest}"
 RESTORE_SCOPE="${RESTORE_SCOPE:-all}"
 case "$RESTORE_SCOPE" in all|postgres|clickhouse|openbao) ;; *) echo "RESTORE_SCOPE: all, postgres, clickhouse или openbao" >&2; exit 2 ;; esac
 NS_PLATFORM=platform-services
+NS_SCHEDULER=scheduler
 PG_CLUSTER="alveola-pg"
 CHI="alveola"
 CHK="alveola"
@@ -636,9 +637,18 @@ verify_isolation() {
 }
 
 # replay_deletions — повтор журнала уничтожений ключей сразу после запуска
-# приложения: первая операция на восстановленной базе (R1.5.4).
+# приложения: первая операция на восстановленной базе (R1.5.4). С R2.5.6
+# подкоманда — у сервиса scheduler (под Rollout, Service нет); монолит —
+# там, где сервиса ещё нет (prod до выката сервисов).
 replay_deletions() {
     local d
+    d="$(kubectl -n "$NS_SCHEDULER" get pod -l app.kubernetes.io/name=scheduler \
+        --field-selector=status.phase=Running -o name 2>/dev/null | head -1)"
+    if [[ -n "$d" ]]; then
+        log "повтор журнала уничтожений ключей организаций (оператор ${RESTORE_OPERATOR}, сервис scheduler)"
+        kubectl -n "$NS_SCHEDULER" exec "$d" -c scheduler -- /service data replay-deletions --operator "$RESTORE_OPERATOR"
+        return 0
+    fi
     d="$(kg get deployment -l "$APP_SELECTOR" -o name | head -1)"
     if [[ -z "$d" ]]; then
         log "приложение не установлено: повтор журнала уничтожений — сразу после helm upgrade --install, до открытия доступа:"

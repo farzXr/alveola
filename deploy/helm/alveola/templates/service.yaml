@@ -7,6 +7,7 @@ Service alveola — трафик клиентского API и веб-клиен
 новой версии до переключения (scripts/blue-green.sh smoke) и опрос его
 метрик: неактивный слот тоже потребляет сообщения.
 */ -}}
+{{- if .Values.app.enabled }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -75,4 +76,5 @@ spec:
     - name: ops
       port: 9090
       targetPort: ops
+{{- end }}
 {{- end }}

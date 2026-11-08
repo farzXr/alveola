@@ -1,0 +1,13 @@
+# Сервис identity — Identity & Access (R2.5.6) на шаблоне
+# deploy/helm/alveola-service.
+apiVersion: v2
+name: identity
+description: Сервис учётных записей платформы Alveola (Identity & Access)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.30.0-0"
+dependencies:
+  - name: alveola-service
+    version: 1.5.0
+    repository: file://../alveola-service

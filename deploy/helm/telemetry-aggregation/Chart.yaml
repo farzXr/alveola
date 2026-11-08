@@ -8,5 +8,5 @@ appVersion: "0.1.0"
 kubeVersion: ">=1.30.0-0"
 dependencies:
   - name: alveola-service
-    version: 1.4.0
+    version: 1.5.0
     repository: file://../alveola-service

@@ -413,7 +413,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [notification, telemetry-ingestion, telemetry-aggregation, monitoring, device-runtime, devices]
+        service: [notification, telemetry-ingestion, telemetry-aggregation, monitoring, device-runtime, devices,
+                  tenant, identity, admin, scheduler, gateway]
     env:
       IMAGE: ${{ secrets.REGISTRY_URL }}/alveola/${{ matrix.service }}
       IMAGE_TAG: ${{ github.sha }}
@@ -506,7 +507,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        service: [notification, telemetry-ingestion, telemetry-aggregation, monitoring, device-runtime, devices]
+        service: [notification, telemetry-ingestion, telemetry-aggregation, monitoring, device-runtime, devices,
+                  tenant, identity, admin, scheduler, gateway]
     concurrency:
       group: deploy-staging-${{ matrix.service }}
       cancel-in-progress: false
