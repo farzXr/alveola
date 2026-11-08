@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,19 +57,10 @@ func mqttConnect(t *testing.T, b testkit.EMQXBroker, cert tls.Certificate, lost 
 	}
 	cfg := paho.ClientConfig{Conn: conn}
 	if lost != nil {
-		closed := false
-		cfg.OnServerDisconnect = func(*paho.Disconnect) {
-			if !closed {
-				closed = true
-				close(lost)
-			}
-		}
-		cfg.OnClientError = func(error) {
-			if !closed {
-				closed = true
-				close(lost)
-			}
-		}
+		// paho вызывает обработчики из разных горутин: закрытие под sync.Once.
+		var once sync.Once
+		cfg.OnServerDisconnect = func(*paho.Disconnect) { once.Do(func() { close(lost) }) }
+		cfg.OnClientError = func(error) { once.Do(func() { close(lost) }) }
 	}
 	c := paho.NewClient(cfg)
 	ack, err := c.Connect(ctx, &paho.Connect{CleanStart: true, KeepAlive: 30})
